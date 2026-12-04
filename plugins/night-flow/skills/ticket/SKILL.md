@@ -1,0 +1,23 @@
+---
+name: ticket
+description: Build one GitHub issue end to end in the current worktree, test-first, and commit. Used by night-flow's loop for each ticket; also runnable by hand as /night-flow:ticket <number>.
+disable-model-invocation: true
+---
+
+Build GitHub issue #$ARGUMENTS in this worktree. You are one run in an unattended night: nobody will answer questions, and a script (not you) pushes, opens the PR and merges.
+
+1. `gh issue view $ARGUMENTS --comments`. State its title. Read the project's AGENTS.md / CLAUDE.md and follow them.
+2. Build it test-first. If the `tdd` skill is available, call it, and take the seams from the ticket's acceptance criteria instead of asking. Otherwise: one failing test, the least code that passes it, repeat.
+3. Run the full test suite (and typecheck/lint if the project has them). All must pass.
+4. Commit to the current branch, message ending with `(#$ARGUMENTS)`. Small commits are fine.
+
+Never:
+- push, open or merge a PR, or change branches;
+- delete, skip or weaken an existing test to make the ticket pass;
+- build what other tickets ask for, or edit issues, labels or other tickets.
+
+Stop early, without guessing, and report it:
+- `blocked`: the ticket is impossible, contradicts itself or an existing test, or needs something you don't have. Say exactly why.
+- `question`: the answer to a question would change the code. Ask it in one or two sentences.
+
+Finish with status `done` and a one-line summary of what you built.

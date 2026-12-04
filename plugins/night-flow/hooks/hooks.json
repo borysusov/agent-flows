@@ -1,0 +1,13 @@
+{
+  "description": "Blocks gh pr merge --admin, merging main into a branch, git reset --hard, and force pushes to main or night/* branches.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/guard.py\"", "timeout": 10 }
+        ]
+      }
+    ]
+  }
+}

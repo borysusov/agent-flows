@@ -1,0 +1,103 @@
+# night-flow
+
+v0.1, experimental. Tested only on a toy sandbox repo so far.
+
+A Claude Code plugin plus a small script that works through a queue of reviewed GitHub issues overnight: one fresh `claude -p` per ticket, one PR per ticket into a night branch, merged by GitHub auto-merge once CI passes. In the morning a human reviews the whole night branch and merges it into `main`.
+
+It follows the shape of Matt Pocock's [`implement-spec`](https://github.com/mattpocock/skills/tree/main/skills/engineering/implement-spec) skill (task graph by "blocked by", fresh agent per ticket, own worktree, integration branch, review at the end). The difference: a script, not a model, decides which ticket is next, how many run at once, when to rebase, when to merge and when to stop.
+
+## How a night runs
+
+1. `night-flow start` creates `night/<date>` from `main` and tags it `night-start-<date>`.
+2. It snapshots the open issues labelled `ready-for-agent`. Only those run tonight.
+3. A ticket is ready when: it's open, labelled, unassigned, all its "blocked by" issues are closed, and no `ticket/<n>-*` branch exists. Up to `cap` tickets run at once; tickets with the same `lane:*` label run one after another.
+4. For each ticket, in its own worktree: claim it (assign), run `claude -p "/night-flow:ticket <n>"`, run any extra `gates`, rebase onto the night branch, push, open a PR into `night/<date>`, `gh pr merge --rebase --auto`.
+5. GitHub merges the PR when the required checks pass. The script closes the issue (issues don't auto-close on non-default branches) and picks the next ticket.
+6. When nothing is left, it prints a report.
+
+The agent never pushes or merges: `git push` and `gh pr merge` are disallowed in ticket runs, and auto mode blocks unapproved merges too.
+
+## When the night stops
+
+The night launches no new tickets (running ones finish) and prints `NIGHT STOPPED: …` when:
+
+- the agent says the ticket is impossible (`blocked`) or has a question whose answer changes the code (`question`);
+- a required check is red after one re-run, or CI takes over an hour;
+- an extra gate command fails;
+- a rebase conflict the agent can't resolve;
+- a new issue was created during the night (unreviewed tickets never run).
+
+A stopped ticket gets a comment with the reason and the `needs-human` label.
+
+## Setup
+
+In the target repo:
+
+- `.night-flow.json` at the root (only `requiredChecks` is required):
+
+  ```json
+  {
+    "label": "ready-for-agent",
+    "cap": 2,
+    "model": "claude-opus-5-5",
+    "maxBudgetUsd": 5,
+    "requiredChecks": ["test"],
+    "gates": ["npm run perf:check"],
+    "setup": "npm ci"
+  }
+  ```
+
+  `gates` run in the ticket's worktree before push; `setup` runs once in each new worktree. Project rules stay in the repo's `AGENTS.md` / `CLAUDE.md`.
+- Repo settings: allow auto-merge and rebase merging.
+- A ruleset on `refs/heads/night/**` that requires a PR and your CI checks. `night-flow start` refuses to run without it, because without required checks auto-merge would merge at once.
+- Labels: `ready-for-agent` on reviewed tickets, `lane:<area>` to split work into lanes. Dependencies use GitHub's "blocked by".
+
+On the machine:
+
+- `gh` signed in; `claude` signed in (`claude auth status`). For unattended nights, `claude setup-token` and export `CLAUDE_CODE_OAUTH_TOKEN`: an interactive login can expire mid-night.
+- If `ANTHROPIC_API_KEY` is set, `claude -p` bills the API instead of your subscription. The script warns.
+- Python 3, no packages.
+
+Install the plugin (gives the skills and the safety hook in your sessions):
+
+```bash
+claude plugin marketplace add borysusov/agent-flows
+```
+
+```bash
+claude plugin install night-flow@agent-flows
+```
+
+Run a night from the target repo's checkout. `caffeinate` keeps a Mac awake:
+
+```bash
+caffeinate -i <path-to-agent-flows>/plugins/night-flow/bin/night-flow start
+```
+
+State (worktrees, logs, per-run JSON with cost, report) goes to `~/.night-flow/<owner>-<repo>/<date>/`, never into the repo.
+
+## Morning
+
+In a Claude session in the target repo: `/night-flow:morning` (or `/night-flow:morning <date>`). It prints the report (merged, stopped, not started, cost per run from `total_cost_usd`), reviews `night-start-<date>..night/<date>` on two axes (standards and spec, using the `code-review` skill if you have it), and offers to open the PR `night/<date>` → `main`. You merge it.
+
+`night-flow report [date]` prints the report alone.
+
+## Safety hook
+
+In every session with the plugin enabled, a `PreToolUse` hook blocks: `gh pr merge --admin`, merging or pulling `main` into a branch, `git reset --hard`, and force pushes to `main` or `night/*` (and force pushes without a branch name).
+
+## Tests
+
+```bash
+python3 -m unittest discover -s plugins/night-flow/bin
+```
+
+## Later (not built)
+
+- A separate test-writer agent that sees only the ticket, never the code, plus a CI check that the implementer didn't change its tests.
+- A verifier agent: does each acceptance criterion have a test?
+- Reusable lane worktrees that keep `node_modules`.
+- Free the slot while a PR waits for CI.
+- One agent attempt to fix red CI before stopping.
+- Re-run a few finished tickets as a benchmark before a night on a new model.
+- Resume a stopped night; a live dashboard; running on a CI runner instead of a laptop.
