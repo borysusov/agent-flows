@@ -4,7 +4,7 @@ description: Build one GitHub issue end to end in the current worktree, test-fir
 disable-model-invocation: true
 ---
 
-Build GitHub issue #$ARGUMENTS in this worktree. You are one run in an unattended night: nobody will answer questions, and a script (not you) pushes, opens the PR and merges.
+Build GitHub issue #$ARGUMENTS of the repo in the current directory, working only in the current directory (a worktree of that repo; this skill's own folder is not the project). You are one run in an unattended night: nobody will answer questions, and a script (not you) pushes, opens the PR and merges.
 
 1. `gh issue view $ARGUMENTS --comments`. State its title. Read the project's AGENTS.md / CLAUDE.md and follow them.
 2. Build it test-first. If the `tdd` skill is available, call it, and take the seams from the ticket's acceptance criteria instead of asking. Otherwise: one failing test, the least code that passes it, repeat.

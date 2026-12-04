@@ -82,6 +82,17 @@ In a Claude session in the target repo: `/night-flow:morning` (or `/night-flow:m
 
 `night-flow report [date]` prints the report alone.
 
+## Known limits
+
+- Each PR's CI runs against the night branch as it was when the PR was pushed. Two tickets merged close together are never tested together until something runs CI on the night branch. Add `night/**` to your CI's `push` trigger, or turn on "require branches to be up to date" (slower: every merge forces a rebase and re-run).
+- Running `night-flow start` again on the same date continues that night: same snapshot, finished and stopped tickets are skipped.
+- A stopped ticket stays assigned with its worktree kept under `~/.night-flow/…/wt/<n>` for inspection; unassign it to let a later night retry.
+- The loop runs on your machine: if it sleeps or the login expires, the night stops.
+
+## Tried on
+
+[borysusov/night-flow-sandbox](https://github.com/borysusov/night-flow-sandbox), 2026-12-04, Opus, cap 2: 5 tickets in 2 lanes with blockers. 4 merged into the night branch, each a few seconds after its `test` check passed. The deliberately impossible ticket stopped the night with the agent's reason on the issue. A new issue filed mid-night stopped the next run. About 4 minutes and $1.26 (notional) for the night, $0.65 for the morning review.
+
 ## Safety hook
 
 In every session with the plugin enabled, a `PreToolUse` hook blocks: `gh pr merge --admin`, merging or pulling `main` into a branch, `git reset --hard`, and force pushes to `main` or `night/*` (and force pushes without a branch name).
