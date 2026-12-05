@@ -8,9 +8,13 @@ Review the night `$ARGUMENTS`. The current directory is a throwaway checkout of 
 
 1. `git fetch origin --tags`, then confirm `night-start-$ARGUMENTS` resolves and `git diff night-start-$ARGUMENTS..HEAD` is non-empty.
 2. The spec is `.night-flow/spec.md` (the parent issue, if the tickets have one) and the merged tickets in `.night-flow/tickets.md` (the issues plus comments from people with write access). Don't fetch issues from GitHub.
-3. If the `code-review` skill is available, call it here with fixed point `night-start-$ARGUMENTS` and that spec. Otherwise review the diff yourself on two separate axes:
+3. Review `git diff night-start-$ARGUMENTS..HEAD` yourself on two separate axes:
    - **Standards**: the repo's documented rules (AGENTS.md, CLAUDE.md, coding standards, lint config).
    - **Spec**: for each ticket, missing, wrong or unasked-for behaviour. Quote the ticket.
 4. Look hardest where tickets meet: two tickets merged on the same night were never tested together until this branch.
 
-Finish with status `done` and, as the message, the review in Markdown: findings per axis, most severe first, each with `file:line`, the ticket number and why it matters, then one line with the worst finding per axis. No findings on an axis: say so in one line.
+A fix agent acts on your findings after you, so report only real problems, each one you'd want changed.
+
+Finish with status `done` and:
+- `message`: the review in Markdown: findings per axis, most severe first, each with `file:line`, the ticket number and why it matters, then one line with the worst finding per axis. No findings on an axis: say so in one line.
+- `findings`: the same findings as a list, most severe first, one string each that stands on its own: `file:line`, the axis, the ticket number, what is wrong and why it matters. No findings: an empty list.
