@@ -28,7 +28,7 @@ A problem with one ticket stops only that ticket (`TICKET STOPPED: …`); the re
 - the issue text changed after the night started;
 - an extra gate command fails;
 - a rebase conflict the agent can't resolve;
-- a required check is red after one re-run, or CI takes over an hour.
+- a required check is still red after one re-run and one agent fix attempt (the fix agent works on the ticket's own branch with the failing log, can't touch the acceptance tests, and says `blocked` when the cause is outside the ticket), or CI takes over an hour.
 
 A problem with the whole night launches no new tickets (running ones finish) and prints `NIGHT STOPPED: …`:
 
@@ -117,6 +117,5 @@ python3 -m unittest discover -s plugins/night-flow/bin
 - A verifier agent: does each acceptance criterion have a test?
 - Reusable lane worktrees that keep `node_modules`.
 - Free the slot while a PR waits for CI.
-- One agent attempt to fix red CI before stopping.
 - Re-run a few finished tickets as a benchmark before a night on a new model.
 - Resume a stopped night; a live dashboard; running on a CI runner instead of a laptop.

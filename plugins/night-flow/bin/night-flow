@@ -105,6 +105,14 @@ def ticket_markdown(issue):
     return "\n".join(parts) + "\n"
 
 
+def names(checks):
+    return ", ".join(c["name"] for c in checks)
+
+
+def run_ids(checks):
+    return sorted({m for c in checks for m in re.findall(r"/runs/(\d+)", c["link"])})
+
+
 def state_root():
     repo = gh_json("repo", "view", "--json", "nameWithOwner")["nameWithOwner"]
     return Path.home() / ".night-flow" / repo.replace("/", "-")
@@ -304,11 +312,10 @@ class Night:
         touched = self.touched(wt, tests_head, tests)
         if touched:
             return self.skip(n, f"the implementer changed the acceptance tests: {', '.join(touched)}")
-        for gate in self.cfg["gates"]:
-            r = try_run(gate, cwd=wt)
-            if r.returncode:
-                return self.skip(n, f"gate `{gate}` failed: {(r.stdout + r.stderr)[-800:]}")
-        pr = None
+        failed_gate = self.gates(wt)
+        if failed_gate:
+            return self.skip(n, failed_gate)
+        pr, fix_tried = None, False
         while True:
             if not self.rebase(n, wt, branch):
                 return self.skip(n, f"could not rebase {branch} onto {self.base}")
@@ -320,7 +327,7 @@ class Night:
                 run("gh", "pr", "merge", pr, "--rebase", "--auto")
                 self.record(n, pr=pr)
                 self.log(f"#{n} PR {pr}, auto-merge on")
-            result = self.wait(pr)
+            result, detail = self.wait(pr)
             if result == "merged":
                 run("gh", "issue", "close", str(n), "--comment", f"Merged into {self.base} by {pr}.")
                 try_run("git", "worktree", "remove", "--force", str(wt))
@@ -328,9 +335,49 @@ class Night:
                 self.record(n, status="merged")
                 self.log(f"#{n} merged")
                 return
-            if result != "conflict":
-                return self.skip(n, result)
+            if result == "red" and not fix_tried:  # one agent attempt, then the loop pushes and waits again
+                fix_tried = True
+                reason = self.fix_ci(n, wt, detail, tests)
+                if reason:
+                    return self.skip(n, reason)
+                continue
+            if result == "red":
+                return self.skip(n, f"CI still red after a fix attempt ({names(detail)}): {pr}")
+            if result == "stop":
+                return self.skip(n, detail)
             self.log(f"#{n} PR conflicts with {self.base}, rebasing")
+
+    def gates(self, wt):
+        """Run the config's extra gate commands; return the first failure, or None."""
+        for gate in self.cfg["gates"]:
+            r = try_run(gate, cwd=wt)
+            if r.returncode:
+                return f"gate `{gate}` failed: {(r.stdout + r.stderr)[-800:]}"
+        return None
+
+    def fix_ci(self, n, wt, failed, tests):
+        """CI is red after a re-run: let an agent try one fix on this ticket's branch.
+        Return a reason to stop the ticket, or None when there is a fix commit to push."""
+        log = "\n".join(try_run("gh", "run", "view", run_id, "--log-failed").stdout[-20000:]
+                        for run_id in run_ids(failed))
+        (wt / ".night-flow" / "ci.log").write_text(log)
+        self.log(f"#{n} CI red ({names(failed)}), asking the agent for one fix")
+        before = run("git", "rev-parse", "HEAD", cwd=wt)
+        out = self.claude(n, wt, (
+            f"Required CI checks ({names(failed)}) failed on this branch, also after a re-run. The failing "
+            f"logs are in .night-flow/ci.log, the ticket in .night-flow/ticket.md. Find the cause and fix it "
+            f"on this branch: run the full test suite, then commit. Never change these acceptance tests: "
+            f"{', '.join(tests)}; never skip or weaken any test. Do not push. If the cause is outside this "
+            f"ticket (another ticket's code, the CI setup, a flaky service) or needs its own ticket, change "
+            f"nothing and return status blocked with the cause."), "fix")
+        if out["status"] != "done":
+            return f"CI red ({names(failed)}); the fix agent says {out['status']}: {out['message']}"
+        if run("git", "rev-list", "--count", f"{before}..HEAD", cwd=wt) == "0":
+            return f"CI red ({names(failed)}); the fix agent made no commits"
+        touched = self.touched(wt, before, tests)
+        if touched:
+            return f"the CI fix agent changed the acceptance tests: {', '.join(touched)}"
+        return self.gates(wt)
 
     def touched(self, wt, since, files):
         """Which of these files changed in the commits after `since`."""
@@ -388,15 +435,17 @@ class Night:
                 and try_run("git", "merge-base", "--is-ancestor", onto, "HEAD", cwd=wt).returncode == 0)
 
     def wait(self, pr):
+        """Wait for the PR. Returns (result, detail): ("merged", None), ("conflict", None),
+        ("red", failed checks after one re-run), or ("stop", reason)."""
         rerun, stale, deadline = False, set(), time.time() + CI_TIMEOUT
         while time.time() < deadline:
             v = gh_json("pr", "view", pr, "--json", "state,mergeStateStatus")
             if v["state"] == "MERGED":
-                return "merged"
+                return "merged", None
             if v["state"] == "CLOSED":
-                return f"{pr} was closed without merging"
+                return "stop", f"{pr} was closed without merging"
             if v["mergeStateStatus"] == "DIRTY":
-                return "conflict"
+                return "conflict", None
             r = try_run("gh", "pr", "checks", pr, "--required", "--json", "name,bucket,link")
             try:
                 checks = json.loads(r.stdout)
@@ -404,16 +453,15 @@ class Night:
                 checks = []  # no required checks reported yet
             failed = [c for c in checks if c["bucket"] in ("fail", "cancel") and c["link"] not in stale]
             if failed:
-                names = ", ".join(c["name"] for c in failed)
                 if rerun:
-                    return f"CI red after one re-run ({names}): {pr}"
-                for run_id in {m for c in failed for m in re.findall(r"/runs/(\d+)", c["link"])}:
+                    return "red", failed
+                for run_id in run_ids(failed):
                     run("gh", "run", "rerun", run_id, "--failed")
                 stale |= {c["link"] for c in failed}
                 rerun = True
-                self.log(f"{pr} CI red ({names}), re-running once")
+                self.log(f"{pr} CI red ({names(failed)}), re-running once")
             time.sleep(POLL)
-        return f"timed out after {CI_TIMEOUT // 60} min waiting for CI on {pr}"
+        return "stop", f"timed out after {CI_TIMEOUT // 60} min waiting for CI on {pr}"
 
 
 def render_report(state):
