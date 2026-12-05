@@ -49,12 +49,15 @@ In the target repo:
     "label": "night-flow:tonight",
     "cap": 2,
     "model": "claude-opus-5-5",
+    "models": { "tests": "claude-sonnet-5-5", "build": "claude-sonnet-5-5", "review": "claude-opus-5-5" },
     "maxBudgetUsd": 5,
     "requiredChecks": ["test"],
     "gates": ["npm run perf:check"],
     "setup": "npm ci"
   }
   ```
+
+  `model` is the default for every agent. `models` sets one per role and is optional: `tests` (test writer), `build` (implementer), `fix` (CI fix and rebase agents), `review` (the end-of-night review). A role not listed uses `model`.
 
   `gates` run in the ticket's worktree before push; `setup` runs once in each new worktree. Project rules stay in the repo's `AGENTS.md` / `CLAUDE.md`.
 - Night agents run with the repo's settings only (`claude -p --setting-sources project --strict-mcp-config`, night-flow itself loaded with `--plugin-dir`). Your own skills, hooks and MCP servers don't reach them; they were about 18k tokens on every agent start. What the repo needs (a hook, an MCP server) goes in the repo's `.claude/settings.json` or `.mcp.json`. The script doesn't use `--bare`, because that would also skip night-flow's guard hook.

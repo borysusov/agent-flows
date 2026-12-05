@@ -137,6 +137,26 @@ class AgentCmd(unittest.TestCase):
         self.assertIn("--strict-mcp-config", cmd)
         self.assertEqual(cmd[cmd.index("--plugin-dir") + 1], str(nf.PLUGIN))
 
+    def model(self, cfg, kind):
+        cmd = self.cmd(cfg, kind)
+        return cmd[cmd.index("--model") + 1]
+
+    def test_model_per_role_falls_back_to_model(self):
+        cfg = {"model": "opus", "models": {"build": "sonnet", "fix": "haiku"}}
+        self.assertEqual(self.model(cfg, "build"), "sonnet")
+        self.assertEqual(self.model(cfg, "tests"), "opus")
+        self.assertEqual(self.model(cfg, "review"), "opus")
+
+    def test_rebase_runs_on_the_fix_model(self):
+        cfg = {"model": "opus", "models": {"fix": "haiku"}}
+        self.assertEqual(self.model(cfg, "rebase"), "haiku")
+        self.assertEqual(self.model(cfg, "fix"), "haiku")
+
+    def test_config_with_only_model_is_unchanged(self):
+        for kind in ("tests", "build", "fix", "rebase", "review"):
+            self.assertEqual(self.model({"model": "opus"}, kind), "opus")
+        self.assertEqual(self.model({}, "build"), nf.DEFAULTS["model"])
+
     def test_never_bare(self):
         # --bare would skip night-flow's own guard hook
         self.assertNotIn("--bare", self.cmd())
