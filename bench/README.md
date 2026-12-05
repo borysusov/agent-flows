@@ -144,7 +144,11 @@ Check the target is `nf-bench-spec-answers-2`, then copy. GitHub keeps a comment
 bench/setup.py copy-answers <owner>/nf-bench-script <owner>/nf-bench-spec-answers-2 --yes
 ```
 
-It copies the comments written by people with write access on #1–#12. Tickets prep created (#13 and up) and labels are not copied. It refuses, writing nothing, if source and target are the same repo, if the target already has comments (a second run would double them), or if there is nothing to copy.
+It copies the comments written by people with write access on #1–#12. Tickets prep created (#13 and up) and labels are not copied. It writes nothing and stops if:
+
+- source and target are the same repo;
+- the target already has comments (a second run would double them);
+- there is nothing to copy.
 
 **3. The night:** the command prep printed, in a terminal (not inside Claude), from `~/bench/nf-bench-script`. The night reviews its own branch at the end, and `night-flow report` prints the report with the review. State, logs and per-run costs are in `~/.night-flow/<owner>-nf-bench-script/<date>/`.
 
