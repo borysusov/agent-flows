@@ -2,7 +2,7 @@
 """night-flow: run a reviewed queue of GitHub issues to merged code on a night branch.
 
   night-flow start          run tonight's queue (from the target repo's checkout)
-  night-flow review [date]  review a night's branch again, into its report (default: the latest night)
+  night-flow review [date]  review a night's branch again and fix what it finds (default: the latest night)
   night-flow report [date]  print a night's report (default: the latest night)
 
 The script decides (next ticket, how many, rebase, push, merge, stop); a fresh
@@ -24,7 +24,7 @@ DEFAULTS = {
     "label": "night-flow:tonight",  # set by /night-flow:prep on the tickets it checked with the owner
     "cap": 2,
     "model": "claude-opus-5-5",  # the default for every role not set in "models"
-    "models": {},  # per role: tests, build, fix (also the rebase agent), review
+    "models": {},  # per role: tests, build, fix (also the rebase and review-fix agents), review
     "maxBudgetUsd": 5,
     "requiredChecks": None,
     "gates": [],
@@ -38,6 +38,20 @@ STATUS_SCHEMA = {
     },
     "required": ["status", "message"],
 }
+
+
+def with_fields(**fields):
+    """STATUS_SCHEMA plus required fields."""
+    return {**STATUS_SCHEMA, "properties": {**STATUS_SCHEMA["properties"], **fields},
+            "required": [*STATUS_SCHEMA["required"], *fields]}
+
+
+# the review's findings, one self-contained string each; the script numbers them for the fix agent
+REVIEW_SCHEMA = with_fields(findings={"type": "array", "items": {"type": "string"}})
+# the findings the fix agent did not fix, by number
+FIX_SCHEMA = with_fields(left={"type": "array", "items": {
+    "type": "object", "properties": {"finding": {"type": "integer"}, "why": {"type": "string"}},
+    "required": ["finding", "why"]}})
 POLL = int(os.environ.get("NIGHT_FLOW_POLL", "10"))
 STOP_LABEL = "night-flow-stopped"  # own label, so it never mixes with a repo's needs-human
 CI_TIMEOUT = 3600  # seconds a PR may wait for checks before the night stops
@@ -89,7 +103,7 @@ def model_for(cfg, kind):
     return cfg["models"].get(role, cfg["model"])
 
 
-def agent_cmd(cfg, prompt, kind, wt):
+def agent_cmd(cfg, prompt, kind, wt, schema=STATUS_SCHEMA):
     """The `claude -p` command line for one agent run in worktree `wt`."""
     # --strict-mcp-config drops the repo's own .mcp.json too, unless it is named here
     mcp = wt / ".mcp.json"
@@ -102,7 +116,7 @@ def agent_cmd(cfg, prompt, kind, wt):
             "--plugin-dir", str(PLUGIN), "--model", model_for(cfg, kind),
             "--permission-mode", "auto", "--permission-prompts", "none",
             "--max-budget-usd", str(cfg["maxBudgetUsd"]),
-            "--output-format", "json", "--json-schema", json.dumps(STATUS_SCHEMA)]
+            "--output-format", "json", "--json-schema", json.dumps(schema)]
 
 
 def gh_json(*args):
@@ -364,14 +378,72 @@ class Night:
         for spec in sorted({parent_number(t) for t in tickets} - {None})[:1]:
             self.write_spec(wt, spec)
         self.log(f"reviewing {self.base} ({len(merged)} merged tickets)")
+        fix = self.state / "fix.json"
+        if fix.exists():
+            fix.unlink()  # a re-run's findings replace the last ones
         try:
-            out = self.claude("night", wt, f"/night-flow:review {self.date}", "review")
+            out = self.claude("night", wt, f"/night-flow:review {self.date}", "review", REVIEW_SCHEMA)
             (self.state / "review.md").write_text(out["message"] if out["status"] == "done"
                                                   else f"Review {out['status']}: {out['message']}")
+            if out["status"] == "done" and out.get("findings"):
+                self.fix_review(wt, out["findings"])
         except RuntimeError as e:  # a failed review must not lose the night's report
             self.log(f"review failed: {e}")
         finally:
             try_run("git", "worktree", "remove", "--force", str(wt))
+
+    def fix_review(self, wt, findings):
+        """One agent fixes what it safely can of the review's findings, on a branch from the night
+        branch that ships like a ticket. fix.json says which findings were fixed and which are left."""
+        fix = {"findings": findings, "status": "running", "left": {}}
+
+        def save(**fields):
+            fix.update(fields)
+            (self.state / "fix.json").write_text(json.dumps(fix, indent=2))
+
+        save()
+        try:
+            reason = self.fix_findings(wt, findings, save)
+        except Exception as e:  # a failed fix must not lose the night's report
+            reason = f"error: {e}"
+        if reason:
+            save(status="stopped", reason=reason)
+            self.log(f"REVIEW FIX STOPPED: {reason}")
+        else:
+            save(status="merged")
+            self.log("review fix merged")
+
+    def fix_findings(self, wt, findings, save):
+        """Return a reason the fix stopped, or None once its PR merged."""
+        if self.cfg["setup"]:
+            r = try_run(self.cfg["setup"], cwd=wt)
+            if r.returncode:
+                return f"setup failed: {r.stdout[-500:]}{r.stderr[-500:]}"
+        branch = f"review-fix/{self.date}-{datetime.datetime.now():%H%M%S}"
+        run("git", "switch", "-C", branch, cwd=wt)
+        (wt / ".night-flow" / "findings.md").write_text(
+            f"# Review findings for {self.base}\n\n"
+            + "".join(f"{i}. {f}\n" for i, f in enumerate(findings, 1)))
+        tests = sorted({f for k, v in self.results.items() if k != "_night" for f in v.get("tests", [])})
+        before = run("git", "rev-parse", "HEAD", cwd=wt)
+        self.log(f"fixing {len(findings)} review findings on {branch}")
+        out = self.claude("night", wt, f"/night-flow:fix {self.date}", "fix", FIX_SCHEMA)
+        if out["status"] != "done":
+            return f"the fix agent says {out['status']}: {out['message']}"
+        save(left={str(x["finding"]): x["why"] for x in out["left"]})
+        if run("git", "rev-list", "--count", f"{before}..HEAD", cwd=wt) == "0":
+            return f"the fix agent fixed none of the findings: {out['message']}"
+        touched = self.touched(wt, before, tests)
+        if touched:
+            return f"the fix agent changed the acceptance tests: {', '.join(touched)}"
+        failed_gate = self.gates(wt)
+        if failed_gate:
+            return failed_gate
+        _, reason = self.ship("night", wt, branch, f"Fixes from the review of {self.base}",
+                              f"Opened by night-flow: fixes for the review of {self.base}; the night's "
+                              f"report says which findings are fixed and which are left.\n\n{out['message']}",
+                              tests, lambda pr: save(pr=pr))
+        return reason
 
     # -- one ticket ----------------------------------------------------------
     def work(self, issue):
@@ -411,6 +483,7 @@ class Night:
         tests = run("git", "diff", "--name-only", f"{start}..HEAD", cwd=wt).splitlines()
         if not tests:
             return self.skip(n, "test writer reported done but committed no tests")
+        self.record(n, tests=tests)  # the review fix agent may not touch them either
         # 2. a separate implementer makes them pass, and may not touch them
         tests_head = run("git", "rev-parse", "HEAD", cwd=wt)
         out = self.claude(n, wt, f"/night-flow:ticket {n}", "build")
@@ -424,36 +497,44 @@ class Night:
         failed_gate = self.gates(wt)
         if failed_gate:
             return self.skip(n, failed_gate)
+        pr, reason = self.ship(n, wt, branch, f"{issue['title']} (#{n})",
+                               f"Closes #{n}\n\nOpened by night-flow for {self.base}.",
+                               tests, lambda pr: self.record(n, pr=pr))
+        if reason:
+            return self.skip(n, reason)
+        run("gh", "issue", "close", str(n), "--comment", f"Merged into {self.base} by {pr}.")
+        self.record(n, status="merged")
+        self.log(f"#{n} merged")
+
+    def ship(self, n, wt, branch, title, body, tests, on_pr):
+        """Rebase, push, open a PR into the night branch with auto-merge, and wait for it: one CI fix
+        attempt when red, a rebase on conflict. Return (pr, None) once merged, else (pr, reason)."""
         pr, fix_tried = None, False
         while True:
             if not self.rebase(n, wt, branch):
-                return self.skip(n, f"could not rebase {branch} onto {self.base}")
+                return pr, f"could not rebase {branch} onto {self.base}"
             run("git", "push", "--force-with-lease", "origin", f"HEAD:refs/heads/{branch}", cwd=wt)
             if pr is None:
                 pr = run("gh", "pr", "create", "--base", self.base, "--head", branch,
-                         "--title", f"{issue['title']} (#{n})",
-                         "--body", f"Closes #{n}\n\nOpened by night-flow for {self.base}.")
+                         "--title", title, "--body", body)
                 run("gh", "pr", "merge", pr, "--rebase", "--auto")
-                self.record(n, pr=pr)
+                on_pr(pr)
                 self.log(f"#{n} PR {pr}, auto-merge on")
             result, detail = self.wait(pr)
             if result == "merged":
-                run("gh", "issue", "close", str(n), "--comment", f"Merged into {self.base} by {pr}.")
                 try_run("git", "worktree", "remove", "--force", str(wt))
                 try_run("git", "branch", "-D", branch)
-                self.record(n, status="merged")
-                self.log(f"#{n} merged")
-                return
+                return pr, None
             if result == "red" and not fix_tried:  # one agent attempt, then the loop pushes and waits again
                 fix_tried = True
                 reason = self.fix_ci(n, wt, detail, tests)
                 if reason:
-                    return self.skip(n, reason)
+                    return pr, reason
                 continue
             if result == "red":
-                return self.skip(n, f"CI still red after a fix attempt ({names(detail)}): {pr}")
+                return pr, f"CI still red after a fix attempt ({names(detail)}): {pr}"
             if result == "stop":
-                return self.skip(n, detail)
+                return pr, detail
             self.log(f"#{n} PR conflicts with {self.base}, rebasing")
 
     def gates(self, wt):
@@ -474,12 +555,13 @@ class Night:
         before = run("git", "rev-parse", "HEAD", cwd=wt)
         out = self.claude(n, wt, (
             f"Required CI checks ({names(failed)}) failed on this branch, also after a re-run. The failing "
-            f"logs are in .night-flow/ci.log, the ticket in .night-flow/ticket.md (its spec in .night-flow/spec.md "
-            f"if there is one). Find the cause and fix it "
+            f"logs are in .night-flow/ci.log; what this branch is for is in .night-flow/ (the ticket in "
+            f"ticket.md, or the night review's findings in findings.md; the spec in spec.md if there is one). "
+            f"Find the cause and fix it "
             f"on this branch: run the full test suite, then commit. Never change these acceptance tests: "
             f"{', '.join(tests)}; never skip or weaken any test. Do not push. If the cause is outside this "
-            f"ticket (another ticket's code, the CI setup, a flaky service) or needs its own ticket, change "
-            f"nothing and return status blocked with the cause."), "fix")
+            f"branch's work (another ticket's code, the CI setup, a flaky service) or needs its own ticket, "
+            f"change nothing and return status blocked with the cause."), "fix")
         if out["status"] != "done":
             return f"CI red ({names(failed)}); the fix agent says {out['status']}: {out['message']}"
         if run("git", "rev-list", "--count", f"{before}..HEAD", cwd=wt) == "0":
@@ -491,6 +573,8 @@ class Night:
 
     def touched(self, wt, since, files):
         """Which of these files changed in the commits after `since`."""
+        if not files:  # no paths would mean every changed file
+            return []
         return run("git", "diff", "--name-only", f"{since}..HEAD", "--", *files, cwd=wt).splitlines()
 
     def write_ticket(self, n, wt):
@@ -512,8 +596,8 @@ class Night:
             (wt / ".night-flow" / "spec.md").write_text(ticket_markdown(gh_json(
                 "issue", "view", str(spec), "--json", "number,title,body,comments")))
 
-    def claude(self, n, wt, prompt, kind):
-        cmd = agent_cmd(self.cfg, prompt, kind, wt)
+    def claude(self, n, wt, prompt, kind, schema=STATUS_SCHEMA):
+        cmd = agent_cmd(self.cfg, prompt, kind, wt, schema)
         r = subprocess.run(cmd, cwd=wt, capture_output=True, text=True)
         stamp = datetime.datetime.now().strftime("%H%M%S")
         (self.state / "runs" / f"{n}-{kind}-{stamp}.json").write_text(r.stdout or r.stderr)
@@ -609,7 +693,22 @@ def render_report(state):
               f"Diff: git diff night-start-{date}..night/{date}"]
     if (state / "review.md").exists():
         lines += ["", "## Review", "", (state / "review.md").read_text().strip()]
+    if (state / "fix.json").exists():
+        lines += ["", *fix_lines(json.loads((state / "fix.json").read_text()))]
     return "\n".join(lines)
+
+
+def fix_lines(fix):
+    """The review fix in the report: each finding fixed (its PR merged and the agent didn't leave it) or left."""
+    merged = fix["status"] == "merged"
+    lines = ["## Review findings", "", f"Fix PR {fix['pr']} merged" if merged else
+             f"Review fix {fix['status']}: {fix.get('reason', 'it did not finish')}" + (
+                 f" ({fix['pr']})" if fix.get("pr") else ""), ""]
+    for i, f in enumerate(fix["findings"], 1):
+        why = fix["left"].get(str(i))
+        mark = "fixed" if merged and why is None else "left" + (f" ({why})" if why else "")
+        lines.append(f"{i}. {mark} — {f}")
+    return lines
 
 
 def main(argv):

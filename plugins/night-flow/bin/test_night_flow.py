@@ -251,6 +251,141 @@ class Waiting(unittest.TestCase):
         self.assertEqual(n.running, {})
 
 
+def fake_git(*cmd, cwd=None):
+    """`run` for the review-fix tests: one commit since `before`, any other git command is fine."""
+    return "1" if "rev-list" in cmd else "abc"
+
+
+class ReviewFix(unittest.TestCase):
+    FINDINGS = ("api.js:3 PATCH mutates before validating (#3)", "list.js:9 ignores a repeat (#3)")
+
+    def night(self):
+        n = nf.Night.__new__(nf.Night)
+        n.cfg = dict(nf.DEFAULTS)
+        n.date, n.base = "2026-12-05", "night/2026-12-05"
+        n.state = Path(tempfile.mkdtemp())
+        (n.state / "runs").mkdir()
+        n.lock = threading.Lock()
+        n.results = {"3": {"status": "merged", "title": "t3", "tests": ["test/api.test.js"]}}
+        n.log = lambda msg: None
+        n.wt = n.state / "wt" / "review"
+        (n.wt / ".night-flow").mkdir(parents=True)
+        n.claude = mock.Mock(
+            return_value={
+                "status": "done",
+                "message": "fixed 1",
+                "left": [{"finding": 2, "why": "needs the owner"}],
+            }
+        )
+        n.touched = mock.Mock(return_value=[])
+        n.gates = mock.Mock(return_value=None)
+        n.ship_reason = None
+
+        def ship(num, wt, branch, title, body, tests, on_pr):
+            on_pr("https://pr/9")
+            return "https://pr/9", n.ship_reason
+
+        n.ship = mock.Mock(side_effect=ship)
+        return n
+
+    def fix(self, n):
+        with (
+            mock.patch.object(nf, "run", fake_git),
+            mock.patch.object(nf, "try_run", mock.Mock()),
+        ):
+            n.fix_review(n.wt, list(self.FINDINGS))
+        return nf.render_report(n.state)
+
+    def test_fix_agent_gets_numbered_findings_and_ships_into_the_night_branch(self):
+        n = self.night()
+        report = self.fix(n)
+        _, _, prompt, kind, schema = n.claude.call_args.args
+        self.assertEqual(
+            (prompt, kind, schema), ("/night-flow:fix 2026-12-05", "fix", nf.FIX_SCHEMA)
+        )
+        findings = (n.wt / ".night-flow" / "findings.md").read_text()
+        self.assertIn(f"1. {self.FINDINGS[0]}\n2. {self.FINDINGS[1]}\n", findings)
+        args = n.ship.call_args.args
+        self.assertTrue(args[2].startswith("review-fix/2026-12-05"))
+        self.assertEqual(args[5], ["test/api.test.js"])  # tonight's acceptance tests stay guarded
+        self.assertIn("https://pr/9", report)
+        self.assertIn(f"1. fixed — {self.FINDINGS[0]}", report)
+        self.assertIn(f"2. left (needs the owner) — {self.FINDINGS[1]}", report)
+
+    def assert_all_left(self, report, reason):
+        self.assertIn(reason, report)
+        self.assertIn("1. left", report)
+        self.assertIn("2. left", report)
+        self.assertNotIn("fixed —", report)
+
+    def test_changed_acceptance_test_is_not_shipped_and_named(self):
+        n = self.night()
+        n.touched.return_value = ["test/api.test.js"]
+        report = self.fix(n)
+        n.ship.assert_not_called()
+        self.assert_all_left(report, "test/api.test.js")
+
+    def test_failed_gate_blocked_agent_or_no_commits_is_not_shipped(self):
+        for setup, reason in (
+            (lambda n: setattr(n.gates, "return_value", "gate `lint` failed"), "gate `lint`"),
+            (
+                lambda n: setattr(n.claude, "return_value", {"status": "blocked", "message": "no"}),
+                "blocked",
+            ),
+        ):
+            n = self.night()
+            setup(n)
+            report = self.fix(n)
+            n.ship.assert_not_called()
+            self.assert_all_left(report, reason)
+        n = self.night()
+        with (
+            mock.patch.object(nf, "run", lambda *c, cwd=None: "0" if "rev-list" in c else "x"),
+            mock.patch.object(nf, "try_run", mock.Mock()),
+        ):
+            n.fix_review(n.wt, list(self.FINDINGS))
+        n.ship.assert_not_called()
+        self.assert_all_left(nf.render_report(n.state), "fixed none")
+
+    def test_pr_not_merged_leaves_every_finding(self):
+        n = self.night()
+        n.ship_reason = "CI still red after a fix attempt (test)"
+        self.assert_all_left(self.fix(n), "CI still red")
+
+    def test_a_crash_is_reported_not_raised(self):
+        n = self.night()
+        n.claude.side_effect = RuntimeError("claude -p exit 1")
+        self.assert_all_left(self.fix(n), "claude -p exit 1")
+
+    def review(self, findings):
+        n = self.night()
+        n.claude.return_value = {"status": "done", "message": "# Review", "findings": findings}
+        n.fix_review = mock.Mock()
+        issue = {"number": 3, "title": "t3", "body": "", "comments": [], "parent": None}
+        with (
+            mock.patch.object(nf, "run", fake_git),
+            mock.patch.object(nf, "try_run", mock.Mock()),
+            mock.patch.object(nf, "gh_json", lambda *a: issue),
+        ):
+            n.review()
+        self.assertEqual(n.claude.call_args.args[4], nf.REVIEW_SCHEMA)
+        return n
+
+    def test_findings_start_one_fix_agent(self):
+        n = self.review(list(self.FINDINGS))
+        n.fix_review.assert_called_once_with(n.wt, list(self.FINDINGS))
+
+    def test_no_findings_no_fix_agent(self):
+        self.review([]).fix_review.assert_not_called()
+
+    def test_touched_with_no_files_is_empty_not_every_file(self):
+        # `git diff --name-only a..b --` with no paths would list every changed file
+        n = nf.Night.__new__(nf.Night)
+        with mock.patch.object(nf, "run", mock.Mock(return_value="x.js")) as run:
+            self.assertEqual(n.touched(Path("."), "abc", []), [])
+        run.assert_not_called()
+
+
 class Guard(unittest.TestCase):
     blocked = (
         "gh pr merge 5 --rebase --admin",

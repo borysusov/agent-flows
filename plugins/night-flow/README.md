@@ -13,7 +13,8 @@ It follows the shape of Matt Pocock's [`implement-spec`](https://github.com/matt
 3. A ticket is ready when: it's open, labelled, unassigned, all its "blocked by" issues are closed, and no `ticket/<n>-*` branch exists. Up to `cap` tickets run at once; tickets with the same `lane:*` label run one after another.
 4. For each ticket, in its own worktree: claim it (assign); a test writer (`claude -p "/night-flow:tests <n>"`) commits failing acceptance tests from the ticket alone; a separate implementer (`claude -p "/night-flow:ticket <n>"`) makes them pass, and the ticket stops if it changed those tests; run any extra `gates`; rebase onto the night branch, push, open a PR into `night/<date>`, `gh pr merge --rebase --auto`.
 5. GitHub merges the PR when the required checks pass. The script closes the issue (issues don't auto-close on non-default branches) and picks the next ticket. A freed slot starts the next ready ticket at once, not on the next poll.
-6. When nothing is left, a review agent (`/night-flow:review`) starts as soon as the last ticket finishes. It reviews the whole night branch on two axes, standards and spec, using a `code-review` skill if the agent has one (the repo's, or Claude Code's own; your personal skills don't reach night agents). The review goes into the report, which the script prints.
+6. When nothing is left, a review agent (`/night-flow:review`) starts as soon as the last ticket finishes. It reviews the whole night branch on two axes, standards and spec, and returns its findings as a list. The review goes into the report, which the script prints.
+7. If the review has findings, one fix agent (`/night-flow:fix`) works on a `review-fix/<date>-<time>` branch from the night branch with the findings numbered, the spec and tonight's tickets. Behaviour stays the same except for a spec bug, which gets a failing test first; it never edits existing tests, and lists back each finding it can't fix safely. The script checks it like the CI fix agent (no acceptance test of tonight's tickets touched, `gates` pass), then ships it like a ticket: a PR into `night/<date>`, merged only on green CI. The report marks each finding fixed or left, or says why the fix stopped. No findings, no fix agent.
 
 The script checks each PR every 10 seconds (`NIGHT_FLOW_POLL=<seconds>` changes it).
 
@@ -59,7 +60,7 @@ In the target repo:
   }
   ```
 
-  `model` is the default for every agent. `models` sets one per role and is optional: `tests` (test writer), `build` (implementer), `fix` (CI fix and rebase agents), `review` (the end-of-night review). A role not listed uses `model`; an unknown role name stops `night-flow start`.
+  `model` is the default for every agent. `models` sets one per role and is optional: `tests` (test writer), `build` (implementer), `fix` (CI fix, rebase and review fix agents), `review` (the end-of-night review). A role not listed uses `model`; an unknown role name stops `night-flow start`.
 
   `gates` run in the ticket's worktree before push; `setup` runs once in each new worktree. Project rules stay in the repo's `AGENTS.md` / `CLAUDE.md`.
 - Night agents run with the repo's settings only (`claude -p --setting-sources project --strict-mcp-config`, night-flow itself loaded with `--plugin-dir`). Your own skills, hooks and MCP servers don't reach them; they were about 18k tokens on every agent start. What the repo needs goes in the repo itself, committed: hooks in `.claude/settings.json` (`settings.local.json` is skipped too), MCP servers in `.mcp.json`, which the script passes with `--mcp-config` so they load without the usual approval. The script doesn't use `--bare`, because that would also skip night-flow's guard hook.
@@ -104,7 +105,7 @@ In a Claude session in the target repo: `/night-flow:prep`. It is the gate: only
 
 In a Claude session in the target repo: `/night-flow:morning` (or `/night-flow:morning <date>`). It shows the report (merged, stopped, not started, cost per run from `total_cost_usd`) with the night's review of `night-start-<date>..night/<date>`, says what each stopped ticket needs from you, answers questions about the findings, and offers to open the PR `night/<date>` → `main`. You merge it.
 
-`night-flow report [date]` prints the report alone. `night-flow review [date]` runs the review again (or for the first time, if the night ended before it).
+`night-flow report [date]` prints the report alone. `night-flow review [date]` runs the review again, and the fix agent on its findings (or both for the first time, if the night ended before them).
 
 ## Known limits
 
