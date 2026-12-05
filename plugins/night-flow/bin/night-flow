@@ -36,6 +36,7 @@ STATUS_SCHEMA = {
     "required": ["status", "message"],
 }
 POLL = int(os.environ.get("NIGHT_FLOW_POLL", "30"))
+STOP_LABEL = "night-flow-stopped"  # own label, so it never mixes with a repo's needs-human
 CI_TIMEOUT = 3600  # seconds a PR may wait for checks before the night stops
 GIT_LOCK = threading.Lock()  # one git command at a time: worktrees share refs
 
@@ -138,7 +139,7 @@ class Night:
             self.record(n, status="stopped", reason=reason)
             try_run("gh", "issue", "comment", str(n), "--body",
                     f"night-flow stopped the night ({self.base}) on this ticket:\n\n{reason}")
-            try_run("gh", "issue", "edit", str(n), "--add-label", "needs-human")
+            try_run("gh", "issue", "edit", str(n), "--add-label", STOP_LABEL)
         else:
             with self.lock:
                 self.results.setdefault("_night", {"stops": []})["stops"].append(reason)
@@ -158,7 +159,8 @@ class Night:
         if missing:
             sys.exit(f"night-flow: no ruleset requires {sorted(missing)} on {self.base}; "
                      "add one for night/** so auto-merge waits for CI")
-        run("gh", "label", "create", "needs-human", "--color", "d93f0b", "--force")
+        run("gh", "label", "create", STOP_LABEL, "--color", "d93f0b", "--force",
+            "--description", "night-flow stopped on this ticket; see its comment")
 
     def open_night(self):
         run("git", "fetch", "origin", "--tags")

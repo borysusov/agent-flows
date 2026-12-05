@@ -27,7 +27,7 @@ The night launches no new tickets (running ones finish) and prints `NIGHT STOPPE
 - a rebase conflict the agent can't resolve;
 - a new issue was created during the night (unreviewed tickets never run).
 
-A stopped ticket gets a comment with the reason and the `needs-human` label.
+A stopped ticket gets a comment with the reason and the `night-flow-stopped` label.
 
 ## Setup
 
