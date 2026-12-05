@@ -74,6 +74,8 @@ In the target repo:
 
   `model` is the default for every agent. `models` sets one per role and is optional: `tests` (test writer), `build` (implementer), `fix` (CI fix, rebase and review fix agents), `review` (the end-of-night review). A role not listed uses `model`; an unknown role name stops `night-flow start`.
 
+  `cap` is how many tickets run at once. 3 is fine on a 16 GB Mac: each agent takes about 200–400 MB.
+
   `gates` run in the ticket's worktree before push; `setup` runs once in each new worktree. Project rules stay in the repo's `AGENTS.md` / `CLAUDE.md`.
 
   Each gate is a shell command, and a non-zero exit stops the ticket. A grep gate turns a rule into a check. This one fails on a `vi.mock` of the project's own modules (a relative or `@/` path) in any test file of the repo, so one already on `main` stops every ticket:
@@ -84,7 +86,7 @@ In the target repo:
 - Night agents run with the repo's settings only (`claude -p --setting-sources project --strict-mcp-config`, night-flow itself loaded with `--plugin-dir`). Your own skills, hooks and MCP servers don't reach them; they were about 18k tokens on every agent start. What the repo needs goes in the repo itself, committed: hooks in `.claude/settings.json` (`settings.local.json` is skipped too), MCP servers in `.mcp.json`, which the script passes with `--mcp-config` so they load without the usual approval. The script doesn't use `--bare`, because that would also skip night-flow's guard hook.
 - Repo settings: allow auto-merge and rebase merging.
 - A ruleset on `refs/heads/night/**` that requires a PR and your CI checks. `night-flow start` refuses to run without it, because without required checks auto-merge would merge at once.
-- Labels: `ready-for-agent` on written tickets; the evening prep puts `night-flow:tonight` and `lane:<area>` on the ones that run tonight. Dependencies use GitHub's "blocked by"; tickets of one spec are its sub-issues (or say `## Parent #N`).
+- Labels: `ready-for-agent` on written tickets; the evening prep puts `night-flow:tonight` and `lane:<name>` on the ones that run tonight. Dependencies use GitHub's "blocked by"; tickets of one spec are its sub-issues (or say `## Parent #N`).
 
 On the machine:
 
@@ -118,7 +120,8 @@ In a Claude session in the target repo: `/night-flow:prep`. It is the gate: only
 - It checks every ticket: atomic, checkable acceptance criteria, the interface to test, nothing left open, no one-way door (architecture, ADRs, hard-to-revert migrations go to `ready-for-human`), and new code that several tickets share. Shared code with behaviour of its own gets a prefactor ticket the others are blocked by; one with none (an error class, a type) goes into the first ticket that uses it.
 - It grills you on everything open (Matt Pocock's `grilling` skill if you have it) and posts your answers as issue comments, which the night's agents read.
 - It posts the shared decisions (conventions, shared errors, what a missing record returns, where shared lookups live) as a short comment on the spec issue whose first line is `## night-flow notes`. The script writes the latest such comment from someone with write access to `.night-flow/notes.md` for every agent of a ticket under that spec. The review and its fix agent get the spec and notes of the night's first spec.
-- It proposes lanes and tonight's set, and on your OK labels them `night-flow:tonight` and `lane:*`, then prints the start command.
+- It sets lanes by the files each ticket will likely edit: tickets that share a file share a lane and run one after another, the rest run in parallel, with one line of why per lane.
+- It proposes tonight's set, and on your OK labels them `night-flow:tonight` and `lane:*`, then prints the start command.
 
 ## Morning
 
