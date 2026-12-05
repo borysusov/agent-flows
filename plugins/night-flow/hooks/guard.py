@@ -3,6 +3,7 @@
 
 Reads the hook JSON on stdin; exits 2 with a reason on stderr to block.
 """
+
 import json
 import re
 import shlex
@@ -16,7 +17,7 @@ def _git_sub(tokens):
     i = 1
     while i < len(tokens) and tokens[i].startswith("-"):
         i += 2 if tokens[i] in ("-C", "-c") else 1
-    return (tokens[i], tokens[i + 1:]) if i < len(tokens) else (None, [])
+    return (tokens[i], tokens[i + 1 :]) if i < len(tokens) else (None, [])
 
 
 def _segment_reason(tokens):

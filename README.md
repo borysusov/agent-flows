@@ -30,7 +30,7 @@ It's a **deterministic orchestrator with agents inside narrow boxes**. Everythin
 - **Prompt injection is kept out.** Agents see only comments from people with write access, and a ticket whose text changed after the night started doesn't run.
 - **A safety hook** blocks merging `main` into a branch, `git reset --hard`, `--admin` merges and force pushes to protected branches, in every session with the plugin.
 
-An evening skill (`/night-flow:prep`) asks you what's unclear before you go to bed and proposes lanes. A morning skill (`/night-flow:morning`) shows the report and the review.
+An evening skill (`/night-flow:prep`) is the gate: it reads the spec and tickets, grills you on what's open, checks each ticket (atomic, testable, no one-way doors, shared code first) and labels tonight's set and lanes; the night builds only those. A morning skill (`/night-flow:morning`) shows the report and the review.
 
 Setup, how a night runs, when it stops, and known limits: [plugins/night-flow](plugins/night-flow/). Experimental.
 

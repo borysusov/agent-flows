@@ -21,9 +21,10 @@ from pathlib import Path
 
 PLUGIN = Path(__file__).resolve().parent.parent
 DEFAULTS = {
-    "label": "ready-for-agent",
+    "label": "night-flow:tonight",  # set by /night-flow:prep on the tickets it checked with the owner
     "cap": 2,
-    "model": "claude-opus-5-5",
+    "model": "claude-opus-5-5",  # the default for every role not set in "models"
+    "models": {},  # per role: tests, build, fix (also the rebase agent), review
     "maxBudgetUsd": 5,
     "requiredChecks": None,
     "gates": [],
@@ -37,7 +38,7 @@ STATUS_SCHEMA = {
     },
     "required": ["status", "message"],
 }
-POLL = int(os.environ.get("NIGHT_FLOW_POLL", "30"))
+POLL = int(os.environ.get("NIGHT_FLOW_POLL", "10"))
 STOP_LABEL = "night-flow-stopped"  # own label, so it never mixes with a repo's needs-human
 CI_TIMEOUT = 3600  # seconds a PR may wait for checks before the night stops
 TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}  # comment authors with write access
@@ -67,6 +68,38 @@ def try_run(*cmd, cwd=None):
     return _exec(cmd[0] if shell else cmd, cwd, shell)
 
 
+ROLES = ("tests", "build", "fix", "review")
+
+
+def models_error(cfg):
+    """Why `models` in the config is wrong, or None. A typo'd role would silently use `model`."""
+    models = cfg["models"]
+    if not isinstance(models, dict):
+        return '"models" must be an object like {"build": "<model>"}'
+    bad = sorted(set(models) - set(ROLES))
+    return f"unknown role in \"models\": {', '.join(bad)} (roles: {', '.join(ROLES)})" if bad else None
+
+
+def model_for(cfg, kind):
+    """The model for one agent run: the role's own, else `model`. A rebase agent is a fix agent."""
+    role = "fix" if kind == "rebase" else kind
+    return cfg["models"].get(role, cfg["model"])
+
+
+def agent_cmd(cfg, prompt, kind):
+    """The `claude -p` command line for one agent run."""
+    return ["claude", "-p", prompt,
+            # the agent reads the ticket from TICKET_FILE, never straight from GitHub
+            "--disallowedTools", "Bash(git push:*)", "Bash(gh pr merge:*)", "Bash(gh issue:*)", "Bash(gh api:*)",
+            # repo settings only, not the runner's own skills, hooks and MCP servers. Not --bare: it would
+            # also skip night-flow's guard hook, which --plugin-dir loads.
+            "--setting-sources", "project", "--strict-mcp-config",
+            "--plugin-dir", str(PLUGIN), "--model", model_for(cfg, kind),
+            "--permission-mode", "auto", "--permission-prompts", "none",
+            "--max-budget-usd", str(cfg["maxBudgetUsd"]),
+            "--output-format", "json", "--json-schema", json.dumps(STATUS_SCHEMA)]
+
+
 def gh_json(*args):
     return json.loads(run("gh", *args) or "null")
 
@@ -75,13 +108,18 @@ def lane(issue):
     return next((l for l in issue["labels"] if l.startswith("lane:")), "default")
 
 
+def is_spec(issue):
+    """A spec is the parent of tickets, never a ticket itself."""
+    return "spec" in issue["labels"] or (issue.get("subIssuesSummary") or {}).get("total", 0) > 0
+
+
 def pick(candidates, running, cap, label):
     """Tickets to start now. candidates: issue dicts in queue order; running: {number: lane}."""
     busy, picks = set(running.values()), []
     for c in candidates:
         if len(running) + len(picks) >= cap:
             break
-        if (c["number"] in running or c["state"] != "OPEN" or label not in c["labels"]
+        if (c["number"] in running or c["state"] != "OPEN" or label not in c["labels"] or is_spec(c)
                 or c["assignees"] or c["has_branch"]
                 or any(b["state"] != "CLOSED" for b in c["blockedBy"])):
             continue
@@ -104,6 +142,23 @@ def ticket_markdown(issue):
         if c["authorAssociation"] in TRUSTED:
             parts += ["", f"## Comment by {c['author']['login']}", "", c["body"]]
     return "\n".join(parts) + "\n"
+
+
+def parent_number(issue):
+    """The spec this ticket belongs to: GitHub's parent issue, or a `## Parent` line with #N."""
+    if issue.get("parent"):
+        return issue["parent"]["number"]
+    m = re.search(r"^## Parent\s+#(\d+)", issue.get("body") or "", re.M)
+    return int(m.group(1)) if m else None
+
+
+def tonight_markdown(snap, n):
+    """Every ticket in tonight's queue, so an agent knows what its siblings own."""
+    lines = ["# Tonight's tickets", "", "Build only your own ticket; the others are built by other agents tonight.", ""]
+    for t in snap["tickets"]:
+        mark = "  <- this ticket" if t == n else ""
+        lines.append(f"- #{t} {snap.get('titles', {}).get(str(t), '')} [{snap.get('lanes', {}).get(str(t), 'default')}]{mark}")
+    return "\n".join(lines) + "\n"
 
 
 def names(checks):
@@ -134,6 +189,8 @@ class Night:
         os.chdir(top)
         path = Path(top) / ".night-flow.json"
         self.cfg = {**DEFAULTS, **(json.loads(path.read_text()) if path.exists() else {})}
+        if models_error(self.cfg):
+            sys.exit(f"night-flow: {path}: {models_error(self.cfg)}")
         if not self.cfg["requiredChecks"]:
             sys.exit(f"night-flow: set requiredChecks in {path}")
         self.repo = gh_json("repo", "view", "--json", "nameWithOwner")["nameWithOwner"]
@@ -146,6 +203,7 @@ class Night:
         (self.state / "runs").mkdir(parents=True, exist_ok=True)
         self.lock = threading.Lock()
         self.running = {}  # number -> lane
+        self.wake = threading.Event()  # a ticket thread ended: the loop need not sleep out its poll
         self.results = self._load_results()
         self.stops = []  # night-level stops: once non-empty, no new tickets start
 
@@ -201,6 +259,8 @@ class Night:
                      "add one for night/** so auto-merge waits for CI")
         run("gh", "label", "create", STOP_LABEL, "--color", "d93f0b", "--force",
             "--description", "night-flow stopped on this ticket; see its comment")
+        run("gh", "label", "create", self.cfg["label"], "--color", "0e8a16", "--force",
+            "--description", "checked by /night-flow:prep; night-flow builds it tonight")
 
     def open_night(self):
         run("git", "fetch", "origin", "--tags")
@@ -219,11 +279,15 @@ class Night:
         snap = self.state / "snapshot.json"
         if not snap.exists():
             issues = gh_json("issue", "list", "--state", "open", "--label", self.cfg["label"],
-                             "--json", "number,body", "--limit", "500")
+                             "--json", "number,title,body,labels", "--limit", "500")
+            for i in issues:
+                i["labels"] = [l["name"] for l in i["labels"]]
             snap.write_text(json.dumps({
                 "started": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "tickets": sorted(i["number"] for i in issues),
-                "bodies": {str(i["number"]): body_hash(i["body"]) for i in issues}}))
+                "bodies": {str(i["number"]): body_hash(i["body"]) for i in issues},
+                "titles": {str(i["number"]): i["title"] for i in issues},
+                "lanes": {str(i["number"]): lane(i) for i in issues}}))
         self.snap = json.loads(snap.read_text())
         return self.snap
 
@@ -234,7 +298,8 @@ class Night:
         for n in tickets:
             if str(n) in self.results or n in self.running:
                 continue
-            i = gh_json("issue", "view", str(n), "--json", "number,title,state,labels,assignees,blockedBy")
+            i = gh_json("issue", "view", str(n), "--json",
+                        "number,title,state,labels,assignees,blockedBy,subIssuesSummary")
             i["labels"] = [l["name"] for l in i["labels"]]
             i["blockedBy"] = (i["blockedBy"] or {}).get("nodes", [])  # gh returns {nodes: [...]}
             i["has_branch"] = n in taken
@@ -244,11 +309,13 @@ class Night:
     def run(self):
         self.preflight()
         snap = self.open_night()
-        self.log(f"queue: {snap['tickets']}, cap {self.cfg['cap']}, model {self.cfg['model']}")
+        self.log(f"queue: {snap['tickets']}, cap {self.cfg['cap']}, model {self.cfg['model']}"
+                 + (f", models {json.dumps(self.cfg['models'])}" if self.cfg["models"] else ""))
         while True:
+            self.wake.clear()  # before reading state, so an end after this point is not missed
             if not self.stops:
                 new = gh_json("issue", "list", "--state", "all", "--search", f"created:>{snap['started']}",
-                              "--json", "number")
+                              "--json", "number", "--limit", "500")
                 if new:
                     self.stop_night("new issue(s) created during the night, review them first: "
                                     + ", ".join(f"#{i['number']}" for i in new))
@@ -268,7 +335,7 @@ class Night:
                 idle = not self.running
             if idle and not started:
                 break
-            time.sleep(POLL)
+            self.wake.wait(POLL)
         if any(v.get("status") == "merged" for v in self.results.values()):
             self.review()
         report = render_report(self.state)
@@ -286,8 +353,11 @@ class Night:
         run("git", "worktree", "prune")
         run("git", "worktree", "add", "--detach", str(wt), f"origin/{self.base}")
         (wt / ".night-flow").mkdir(exist_ok=True)
-        (wt / ".night-flow" / "tickets.md").write_text("\n".join(ticket_markdown(gh_json(
-            "issue", "view", k, "--json", "number,title,body,comments")) for k in sorted(merged, key=int)))
+        tickets = [gh_json("issue", "view", k, "--json", "number,title,body,comments,parent")
+                   for k in sorted(merged, key=int)]
+        (wt / ".night-flow" / "tickets.md").write_text("\n".join(ticket_markdown(t) for t in tickets))
+        for spec in sorted({parent_number(t) for t in tickets} - {None})[:1]:
+            self.write_spec(wt, spec)
         self.log(f"reviewing {self.base} ({len(merged)} merged tickets)")
         try:
             out = self.claude("night", wt, f"/night-flow:review {self.date}", "review")
@@ -308,6 +378,7 @@ class Night:
         finally:
             with self.lock:
                 self.running.pop(n, None)
+            self.wake.set()
 
     def build_ticket(self, issue):
         n = issue["number"]
@@ -398,7 +469,8 @@ class Night:
         before = run("git", "rev-parse", "HEAD", cwd=wt)
         out = self.claude(n, wt, (
             f"Required CI checks ({names(failed)}) failed on this branch, also after a re-run. The failing "
-            f"logs are in .night-flow/ci.log, the ticket in .night-flow/ticket.md. Find the cause and fix it "
+            f"logs are in .night-flow/ci.log, the ticket in .night-flow/ticket.md (its spec in .night-flow/spec.md "
+            f"if there is one). Find the cause and fix it "
             f"on this branch: run the full test suite, then commit. Never change these acceptance tests: "
             f"{', '.join(tests)}; never skip or weaken any test. Do not push. If the cause is outside this "
             f"ticket (another ticket's code, the CI setup, a flaky service) or needs its own ticket, change "
@@ -419,22 +491,24 @@ class Night:
     def write_ticket(self, n, wt):
         """Write the ticket for the agent into the worktree. Return a reason to stop if the
         issue text changed after tonight's snapshot (it was reviewed before, not after)."""
-        issue = gh_json("issue", "view", str(n), "--json", "number,title,body,comments")
+        issue = gh_json("issue", "view", str(n), "--json", "number,title,body,comments,parent")
         was = self.snap.get("bodies", {}).get(str(n))
         if was and was != body_hash(issue["body"]):
             return "the issue text changed after the night started; review it again"
         (wt / TICKET_FILE).parent.mkdir(exist_ok=True)
         (wt / TICKET_FILE).write_text(ticket_markdown(issue))
+        self.write_spec(wt, parent_number(issue))
+        (wt / ".night-flow" / "tonight.md").write_text(tonight_markdown(self.snap, n))
         return None
 
+    def write_spec(self, wt, spec):
+        """The spec the ticket belongs to, with trusted comments, as .night-flow/spec.md."""
+        if spec:
+            (wt / ".night-flow" / "spec.md").write_text(ticket_markdown(gh_json(
+                "issue", "view", str(spec), "--json", "number,title,body,comments")))
+
     def claude(self, n, wt, prompt, kind):
-        cmd = ["claude", "-p", prompt,
-               # the agent reads the ticket from TICKET_FILE, never straight from GitHub
-               "--disallowedTools", "Bash(git push:*)", "Bash(gh pr merge:*)", "Bash(gh issue:*)", "Bash(gh api:*)",
-               "--plugin-dir", str(PLUGIN), "--model", self.cfg["model"],
-               "--permission-mode", "auto", "--permission-prompts", "none",
-               "--max-budget-usd", str(self.cfg["maxBudgetUsd"]),
-               "--output-format", "json", "--json-schema", json.dumps(STATUS_SCHEMA)]
+        cmd = agent_cmd(self.cfg, prompt, kind)
         r = subprocess.run(cmd, cwd=wt, capture_output=True, text=True)
         stamp = datetime.datetime.now().strftime("%H%M%S")
         (self.state / "runs" / f"{n}-{kind}-{stamp}.json").write_text(r.stdout or r.stderr)
