@@ -128,7 +128,7 @@ class SpecAndTonight(unittest.TestCase):
 
 
 class Guard(unittest.TestCase):
-    blocked = [
+    blocked = (
         "gh pr merge 5 --rebase --admin",
         "git reset --hard HEAD~1",
         "git -C repo reset --hard",
@@ -141,8 +141,8 @@ class Guard(unittest.TestCase):
         "git push --force-with-lease origin feature:refs/heads/main",
         "git push -f",
         "echo hi && git reset --hard",
-    ]
-    allowed = [
+    )
+    allowed = (
         "gh pr merge 5 --rebase --auto",
         "git reset --soft HEAD~1",
         "git merge feature",
@@ -151,7 +151,7 @@ class Guard(unittest.TestCase):
         "git push --force-with-lease origin HEAD:refs/heads/ticket/3-sum",
         "git log --oneline main",
         "echo 'git reset --hard'",
-    ]
+    )
 
     def test_blocked(self):
         for cmd in self.blocked:
@@ -168,6 +168,7 @@ class GuardHook(unittest.TestCase):
     def run_hook(self, command):
         return subprocess.run(
             [sys.executable, str(HERE.parent / "hooks" / "guard.py")],
+            check=False,
             input=json.dumps({"tool_input": {"command": command}}),
             capture_output=True,
             text=True,
