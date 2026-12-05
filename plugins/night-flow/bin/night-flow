@@ -40,19 +40,30 @@ CI_TIMEOUT = 3600  # seconds a PR may wait for checks before the night stops
 GIT_LOCK = threading.Lock()  # one git command at a time: worktrees share refs
 
 
-def sh(*args, cwd=None, check=True, shell=False):
-    if args[0] == "git":
+def _exec(cmd, cwd, shell):
+    if not shell and cmd[0] == "git":
         with GIT_LOCK:
-            r = subprocess.run(args, cwd=cwd, capture_output=True, text=True)
-    else:
-        r = subprocess.run(args[0] if shell else args, cwd=cwd, capture_output=True, text=True, shell=shell)
-    if check and r.returncode:
-        raise RuntimeError(f"{' '.join(map(str, args))} failed: {(r.stderr or r.stdout).strip()[-500:]}")
-    return r if not check else r.stdout.strip()
+            return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
+    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, shell=shell)
+
+
+def run(*cmd, cwd=None):
+    """Run a command; return its output text. Throw if it fails."""
+    r = _exec(cmd, cwd, shell=False)
+    if r.returncode:
+        raise RuntimeError(f"{' '.join(map(str, cmd))} failed: {(r.stderr or r.stdout).strip()[-500:]}")
+    return r.stdout.strip()
+
+
+def try_run(*cmd, cwd=None):
+    """Run a command; never throw. Return the result (.returncode, .stdout, .stderr).
+    One string argument (e.g. a gate from the config) runs through the shell."""
+    shell = len(cmd) == 1
+    return _exec(cmd[0] if shell else cmd, cwd, shell)
 
 
 def gh_json(*args):
-    return json.loads(sh("gh", *args) or "null")
+    return json.loads(run("gh", *args) or "null")
 
 
 def lane(issue):
@@ -83,7 +94,7 @@ def state_root():
 
 class Night:
     def __init__(self):
-        top = sh("git", "rev-parse", "--show-toplevel")
+        top = run("git", "rev-parse", "--show-toplevel")
         os.chdir(top)
         path = Path(top) / ".night-flow.json"
         self.cfg = {**DEFAULTS, **(json.loads(path.read_text()) if path.exists() else {})}
@@ -125,9 +136,9 @@ class Night:
         self.log(f"NIGHT STOPPED: {where}{reason}")
         if n:
             self.record(n, status="stopped", reason=reason)
-            sh("gh", "issue", "comment", str(n), "--body",
-               f"night-flow stopped the night ({self.base}) on this ticket:\n\n{reason}", check=False)
-            sh("gh", "issue", "edit", str(n), "--add-label", "needs-human", check=False)
+            try_run("gh", "issue", "comment", str(n), "--body",
+                    f"night-flow stopped the night ({self.base}) on this ticket:\n\n{reason}")
+            try_run("gh", "issue", "edit", str(n), "--add-label", "needs-human")
         else:
             with self.lock:
                 self.results.setdefault("_night", {"stops": []})["stops"].append(reason)
@@ -135,7 +146,7 @@ class Night:
 
     # -- start ---------------------------------------------------------------
     def preflight(self):
-        if not json.loads(sh("claude", "auth", "status")).get("loggedIn"):
+        if not json.loads(run("claude", "auth", "status")).get("loggedIn"):
             sys.exit("night-flow: claude -p is not signed in. Run `claude auth login`, or for unattended "
                      "nights `claude setup-token` and export CLAUDE_CODE_OAUTH_TOKEN")
         if os.environ.get("ANTHROPIC_API_KEY"):
@@ -147,17 +158,17 @@ class Night:
         if missing:
             sys.exit(f"night-flow: no ruleset requires {sorted(missing)} on {self.base}; "
                      "add one for night/** so auto-merge waits for CI")
-        sh("gh", "label", "create", "needs-human", "--color", "d93f0b", "--force")
+        run("gh", "label", "create", "needs-human", "--color", "d93f0b", "--force")
 
     def open_night(self):
-        sh("git", "fetch", "origin", "--tags")
-        if sh("git", "ls-remote", "--heads", "origin", self.base):
+        run("git", "fetch", "origin", "--tags")
+        if run("git", "ls-remote", "--heads", "origin", self.base):
             self.log(f"reusing {self.base}")
         else:
-            sha = sh("git", "rev-parse", "origin/main")
-            sh("git", "push", "origin", f"{sha}:refs/tags/night-start-{self.date}", f"{sha}:refs/heads/{self.base}")
+            sha = run("git", "rev-parse", "origin/main")
+            run("git", "push", "origin", f"{sha}:refs/tags/night-start-{self.date}", f"{sha}:refs/heads/{self.base}")
             self.log(f"created {self.base} and tag night-start-{self.date} at {sha[:7]}")
-        sh("git", "fetch", "origin", "--tags")
+        run("git", "fetch", "origin", "--tags")
         snap = self.state / "snapshot.json"
         if not snap.exists():
             issues = gh_json("issue", "list", "--state", "open", "--label", self.cfg["label"],
@@ -168,7 +179,7 @@ class Night:
         return json.loads(snap.read_text())
 
     def candidates(self, tickets):
-        branches = sh("git", "ls-remote", "--heads", "origin", "ticket/*")
+        branches = run("git", "ls-remote", "--heads", "origin", "ticket/*")
         taken = {int(m) for m in re.findall(r"refs/heads/ticket/(\d+)-", branches)}
         out = []
         for n in tickets:
@@ -230,43 +241,43 @@ class Night:
         slug = re.sub(r"[^a-z0-9]+", "-", issue["title"].lower()).strip("-")[:40]
         branch = f"ticket/{n}-{slug}"
         wt = self.state / "wt" / str(n)
-        sh("gh", "issue", "edit", str(n), "--add-assignee", "@me")
-        sh("git", "fetch", "origin", self.base)
-        sh("git", "worktree", "remove", "--force", str(wt), check=False)
-        sh("git", "worktree", "prune")
-        sh("git", "worktree", "add", "-B", branch, str(wt), f"origin/{self.base}")
+        run("gh", "issue", "edit", str(n), "--add-assignee", "@me")
+        run("git", "fetch", "origin", self.base)
+        try_run("git", "worktree", "remove", "--force", str(wt))
+        run("git", "worktree", "prune")
+        run("git", "worktree", "add", "-B", branch, str(wt), f"origin/{self.base}")
         self.record(n, title=issue["title"], branch=branch, status="running")
         if self.cfg["setup"]:
-            r = sh(self.cfg["setup"], cwd=wt, check=False, shell=True)
+            r = try_run(self.cfg["setup"], cwd=wt)
             if r.returncode:
                 return self.stop(n, f"setup failed: {r.stdout[-500:]}{r.stderr[-500:]}")
-        start = sh("git", "rev-parse", "HEAD", cwd=wt)
+        start = run("git", "rev-parse", "HEAD", cwd=wt)
         out = self.claude(n, wt, f"/night-flow:ticket {n}", "build")
         if out["status"] != "done":
             return self.stop(n, f"agent says {out['status']}: {out['message']}")
-        if sh("git", "rev-list", "--count", f"{start}..HEAD", cwd=wt) == "0":
+        if run("git", "rev-list", "--count", f"{start}..HEAD", cwd=wt) == "0":
             return self.stop(n, "agent reported done but made no commits")
         for gate in self.cfg["gates"]:
-            r = sh(gate, cwd=wt, check=False, shell=True)
+            r = try_run(gate, cwd=wt)
             if r.returncode:
                 return self.stop(n, f"gate `{gate}` failed: {(r.stdout + r.stderr)[-800:]}")
         pr = None
         while True:
             if not self.rebase(n, wt, branch):
                 return self.stop(n, f"could not rebase {branch} onto {self.base}")
-            sh("git", "push", "--force-with-lease", "origin", f"HEAD:refs/heads/{branch}", cwd=wt)
+            run("git", "push", "--force-with-lease", "origin", f"HEAD:refs/heads/{branch}", cwd=wt)
             if pr is None:
-                pr = sh("gh", "pr", "create", "--base", self.base, "--head", branch,
-                        "--title", f"{issue['title']} (#{n})",
-                        "--body", f"Closes #{n}\n\nOpened by night-flow for {self.base}.")
-                sh("gh", "pr", "merge", pr, "--rebase", "--auto")
+                pr = run("gh", "pr", "create", "--base", self.base, "--head", branch,
+                         "--title", f"{issue['title']} (#{n})",
+                         "--body", f"Closes #{n}\n\nOpened by night-flow for {self.base}.")
+                run("gh", "pr", "merge", pr, "--rebase", "--auto")
                 self.record(n, pr=pr)
                 self.log(f"#{n} PR {pr}, auto-merge on")
             result = self.wait(pr)
             if result == "merged":
-                sh("gh", "issue", "close", str(n), "--comment", f"Merged into {self.base} by {pr}.")
-                sh("git", "worktree", "remove", "--force", str(wt), check=False)
-                sh("git", "branch", "-D", branch, check=False)
+                run("gh", "issue", "close", str(n), "--comment", f"Merged into {self.base} by {pr}.")
+                try_run("git", "worktree", "remove", "--force", str(wt))
+                try_run("git", "branch", "-D", branch)
                 self.record(n, status="merged")
                 self.log(f"#{n} merged")
                 return
@@ -295,21 +306,21 @@ class Night:
         return out
 
     def rebase(self, n, wt, branch):
-        sh("git", "fetch", "origin", self.base)
+        run("git", "fetch", "origin", self.base)
         onto = f"origin/{self.base}"
-        if sh("git", "rebase", onto, cwd=wt, check=False).returncode == 0:
+        if try_run("git", "rebase", onto, cwd=wt).returncode == 0:
             return True
-        sh("git", "rebase", "--abort", cwd=wt, check=False)
+        try_run("git", "rebase", "--abort", cwd=wt)
         self.log(f"#{n} rebase conflict, asking the agent once")
         out = self.claude(n, wt, (
             f"Rebase this branch ({branch}) onto {onto}: run `git rebase {onto}`, resolve every conflict "
             f"keeping the intent of both sides, run the full test suite, and finish the rebase. Do not push. "
             f"If you cannot resolve it cleanly, run `git rebase --abort` and return status blocked with why."),
             "rebase")
-        in_progress = any((wt / sh("git", "rev-parse", "--git-path", d, cwd=wt)).exists()
+        in_progress = any((wt / run("git", "rev-parse", "--git-path", d, cwd=wt)).exists()
                           for d in ("rebase-merge", "rebase-apply"))
         return (out["status"] == "done" and not in_progress
-                and sh("git", "merge-base", "--is-ancestor", onto, "HEAD", cwd=wt, check=False).returncode == 0)
+                and try_run("git", "merge-base", "--is-ancestor", onto, "HEAD", cwd=wt).returncode == 0)
 
     def wait(self, pr):
         rerun, stale, deadline = False, set(), time.time() + CI_TIMEOUT
@@ -321,7 +332,7 @@ class Night:
                 return f"{pr} was closed without merging"
             if v["mergeStateStatus"] == "DIRTY":
                 return "conflict"
-            r = sh("gh", "pr", "checks", pr, "--required", "--json", "name,bucket,link", check=False)
+            r = try_run("gh", "pr", "checks", pr, "--required", "--json", "name,bucket,link")
             try:
                 checks = json.loads(r.stdout)
             except ValueError:
@@ -332,7 +343,7 @@ class Night:
                 if rerun:
                     return f"CI red after one re-run ({names}): {pr}"
                 for run_id in {m for c in failed for m in re.findall(r"/runs/(\d+)", c["link"])}:
-                    sh("gh", "run", "rerun", run_id, "--failed")
+                    run("gh", "run", "rerun", run_id, "--failed")
                 stale |= {c["link"] for c in failed}
                 rerun = True
                 self.log(f"{pr} CI red ({names}), re-running once")
