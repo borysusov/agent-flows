@@ -38,7 +38,7 @@ STATUS_SCHEMA = {
     },
     "required": ["status", "message"],
 }
-POLL = int(os.environ.get("NIGHT_FLOW_POLL", "30"))
+POLL = int(os.environ.get("NIGHT_FLOW_POLL", "10"))
 STOP_LABEL = "night-flow-stopped"  # own label, so it never mixes with a repo's needs-human
 CI_TIMEOUT = 3600  # seconds a PR may wait for checks before the night stops
 TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}  # comment authors with write access
@@ -189,6 +189,7 @@ class Night:
         (self.state / "runs").mkdir(parents=True, exist_ok=True)
         self.lock = threading.Lock()
         self.running = {}  # number -> lane
+        self.wake = threading.Event()  # a ticket thread ended: the loop need not sleep out its poll
         self.results = self._load_results()
         self.stops = []  # night-level stops: once non-empty, no new tickets start
 
@@ -297,6 +298,7 @@ class Night:
         self.log(f"queue: {snap['tickets']}, cap {self.cfg['cap']}, model {self.cfg['model']}"
                  + (f", models {self.cfg['models']}" if self.cfg["models"] else ""))
         while True:
+            self.wake.clear()  # before reading state, so an end after this point is not missed
             if not self.stops:
                 new = gh_json("issue", "list", "--state", "all", "--search", f"created:>{snap['started']}",
                               "--json", "number", "--limit", "500")
@@ -319,7 +321,7 @@ class Night:
                 idle = not self.running
             if idle and not started:
                 break
-            time.sleep(POLL)
+            self.wake.wait(POLL)
         if any(v.get("status") == "merged" for v in self.results.values()):
             self.review()
         report = render_report(self.state)
@@ -362,6 +364,7 @@ class Night:
         finally:
             with self.lock:
                 self.running.pop(n, None)
+            self.wake.set()
 
     def build_ticket(self, issue):
         n = issue["number"]
