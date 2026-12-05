@@ -13,9 +13,9 @@ Skills that night-flow builds on live at
 `~/.claude/plugins/cache/<marketplace>/<plugin>/<version>/`. Read them there.
 
 ## Tests and CI
-- Tests: `python3 plugins/night-flow/bin/test_night_flow.py`
-- CI and lint come with #27. Once it lands, run the commands CI runs
-  (`.github/workflows/`) before opening a PR.
+- Tests: `python3 -m unittest discover -s plugins/night-flow/bin`
+- Lint: `ruff check` and `ruff format --check` (config: `ruff.toml`)
+- CI runs both, plus more checks: `.github/workflows/ci.yml`
 
 ## Bench
 The bench lives on the `bench` branch, not on `main`. Read it with
