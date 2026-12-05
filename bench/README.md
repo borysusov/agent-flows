@@ -53,7 +53,7 @@ bench/setup.py create <owner>/nf-bench-spec-clean
 ```
 
 ```bash
-bench/setup.py create <owner>/nf-bench-spec-answers
+bench/setup.py create <owner>/nf-bench-spec-answers-2
 ```
 
 ```bash
@@ -61,7 +61,7 @@ bench/setup.py compare <owner>/nf-bench-script <owner>/nf-bench-spec-clean
 ```
 
 ```bash
-bench/setup.py compare <owner>/nf-bench-script <owner>/nf-bench-spec-answers
+bench/setup.py compare <owner>/nf-bench-script <owner>/nf-bench-spec-answers-2
 ```
 
 Each repo gets:
@@ -103,7 +103,7 @@ In that session run `/night-flow:prep`. Answer its questions as you would for a 
 **2. Copy the answers to B-answers**, before anything else runs:
 
 ```bash
-bench/setup.py copy-answers <owner>/nf-bench-script <owner>/nf-bench-spec-answers
+bench/setup.py copy-answers <owner>/nf-bench-script <owner>/nf-bench-spec-answers-2
 ```
 
 It copies the comments written by people with write access on #1–#12. Tickets prep created (#13 and up) and labels are not copied.
