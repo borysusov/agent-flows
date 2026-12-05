@@ -9,10 +9,10 @@ import sys
 from pathlib import Path
 
 # Shell/markdown form: the command ends at a backtick or an unescaped newline.
-SHELL = (re.compile(r"gh\s+(?:issue|pr)\s+list\b"), re.compile(r"`|(?<!\\)\n"))
+SHELL = (re.compile(r"gh\s+(?:issue|pr)\s+(?:list|ls)\b"), re.compile(r"`|(?<!\\)\n"))
 # Python form, e.g. gh_json("issue", "list", ...): the call ends at the first ")".
 # ponytail: a ")" inside a Python arg string ends it early; needs a real parser if that happens.
-PYTHON = (re.compile(r"""["'](?:issue|pr)["']\s*,\s*["']list["']"""), re.compile(r"\)"))
+PYTHON = (re.compile(r"""["'](?:issue|pr)["']\s*,\s*["'](?:list|ls)["']"""), re.compile(r"\)"))
 LIMIT = re.compile(r"--limit\b|-L\b")
 
 
@@ -30,7 +30,7 @@ def unlimited(text):
 def scan(root):
     found = []
     for path in sorted(Path(root).rglob("*")):
-        if path.is_file() and path.suffix in ("", ".md", ".py"):
+        if path.is_file():  # any file: a .sh or .json can run gh too
             for line in unlimited(path.read_text(errors="ignore")):
                 found.append(f"{path}:{line}")
     return found

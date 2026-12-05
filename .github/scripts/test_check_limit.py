@@ -57,6 +57,15 @@ class Unlimited(unittest.TestCase):
             (Path(d) / "b.md").write_text("`gh pr list --limit 3`\n")
             self.assertEqual(check_limit.scan(d), [f"{d}/a.md:2"])
 
+    def test_ls_alias_is_flagged(self):
+        self.assertEqual(check_limit.unlimited("`gh issue ls`\n"), [1])
+        self.assertEqual(check_limit.unlimited('gh_json("pr", "ls")\n'), [1])
+
+    def test_scan_reads_any_file_type(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "run.sh").write_text("gh pr list --json number\n")
+            self.assertEqual(check_limit.scan(d), [f"{d}/run.sh:1"])
+
     def test_limit_belongs_to_its_own_command(self):
         text = "`gh issue list --json n` then `gh pr list --limit 5`\n"
         self.assertEqual(check_limit.unlimited(text), [1])
