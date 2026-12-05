@@ -286,12 +286,24 @@ class Night:
             r = try_run(self.cfg["setup"], cwd=wt)
             if r.returncode:
                 return self.stop_night(f"#{n} setup failed: {r.stdout[-500:]}{r.stderr[-500:]}", n)
+        # 1. a test writer commits failing acceptance tests from the ticket alone (no code exists yet)
         start = run("git", "rev-parse", "HEAD", cwd=wt)
+        out = self.claude(n, wt, f"/night-flow:tests {n}", "tests")
+        if out["status"] != "done":
+            return self.skip(n, f"test writer says {out['status']}: {out['message']}")
+        tests = run("git", "diff", "--name-only", f"{start}..HEAD", cwd=wt).splitlines()
+        if not tests:
+            return self.skip(n, "test writer reported done but committed no tests")
+        # 2. a separate implementer makes them pass, and may not touch them
+        tests_head = run("git", "rev-parse", "HEAD", cwd=wt)
         out = self.claude(n, wt, f"/night-flow:ticket {n}", "build")
         if out["status"] != "done":
             return self.skip(n, f"agent says {out['status']}: {out['message']}")
-        if run("git", "rev-list", "--count", f"{start}..HEAD", cwd=wt) == "0":
+        if run("git", "rev-list", "--count", f"{tests_head}..HEAD", cwd=wt) == "0":
             return self.skip(n, "agent reported done but made no commits")
+        touched = self.touched(wt, tests_head, tests)
+        if touched:
+            return self.skip(n, f"the implementer changed the acceptance tests: {', '.join(touched)}")
         for gate in self.cfg["gates"]:
             r = try_run(gate, cwd=wt)
             if r.returncode:
@@ -319,6 +331,10 @@ class Night:
             if result != "conflict":
                 return self.skip(n, result)
             self.log(f"#{n} PR conflicts with {self.base}, rebasing")
+
+    def touched(self, wt, since, files):
+        """Which of these files changed in the commits after `since`."""
+        return run("git", "diff", "--name-only", f"{since}..HEAD", "--", *files, cwd=wt).splitlines()
 
     def write_ticket(self, n, wt):
         """Write the ticket for the agent into the worktree. Return a reason to stop if the

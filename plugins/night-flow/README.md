@@ -11,7 +11,7 @@ It follows the shape of Matt Pocock's [`implement-spec`](https://github.com/matt
 1. `night-flow start` creates `night/<date>` from `main` and tags it `night-start-<date>`.
 2. It snapshots the open issues labelled `ready-for-agent`. Only those run tonight.
 3. A ticket is ready when: it's open, labelled, unassigned, all its "blocked by" issues are closed, and no `ticket/<n>-*` branch exists. Up to `cap` tickets run at once; tickets with the same `lane:*` label run one after another.
-4. For each ticket, in its own worktree: claim it (assign), run `claude -p "/night-flow:ticket <n>"`, run any extra `gates`, rebase onto the night branch, push, open a PR into `night/<date>`, `gh pr merge --rebase --auto`.
+4. For each ticket, in its own worktree: claim it (assign); a test writer (`claude -p "/night-flow:tests <n>"`) commits failing acceptance tests from the ticket alone; a separate implementer (`claude -p "/night-flow:ticket <n>"`) makes them pass, and the ticket stops if it changed those tests; run any extra `gates`; rebase onto the night branch, push, open a PR into `night/<date>`, `gh pr merge --rebase --auto`.
 5. GitHub merges the PR when the required checks pass. The script closes the issue (issues don't auto-close on non-default branches) and picks the next ticket.
 6. When nothing is left, it prints a report.
 
@@ -24,7 +24,7 @@ The agent never reads the issue from GitHub either (`gh issue` and `gh api` are 
 A problem with one ticket stops only that ticket (`TICKET STOPPED: …`); the rest of the night goes on. Tickets it blocks stay blocked, since it stays open:
 
 - the agent says the ticket is impossible (`blocked`) or has a question whose answer changes the code (`question`);
-- the agent made no commits;
+- the test writer or the implementer made no commits, or the implementer changed the acceptance tests;
 - the issue text changed after the night started;
 - an extra gate command fails;
 - a rebase conflict the agent can't resolve;
@@ -114,7 +114,6 @@ python3 -m unittest discover -s plugins/night-flow/bin
 
 ## Later (not built)
 
-- A separate test-writer agent that sees only the ticket, never the code, plus a CI check that the implementer didn't change its tests.
 - A verifier agent: does each acceptance criterion have a test?
 - Reusable lane worktrees that keep `node_modules`.
 - Free the slot while a PR waits for CI.

@@ -7,9 +7,10 @@ disable-model-invocation: true
 Build GitHub issue #$ARGUMENTS of the repo in the current directory, working only in the current directory (a worktree of that repo; this skill's own folder is not the project). You are one run in an unattended night: nobody will answer questions, and a script (not you) pushes, opens the PR and merges.
 
 1. Read the ticket from `.night-flow/ticket.md`: the issue and the comments from people with write access. Don't fetch the issue from GitHub yourself (run by hand with no such file: `gh issue view $ARGUMENTS --comments`). State its title. Read the project's AGENTS.md / CLAUDE.md and follow them.
-2. Build it test-first. If the `tdd` skill is available, call it, and take the seams from the ticket's acceptance criteria instead of asking. Otherwise: one failing test, the least code that passes it, repeat.
-3. Run the full test suite (and typecheck/lint if the project has them). All must pass.
-4. Commit to the current branch, message ending with `(#$ARGUMENTS)`. Small commits are fine.
+2. Another agent already committed failing acceptance tests for this ticket (`git log`: `test: acceptance tests for #$ARGUMENTS`). Your job is to make them pass. Never change, skip or delete them; the script checks. If one contradicts the ticket or can't pass, stop with `blocked` and say which test and why.
+3. Build it test-first. If the `tdd` skill is available, call it for the inner units, and take the seams from the ticket's acceptance criteria instead of asking. Otherwise: one failing test, the least code that passes it, repeat.
+4. Run the full test suite (and typecheck/lint if the project has them). All must pass.
+5. Commit to the current branch, message ending with `(#$ARGUMENTS)`. Small commits are fine.
 
 Never:
 - push, open or merge a PR, or change branches;
