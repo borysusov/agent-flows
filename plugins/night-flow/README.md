@@ -13,7 +13,7 @@ It follows the shape of Matt Pocock's [`implement-spec`](https://github.com/matt
 3. A ticket is ready when: it's open, labelled, unassigned, all its "blocked by" issues are closed, and no `ticket/<n>-*` branch exists. Up to `cap` tickets run at once; tickets with the same `lane:*` label run one after another.
 4. For each ticket, in its own worktree: claim it (assign); a test writer (`claude -p "/night-flow:tests <n>"`) commits failing acceptance tests from the ticket alone; a separate implementer (`claude -p "/night-flow:ticket <n>"`) makes them pass, and the ticket stops if it changed those tests; run any extra `gates`; rebase onto the night branch, push, open a PR into `night/<date>`, `gh pr merge --rebase --auto`.
 5. GitHub merges the PR when the required checks pass. The script closes the issue (issues don't auto-close on non-default branches) and picks the next ticket.
-6. When nothing is left, it prints a report.
+6. When nothing is left, a review agent (`/night-flow:review`) reviews the whole night branch on two axes, standards and spec, using the `code-review` skill if you have it. The review goes into the report, which the script prints.
 
 The agent never pushes or merges: `git push` and `gh pr merge` are disallowed in ticket runs, and auto mode blocks unapproved merges too.
 
@@ -87,9 +87,9 @@ State (worktrees, logs, per-run JSON with cost, report) goes to `~/.night-flow/<
 
 ## Morning
 
-In a Claude session in the target repo: `/night-flow:morning` (or `/night-flow:morning <date>`). It prints the report (merged, stopped, not started, cost per run from `total_cost_usd`), reviews `night-start-<date>..night/<date>` on two axes (standards and spec, using the `code-review` skill if you have it), and offers to open the PR `night/<date>` → `main`. You merge it.
+In a Claude session in the target repo: `/night-flow:morning` (or `/night-flow:morning <date>`). It shows the report (merged, stopped, not started, cost per run from `total_cost_usd`) with the night's review of `night-start-<date>..night/<date>`, says what each stopped ticket needs from you, answers questions about the findings, and offers to open the PR `night/<date>` → `main`. You merge it.
 
-`night-flow report [date]` prints the report alone.
+`night-flow report [date]` prints the report alone. `night-flow review [date]` runs the review again (or for the first time, if the night ended before it).
 
 ## Known limits
 

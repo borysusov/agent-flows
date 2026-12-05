@@ -2,6 +2,7 @@
 """night-flow: run a reviewed queue of GitHub issues to merged code on a night branch.
 
   night-flow start          run tonight's queue (from the target repo's checkout)
+  night-flow review [date]  review a night's branch again, into its report (default: the latest night)
   night-flow report [date]  print a night's report (default: the latest night)
 
 The script decides (next ticket, how many, rebase, push, merge, stop); a fresh
@@ -118,8 +119,17 @@ def state_root():
     return Path.home() / ".night-flow" / repo.replace("/", "-")
 
 
+def latest_night(date=None):
+    root = state_root()
+    nights = sorted(d.name for d in root.iterdir()) if root.exists() else []
+    date = date or (nights[-1] if nights else None)
+    if not date or not (root / date).exists():
+        sys.exit(f"night-flow: no night found in {root}")
+    return date
+
+
 class Night:
-    def __init__(self):
+    def __init__(self, date=None):
         top = run("git", "rev-parse", "--show-toplevel")
         os.chdir(top)
         path = Path(top) / ".night-flow.json"
@@ -130,7 +140,7 @@ class Night:
         info = gh_json("api", f"repos/{self.repo}")
         if not (info["allow_auto_merge"] and info["allow_rebase_merge"]):
             sys.exit("night-flow: enable auto-merge and rebase merging in the repo settings")
-        self.date = datetime.date.today().isoformat()
+        self.date = date or datetime.date.today().isoformat()
         self.base = f"night/{self.date}"
         self.state = state_root() / self.date
         (self.state / "runs").mkdir(parents=True, exist_ok=True)
@@ -259,11 +269,34 @@ class Night:
             if idle and not started:
                 break
             time.sleep(POLL)
+        if any(v.get("status") == "merged" for v in self.results.values()):
+            self.review()
         report = render_report(self.state)
         (self.state / "report.md").write_text(report)
         print("\n" + report)
         stopped = any(v.get("status") == "stopped" for k, v in self.results.items() if k != "_night")
         return 1 if self.stops or stopped else 0
+
+    def review(self):
+        """Review the whole night branch while the owner sleeps; the report shows it in the morning."""
+        merged = [k for k, v in self.results.items() if v.get("status") == "merged"]
+        run("git", "fetch", "origin", "--tags", self.base)
+        wt = self.state / "wt" / "review"
+        try_run("git", "worktree", "remove", "--force", str(wt))
+        run("git", "worktree", "prune")
+        run("git", "worktree", "add", "--detach", str(wt), f"origin/{self.base}")
+        (wt / ".night-flow").mkdir(exist_ok=True)
+        (wt / ".night-flow" / "tickets.md").write_text("\n".join(ticket_markdown(gh_json(
+            "issue", "view", k, "--json", "number,title,body,comments")) for k in sorted(merged, key=int)))
+        self.log(f"reviewing {self.base} ({len(merged)} merged tickets)")
+        try:
+            out = self.claude("night", wt, f"/night-flow:review {self.date}", "review")
+            (self.state / "review.md").write_text(out["message"] if out["status"] == "done"
+                                                  else f"Review {out['status']}: {out['message']}")
+        except RuntimeError as e:  # a failed review must not lose the night's report
+            self.log(f"review failed: {e}")
+        finally:
+            try_run("git", "worktree", "remove", "--force", str(wt))
 
     # -- one ticket ----------------------------------------------------------
     def work(self, issue):
@@ -494,20 +527,23 @@ def render_report(state):
         lines += [f"Night stopped: {s}", ""]
     total = sum(c for runs in costs.values() for _, c in runs)
     lines += [f"Total cost: ${total:.2f} (total_cost_usd; notional on a subscription)", "",
-              f"Review: git diff night-start-{date}..night/{date}"]
+              f"Diff: git diff night-start-{date}..night/{date}"]
+    if (state / "review.md").exists():
+        lines += ["", "## Review", "", (state / "review.md").read_text().strip()]
     return "\n".join(lines)
 
 
 def main(argv):
     if len(argv) >= 2 and argv[1] == "start":
         return Night().run()
+    if len(argv) >= 2 and argv[1] == "review":
+        night = Night(latest_night(argv[2] if len(argv) > 2 else None))
+        night.review()
+        print(render_report(night.state))
+        return 0
     if len(argv) >= 2 and argv[1] == "report":
-        root = state_root()
-        nights = sorted(d.name for d in root.iterdir()) if root.exists() else []
-        date = argv[2] if len(argv) > 2 else (nights[-1] if nights else None)
-        if not date or not (root / date).exists():
-            sys.exit(f"night-flow: no night found in {root}")
-        print(render_report(root / date))
+        date = latest_night(argv[2] if len(argv) > 2 else None)
+        print(render_report(state_root() / date))
         return 0
     print(__doc__)
     return 2
