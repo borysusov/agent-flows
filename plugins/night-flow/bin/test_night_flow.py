@@ -185,7 +185,13 @@ class Waiting(unittest.TestCase):
         n = nf.Night.__new__(nf.Night)
         n.cfg = {**nf.DEFAULTS, "cap": 1}
         n.state = Path(tempfile.mkdtemp())
-        n.lock, n.wake, n.running, n.results, n.stops = threading.Lock(), threading.Event(), {}, {}, []
+        n.lock, n.wake, n.running, n.results, n.stops = (
+            threading.Lock(),
+            threading.Event(),
+            {},
+            {},
+            [],
+        )
         n.log = lambda msg: None
         n.preflight = lambda: None
         n.open_night = lambda: {"started": "x", "tickets": tickets}
@@ -205,14 +211,19 @@ class Waiting(unittest.TestCase):
 
     def test_a_freed_slot_and_the_review_do_not_wait_for_the_poll(self):
         n = self.night([1, 2])
-        with mock.patch.object(nf, "POLL", 5), mock.patch.object(nf, "gh_json", lambda *a: []), \
-                mock.patch.object(nf, "render_report", lambda state: ""):
+        with (
+            mock.patch.object(nf, "POLL", 5),
+            mock.patch.object(nf, "gh_json", lambda *a: []),
+            mock.patch.object(nf, "render_report", lambda state: ""),
+        ):
             t0 = time.time()
             n.run()
             end = time.time()
-        self.assertLess(n.started[2] - t0, 3)   # cap 1: #2 starts when #1 frees the slot, not 5 s later
+        # cap 1: #2 starts when #1 frees the slot, not 5 s later
+        self.assertLess(n.started[2] - t0, 3)
         self.assertEqual(len(n.reviewed), 1)
-        self.assertLess(n.reviewed[0] - t0, 4)  # and the review starts right after #2
+        # and the review starts right after #2
+        self.assertLess(n.reviewed[0] - t0, 4)
         self.assertLess(end - t0, 4.5)
 
     def test_work_wakes_the_loop_even_when_the_ticket_raises(self):
