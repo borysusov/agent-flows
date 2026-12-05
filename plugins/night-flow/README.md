@@ -17,12 +17,15 @@ It follows the shape of Matt Pocock's [`implement-spec`](https://github.com/matt
 
 The agent never pushes or merges: `git push` and `gh pr merge` are disallowed in ticket runs, and auto mode blocks unapproved merges too.
 
+The agent never reads the issue from GitHub either (`gh issue` and `gh api` are disallowed). The script writes it to `.night-flow/ticket.md` in the worktree (git-ignored) with only the comments from people with write access, so on a public repo a stranger's comment can't reach the prompt. If the issue text changed after the night started, the ticket stops: it was reviewed before, not after.
+
 ## When a ticket stops, when the night stops
 
 A problem with one ticket stops only that ticket (`TICKET STOPPED: …`); the rest of the night goes on. Tickets it blocks stay blocked, since it stays open:
 
 - the agent says the ticket is impossible (`blocked`) or has a question whose answer changes the code (`question`);
 - the agent made no commits;
+- the issue text changed after the night started;
 - an extra gate command fails;
 - a rebase conflict the agent can't resolve;
 - a required check is red after one re-run, or CI takes over an hour.

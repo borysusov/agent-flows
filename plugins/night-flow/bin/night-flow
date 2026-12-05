@@ -8,6 +8,7 @@ The script decides (next ticket, how many, rebase, push, merge, stop); a fresh
 `claude -p` per ticket writes the code. See the plugin README.
 """
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -38,6 +39,8 @@ STATUS_SCHEMA = {
 POLL = int(os.environ.get("NIGHT_FLOW_POLL", "30"))
 STOP_LABEL = "night-flow-stopped"  # own label, so it never mixes with a repo's needs-human
 CI_TIMEOUT = 3600  # seconds a PR may wait for checks before the night stops
+TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}  # comment authors with write access
+TICKET_FILE = ".night-flow/ticket.md"  # in each worktree, git-ignored via info/exclude
 GIT_LOCK = threading.Lock()  # one git command at a time: worktrees share refs
 
 
@@ -86,6 +89,20 @@ def pick(candidates, running, cap, label):
         busy.add(lane(c))
         picks.append(c["number"])
     return picks
+
+
+def body_hash(body):
+    return hashlib.sha256((body or "").encode()).hexdigest()[:16]
+
+
+def ticket_markdown(issue):
+    """What the agent reads: the issue and only comments from people with write access.
+    On a public repo anyone can comment, so other comments never reach the prompt."""
+    parts = [f"# #{issue['number']} {issue['title']}", "", issue["body"] or ""]
+    for c in issue["comments"]:
+        if c["authorAssociation"] in TRUSTED:
+            parts += ["", f"## Comment by {c['author']['login']}", "", c["body"]]
+    return "\n".join(parts) + "\n"
 
 
 def state_root():
@@ -176,14 +193,21 @@ class Night:
             run("git", "push", "origin", f"{sha}:refs/tags/night-start-{self.date}", f"{sha}:refs/heads/{self.base}")
             self.log(f"created {self.base} and tag night-start-{self.date} at {sha[:7]}")
         run("git", "fetch", "origin", "--tags")
+        exclude = Path(run("git", "rev-parse", "--git-path", "info/exclude"))
+        exclude.parent.mkdir(parents=True, exist_ok=True)
+        if ".night-flow/" not in (exclude.read_text() if exclude.exists() else ""):
+            with open(exclude, "a") as f:
+                f.write("\n.night-flow/\n")
         snap = self.state / "snapshot.json"
         if not snap.exists():
             issues = gh_json("issue", "list", "--state", "open", "--label", self.cfg["label"],
-                             "--json", "number", "--limit", "500")
+                             "--json", "number,body", "--limit", "500")
             snap.write_text(json.dumps({
                 "started": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                "tickets": sorted(i["number"] for i in issues)}))
-        return json.loads(snap.read_text())
+                "tickets": sorted(i["number"] for i in issues),
+                "bodies": {str(i["number"]): body_hash(i["body"]) for i in issues}}))
+        self.snap = json.loads(snap.read_text())
+        return self.snap
 
     def candidates(self, tickets):
         branches = run("git", "ls-remote", "--heads", "origin", "ticket/*")
@@ -255,6 +279,9 @@ class Night:
         run("git", "worktree", "prune")
         run("git", "worktree", "add", "-B", branch, str(wt), f"origin/{self.base}")
         self.record(n, title=issue["title"], branch=branch, status="running")
+        changed = self.write_ticket(n, wt)
+        if changed:
+            return self.skip(n, changed)
         if self.cfg["setup"]:
             r = try_run(self.cfg["setup"], cwd=wt)
             if r.returncode:
@@ -293,9 +320,21 @@ class Night:
                 return self.skip(n, result)
             self.log(f"#{n} PR conflicts with {self.base}, rebasing")
 
+    def write_ticket(self, n, wt):
+        """Write the ticket for the agent into the worktree. Return a reason to stop if the
+        issue text changed after tonight's snapshot (it was reviewed before, not after)."""
+        issue = gh_json("issue", "view", str(n), "--json", "number,title,body,comments")
+        was = self.snap.get("bodies", {}).get(str(n))
+        if was and was != body_hash(issue["body"]):
+            return "the issue text changed after the night started; review it again"
+        (wt / TICKET_FILE).parent.mkdir(exist_ok=True)
+        (wt / TICKET_FILE).write_text(ticket_markdown(issue))
+        return None
+
     def claude(self, n, wt, prompt, kind):
         cmd = ["claude", "-p", prompt,
-               "--disallowedTools", "Bash(git push:*)", "Bash(gh pr merge:*)",
+               # the agent reads the ticket from TICKET_FILE, never straight from GitHub
+               "--disallowedTools", "Bash(git push:*)", "Bash(gh pr merge:*)", "Bash(gh issue:*)", "Bash(gh api:*)",
                "--plugin-dir", str(PLUGIN), "--model", self.cfg["model"],
                "--permission-mode", "auto", "--permission-prompts", "none",
                "--max-budget-usd", str(self.cfg["maxBudgetUsd"]),
