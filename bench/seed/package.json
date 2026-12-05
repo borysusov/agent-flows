@@ -1,0 +1,20 @@
+{
+  "name": "bookmarks",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A small bookmarks manager: REST API and CLI over one JSON file.",
+  "bin": { "bm": "src/cli.js" },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "vitest run"
+  },
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "express": "4.21.2"
+  },
+  "devDependencies": {
+    "supertest": "7.0.0",
+    "vitest": "2.1.8"
+  }
+}

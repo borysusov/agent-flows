@@ -1,0 +1,8 @@
+{
+  "label": "ready-for-agent",
+  "cap": 2,
+  "model": "claude-opus-5-5",
+  "maxBudgetUsd": 5,
+  "requiredChecks": ["test"],
+  "setup": "npm ci"
+}
