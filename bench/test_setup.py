@@ -1,7 +1,8 @@
 """Tests for bench/setup.py. No gh, no network: `run` is replaced by a fake.
 
-  python3 -m unittest discover bench
+python3 -m unittest discover bench
 """
+
 import contextlib
 import importlib.util
 import io
@@ -27,7 +28,7 @@ class FakeGh:
 
     def __init__(self, comments, dst=None):
         self.comments = comments  # {issue number: [comment, ...]} on me/src
-        self.dst = dst or {}      # the same, on me/dst (empty = a fresh repo)
+        self.dst = dst or {}  # the same, on me/dst (empty = a fresh repo)
         self.calls = []
 
     def __call__(self, *cmd, **kw):
@@ -61,7 +62,11 @@ def call(*argv, gh=None):
 
 ANSWERS = {
     1: [comment("spec answer"), comment("a stranger", "NONE")],
-    11: [comment("reject duplicates"), comment("night-flow stopped this"), comment("Merged into night/x")],
+    11: [
+        comment("reject duplicates"),
+        comment("night-flow stopped this"),
+        comment("Merged into night/x"),
+    ],
 }
 
 
@@ -78,7 +83,7 @@ class CopyAnswers(unittest.TestCase):
         self.assertIn("nothing written", out)
 
     def test_with_yes_copies_only_owner_answers(self):
-        code, out, gh = call("copy-answers", "me/src", "me/dst", "--yes", gh=FakeGh(ANSWERS))
+        code, _, gh = call("copy-answers", "me/src", "me/dst", "--yes", gh=FakeGh(ANSWERS))
         self.assertEqual(code, 0)
         bodies = sorted(c[c.index("--body") + 1] for c in gh.writes)
         self.assertEqual(bodies, ["reject duplicates", "spec answer"])
@@ -89,12 +94,15 @@ class CopyAnswers(unittest.TestCase):
         self.assertEqual(len(gh.writes), 2)
 
     def test_same_repo_is_refused(self):
-        code, out, gh = call("copy-answers", "me/src", "me/src", "--yes", gh=FakeGh(ANSWERS))
+        code, _, gh = call("copy-answers", "me/src", "me/src", "--yes", gh=FakeGh(ANSWERS))
         self.assertNotEqual(code, 0)
         self.assertEqual(gh.writes, [])
 
     def test_destination_with_comments_is_refused_even_for_the_plan(self):
-        for args in (("copy-answers", "me/src", "me/dst"), ("copy-answers", "me/src", "me/dst", "--yes")):
+        for args in (
+            ("copy-answers", "me/src", "me/dst"),
+            ("copy-answers", "me/src", "me/dst", "--yes"),
+        ):
             gh = FakeGh(ANSWERS, dst={3: [comment("already here")]})
             code, out, _ = call(*args, gh=gh)
             self.assertNotEqual(code, 0)
@@ -102,7 +110,7 @@ class CopyAnswers(unittest.TestCase):
             self.assertEqual(gh.writes, [])
 
     def test_nothing_to_copy_is_an_error_with_yes(self):
-        code, out, gh = call("copy-answers", "me/src", "me/dst", "--yes", gh=FakeGh({}))
+        code, _, gh = call("copy-answers", "me/src", "me/dst", "--yes", gh=FakeGh({}))
         self.assertNotEqual(code, 0)
         self.assertEqual(gh.writes, [])
 
@@ -120,9 +128,14 @@ class Prompt(unittest.TestCase):
 
     def test_b_runs_differ_only_in_repo_json_and_that_sentence(self):
         clean, answers = self.prompt("B-clean"), self.prompt("B-answers")
-        norm = lambda s, repo, js: s.replace(repo, "REPO").replace(js, "JSON").replace(" " + OWNER_SENTENCE, "")
-        self.assertEqual(norm(clean, "nf-bench-spec-clean", "b-clean-run.json"),
-                         norm(answers, "nf-bench-spec-answers-2", "b-answers-run.json"))
+
+        def norm(s, repo, js):
+            return s.replace(repo, "REPO").replace(js, "JSON").replace(" " + OWNER_SENTENCE, "")
+
+        self.assertEqual(
+            norm(clean, "nf-bench-spec-clean", "b-clean-run.json"),
+            norm(answers, "nf-bench-spec-answers-2", "b-answers-run.json"),
+        )
         self.assertIn("~/bench/nf-bench-spec-clean", clean)
         self.assertIn("~/bench/b-answers-run.json", answers)
 
@@ -130,7 +143,9 @@ class Prompt(unittest.TestCase):
         for run in ("B-clean", "B-answers"):
             p = self.prompt(run)
             self.assertIn("/mattpocock-skills:implement-spec", p)
-            self.assertIn("--model claude-opus-5-5 --permission-mode auto --permission-prompts none", p)
+            self.assertIn(
+                "--model claude-opus-5-5 --permission-mode auto --permission-prompts none", p
+            )
 
     def test_a_prints_the_prep_session_command(self):
         p = self.prompt("A")
@@ -155,7 +170,7 @@ class Readme(unittest.TestCase):
         self.assertIn("user flow", first.lower())
 
     def test_run_commands_come_from_setup_prompt(self):
-        self.assertNotIn("claude -p \"/mattpocock-skills", self.text)
+        self.assertNotIn('claude -p "/mattpocock-skills', self.text)
         for run in ("A", "B-clean", "B-answers"):
             self.assertIn(f"bench/setup.py prompt {run}", self.text)
 
