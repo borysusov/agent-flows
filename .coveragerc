@@ -1,0 +1,7 @@
+[run]
+source = plugins/night-flow
+branch = true
+
+[report]
+include = plugins/night-flow/bin/night-flow, plugins/night-flow/hooks/guard.py
+show_missing = true

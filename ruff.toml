@@ -1,4 +1,9 @@
 line-length = 100
+target-version = "py39"  # README: "Python 3, no packages"; macOS ships 3.9
 
 [lint]
-select = ["E4", "E7", "E9", "F"]
+# E/F basics, B bugbear, UP old syntax, SIM simplify, I imports, S security, RUF, PLW warnings
+select = ["E4", "E7", "E9", "F", "B", "UP", "SIM", "I", "S", "RUF", "PLW"]
+
+[lint.per-file-ignores]
+"**/test_*.py" = ["S"]  # tests run subprocesses and use assert-style data on purpose

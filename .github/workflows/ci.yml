@@ -5,17 +5,59 @@ on:
     branches: [main]
 permissions:
   contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  check:
+  test:
+    name: tests (python ${{ matrix.python }})
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.13"] # README: "Python 3, no packages"; macOS ships 3.9
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python }}
+      - run: pip install coverage==7.18.0
+      - name: Tests under coverage
+        run: coverage run -m unittest discover -s plugins/night-flow/bin 2>&1 | tee test.log
+      - name: Check-script tests
+        run: python3 -m unittest discover -s .github/scripts
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Python ${{ matrix.python }}"
+            grep -E '^(Ran|OK|FAILED)' test.log || true
+            echo
+            coverage report --format=markdown || true
+          } >> "$GITHUB_STEP_SUMMARY"
+      # Gate sits just under today's number (27%): it can go up, never down.
+      - name: Coverage gate
+        run: coverage report --fail-under=25
+
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
       - run: pip install ruff==0.17.6
-      - run: python3 -m unittest discover -s plugins/night-flow/bin
-      - run: python3 -m unittest discover -s .github/scripts
       - run: ruff check
       - run: ruff format --check
-      - run: python3 .github/scripts/check_limit.py plugins
+      - name: gh list calls have --limit
+        run: python3 .github/scripts/check_limit.py plugins
+      - name: Plugin JSON parses
+        run: find plugins -name '*.json' -print0 | xargs -0 -n1 python3 -m json.tool > /dev/null
+      - name: Workflow files
+        run: docker run --rm -v "$PWD:/repo" --workdir /repo rhysd/actionlint:1.7.7 -color
