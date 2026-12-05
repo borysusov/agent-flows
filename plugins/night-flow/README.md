@@ -59,7 +59,7 @@ In the target repo:
   `gates` run in the ticket's worktree before push; `setup` runs once in each new worktree. Project rules stay in the repo's `AGENTS.md` / `CLAUDE.md`.
 - Repo settings: allow auto-merge and rebase merging.
 - A ruleset on `refs/heads/night/**` that requires a PR and your CI checks. `night-flow start` refuses to run without it, because without required checks auto-merge would merge at once.
-- Labels: `ready-for-agent` on reviewed tickets, `lane:<area>` to split work into lanes. Dependencies use GitHub's "blocked by".
+- Labels: `ready-for-agent` on reviewed tickets, `lane:<area>` to split work into lanes (the evening prep proposes them). Dependencies use GitHub's "blocked by".
 
 On the machine:
 
@@ -84,6 +84,10 @@ caffeinate -i <path-to-agent-flows>/plugins/night-flow/bin/night-flow start
 ```
 
 State (worktrees, logs, per-run JSON with cost, report) goes to `~/.night-flow/<owner>-<repo>/<date>/`, never into the repo.
+
+## Evening
+
+In a Claude session in the target repo: `/night-flow:prep`. It reads tonight's labelled tickets and the code they touch, asks you everything an agent would otherwise stop on at 3am (missing acceptance criteria, contradictions, decisions only you can make, missing "blocked by"), posts your answers as issue comments, proposes `lane:*` labels and sets them on your OK, then prints the start command.
 
 ## Morning
 
