@@ -111,6 +111,23 @@ def ticket_markdown(issue):
     return "\n".join(parts) + "\n"
 
 
+def parent_number(issue):
+    """The spec this ticket belongs to: GitHub's parent issue, or a `## Parent` line with #N."""
+    if issue.get("parent"):
+        return issue["parent"]["number"]
+    m = re.search(r"^## Parent\s+#(\d+)", issue.get("body") or "", re.M)
+    return int(m.group(1)) if m else None
+
+
+def tonight_markdown(snap, n):
+    """Every ticket in tonight's queue, so an agent knows what its siblings own."""
+    lines = ["# Tonight's tickets", "", "Build only your own ticket; the others are built by other agents tonight.", ""]
+    for t in snap["tickets"]:
+        mark = "  <- this ticket" if t == n else ""
+        lines.append(f"- #{t} {snap.get('titles', {}).get(str(t), '')} [{snap.get('lanes', {}).get(str(t), 'default')}]{mark}")
+    return "\n".join(lines) + "\n"
+
+
 def names(checks):
     return ", ".join(c["name"] for c in checks)
 
@@ -226,11 +243,15 @@ class Night:
         snap = self.state / "snapshot.json"
         if not snap.exists():
             issues = gh_json("issue", "list", "--state", "open", "--label", self.cfg["label"],
-                             "--json", "number,body", "--limit", "500")
+                             "--json", "number,title,body,labels", "--limit", "500")
+            for i in issues:
+                i["labels"] = [l["name"] for l in i["labels"]]
             snap.write_text(json.dumps({
                 "started": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "tickets": sorted(i["number"] for i in issues),
-                "bodies": {str(i["number"]): body_hash(i["body"]) for i in issues}}))
+                "bodies": {str(i["number"]): body_hash(i["body"]) for i in issues},
+                "titles": {str(i["number"]): i["title"] for i in issues},
+                "lanes": {str(i["number"]): lane(i) for i in issues}}))
         self.snap = json.loads(snap.read_text())
         return self.snap
 
@@ -294,8 +315,11 @@ class Night:
         run("git", "worktree", "prune")
         run("git", "worktree", "add", "--detach", str(wt), f"origin/{self.base}")
         (wt / ".night-flow").mkdir(exist_ok=True)
-        (wt / ".night-flow" / "tickets.md").write_text("\n".join(ticket_markdown(gh_json(
-            "issue", "view", k, "--json", "number,title,body,comments")) for k in sorted(merged, key=int)))
+        tickets = [gh_json("issue", "view", k, "--json", "number,title,body,comments,parent")
+                   for k in sorted(merged, key=int)]
+        (wt / ".night-flow" / "tickets.md").write_text("\n".join(ticket_markdown(t) for t in tickets))
+        for spec in sorted({parent_number(t) for t in tickets} - {None})[:1]:
+            self.write_spec(wt, spec)
         self.log(f"reviewing {self.base} ({len(merged)} merged tickets)")
         try:
             out = self.claude("night", wt, f"/night-flow:review {self.date}", "review")
@@ -406,7 +430,8 @@ class Night:
         before = run("git", "rev-parse", "HEAD", cwd=wt)
         out = self.claude(n, wt, (
             f"Required CI checks ({names(failed)}) failed on this branch, also after a re-run. The failing "
-            f"logs are in .night-flow/ci.log, the ticket in .night-flow/ticket.md. Find the cause and fix it "
+            f"logs are in .night-flow/ci.log, the ticket in .night-flow/ticket.md (its spec in .night-flow/spec.md "
+            f"if there is one). Find the cause and fix it "
             f"on this branch: run the full test suite, then commit. Never change these acceptance tests: "
             f"{', '.join(tests)}; never skip or weaken any test. Do not push. If the cause is outside this "
             f"ticket (another ticket's code, the CI setup, a flaky service) or needs its own ticket, change "
@@ -427,13 +452,21 @@ class Night:
     def write_ticket(self, n, wt):
         """Write the ticket for the agent into the worktree. Return a reason to stop if the
         issue text changed after tonight's snapshot (it was reviewed before, not after)."""
-        issue = gh_json("issue", "view", str(n), "--json", "number,title,body,comments")
+        issue = gh_json("issue", "view", str(n), "--json", "number,title,body,comments,parent")
         was = self.snap.get("bodies", {}).get(str(n))
         if was and was != body_hash(issue["body"]):
             return "the issue text changed after the night started; review it again"
         (wt / TICKET_FILE).parent.mkdir(exist_ok=True)
         (wt / TICKET_FILE).write_text(ticket_markdown(issue))
+        self.write_spec(wt, parent_number(issue))
+        (wt / ".night-flow" / "tonight.md").write_text(tonight_markdown(self.snap, n))
         return None
+
+    def write_spec(self, wt, spec):
+        """The spec the ticket belongs to, with trusted comments, as .night-flow/spec.md."""
+        if spec:
+            (wt / ".night-flow" / "spec.md").write_text(ticket_markdown(gh_json(
+                "issue", "view", str(spec), "--json", "number,title,body,comments")))
 
     def claude(self, n, wt, prompt, kind):
         cmd = ["claude", "-p", prompt,

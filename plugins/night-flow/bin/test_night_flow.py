@@ -72,6 +72,19 @@ class TicketMarkdown(unittest.TestCase):
         self.assertNotIn("backdoor", md)
 
 
+class SpecAndTonight(unittest.TestCase):
+    def test_parent_from_github_or_body(self):
+        self.assertEqual(nf.parent_number({"parent": {"number": 1}, "body": ""}), 1)
+        self.assertEqual(nf.parent_number({"parent": None, "body": "## Parent\n\n#7\n\n## What"}), 7)
+        self.assertIsNone(nf.parent_number({"parent": None, "body": "no parent"}))
+
+    def test_tonight_lists_every_ticket_and_marks_this_one(self):
+        snap = {"tickets": [2, 3], "titles": {"2": "Delete", "3": "Search"}, "lanes": {"2": "lane:api", "3": "lane:cli"}}
+        md = nf.tonight_markdown(snap, 3)
+        self.assertIn("- #2 Delete [lane:api]\n", md)
+        self.assertIn("- #3 Search [lane:cli]  <- this ticket", md)
+
+
 class Guard(unittest.TestCase):
     blocked = [
         "gh pr merge 5 --rebase --admin",
