@@ -57,6 +57,7 @@ In the target repo:
   ```
 
   `gates` run in the ticket's worktree before push; `setup` runs once in each new worktree. Project rules stay in the repo's `AGENTS.md` / `CLAUDE.md`.
+- Night agents run with the repo's settings only (`claude -p --setting-sources project --strict-mcp-config`, night-flow itself loaded with `--plugin-dir`). Your own skills, hooks and MCP servers don't reach them; they were about 18k tokens on every agent start. What the repo needs (a hook, an MCP server) goes in the repo's `.claude/settings.json` or `.mcp.json`. The script doesn't use `--bare`, because that would also skip night-flow's guard hook.
 - Repo settings: allow auto-merge and rebase merging.
 - A ruleset on `refs/heads/night/**` that requires a PR and your CI checks. `night-flow start` refuses to run without it, because without required checks auto-merge would merge at once.
 - Labels: `ready-for-agent` on written tickets; the evening prep puts `night-flow:tonight` and `lane:<area>` on the ones that run tonight. Dependencies use GitHub's "blocked by"; tickets of one spec are its sub-issues (or say `## Parent #N`).

@@ -127,6 +127,21 @@ class SpecAndTonight(unittest.TestCase):
         self.assertIn("- #3 Search [lane:cli]  <- this ticket", md)
 
 
+class AgentCmd(unittest.TestCase):
+    def cmd(self, cfg=None, kind="build"):
+        return nf.agent_cmd({**nf.DEFAULTS, **(cfg or {})}, "do it", kind)
+
+    def test_repo_settings_only_and_night_flow_plugin(self):
+        cmd = self.cmd()
+        self.assertEqual(cmd[cmd.index("--setting-sources") + 1], "project")
+        self.assertIn("--strict-mcp-config", cmd)
+        self.assertEqual(cmd[cmd.index("--plugin-dir") + 1], str(nf.PLUGIN))
+
+    def test_never_bare(self):
+        # --bare would skip night-flow's own guard hook
+        self.assertNotIn("--bare", self.cmd())
+
+
 class Guard(unittest.TestCase):
     blocked = (
         "gh pr merge 5 --rebase --admin",

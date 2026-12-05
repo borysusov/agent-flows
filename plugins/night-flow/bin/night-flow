@@ -67,6 +67,20 @@ def try_run(*cmd, cwd=None):
     return _exec(cmd[0] if shell else cmd, cwd, shell)
 
 
+def agent_cmd(cfg, prompt, kind):
+    """The `claude -p` command line for one agent run."""
+    return ["claude", "-p", prompt,
+            # the agent reads the ticket from TICKET_FILE, never straight from GitHub
+            "--disallowedTools", "Bash(git push:*)", "Bash(gh pr merge:*)", "Bash(gh issue:*)", "Bash(gh api:*)",
+            # repo settings only, not the runner's own skills, hooks and MCP servers. Not --bare: it would
+            # also skip night-flow's guard hook, which --plugin-dir loads.
+            "--setting-sources", "project", "--strict-mcp-config",
+            "--plugin-dir", str(PLUGIN), "--model", cfg["model"],
+            "--permission-mode", "auto", "--permission-prompts", "none",
+            "--max-budget-usd", str(cfg["maxBudgetUsd"]),
+            "--output-format", "json", "--json-schema", json.dumps(STATUS_SCHEMA)]
+
+
 def gh_json(*args):
     return json.loads(run("gh", *args) or "null")
 
@@ -469,13 +483,7 @@ class Night:
                 "issue", "view", str(spec), "--json", "number,title,body,comments")))
 
     def claude(self, n, wt, prompt, kind):
-        cmd = ["claude", "-p", prompt,
-               # the agent reads the ticket from TICKET_FILE, never straight from GitHub
-               "--disallowedTools", "Bash(git push:*)", "Bash(gh pr merge:*)", "Bash(gh issue:*)", "Bash(gh api:*)",
-               "--plugin-dir", str(PLUGIN), "--model", self.cfg["model"],
-               "--permission-mode", "auto", "--permission-prompts", "none",
-               "--max-budget-usd", str(self.cfg["maxBudgetUsd"]),
-               "--output-format", "json", "--json-schema", json.dumps(STATUS_SCHEMA)]
+        cmd = agent_cmd(self.cfg, prompt, kind)
         r = subprocess.run(cmd, cwd=wt, capture_output=True, text=True)
         stamp = datetime.datetime.now().strftime("%H%M%S")
         (self.state / "runs" / f"{n}-{kind}-{stamp}.json").write_text(r.stdout or r.stderr)
