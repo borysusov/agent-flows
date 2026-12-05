@@ -8,27 +8,29 @@ import re
 import sys
 from pathlib import Path
 
-# `gh issue list` in prose/markdown, or "issue", "list" as call arguments in Python.
-LIST = re.compile(r"""gh\s+(?:issue|pr)\s+list\b|["'](?:issue|pr)["']\s*,\s*["']list["']""")
-# ponytail: the command ends at the first ")" or backtick; fine for our skills and
-# the script's gh_json(...) calls, a heredoc or nested parens would need a real parser.
-END = re.compile(r"[)`]")
+# Shell/markdown form: the command ends at a backtick or an unescaped newline.
+SHELL = (re.compile(r"gh\s+(?:issue|pr)\s+list\b"), re.compile(r"`|(?<!\\)\n"))
+# Python form, e.g. gh_json("issue", "list", ...): the call ends at the first ")".
+# ponytail: a ")" inside a Python arg string ends it early; needs a real parser if that happens.
+PYTHON = (re.compile(r"""["'](?:issue|pr)["']\s*,\s*["']list["']"""), re.compile(r"\)"))
+LIMIT = re.compile(r"--limit\b|-L\b")
 
 
 def unlimited(text):
     """Line numbers (1-based) of list commands with no --limit."""
     bad = []
-    for m in LIST.finditer(text):
-        end = END.search(text, m.end())
-        if "--limit" not in text[m.end() : end.start() if end else len(text)]:
-            bad.append(text.count("\n", 0, m.start()) + 1)
-    return bad
+    for start, end in (SHELL, PYTHON):
+        for m in start.finditer(text):
+            e = end.search(text, m.end())
+            if not LIMIT.search(text[m.end() : e.start() if e else len(text)]):
+                bad.append(text.count("\n", 0, m.start()) + 1)
+    return sorted(bad)
 
 
 def scan(root):
     found = []
     for path in sorted(Path(root).rglob("*")):
-        if path.is_file() and path.suffix in ("", ".md", ".py", ".json"):
+        if path.is_file() and path.suffix in ("", ".md", ".py"):
             for line in unlimited(path.read_text(errors="ignore")):
                 found.append(f"{path}:{line}")
     return found

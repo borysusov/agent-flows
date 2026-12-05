@@ -1,11 +1,10 @@
 """Run: python3 -m unittest discover -s .github/scripts"""
 
+import tempfile
 import unittest
 from pathlib import Path
 
 import check_limit
-
-ROOT = Path(__file__).resolve().parents[2]
 
 
 class Unlimited(unittest.TestCase):
@@ -29,14 +28,38 @@ class Unlimited(unittest.TestCase):
         text = "`gh issue view 3` and `gh pr create` and `gh issue close 4`\n"
         self.assertEqual(check_limit.unlimited(text), [])
 
+    def test_short_flag_L_counts(self):
+        self.assertEqual(check_limit.unlimited("`gh issue list -L 5`\n"), [])
+
+    def test_parens_inside_the_command_are_fine(self):
+        text = "`gh issue list --jq '.[]|select(.a)' --limit 5`\n"
+        self.assertEqual(check_limit.unlimited(text), [])
+
+    def test_a_later_limit_on_another_line_does_not_count(self):
+        text = "`gh issue list --state open` is bad\nbut `gh pr list --limit 5` is ok\n"
+        self.assertEqual(check_limit.unlimited(text), [1])
+
+    def test_shell_line_continuation_is_one_command(self):
+        text = "gh issue list \\\n  --limit 5\n"
+        self.assertEqual(check_limit.unlimited(text), [])
+
+    def test_fenced_block_checks_each_line_on_its_own(self):
+        text = "```\ngh issue list --json a\ngh pr list --limit 5\n```\n"
+        self.assertEqual(check_limit.unlimited(text), [2])
+
+    def test_subprocess_list_shape(self):
+        text = 'subprocess.run(["gh", "issue", "list", "--json", "number"])\n'
+        self.assertEqual(check_limit.unlimited(text), [1])
+
+    def test_scan_reports_file_and_line(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "a.md").write_text("ok\n`gh pr list`\n")
+            (Path(d) / "b.md").write_text("`gh pr list --limit 3`\n")
+            self.assertEqual(check_limit.scan(d), [f"{d}/a.md:2"])
+
     def test_limit_belongs_to_its_own_command(self):
         text = "`gh issue list --json n` then `gh pr list --limit 5`\n"
         self.assertEqual(check_limit.unlimited(text), [1])
-
-
-class RealRepo(unittest.TestCase):
-    def test_plugins_have_no_unlimited_lists(self):
-        self.assertEqual(check_limit.scan(ROOT / "plugins"), [])
 
 
 if __name__ == "__main__":

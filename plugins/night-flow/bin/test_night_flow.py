@@ -171,7 +171,6 @@ class GuardHook(unittest.TestCase):
             input=json.dumps({"tool_input": {"command": command}}),
             capture_output=True,
             text=True,
-            check=False,
         )
 
     def test_block_exits_2_with_reason_on_stderr(self):
