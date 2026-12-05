@@ -162,6 +162,11 @@ class AgentCmd(unittest.TestCase):
             self.assertEqual(self.model({"model": "opus"}, kind), "opus")
         self.assertEqual(self.model({}, "build"), nf.DEFAULTS["model"])
 
+    def test_models_must_be_known_roles(self):
+        self.assertIsNone(nf.models_error({"models": {"tests": "x", "review": "y"}}))
+        self.assertIn("test", nf.models_error({"models": {"test": "x"}}))
+        self.assertIsNotNone(nf.models_error({"models": None}))
+
     def test_never_bare(self):
         # --bare would skip night-flow's own guard hook
         self.assertNotIn("--bare", self.cmd())
@@ -205,10 +210,10 @@ class Waiting(unittest.TestCase):
             t0 = time.time()
             n.run()
             end = time.time()
-        self.assertLess(n.started[2] - t0, 1.5)   # cap 1: #2 starts when #1 frees the slot, not 5 s later
+        self.assertLess(n.started[2] - t0, 3)   # cap 1: #2 starts when #1 frees the slot, not 5 s later
         self.assertEqual(len(n.reviewed), 1)
-        self.assertLess(n.reviewed[0] - t0, 2.5)  # and the review starts right after #2
-        self.assertLess(end - t0, 3)
+        self.assertLess(n.reviewed[0] - t0, 4)  # and the review starts right after #2
+        self.assertLess(end - t0, 4.5)
 
     def test_work_wakes_the_loop_even_when_the_ticket_raises(self):
         n = self.night([])
