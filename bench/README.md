@@ -1,6 +1,46 @@
 # bench: night-flow vs implement-spec
 
-The same spec and 11 tickets, built three times from the same starting commit, each in its own repo:
+The same spec and 11 tickets, built three times from the same starting commit, each in its own repo.
+
+## The real user flow
+
+This is how night-flow is used on a real project, and what run A repeats on a bench repo. Run each step in your own repo.
+
+**1. Clone** the repo:
+
+```bash
+gh repo clone <you>/<your-repo> ~/<your-repo>
+```
+
+**2. Install the plugin:**
+
+```bash
+claude plugin marketplace add borysusov/agent-flows
+```
+
+```bash
+claude plugin install night-flow@agent-flows
+```
+
+If the marketplace was added before, run `claude plugin marketplace update agent-flows` first.
+
+**3. Prep, in the evening, with you at the keyboard.** Start Claude in the repo and run `/night-flow:prep`:
+
+```bash
+cd ~/<your-repo> && claude
+```
+
+Prep reads the spec and the tickets, asks what's unclear, writes your answers as issue comments, may file prefactor tickets, and labels tonight's set `night-flow:tonight` plus `lane:*`. At the end it prints the start command.
+
+**4. The night.** Run the command prep printed, in a terminal (not inside Claude), from the repo. It looks like:
+
+```bash
+caffeinate -i <plugin-dir>/bin/night-flow start
+```
+
+Nobody is needed after that. The night reviews its own branch at the end, and `night-flow report` prints the report with the review. State, logs and per-run costs are in `~/.night-flow/<owner>-<repo>/<date>/`.
+
+## What the bench compares
 
 - **A**: [night-flow](../plugins/night-flow/). First the evening prep (`/night-flow:prep`) with the owner: it reads the spec and the tickets, grills the owner on what's unclear, and picks tonight's set. Then the night runs unattended: a script picks tickets and merges through GitHub CI, and each ticket gets a fresh `claude -p` for the tests and another for the code.
 - **B-clean**: Matt Pocock's [`implement-spec`](https://github.com/mattpocock/skills/tree/main/skills/engineering/implement-spec), unattended, with nothing extra. One coordinating session with subagents and a local integration branch.
@@ -20,7 +60,8 @@ All three are scored the same way, with tests none of them has seen.
 | `spec.md` | The spec, in Matt's `to-spec` template. It becomes issue #1. |
 | `tickets.json` | 11 tickets in Matt's `to-tickets` issue template, with "blocked by", a suggested lane and the expected outcome (lane and outcome are not published). They become issues #2–#12, sub-issues of #1. |
 | `hidden-tests/` | Acceptance tests for every ticket. They never go into the bench repos. `run.sh <checkout>` runs them plus the seed's original tests and prints pass/fail per ticket. `BENCH_T10` picks the T10 tests that match the owner's answer. |
-| `setup.py` | Creates a bench repo, verifies it, compares two, and copies the owner's answers from one to another. |
+| `setup.py` | Creates a bench repo, verifies it, compares two, prints the command for each run (`prompt`), and copies the owner's answers from one to another (`copy-answers`, only with `--yes`). |
+| `test_setup.py` | Tests for `setup.py`, with a fake `gh`: `python3 -m unittest discover bench`. |
 
 ## The tickets
 
@@ -76,61 +117,59 @@ Each repo gets:
 
 ## Run A: night-flow
 
-Set up the way a new user would, from `main` with the prep gate (PR #10) merged. Same model as B: `claude-opus-5-5`, set in `.night-flow.json`.
+The user flow above, on `nf-bench-script`, from `main` with the prep gate (PR #10) merged. Same model as B: `claude-opus-5-5`, set in `.night-flow.json`.
+
+**1. Clone and install**, as in the user flow, with `<owner>/nf-bench-script` as the repo and `~/bench/nf-bench-script` as the folder:
 
 ```bash
 gh repo clone <owner>/nf-bench-script ~/bench/nf-bench-script
 ```
 
-```bash
-claude plugin marketplace add borysusov/agent-flows
-```
+**2. Evening prep**, with the owner at the keyboard. Print the command, run it, and run `/night-flow:prep` in that session:
 
 ```bash
-claude plugin install night-flow@agent-flows
+bench/setup.py prompt A
 ```
 
-If the marketplace was added before, run `claude plugin marketplace update agent-flows` first.
+Answer its questions as you would for a real project. Note your answer on T10 (#11): reject, merge, or none.
 
-**1. Evening prep**, with the owner at the keyboard:
-
-```bash
-cd ~/bench/nf-bench-script && claude --model claude-opus-5-5
-```
-
-In that session run `/night-flow:prep`. Answer its questions as you would for a real project. It writes your answers as issue comments, may file prefactor tickets, and labels tonight's set `night-flow:tonight` plus `lane:*`. At the end it prints the start command. Note your answer on T10 (#11): reject, merge, or none.
-
-**2. Copy the answers to B-answers**, before anything else runs:
+**3. Copy the answers to B-answers**, before anything else runs. This only prints what it would copy and where:
 
 ```bash
 bench/setup.py copy-answers <owner>/nf-bench-script <owner>/nf-bench-spec-answers-2
 ```
 
-It copies the comments written by people with write access on #1–#12. Tickets prep created (#13 and up) and labels are not copied.
-
-**3. The night:**
-
-The command prep printed, in a terminal (not inside Claude), from `~/bench/nf-bench-script`. It looks like:
+Check that the destination is `nf-bench-spec-answers-2`, then run it again with `--yes`:
 
 ```bash
-caffeinate -i <plugin-dir>/bin/night-flow start
+bench/setup.py copy-answers <owner>/nf-bench-script <owner>/nf-bench-spec-answers-2 --yes
 ```
 
-The night reviews its own branch at the end, and `night-flow report` prints the report with the review. State, logs and per-run costs are in `~/.night-flow/<owner>-nf-bench-script/<date>/`.
+It copies the comments written by people with write access on #1–#12. Tickets prep created (#13 and up) and labels are not copied. GitHub history can't be undone, so nothing is written without `--yes`.
+
+**4. The night**: step 4 of the user flow, from `~/bench/nf-bench-script`. State, logs and per-run costs are in `~/.night-flow/<owner>-nf-bench-script/<date>/`.
 
 ## Runs B-clean and B-answers: implement-spec
 
-The same unattended setup: headless, nobody answers questions, auto mode, the same model. The same command for both; only the repo differs. Run B-answers after step 2 above.
+The same unattended setup: headless, nobody answers questions, auto mode, the same model. The two commands are the same except for the repo, the output file, and one sentence: only B-answers is told that the owner's comments are decisions, because B-clean has none. Run B-answers after step 3 above. Clone the repo, then print the command and run it:
 
 ```bash
 gh repo clone <owner>/nf-bench-spec-clean ~/bench/nf-bench-spec-clean
 ```
 
 ```bash
-cd ~/bench/nf-bench-spec-clean && start=$(date +%s) && caffeinate -i claude -p "/mattpocock-skills:implement-spec The spec is issue #1 in this repo's GitHub Issues; its tickets are its sub-issues #2-#12. Comments by the repo owner on these issues are the owner's decisions. You run unattended: nobody will answer questions." --model claude-opus-5-5 --permission-mode auto --permission-prompts none --output-format json > ~/bench/b-clean-run.json; echo "wall time: $(( $(date +%s) - start ))s"
+bench/setup.py prompt B-clean
 ```
 
-For B-answers, the same two commands with `nf-bench-spec-answers-2` and `~/bench/b-answers-run.json`.
+For B-answers, the same with `nf-bench-spec-answers-2`:
+
+```bash
+gh repo clone <owner>/nf-bench-spec-answers-2 ~/bench/nf-bench-spec-answers-2
+```
+
+```bash
+bench/setup.py prompt B-answers
+```
 
 Each result is the integration branch the run reports, plus a PR if it opened one.
 

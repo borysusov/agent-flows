@@ -4,7 +4,11 @@
   bench/setup.py create <owner>/<name>     new public repo: seed commit, settings, ruleset, labels, issues
   bench/setup.py verify <owner>/<name>     check one repo is set up as expected
   bench/setup.py compare <repo-a> <repo-b> check two repos are identical (seed commit, issues, edges)
-  bench/setup.py copy-answers <from> <to>  copy the owner's issue comments (prep answers) to the same issues
+  bench/setup.py copy-answers <from> <to> [--yes]
+                                           show the owner's issue comments (prep answers) that would be copied
+                                           to the same issues; writes only with --yes
+  bench/setup.py prompt <A|B-clean|B-answers>
+                                           print the exact command for that run
 
 Tickets get `ready-for-agent` only: lanes and tonight's set are /night-flow:prep's job.
 
@@ -23,6 +27,10 @@ BENCH = Path(__file__).resolve().parent
 SEED = BENCH / "seed"
 LABELS = {"ready-for-agent": "0e8a16", "spec": "c5def5", "needs-triage": "ededed", "needs-info": "d876e3",
           "ready-for-human": "bfd4f2", "wontfix": "ffffff"}
+MODEL = "claude-opus-5-5"
+REPOS = {"A": "nf-bench-script", "B-clean": "nf-bench-spec-clean", "B-answers": "nf-bench-spec-answers-2"}
+# Only a run that has the owner's answers may be told where they are.
+OWNER_DECISIONS = " Comments by the repo owner on these issues are the owner's decisions."
 COMMIT_ENV = {"GIT_AUTHOR_NAME": "bench", "GIT_AUTHOR_EMAIL": "bench@example.invalid",
               "GIT_COMMITTER_NAME": "bench", "GIT_COMMITTER_EMAIL": "bench@example.invalid",
               "GIT_AUTHOR_DATE": "2026-12-01T00:00:00Z", "GIT_COMMITTER_DATE": "2026-12-01T00:00:00Z"}
@@ -146,11 +154,12 @@ def verify(repo):
     print("OK")
 
 
-def copy_answers(src, dst):
+def copy_answers(src, dst, yes=False):
     """Copy the comments people with write access wrote on the bench issues (the prep answers)
-    to the same issue numbers in another bench repo, so both runs get the same human input."""
+    to the same issue numbers in another bench repo, so both runs get the same human input.
+    GitHub history can't be undone, so without `yes` this only prints what it would do."""
     _, tickets = plan()
-    copied = 0
+    todo = []
     for n in range(1, len(tickets) + 2):  # the spec and the tickets; prep's new issues are not copied
         comments = json.loads(run("gh", "issue", "view", str(n), "-R", src, "--json", "comments"))["comments"]
         for c in comments:
@@ -158,10 +167,33 @@ def copy_answers(src, dst):
                 continue
             if c["body"].startswith(("night-flow ", "Merged into night/")):  # the night's own comments
                 continue
-            run("gh", "issue", "comment", str(n), "-R", dst, "--body", c["body"])
-            copied += 1
-            print(f"#{n}: copied a comment ({len(c['body'])} chars)")
-    print(f"{copied} comments copied from {src} to {dst}")
+            todo.append((n, c["body"]))
+    print(f"{'copying' if yes else 'would copy'} {len(todo)} comments from {src} to {dst}:")
+    for n, body in todo:
+        print(f"  #{n}: {len(body)} chars")
+    if not yes:
+        print(f"nothing written. Check the destination is right, then add --yes: copy-answers {src} {dst} --yes")
+        return
+    for n, body in todo:
+        run("gh", "issue", "comment", str(n), "-R", dst, "--body", body)
+    print(f"{len(todo)} comments copied")
+
+
+def prompt(name):
+    """The exact command for one run. Generated, never copied by hand."""
+    if name not in REPOS:
+        sys.exit(f"unknown run {name!r}; use one of: {', '.join(REPOS)}")
+    repo = REPOS[name]
+    if name == "A":
+        return (f"cd ~/bench/{repo} && claude --model {MODEL}\n"
+                "# in that session, run /night-flow:prep; it prints the night command at the end")
+    out = f"~/bench/{name.lower()}-run.json"
+    decisions = OWNER_DECISIONS if name == "B-answers" else ""
+    return (f"cd ~/bench/{repo} && start=$(date +%s) && caffeinate -i claude -p "
+            f'"/mattpocock-skills:implement-spec The spec is issue #1 in this repo\'s GitHub Issues; '
+            f"its tickets are its sub-issues #2-#12.{decisions} You run unattended: nobody will answer questions.\" "
+            f"--model {MODEL} --permission-mode auto --permission-prompts none --output-format json > {out}; "
+            'echo "wall time: $(( $(date +%s) - start ))s"')
 
 
 def compare(a, b):
@@ -172,15 +204,22 @@ def compare(a, b):
     sys.exit(1 if diffs else 0)
 
 
-if __name__ == "__main__":
-    cmd, *args = sys.argv[1:] or ["help"]
-    if cmd == "create" and len(args) == 1:
+def main(argv):
+    flags = [a for a in argv if a.startswith("--")]
+    cmd, *args = [a for a in argv if not a.startswith("--")] or ["help"]
+    if cmd == "create" and len(args) == 1 and not flags:
         create(args[0])
-    elif cmd == "verify" and len(args) == 1:
+    elif cmd == "verify" and len(args) == 1 and not flags:
         verify(args[0])
-    elif cmd == "compare" and len(args) == 2:
+    elif cmd == "compare" and len(args) == 2 and not flags:
         compare(*args)
-    elif cmd == "copy-answers" and len(args) == 2:
-        copy_answers(*args)
+    elif cmd == "copy-answers" and len(args) == 2 and flags in ([], ["--yes"]):
+        copy_answers(*args, yes=bool(flags))
+    elif cmd == "prompt" and len(args) == 1 and not flags:
+        print(prompt(args[0]))
     else:
         sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
