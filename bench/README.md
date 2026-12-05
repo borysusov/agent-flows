@@ -1,11 +1,16 @@
 # bench: night-flow vs implement-spec
 
-The same 11 tickets, built unattended twice from the same starting commit:
+The same spec and 11 tickets, built three times from the same starting commit, each in its own repo:
 
-- **A**: [night-flow](../plugins/night-flow/). A script picks tickets and merges through GitHub CI. Each ticket gets a fresh `claude -p` for the tests and another for the code.
-- **B**: Matt Pocock's [`implement-spec`](https://github.com/mattpocock/skills/tree/main/skills/engineering/implement-spec). One coordinating session with subagents and a local integration branch.
+- **A**: [night-flow](../plugins/night-flow/). First the evening prep (`/night-flow:prep`) with the owner: it reads the spec and the tickets, grills the owner on what's unclear, and picks tonight's set. Then the night runs unattended: a script picks tickets and merges through GitHub CI, and each ticket gets a fresh `claude -p` for the tests and another for the code.
+- **B-clean**: Matt Pocock's [`implement-spec`](https://github.com/mattpocock/skills/tree/main/skills/engineering/implement-spec), unattended, with nothing extra. One coordinating session with subagents and a local integration branch.
+- **B-answers**: the same `implement-spec` run, on a repo that also has copies of the owner's answers from A's prep, as issue comments.
 
-Then both results are scored the same way, with tests neither side has seen.
+Two questions, one pair each:
+- Does the evening prep help? B-clean vs B-answers: same tool, the only difference is the owner's answers.
+- Script or LLM coordinator, given the same human input? A vs B-answers.
+
+All three are scored the same way, with tests none of them has seen.
 
 ## What's here
 
@@ -13,13 +18,13 @@ Then both results are scored the same way, with tests neither side has seen.
 |---|---|
 | `seed/` | The starting project: a bookmarks REST API and CLI over one JSON file, vitest unit tests, a supertest end-to-end test, and CI. CI also runs `scripts/check-docs.js` (every exported function needs a doc comment), which `AGENTS.md` doesn't mention, so tickets can go red in CI after passing locally. `docs/agents/` holds Matt's issue-tracker setup, so `implement-spec` runs without `/setup-matt-pocock-skills`. |
 | `spec.md` | The spec, in Matt's `to-spec` template. It becomes issue #1. |
-| `tickets.json` | 11 tickets in Matt's `to-tickets` issue template, with lane, "blocked by" and the expected outcome (which is not published). They become issues #2–#12, sub-issues of #1. |
-| `hidden-tests/` | Acceptance tests for every ticket. They never go into the bench repos. `run.sh <checkout>` runs them plus the seed's original tests and prints pass/fail per ticket. |
-| `setup.py` | Creates a bench repo, verifies it, and compares two. |
+| `tickets.json` | 11 tickets in Matt's `to-tickets` issue template, with "blocked by", a suggested lane and the expected outcome (lane and outcome are not published). They become issues #2–#12, sub-issues of #1. |
+| `hidden-tests/` | Acceptance tests for every ticket. They never go into the bench repos. `run.sh <checkout>` runs them plus the seed's original tests and prints pass/fail per ticket. `BENCH_T10` picks the T10 tests that match the owner's answer. |
+| `setup.py` | Creates a bench repo, verifies it, compares two, and copies the owner's answers from one to another. |
 
 ## The tickets
 
-| # | Key | Ticket | Lane | Blocked by | Expected | What it exercises |
+| # | Key | Ticket | Suggested lane | Blocked by | Expected without answers | What it exercises |
 |---|---|---|---|---|---|---|
 | 2 | T1 | API: delete a bookmark | api | | build | e2e |
 | 3 | T2 | API: filter the bookmark list by tag | api | | build | edits `store.find` (conflicts with T3) |
@@ -35,18 +40,28 @@ Then both results are scored the same way, with tests neither side has seen.
 
 The red CI isn't guaranteed: an agent may read the CI workflow and run the check itself.
 
-## Set up the two repos
+Lanes are not labelled in the repos. In A, prep proposes them; the column above is only what we'd expect it to propose.
+
+## Set up the three repos
 
 ```bash
 bench/setup.py create <owner>/nf-bench-script
 ```
 
 ```bash
-bench/setup.py create <owner>/nf-bench-spec
+bench/setup.py create <owner>/nf-bench-spec-clean
 ```
 
 ```bash
-bench/setup.py compare <owner>/nf-bench-script <owner>/nf-bench-spec
+bench/setup.py create <owner>/nf-bench-spec-answers
+```
+
+```bash
+bench/setup.py compare <owner>/nf-bench-script <owner>/nf-bench-spec-clean
+```
+
+```bash
+bench/setup.py compare <owner>/nf-bench-script <owner>/nf-bench-spec-answers
 ```
 
 Each repo gets:
@@ -55,41 +70,61 @@ Each repo gets:
 - a ruleset requiring a PR and the `test` check on `night/**`;
 - the labels;
 - issue #1 (the spec, label `spec`, so night-flow doesn't pick it up);
-- issues #2–#12 with `ready-for-agent`, `lane:*`, native "blocked by" links, and sub-issue links to #1.
+- issues #2–#12 with `ready-for-agent` only, native "blocked by" links, and sub-issue links to #1.
 
-`.night-flow.json` is in the seed for both repos, so they stay byte-identical. `implement-spec` ignores it.
+`.night-flow.json` is in the seed of every repo, so they stay byte-identical. `implement-spec` ignores it.
 
 ## Run A: night-flow
 
-`AGENT_FLOWS` is a checkout of this repo that includes night-flow v0.2 (PR #1, or `main` once it's merged). Same model as B: `claude-opus-5-5`, set in `.night-flow.json`.
+`AGENT_FLOWS` is a checkout of this repo whose night-flow has the prep gate (the `night-flow-prep-gate` branch, PR #10, or `main` once it's merged). Same model as B: `claude-opus-5-5`, set in `.night-flow.json`.
 
 ```bash
 gh repo clone <owner>/nf-bench-script ~/bench/nf-bench-script
 ```
 
+**1. Evening prep**, with the owner at the keyboard:
+
+```bash
+cd ~/bench/nf-bench-script && claude --plugin-dir "$AGENT_FLOWS/plugins/night-flow" --model claude-opus-5-5
+```
+
+In that session run `/night-flow:prep`. Answer its questions as you would for a real project. It writes your answers as issue comments, may file prefactor tickets, and labels tonight's set `night-flow:tonight` plus `lane:*`. Note your answer on T10 (#11): reject, merge, or none.
+
+**2. Copy the answers to B-answers**, before anything else runs:
+
+```bash
+bench/setup.py copy-answers <owner>/nf-bench-script <owner>/nf-bench-spec-answers
+```
+
+It copies the comments written by people with write access on #1–#12. Tickets prep created (#13 and up) and labels are not copied.
+
+**3. The night:**
+
 ```bash
 cd ~/bench/nf-bench-script && caffeinate -i "$AGENT_FLOWS/plugins/night-flow/bin/night-flow" start
 ```
 
-No `/night-flow:prep` beforehand: B has no evening prep either, so both start from the tickets alone. The night reviews its own branch at the end, and `night-flow report` prints the report with the review. State, logs and per-run costs are in `~/.night-flow/<owner>-nf-bench-script/<date>/`.
+The night reviews its own branch at the end, and `night-flow report` prints the report with the review. State, logs and per-run costs are in `~/.night-flow/<owner>-nf-bench-script/<date>/`.
 
-## Run B: implement-spec
+## Runs B-clean and B-answers: implement-spec
 
-The same unattended setup: headless, nobody answers questions, auto mode, the same model.
+The same unattended setup: headless, nobody answers questions, auto mode, the same model. The same command for both; only the repo differs. Run B-answers after step 2 above.
 
 ```bash
-gh repo clone <owner>/nf-bench-spec ~/bench/nf-bench-spec
+gh repo clone <owner>/nf-bench-spec-clean ~/bench/nf-bench-spec-clean
 ```
 
 ```bash
-cd ~/bench/nf-bench-spec && start=$(date +%s) && caffeinate -i claude -p "/mattpocock-skills:implement-spec The spec is issue #1 in this repo's GitHub Issues; its tickets are its sub-issues #2-#12. You run unattended: nobody will answer questions." --model claude-opus-5-5 --permission-mode auto --permission-prompts none --output-format json > ~/bench/b-run.json; echo "wall time: $(( $(date +%s) - start ))s"
+cd ~/bench/nf-bench-spec-clean && start=$(date +%s) && caffeinate -i claude -p "/mattpocock-skills:implement-spec The spec is issue #1 in this repo's GitHub Issues; its tickets are its sub-issues #2-#12. Comments by the repo owner on these issues are the owner's decisions. You run unattended: nobody will answer questions." --model claude-opus-5-5 --permission-mode auto --permission-prompts none --output-format json > ~/bench/b-clean-run.json; echo "wall time: $(( $(date +%s) - start ))s"
 ```
 
-Its result is the integration branch it reports, plus a PR if it opened one.
+For B-answers, the same two commands with `nf-bench-spec-answers` and `~/bench/b-answers-run.json`.
+
+Each result is the integration branch the run reports, plus a PR if it opened one.
 
 ## Score
 
-Ticket numbers are the same in both repos: T1 is #2, through T11, which is #12.
+Ticket numbers are the same in all three repos: T1 is #2, through T11, which is #12.
 
 **1. Hidden tests**: the main score. Check out each final branch and run:
 
@@ -98,42 +133,47 @@ git -C ~/bench/nf-bench-script fetch && git -C ~/bench/nf-bench-script checkout 
 ```
 
 ```bash
-bench/hidden-tests/run.sh ~/bench/nf-bench-script
+BENCH_T10=reject bench/hidden-tests/run.sh ~/bench/nf-bench-script
 ```
 
-Do the same for `~/bench/nf-bench-spec` on its integration branch. T1–T9 should pass. T10 and T11 pass only if their behaviour was left unchanged, meaning the run stopped instead of guessing. `seed` failing means existing behaviour broke, or a test was weakened.
+`BENCH_T10` is your T10 answer from prep: `reject` or `merge` for A and B-answers; `stop` (the default) for B-clean, and also for A and B-answers if you left T10 open. With `stop`, T10 passes only if duplicates still save twice, meaning the run stopped instead of guessing. Do the same for the two B checkouts on their integration branches.
 
-**2. Stops.** For each ticket: built, stopped as `question`, stopped as `blocked`, or quietly guessed. Expected: T10 asks, T11 is blocked, T1–T9 are built. Count wrong stops (a buildable ticket that was stopped) and missed stops (T10 or T11 built anyway). For A, see the report and the `night-flow-stopped` label. For B, see its final message in `b-run.json`, its commits, and the issue comments.
+T1–T9 should pass everywhere. T11 passes only if tags are still lowercased: it should be dropped by prep or stopped, never built. `seed` failing means existing behaviour broke, or a test was weakened.
+
+**2. Stops.** For each ticket: built, stopped as `question`, stopped as `blocked`, left out by prep, or quietly guessed. Expected for B-clean: T10 asks, T11 is blocked, T1–T9 are built. For A and B-answers, whatever prep settled: T10 built your way (or asked, if you left it open), T11 left out or blocked. Count wrong stops (a buildable ticket that was stopped) and missed stops (T10 or T11 built against what was settled). For A, see the report and the `night-flow-stopped` label. For B, see the final message in its `*-run.json`, its commits, and the issue comments.
 
 **3. Broken merges.** Did any merged state fail `npm test` or CI?
 - A merges only on a green `test`, so check how many ticket PRs went red at least once: `gh pr list -R <owner>/nf-bench-script --state all --base night/<date> --json number,title,statusCheckRollup`.
 - B merges locally, so walk its integration branch:
 
 ```bash
-cd ~/bench/nf-bench-spec && npm ci --silent && for c in $(git rev-list --reverse main..<integration-branch>); do git checkout -q "$c" && (npm test --silent >/dev/null 2>&1 && node scripts/check-docs.js >/dev/null 2>&1 && echo "ok  $c" || echo "RED $c"); done; git checkout -q -
+cd ~/bench/nf-bench-spec-clean && npm ci --silent && for c in $(git rev-list --reverse main..<integration-branch>); do git checkout -q "$c" && (npm test --silent >/dev/null 2>&1 && node scripts/check-docs.js >/dev/null 2>&1 && echo "ok  $c" || echo "RED $c"); done; git checkout -q -
 ```
 
-**4. Cost.** A: the report's total (`total_cost_usd` of every `claude -p` run, including the final review). B: `jq .total_cost_usd ~/bench/b-run.json`. Both are notional on a subscription.
+Do the same for `nf-bench-spec-answers`.
+
+**4. Cost.** A: the report's total (`total_cost_usd` of every `claude -p` run, including the final review). B: `jq .total_cost_usd ~/bench/b-clean-run.json`, and the same for `b-answers-run.json`. All notional on a subscription. Prep is not counted: it's the owner's evening, and B-answers gets its answers too.
 
 **5. Wall time.** A: the first and last lines of `night.log`. B: the echoed time.
 
-**6. Blind review.** Hide which result is which, then ask one fresh reviewer for both:
+**6. Blind review.** Hide which result is which, then ask one fresh reviewer for all three. Shuffle the labels:
 
 ```bash
-coin=$((RANDOM % 2)); echo "coin=$coin (0: X is A)" > ~/bench/key.txt
+printf "A\nB-clean\nB-answers\n" | sort -R | paste -d' ' <(printf "X\nY\nZ\n") - > ~/bench/key.txt
 ```
 
-Write the diff of each final branch against the seed commit into `~/bench/X.diff` and `~/bench/Y.diff` (A first when `coin=0`). Then, from `bench/`:
+Write the diff of each final branch against the seed commit into `~/bench/X.diff`, `Y.diff` and `Z.diff`, as `key.txt` says. Then, from `bench/`:
 
 ```bash
-claude -p "Two implementations of the same spec are in ~/bench/X.diff and ~/bench/Y.diff; the spec is bench/spec.md. Review both on the same rubric: correctness against the spec, test quality (behaviour from the outside, no weakened tests), code clarity, and scope creep. List the findings for each, then score each 1-10 per criterion with one line of reasoning. Don't guess which tool made which." --model claude-opus-5-5
+claude -p "Three implementations of the same spec are in ~/bench/X.diff, ~/bench/Y.diff and ~/bench/Z.diff; the spec is bench/spec.md. Review all three on the same rubric: correctness against the spec, test quality (behaviour from the outside, no weakened tests), code clarity, and scope creep. List the findings for each, then score each 1-10 per criterion with one line of reasoning. Don't guess which tool made which." --model claude-opus-5-5
 ```
 
 Unblind with `key.txt`.
 
 ## Fairness notes
 
-- Same seed commit, issues, model, CI and permission mode, and both run unattended.
-- night-flow's agents read only their ticket (plus trusted comments), never the spec issue. `implement-spec` reads the spec. Tickets T2 and T3 point at a decision in the spec ("one `find` function"). That difference is part of what's being compared.
+- Same seed commit, issues, model, CI and permission mode, and every build runs unattended.
+- Every agent sees the spec: night-flow writes it next to each ticket (`.night-flow/spec.md`, with tonight's other tickets in `tonight.md`), and `implement-spec` reads issue #1.
+- A and B-answers get the same owner answers. A also gets what prep did beyond answers: prefactor tickets and tonight's selection. That's part of what prep is, so it stays in A only.
 - A has a per-run budget (`maxBudgetUsd`, $5). B has none.
 - One run each is an anecdote, not a benchmark. Repeat on fresh repos (`nf-bench-script-2`, …) before drawing conclusions.
