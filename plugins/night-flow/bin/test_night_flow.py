@@ -133,8 +133,18 @@ class SpecAndTonight(unittest.TestCase):
 
 
 class AgentCmd(unittest.TestCase):
-    def cmd(self, cfg=None, kind="build"):
-        return nf.agent_cmd({**nf.DEFAULTS, **(cfg or {})}, "do it", kind)
+    def cmd(self, cfg=None, kind="build", wt=None):
+        return nf.agent_cmd(
+            {**nf.DEFAULTS, **(cfg or {})}, "do it", kind, wt or Path(tempfile.mkdtemp())
+        )
+
+    def test_the_repo_mcp_json_still_loads(self):
+        # --strict-mcp-config drops every MCP server not named by --mcp-config, the repo's own too
+        wt = Path(tempfile.mkdtemp())
+        self.assertNotIn("--mcp-config", self.cmd(wt=wt))
+        (wt / ".mcp.json").write_text('{"mcpServers": {}}')
+        cmd = self.cmd(wt=wt)
+        self.assertEqual(cmd[cmd.index("--mcp-config") + 1], str(wt / ".mcp.json"))
 
     def test_repo_settings_only_and_night_flow_plugin(self):
         cmd = self.cmd()
@@ -166,6 +176,11 @@ class AgentCmd(unittest.TestCase):
         self.assertIsNone(nf.models_error({"models": {"tests": "x", "review": "y"}}))
         self.assertIn("test", nf.models_error({"models": {"test": "x"}}))
         self.assertIsNotNone(nf.models_error({"models": None}))
+
+    def test_models_must_be_model_names(self):
+        # a null or empty model would crash the night at its first agent, after claiming a ticket
+        for bad in (None, "", 5):
+            self.assertIsNotNone(nf.models_error({"models": {"build": bad}}), bad)
 
     def test_never_bare(self):
         # --bare would skip night-flow's own guard hook

@@ -77,7 +77,10 @@ def models_error(cfg):
     if not isinstance(models, dict):
         return '"models" must be an object like {"build": "<model>"}'
     bad = sorted(set(models) - set(ROLES))
-    return f"unknown role in \"models\": {', '.join(bad)} (roles: {', '.join(ROLES)})" if bad else None
+    if bad:
+        return f"unknown role in \"models\": {', '.join(bad)} (roles: {', '.join(ROLES)})"
+    empty = sorted(role for role, m in models.items() if not (isinstance(m, str) and m))
+    return f"\"models\" needs a model name for: {', '.join(empty)}" if empty else None
 
 
 def model_for(cfg, kind):
@@ -86,9 +89,11 @@ def model_for(cfg, kind):
     return cfg["models"].get(role, cfg["model"])
 
 
-def agent_cmd(cfg, prompt, kind):
-    """The `claude -p` command line for one agent run."""
-    return ["claude", "-p", prompt,
+def agent_cmd(cfg, prompt, kind, wt):
+    """The `claude -p` command line for one agent run in worktree `wt`."""
+    # --strict-mcp-config drops the repo's own .mcp.json too, unless it is named here
+    mcp = wt / ".mcp.json"
+    return ["claude", "-p", prompt, *(["--mcp-config", str(mcp)] if mcp.exists() else []),
             # the agent reads the ticket from TICKET_FILE, never straight from GitHub
             "--disallowedTools", "Bash(git push:*)", "Bash(gh pr merge:*)", "Bash(gh issue:*)", "Bash(gh api:*)",
             # repo settings only, not the runner's own skills, hooks and MCP servers. Not --bare: it would
@@ -508,7 +513,7 @@ class Night:
                 "issue", "view", str(spec), "--json", "number,title,body,comments")))
 
     def claude(self, n, wt, prompt, kind):
-        cmd = agent_cmd(self.cfg, prompt, kind)
+        cmd = agent_cmd(self.cfg, prompt, kind, wt)
         r = subprocess.run(cmd, cwd=wt, capture_output=True, text=True)
         stamp = datetime.datetime.now().strftime("%H%M%S")
         (self.state / "runs" / f"{n}-{kind}-{stamp}.json").write_text(r.stdout or r.stderr)
