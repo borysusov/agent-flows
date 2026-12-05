@@ -18,16 +18,18 @@ nf = load("night_flow", HERE / "night-flow")
 guard = load("guard", HERE.parent / "hooks" / "guard.py")
 
 
-def issue(n, lane=None, blocked_by=(), assignees=(), has_branch=False, state="OPEN", label=True):
-    labels = (["ready-for-agent"] if label else []) + ([f"lane:{lane}"] if lane else [])
+def issue(n, lane=None, blocked_by=(), assignees=(), has_branch=False, state="OPEN", label=True,
+          spec=False, sub_issues=0):
+    labels = (["night-flow:tonight"] if label else []) + ([f"lane:{lane}"] if lane else []) + (["spec"] if spec else [])
     return {"number": n, "title": f"t{n}", "state": state, "labels": labels,
+            "subIssuesSummary": {"total": sub_issues},
             "assignees": list(assignees), "has_branch": has_branch,
             "blockedBy": [{"number": b, "state": s} for b, s in blocked_by]}
 
 
 class Pick(unittest.TestCase):
     def pick(self, cands, running=None, cap=2):
-        return nf.pick(cands, running or {}, cap, "ready-for-agent")
+        return nf.pick(cands, running or {}, cap, "night-flow:tonight")
 
     def test_different_lanes_run_together_up_to_cap(self):
         cands = [issue(1, "text"), issue(2, "math"), issue(3, "ui")]
@@ -49,6 +51,10 @@ class Pick(unittest.TestCase):
                  issue(3, "c", state="CLOSED"), issue(4, "d", label=False)]
         self.assertEqual(self.pick(cands), [])
 
+    def test_never_picks_a_spec(self):
+        cands = [issue(1, "a", spec=True), issue(2, "b", sub_issues=3), issue(3, "c")]
+        self.assertEqual(self.pick(cands), [3])
+
     def test_cap_counts_running(self):
         self.assertEqual(self.pick([issue(2, "b")], running={1: "lane:a"}, cap=1), [])
 
@@ -64,6 +70,19 @@ class TicketMarkdown(unittest.TestCase):
         self.assertIn("Use ints only.", md)
         self.assertIn("Keep it in math.js.", md)
         self.assertNotIn("backdoor", md)
+
+
+class SpecAndTonight(unittest.TestCase):
+    def test_parent_from_github_or_body(self):
+        self.assertEqual(nf.parent_number({"parent": {"number": 1}, "body": ""}), 1)
+        self.assertEqual(nf.parent_number({"parent": None, "body": "## Parent\n\n#7\n\n## What"}), 7)
+        self.assertIsNone(nf.parent_number({"parent": None, "body": "no parent"}))
+
+    def test_tonight_lists_every_ticket_and_marks_this_one(self):
+        snap = {"tickets": [2, 3], "titles": {"2": "Delete", "3": "Search"}, "lanes": {"2": "lane:api", "3": "lane:cli"}}
+        md = nf.tonight_markdown(snap, 3)
+        self.assertIn("- #2 Delete [lane:api]\n", md)
+        self.assertIn("- #3 Search [lane:cli]  <- this ticket", md)
 
 
 class Guard(unittest.TestCase):
