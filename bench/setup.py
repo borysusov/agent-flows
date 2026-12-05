@@ -33,6 +33,12 @@ LABELS = {
     "ready-for-human": "bfd4f2",
     "wontfix": "ffffff",
 }
+MODEL = "claude-opus-5-5"
+B_PROMPT = (
+    "/mattpocock-skills:implement-spec The spec is issue #1 in this repo's GitHub Issues; "
+    "its tickets are its sub-issues #2-#12.{answers} You run unattended: nobody will answer questions."
+)
+ANSWERS = " Comments by the repo owner on these issues are the owner's decisions."  # B-answers only
 COMMIT_ENV = {
     "GIT_AUTHOR_NAME": "bench",
     "GIT_AUTHOR_EMAIL": "bench@example.invalid",
@@ -314,24 +320,17 @@ def copy_answers(src, dst, yes=False):
     print(f"{len(answers)} comments copied from {src} to {dst}")
 
 
-MODEL = "claude-opus-5-5"
-B_PROMPT = (
-    "/mattpocock-skills:implement-spec The spec is issue #1 in this repo's GitHub Issues; "
-    "its tickets are its sub-issues #2-#12.{answers} You run unattended: nobody will answer questions."
-)
-ANSWERS = " Comments by the repo owner on these issues are the owner's decisions."  # B-answers only
-
-
 def prompt(name):
     """The command for one run, so nobody copies a prompt by hand. B-clean must not hint that answers exist."""
     if name == "A":  # the evening prep; it prints the night's start command at the end
         return f'cd ~/bench/nf-bench-script && claude --model {MODEL} "/night-flow:prep"'
-    if name not in ("B-clean", "B-answers"):
-        sys.exit(f"unknown run {name!r}\n{__doc__}")
-    repo, answers = {
+    b_runs = {
         "B-clean": ("nf-bench-spec-clean", ""),
         "B-answers": ("nf-bench-spec-answers-2", ANSWERS),
-    }[name]
+    }
+    if name not in b_runs:
+        sys.exit(f"unknown run {name!r}\n{__doc__}")
+    repo, answers = b_runs[name]
     text = B_PROMPT.format(answers=answers)
     return (
         f'cd ~/bench/{repo} && start=$(date +%s) && caffeinate -i claude -p "{text}" --model {MODEL} '
