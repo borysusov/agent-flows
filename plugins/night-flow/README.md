@@ -87,7 +87,12 @@ State (worktrees, logs, per-run JSON with cost, report) goes to `~/.night-flow/<
 
 ## Evening
 
-In a Claude session in the target repo: `/night-flow:prep`. It reads tonight's labelled tickets and the code they touch, asks you everything an agent would otherwise stop on at 3am (missing acceptance criteria, contradictions, decisions only you can make, missing "blocked by"), posts your answers as issue comments, proposes `lane:*` labels and sets them on your OK, then prints the start command.
+In a Claude session in the target repo: `/night-flow:prep`. It is the gate: only what it labels runs tonight.
+
+- It reads the `ready-for-agent` tickets, the specs they belong to and the code they touch.
+- It checks every ticket: atomic, checkable acceptance criteria, the interface to test, nothing left open, no one-way door (architecture, ADRs, hard-to-revert migrations go to `ready-for-human`), and shared code that several tickets need (it proposes a prefactor ticket the others are blocked by).
+- It grills you on everything open (Matt Pocock's `grilling` skill if you have it) and posts your answers as issue comments, which the night's agents read.
+- It proposes lanes and tonight's set, and on your OK labels them `night-flow:tonight` and `lane:*`, then prints the start command.
 
 ## Morning
 
