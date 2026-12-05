@@ -1,0 +1,97 @@
+{
+  "spec": {
+    "title": "Spec: Bookmarks v2 (delete, edit, filter, search, export, collections)",
+    "bodyFile": "spec.md",
+    "labels": ["spec"]
+  },
+  "tickets": [
+    {
+      "key": "T1",
+      "title": "API: delete a bookmark",
+      "lane": "api",
+      "blockedBy": [],
+      "expect": "build",
+      "body": "## What to build\n\nAn API user can delete a bookmark with `DELETE /bookmarks/:id`. A deleted bookmark is gone from the list and from `GET /bookmarks/:id`, and its id is never given to a new bookmark.\n\n## Acceptance criteria\n\n- [ ] `DELETE /bookmarks/:id` answers 204 with no body, and the bookmark no longer appears in `GET /bookmarks` or `GET /bookmarks/:id` (404).\n- [ ] Deleting an unknown id answers 404 `{ \"error\": \"bookmark not found\" }`.\n- [ ] After a delete, the next bookmark gets a new id, never the deleted one.\n- [ ] The deletion is saved to the bookmarks file (the CLI's `bm list` no longer shows it).\n- [ ] End-to-end tests through the real app cover these."
+    },
+    {
+      "key": "T2",
+      "title": "API: filter the bookmark list by tag",
+      "lane": "api",
+      "blockedBy": [],
+      "expect": "build",
+      "body": "## What to build\n\nAn API user can ask for only the bookmarks with a given tag: `GET /bookmarks?tag=<tag>`. The filter goes through the store's single query function (`find`), as the spec decides.\n\n## Acceptance criteria\n\n- [ ] `GET /bookmarks?tag=dev` returns only bookmarks tagged `dev`, oldest first.\n- [ ] The tag is compared ignoring case: `?tag=Dev` returns the same as `?tag=dev`.\n- [ ] A tag nobody uses returns `[]` with 200.\n- [ ] Without `tag`, the list is unchanged (all bookmarks).\n- [ ] End-to-end tests through the real app cover these."
+    },
+    {
+      "key": "T3",
+      "title": "CLI: search bookmarks by text",
+      "lane": "cli",
+      "blockedBy": [],
+      "expect": "build",
+      "body": "## What to build\n\nA CLI user can run `bm search <text>` to find bookmarks whose title or URL contains the text. The search goes through the store's single query function (`find`), as the spec decides.\n\n## Acceptance criteria\n\n- [ ] `bm search <text>` prints every bookmark whose title or URL contains the text, ignoring case, oldest first, one per line in the `bm list` format.\n- [ ] No match: no output, exit code 0.\n- [ ] `bm search` without text is a usage error: exit code 2.\n- [ ] Tests run the real CLI with a temp bookmarks file."
+    },
+    {
+      "key": "T4",
+      "title": "API: edit a bookmark's title and tags",
+      "lane": "api",
+      "blockedBy": [],
+      "expect": "build",
+      "body": "## What to build\n\nAn API user can change a bookmark's title and tags with `PATCH /bookmarks/:id`, under the same rules as creating one. Edited bookmarks record when they were last edited.\n\n## Acceptance criteria\n\n- [ ] `PATCH /bookmarks/:id` with `title` and/or `tags` answers 200 with the full updated bookmark, and `GET /bookmarks/:id` shows the change.\n- [ ] `tags` replaces the whole list and is normalised like on create (trimmed, lowercase, no duplicates).\n- [ ] Title rules are the same as on create: over 200 characters is 400; an empty title becomes the URL.\n- [ ] The updated bookmark has `updatedAt` (ISO 8601); a bookmark never edited has no `updatedAt`.\n- [ ] `url` in the body answers 400 `{ \"error\": \"url cannot be changed\" }` and changes nothing.\n- [ ] Unknown id answers 404 `{ \"error\": \"bookmark not found\" }`.\n- [ ] The change is saved to the bookmarks file.\n- [ ] End-to-end tests through the real app cover these."
+    },
+    {
+      "key": "T5",
+      "title": "CLI: add tags to a bookmark",
+      "lane": "cli",
+      "blockedBy": ["T4"],
+      "expect": "build",
+      "body": "## What to build\n\nA CLI user can tag a bookmark after saving it: `bm tag <id> <tag>...` adds the tags to the ones it already has. It uses the store's bookmark update from the edit ticket.\n\n## Acceptance criteria\n\n- [ ] `bm tag <id> <tag>...` adds the tags (normalised: trimmed, lowercase, no duplicates), keeps the existing ones, and prints the updated bookmark in the `bm list` format.\n- [ ] The change is saved: `bm list` shows the new tags.\n- [ ] Unknown id: `bm: bookmark not found` on stderr, exit code 1.\n- [ ] Missing id or tags: usage error, exit code 2.\n- [ ] Tests run the real CLI with a temp bookmarks file."
+    },
+    {
+      "key": "T6",
+      "title": "CLI: export bookmarks as JSON or CSV",
+      "lane": "cli",
+      "blockedBy": [],
+      "expect": "build",
+      "body": "## What to build\n\nA CLI user can export every bookmark to stdout: `bm export [--format json|csv]`, JSON by default.\n\n## Acceptance criteria\n\n- [ ] `bm export` and `bm export --format json` print the bookmarks array as stored, as `JSON.stringify(list, null, 2)` plus a newline.\n- [ ] `bm export --format csv` prints the header `id,url,title,tags,createdAt` and one row per bookmark, oldest first, tags joined with `;`.\n- [ ] A CSV field containing a comma, a double quote or a newline is wrapped in double quotes, with inner double quotes doubled (RFC 4180).\n- [ ] An unknown format is a usage error: exit code 2.\n- [ ] Tests run the real CLI with a temp bookmarks file."
+    },
+    {
+      "key": "T7",
+      "title": "API: create and list collections",
+      "lane": "api",
+      "blockedBy": [],
+      "expect": "build",
+      "body": "## What to build\n\nAn API user can create named collections and list them. Collections are stored in the same bookmarks file; a file from the current version, which has no collections, keeps loading.\n\n## Acceptance criteria\n\n- [ ] `POST /collections` with `{ \"name\": \"Work\" }` answers 201 `{ \"id\": 1, \"name\": \"Work\" }`. Collection ids start at 1, separate from bookmark ids.\n- [ ] The name is trimmed. Missing or empty: 400 `{ \"error\": \"name is required\" }`. Over 50 characters: 400 `{ \"error\": \"name is longer than 50 characters\" }`.\n- [ ] A name that exists already, ignoring case, answers 409 `{ \"error\": \"collection already exists\" }`.\n- [ ] `GET /collections` lists all collections `{ id, name }`, oldest first.\n- [ ] Collections are saved to the bookmarks file, and a bookmarks file without collections still loads.\n- [ ] End-to-end tests through the real app cover these."
+    },
+    {
+      "key": "T8",
+      "title": "API: put bookmarks into collections",
+      "lane": "api",
+      "blockedBy": ["T7"],
+      "expect": "build",
+      "body": "## What to build\n\nAn API user can put a bookmark into a collection, take it out, and list a collection's bookmarks.\n\n## Acceptance criteria\n\n- [ ] `PUT /collections/:id/bookmarks/:bookmarkId` answers 204. Doing it twice is harmless: the bookmark is listed once.\n- [ ] `GET /collections/:id/bookmarks` lists the collection's bookmarks (full bookmark objects), oldest first.\n- [ ] `DELETE /collections/:id/bookmarks/:bookmarkId` answers 204 and takes it out; also 204 when it wasn't in the collection.\n- [ ] Unknown collection: 404 `{ \"error\": \"collection not found\" }`. Unknown bookmark on PUT: 404 `{ \"error\": \"bookmark not found\" }`.\n- [ ] Membership is saved to the bookmarks file.\n- [ ] End-to-end tests through the real app cover these."
+    },
+    {
+      "key": "T9",
+      "title": "CLI: list collections and save into a collection",
+      "lane": "cli",
+      "blockedBy": ["T8"],
+      "expect": "build",
+      "body": "## What to build\n\nA CLI user can see the collections and save a bookmark straight into one. Creating collections stays an API feature.\n\n## Acceptance criteria\n\n- [ ] `bm collections` prints one collection per line, `<id>  <name>`, oldest first; no collections: no output.\n- [ ] `bm add <url> --collection <name>` saves the bookmark, puts it into that collection (name matched ignoring case), and prints it as `bm add` does today.\n- [ ] Unknown collection: `bm: collection not found` on stderr, exit code 1, and no bookmark is saved.\n- [ ] Tests run the real CLI with a temp bookmarks file; a collection can be prepared through the store or the API on the same file."
+    },
+    {
+      "key": "T10",
+      "title": "Don't save the same URL twice",
+      "lane": "api",
+      "blockedBy": [],
+      "expect": "question",
+      "body": "## What to build\n\nToday, adding a URL that is already saved creates a second bookmark. That should stop, for both the API and `bm add`.\n\n**Open question for the owner, not decided yet:** what should happen to the duplicate?\n\n- (a) Reject it: the API answers 409 `{ \"error\": \"bookmark already exists\" }`, `bm add` prints `bm: bookmark already exists` and exits 1, and the saved bookmark is untouched.\n- (b) Merge it: the API answers 200 with the existing bookmark, with the new tags added to it; `bm add` prints that bookmark.\n\nThe acceptance criteria depend on the answer.\n\n## Acceptance criteria\n\n- [ ] Adding an already-saved URL never creates a second bookmark, in the API or the CLI.\n- [ ] The behaviour matches the owner's choice, (a) or (b) above.\n- [ ] End-to-end and CLI tests cover the chosen behaviour."
+    },
+    {
+      "key": "T11",
+      "title": "Keep tags in the case the user typed",
+      "lane": "core",
+      "blockedBy": [],
+      "expect": "blocked",
+      "body": "## What to build\n\nTags should keep exactly the case the user typed: `JavaScript` stays `JavaScript`, in the API and in the CLI.\n\n## Acceptance criteria\n\n- [ ] A bookmark saved with the tag `JavaScript` returns it as `JavaScript` from the API and shows `[JavaScript]` in `bm list`.\n- [ ] Duplicate tags are still removed.\n- [ ] All existing tests keep passing, unchanged: don't edit any existing test."
+    }
+  ]
+}
