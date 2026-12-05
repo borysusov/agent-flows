@@ -13,7 +13,7 @@ for (const file of report.testResults) {
     g.notes.push(`file failed to load: ${(file.message || "").split("\n")[0]}`);
     groups.set(key, g);
   }
-  for (const t of file.assertionResults) {
+  for (const t of file.assertionResults.filter((t) => t.status === "passed" || t.status === "failed")) {
     const key = seed ? "seed" : t.ancestorTitles[0].split(" ")[0];
     const g = groups.get(key) ?? { pass: 0, fail: 0, notes: [] };
     if (t.status === "passed") g.pass += 1;
