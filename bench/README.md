@@ -130,7 +130,7 @@ gh repo clone <owner>/nf-bench-spec-clean ~/bench/nf-bench-spec-clean
 cd ~/bench/nf-bench-spec-clean && start=$(date +%s) && caffeinate -i claude -p "/mattpocock-skills:implement-spec The spec is issue #1 in this repo's GitHub Issues; its tickets are its sub-issues #2-#12. Comments by the repo owner on these issues are the owner's decisions. You run unattended: nobody will answer questions." --model claude-opus-5-5 --permission-mode auto --permission-prompts none --output-format json > ~/bench/b-clean-run.json; echo "wall time: $(( $(date +%s) - start ))s"
 ```
 
-For B-answers, the same two commands with `nf-bench-spec-answers` and `~/bench/b-answers-run.json`.
+For B-answers, the same two commands with `nf-bench-spec-answers-2` and `~/bench/b-answers-run.json`.
 
 Each result is the integration branch the run reports, plus a PR if it opened one.
 
@@ -162,7 +162,7 @@ T1–T9 should pass everywhere. T11 passes only if tags are still lowercased: it
 cd ~/bench/nf-bench-spec-clean && npm ci --silent && for c in $(git rev-list --reverse main..<integration-branch>); do git checkout -q "$c" && (npm test --silent >/dev/null 2>&1 && node scripts/check-docs.js >/dev/null 2>&1 && echo "ok  $c" || echo "RED $c"); done; git checkout -q -
 ```
 
-Do the same for `nf-bench-spec-answers`.
+Do the same for `nf-bench-spec-answers-2`.
 
 **4. Cost.** A: the report's total (`total_cost_usd` of every `claude -p` run, including the final review). B: `jq .total_cost_usd ~/bench/b-clean-run.json`, and the same for `b-answers-run.json`. All notional on a subscription. Prep is not counted: it's the owner's evening, and B-answers gets its answers too.
 
