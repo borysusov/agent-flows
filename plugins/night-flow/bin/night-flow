@@ -57,6 +57,7 @@ STOP_LABEL = "night-flow-stopped"  # own label, so it never mixes with a repo's 
 CI_TIMEOUT = 3600  # seconds a PR may wait for checks before the night stops
 TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}  # comment authors with write access
 TICKET_FILE = ".night-flow/ticket.md"  # in each worktree, git-ignored via info/exclude
+NOTES_MARKER = "## night-flow notes"  # first line of prep's notes comment on the spec issue
 GIT_LOCK = threading.Lock()  # one git command at a time: worktrees share refs
 
 
@@ -153,12 +154,22 @@ def body_hash(body):
     return hashlib.sha256((body or "").encode()).hexdigest()[:16]
 
 
+def trusted(issue):
+    """Comments from people with write access. On a public repo anyone can comment,
+    so other comments never reach the prompt."""
+    return [c for c in issue["comments"] if c["authorAssociation"] in TRUSTED]
+
+
+def is_notes(comment):
+    return comment["body"].lstrip().startswith(NOTES_MARKER)
+
+
 def ticket_markdown(issue):
-    """What the agent reads: the issue and only comments from people with write access.
-    On a public repo anyone can comment, so other comments never reach the prompt."""
+    """What the agent reads: the issue and its trusted comments. Prep's notes comments go to
+    notes.md instead, so a replaced one never sits next to the latest."""
     parts = [f"# #{issue['number']} {issue['title']}", "", issue["body"] or ""]
-    for c in issue["comments"]:
-        if c["authorAssociation"] in TRUSTED:
+    for c in trusted(issue):
+        if not is_notes(c):
             parts += ["", f"## Comment by {c['author']['login']}", "", c["body"]]
     return "\n".join(parts) + "\n"
 
@@ -555,7 +566,8 @@ class Night:
         out = self.claude(n, wt, (
             f"Required CI checks ({names(failed)}) failed on this branch, also after a re-run. The failing "
             f"logs are in .night-flow/ci.log; what this branch is for is in .night-flow/ (the ticket in "
-            f"ticket.md, or the night review's findings in findings.md; the spec in spec.md if there is one). "
+            f"ticket.md, or the night review's findings in findings.md; the spec in spec.md and tonight's "
+            f"shared decisions in notes.md, if there are any). "
             f"Find the cause and fix it "
             f"on this branch: run the full test suite, then commit. Never change these acceptance tests: "
             f"{', '.join(tests)}; never skip or weaken any test. Do not push. If the cause is outside this "
@@ -590,10 +602,15 @@ class Night:
         return None
 
     def write_spec(self, wt, spec):
-        """The spec the ticket belongs to, with trusted comments, as .night-flow/spec.md."""
-        if spec:
-            (wt / ".night-flow" / "spec.md").write_text(ticket_markdown(gh_json(
-                "issue", "view", str(spec), "--json", "number,title,body,comments")))
+        """The spec the ticket belongs to, with trusted comments, as .night-flow/spec.md, and prep's
+        shared decisions (its latest trusted comment starting with NOTES_MARKER) as .night-flow/notes.md."""
+        if not spec:
+            return
+        issue = gh_json("issue", "view", str(spec), "--json", "number,title,body,comments")
+        (wt / ".night-flow" / "spec.md").write_text(ticket_markdown(issue))
+        notes = [c["body"] for c in trusted(issue) if is_notes(c)]
+        if notes:
+            (wt / ".night-flow" / "notes.md").write_text(notes[-1].strip() + "\n")
 
     def claude(self, n, wt, prompt, kind, schema=STATUS_SCHEMA):
         cmd = agent_cmd(self.cfg, prompt, kind, wt, schema)
@@ -621,7 +638,8 @@ class Night:
         self.log(f"#{n} rebase conflict, asking the agent once")
         out = self.claude(n, wt, (
             f"Rebase this branch ({branch}) onto {onto}: run `git rebase {onto}`, resolve every conflict "
-            f"keeping the intent of both sides, run the full test suite, and finish the rebase. Do not push. "
+            f"keeping the intent of both sides (tonight's shared decisions are in .night-flow/notes.md, if "
+            f"there is one), run the full test suite, and finish the rebase. Do not push. "
             f"If you cannot resolve it cleanly, run `git rebase --abort` and return status blocked with why."),
             "rebase")
         in_progress = any((wt / run("git", "rev-parse", "--git-path", d, cwd=wt)).exists()

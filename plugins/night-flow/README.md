@@ -20,7 +20,7 @@ The script checks each PR every 10 seconds (`NIGHT_FLOW_POLL=<seconds>` changes 
 
 The agent never pushes or merges: `git push` and `gh pr merge` are disallowed in ticket runs, and auto mode blocks unapproved merges too.
 
-The agent never reads the issue from GitHub either (`gh issue` and `gh api` are disallowed). The script writes it to `.night-flow/ticket.md` in the worktree (git-ignored) with only the comments from people with write access, so on a public repo a stranger's comment can't reach the prompt. Next to it go `.night-flow/spec.md` (the spec the ticket belongs to, same filtering) and `.night-flow/tonight.md` (every ticket tonight), so each agent builds its own ticket as part of the whole: it follows the spec's decisions, reuses shared code, and leaves what a sibling ticket owns alone. If the issue text changed after the night started, the ticket stops: it was reviewed before, not after.
+The agent never reads the issue from GitHub either (`gh issue` and `gh api` are disallowed). The script writes it to `.night-flow/ticket.md` in the worktree (git-ignored) with only the comments from people with write access, so on a public repo a stranger's comment can't reach the prompt. Next to it go `.night-flow/spec.md` (the spec the ticket belongs to, same filtering), `.night-flow/notes.md` (prep's shared decisions, see Evening) and `.night-flow/tonight.md` (every ticket tonight), so each agent builds its own ticket as part of the whole: it follows the spec's decisions, reuses shared code, and leaves what a sibling ticket owns alone. If the issue text changed after the night started, the ticket stops: it was reviewed before, not after.
 
 ## What the script checks after each agent
 
@@ -115,8 +115,9 @@ State (worktrees, logs, per-run JSON with cost, report) goes to `~/.night-flow/<
 In a Claude session in the target repo: `/night-flow:prep`. It is the gate: only what it labels runs tonight.
 
 - It reads the `ready-for-agent` tickets, the specs they belong to and the code they touch.
-- It checks every ticket: atomic, checkable acceptance criteria, the interface to test, nothing left open, no one-way door (architecture, ADRs, hard-to-revert migrations go to `ready-for-human`), and shared code that several tickets need (it proposes a prefactor ticket the others are blocked by).
+- It checks every ticket: atomic, checkable acceptance criteria, the interface to test, nothing left open, no one-way door (architecture, ADRs, hard-to-revert migrations go to `ready-for-human`), and new code that several tickets share. Shared code with behaviour of its own gets a prefactor ticket the others are blocked by; one with none (an error class, a type) goes into the first ticket that uses it.
 - It grills you on everything open (Matt Pocock's `grilling` skill if you have it) and posts your answers as issue comments, which the night's agents read.
+- It posts the shared decisions (conventions, shared errors, what a missing record returns, where shared lookups live) as a short comment on the spec issue whose first line is `## night-flow notes`. The script writes the latest such comment from someone with write access to `.night-flow/notes.md` for every agent of a ticket under that spec. The review and its fix agent get the spec and notes of the night's first spec.
 - It proposes lanes and tonight's set, and on your OK labels them `night-flow:tonight` and `lane:*`, then prints the start command.
 
 ## Morning

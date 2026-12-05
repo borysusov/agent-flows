@@ -9,7 +9,7 @@ Review the night `$ARGUMENTS`. The current directory is a throwaway checkout of 
 1. `git fetch origin --tags`, then confirm `night-start-$ARGUMENTS` resolves and `git diff night-start-$ARGUMENTS..HEAD` is non-empty.
 2. The spec is `.night-flow/spec.md` (the parent issue, if the tickets have one) and the merged tickets in `.night-flow/tickets.md` (the issues plus comments from people with write access). Don't fetch issues from GitHub.
 3. Review `git diff night-start-$ARGUMENTS..HEAD` yourself on two separate axes:
-   - **Standards**: the repo's documented rules (AGENTS.md, CLAUDE.md, coding standards, lint config).
+   - **Standards**: the repo's documented rules (AGENTS.md, CLAUDE.md, coding standards, lint config) and tonight's shared decisions in `.night-flow/notes.md`, if there is one.
    - **Spec**: for each ticket, missing, wrong or unasked-for behaviour. Quote the ticket.
 4. Look hardest where tickets meet: two tickets merged on the same night were never tested together until this branch.
 
