@@ -229,14 +229,14 @@ class Night:
     def work(self, issue):
         n = issue["number"]
         try:
-            self.ticket(issue)
+            self.build_ticket(issue)
         except Exception as e:  # any surprise stops the night, never silently skips
             self.stop(n, f"error: {e}")
         finally:
             with self.lock:
                 self.running.pop(n, None)
 
-    def ticket(self, issue):
+    def build_ticket(self, issue):
         n = issue["number"]
         slug = re.sub(r"[^a-z0-9]+", "-", issue["title"].lower()).strip("-")[:40]
         branch = f"ticket/{n}-{slug}"
