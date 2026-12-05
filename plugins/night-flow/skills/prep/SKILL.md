@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 Prepare tonight's night-flow run for the repo in the current directory, together with the owner. The night builds only the tickets you label `night-flow:tonight` here, and nobody will answer its agents' questions, so everything open gets settled now. Change no code.
 
-1. **Read.** `.night-flow.json` (the night's label defaults to `night-flow:tonight`). The candidates are the open issues labelled `ready-for-agent`: `gh issue list --label ready-for-agent --state open --json number,title,body,labels`. For each, `gh issue view <n> --json comments,blockedBy,parent`. Read each spec they belong to (the parent issue), the project's AGENTS.md / CLAUDE.md and ADRs, and enough of the code to know which files each ticket will touch. A spec is never a ticket: it must not get `night-flow:tonight`.
+1. **Read.** `.night-flow.json` (the night's label defaults to `night-flow:tonight`). The candidates are the open issues labelled `ready-for-agent`: `gh issue list --label ready-for-agent --state open --limit 500 --json number,title,body,labels`. For each, `gh issue view <n> --json comments,blockedBy,parent`. Read each spec they belong to (the parent issue), the project's AGENTS.md / CLAUDE.md and ADRs, and enough of the code to know which files each ticket will touch. A spec is never a ticket: it must not get `night-flow:tonight`.
 2. **Check every ticket** and note what's wrong:
    - small and atomic: one behaviour, fits one agent's context;
    - acceptance criteria a test can check, and the interface to test them through (the night's test writer needs both);
