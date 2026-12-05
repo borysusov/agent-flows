@@ -76,19 +76,29 @@ Each repo gets:
 
 ## Run A: night-flow
 
-`AGENT_FLOWS` is a checkout of this repo whose night-flow has the prep gate (the `night-flow-prep-gate` branch, PR #10, or `main` once it's merged). Same model as B: `claude-opus-5-5`, set in `.night-flow.json`.
+Set up the way a new user would, from `main` with the prep gate (PR #10) merged. Same model as B: `claude-opus-5-5`, set in `.night-flow.json`.
 
 ```bash
 gh repo clone <owner>/nf-bench-script ~/bench/nf-bench-script
 ```
 
+```bash
+claude plugin marketplace add borysusov/agent-flows
+```
+
+```bash
+claude plugin install night-flow@agent-flows
+```
+
+If the marketplace was added before, run `claude plugin marketplace update agent-flows` first.
+
 **1. Evening prep**, with the owner at the keyboard:
 
 ```bash
-cd ~/bench/nf-bench-script && claude --plugin-dir "$AGENT_FLOWS/plugins/night-flow" --model claude-opus-5-5
+cd ~/bench/nf-bench-script && claude --model claude-opus-5-5
 ```
 
-In that session run `/night-flow:prep`. Answer its questions as you would for a real project. It writes your answers as issue comments, may file prefactor tickets, and labels tonight's set `night-flow:tonight` plus `lane:*`. Note your answer on T10 (#11): reject, merge, or none.
+In that session run `/night-flow:prep`. Answer its questions as you would for a real project. It writes your answers as issue comments, may file prefactor tickets, and labels tonight's set `night-flow:tonight` plus `lane:*`. At the end it prints the start command. Note your answer on T10 (#11): reject, merge, or none.
 
 **2. Copy the answers to B-answers**, before anything else runs:
 
@@ -100,8 +110,10 @@ It copies the comments written by people with write access on #1–#12. Tickets 
 
 **3. The night:**
 
+The command prep printed, in a terminal (not inside Claude), from `~/bench/nf-bench-script`. It looks like:
+
 ```bash
-cd ~/bench/nf-bench-script && caffeinate -i "$AGENT_FLOWS/plugins/night-flow/bin/night-flow" start
+caffeinate -i <plugin-dir>/bin/night-flow start
 ```
 
 The night reviews its own branch at the end, and `night-flow report` prints the report with the review. State, logs and per-run costs are in `~/.night-flow/<owner>-nf-bench-script/<date>/`.
