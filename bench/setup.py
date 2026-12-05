@@ -4,6 +4,9 @@
   bench/setup.py create <owner>/<name>     new public repo: seed commit, settings, ruleset, labels, issues
   bench/setup.py verify <owner>/<name>     check one repo is set up as expected
   bench/setup.py compare <repo-a> <repo-b> check two repos are identical (seed commit, issues, edges)
+  bench/setup.py copy-answers <from> <to>  copy the owner's issue comments (prep answers) to the same issues
+
+Tickets get `ready-for-agent` only: lanes and tonight's set are /night-flow:prep's job.
 
 The seed commit has a fixed author and date, so every repo gets the same commit SHA.
 Python 3 and a signed-in `gh`, nothing else.
@@ -18,9 +21,8 @@ from pathlib import Path
 
 BENCH = Path(__file__).resolve().parent
 SEED = BENCH / "seed"
-LANES = {"api": "1d76db", "cli": "5319e7", "core": "fbca04"}
 LABELS = {"ready-for-agent": "0e8a16", "spec": "c5def5", "needs-triage": "ededed", "needs-info": "d876e3",
-          "ready-for-human": "bfd4f2", "wontfix": "ffffff", **{f"lane:{k}": v for k, v in LANES.items()}}
+          "ready-for-human": "bfd4f2", "wontfix": "ffffff"}
 COMMIT_ENV = {"GIT_AUTHOR_NAME": "bench", "GIT_AUTHOR_EMAIL": "bench@example.invalid",
               "GIT_COMMITTER_NAME": "bench", "GIT_COMMITTER_EMAIL": "bench@example.invalid",
               "GIT_AUTHOR_DATE": "2026-12-01T00:00:00Z", "GIT_COMMITTER_DATE": "2026-12-01T00:00:00Z"}
@@ -86,14 +88,14 @@ def create(repo):
     for t in tickets:  # blockers come first in the file, so their numbers exist
         body = f"## Parent\n\n#{spec_n}\n\n{t['body']}"
         url = run("gh", "issue", "create", "-R", repo, "--title", t["title"], "--body", body,
-                  "--label", "ready-for-agent", "--label", f"lane:{t['lane']}")
+                  "--label", "ready-for-agent")
         number[t["key"]] = int(url.rsplit("/", 1)[1])
         run("gh", "issue", "edit", str(spec_n), "-R", repo, "--add-sub-issue", str(number[t["key"]]))
         for b in t["blockedBy"]:
             blocker_id = api(f"repos/{repo}/issues/{number[b]}")["id"]
             api(f"repos/{repo}/issues/{number[t['key']]}/dependencies/blocked_by", "-X", "POST",
                 "-F", f"issue_id={blocker_id}")
-        print(f"#{number[t['key']]} {t['title']} [lane:{t['lane']}]"
+        print(f"#{number[t['key']]} {t['title']}"
               + (f" blocked by {', '.join('#' + str(number[b]) for b in t['blockedBy'])}" if t["blockedBy"] else ""))
     verify(repo)
 
@@ -136,12 +138,30 @@ def verify(repo):
         want = sorted(by_title[next(x["title"] for x in tickets if x["key"] == b)]["number"] for b in t["blockedBy"])
         if i["blockedBy"] != want:
             problems.append(f"#{i['number']} blocked by {i['blockedBy']}, expected {want}")
-        if sorted(i["labels"]) != sorted(["ready-for-agent", f"lane:{t['lane']}"]):
+        if i["labels"] != ["ready-for-agent"]:
             problems.append(f"#{i['number']} labels {i['labels']}")
     print(f"{repo}: main {s['main'][:7]}, {len(s['issues'])} issues, required checks {s['required_checks']}")
     if problems:
         sys.exit("NOT OK:\n- " + "\n- ".join(problems))
     print("OK")
+
+
+def copy_answers(src, dst):
+    """Copy the comments people with write access wrote on the bench issues (the prep answers)
+    to the same issue numbers in another bench repo, so both runs get the same human input."""
+    _, tickets = plan()
+    copied = 0
+    for n in range(1, len(tickets) + 2):  # the spec and the tickets; prep's new issues are not copied
+        comments = json.loads(run("gh", "issue", "view", str(n), "-R", src, "--json", "comments"))["comments"]
+        for c in comments:
+            if c["authorAssociation"] not in ("OWNER", "MEMBER", "COLLABORATOR"):
+                continue
+            if c["body"].startswith(("night-flow ", "Merged into night/")):  # the night's own comments
+                continue
+            run("gh", "issue", "comment", str(n), "-R", dst, "--body", c["body"])
+            copied += 1
+            print(f"#{n}: copied a comment ({len(c['body'])} chars)")
+    print(f"{copied} comments copied from {src} to {dst}")
 
 
 def compare(a, b):
@@ -160,5 +180,7 @@ if __name__ == "__main__":
         verify(args[0])
     elif cmd == "compare" and len(args) == 2:
         compare(*args)
+    elif cmd == "copy-answers" and len(args) == 2:
+        copy_answers(*args)
     else:
         sys.exit(__doc__)
