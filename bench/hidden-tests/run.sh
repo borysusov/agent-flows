@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run the hidden acceptance tests (plus the seed's original tests) against a checkout.
-#   bench/hidden-tests/run.sh <path-to-checkout>
+#   [BENCH_T10=stop|reject|merge] bench/hidden-tests/run.sh <path-to-checkout>
 # The tests are copied into <checkout>/bench-hidden/ for the run and removed afterwards.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
