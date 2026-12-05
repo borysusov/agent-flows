@@ -32,7 +32,8 @@ After an agent answers `done`, the script checks:
 | Implementer (`/night-flow:ticket`) | after the test writer | at least one new commit; no acceptance test changed; every `gates` command passes. Then rebase, push, PR, CI. |
 | Rebase agent | when `git rebase` onto the night branch conflicts | no rebase left in progress, and the branch now contains the night branch. Then push and CI. |
 | CI fix agent | when a required check is still red after one re-run | at least one new commit; no acceptance test changed; every `gates` command passes. Then rebase, push, CI; still red stops the ticket. |
-| Review (`/night-flow:review`) | after the last ticket, if any merged; again with `night-flow review` | nothing: its message goes into the report, after its status if that isn't `done`. If it crashes, the report comes without it. |
+| Review (`/night-flow:review`) | after the last ticket, if any merged; again with `night-flow review` | no checks on the code: its message goes into the report, after its status if that isn't `done`. A `done` with findings starts the review fix agent. If it crashes, the report comes without it. |
+| Review fix agent (`/night-flow:fix`) | after the review, if it has findings; after `setup`, on a `review-fix/<date>-<time>` branch from the night branch | at least one new commit; no acceptance test of tonight's tickets changed; every `gates` command passes. Then rebase, push, PR into the night branch, CI (one CI fix attempt). The report marks each finding fixed or left. |
 
 The script never runs the tests itself: the required CI checks do. Nothing checks that the test writer's tests failed before the code existed, that it committed only tests, or that the rebase agent left the acceptance tests alone.
 
