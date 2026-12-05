@@ -12,8 +12,10 @@ It follows the shape of Matt Pocock's [`implement-spec`](https://github.com/matt
 2. It snapshots the open issues labelled `night-flow:tonight`, the ones `/night-flow:prep` checked with you this evening. Only those run tonight; a spec (an issue with sub-issues, or labelled `spec`) never runs as a ticket.
 3. A ticket is ready when: it's open, labelled, unassigned, all its "blocked by" issues are closed, and no `ticket/<n>-*` branch exists. Up to `cap` tickets run at once; tickets with the same `lane:*` label run one after another.
 4. For each ticket, in its own worktree: claim it (assign); a test writer (`claude -p "/night-flow:tests <n>"`) commits failing acceptance tests from the ticket alone; a separate implementer (`claude -p "/night-flow:ticket <n>"`) makes them pass, and the ticket stops if it changed those tests; run any extra `gates`; rebase onto the night branch, push, open a PR into `night/<date>`, `gh pr merge --rebase --auto`.
-5. GitHub merges the PR when the required checks pass. The script closes the issue (issues don't auto-close on non-default branches) and picks the next ticket.
-6. When nothing is left, a review agent (`/night-flow:review`) reviews the whole night branch on two axes, standards and spec, using the `code-review` skill if you have it. The review goes into the report, which the script prints.
+5. GitHub merges the PR when the required checks pass. The script closes the issue (issues don't auto-close on non-default branches) and picks the next ticket. A freed slot starts the next ready ticket at once, not on the next poll.
+6. When nothing is left, a review agent (`/night-flow:review`) starts as soon as the last ticket finishes. It reviews the whole night branch on two axes, standards and spec, using the `code-review` skill if you have it. The review goes into the report, which the script prints.
+
+The script checks each PR every 10 seconds (`NIGHT_FLOW_POLL=<seconds>` changes it).
 
 The agent never pushes or merges: `git push` and `gh pr merge` are disallowed in ticket runs, and auto mode blocks unapproved merges too.
 

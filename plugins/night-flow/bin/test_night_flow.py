@@ -3,10 +3,15 @@
 import importlib.machinery
 import importlib.util
 import json
+import os
 import subprocess
 import sys
+import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 
@@ -160,6 +165,59 @@ class AgentCmd(unittest.TestCase):
     def test_never_bare(self):
         # --bare would skip night-flow's own guard hook
         self.assertNotIn("--bare", self.cmd())
+
+
+class Waiting(unittest.TestCase):
+    def test_default_poll_is_10_and_env_overrides(self):
+        path = HERE / "night-flow"
+        with mock.patch.dict(os.environ):
+            os.environ.pop("NIGHT_FLOW_POLL", None)
+            self.assertEqual(load("nf_default", path).POLL, 10)
+            os.environ["NIGHT_FLOW_POLL"] = "3"
+            self.assertEqual(load("nf_env", path).POLL, 3)
+
+    def night(self, tickets):
+        n = nf.Night.__new__(nf.Night)
+        n.cfg = {**nf.DEFAULTS, "cap": 1}
+        n.state = Path(tempfile.mkdtemp())
+        n.lock, n.wake, n.running, n.results, n.stops = threading.Lock(), threading.Event(), {}, {}, []
+        n.log = lambda msg: None
+        n.preflight = lambda: None
+        n.open_night = lambda: {"started": "x", "tickets": tickets}
+        n.started, n.reviewed = {}, []
+
+        def candidates(ts):
+            return [issue(t) for t in ts if str(t) not in n.results and t not in n.running]
+
+        def build_ticket(i):
+            n.started[i["number"]] = time.time()
+            time.sleep(0.2)
+            n.results[str(i["number"])] = {"status": "merged"}
+
+        n.candidates, n.build_ticket = candidates, build_ticket
+        n.review = lambda: n.reviewed.append(time.time())
+        return n
+
+    def test_a_freed_slot_and_the_review_do_not_wait_for_the_poll(self):
+        n = self.night([1, 2])
+        with mock.patch.object(nf, "POLL", 5), mock.patch.object(nf, "gh_json", lambda *a: []), \
+                mock.patch.object(nf, "render_report", lambda state: ""):
+            t0 = time.time()
+            n.run()
+            end = time.time()
+        self.assertLess(n.started[2] - t0, 1.5)   # cap 1: #2 starts when #1 frees the slot, not 5 s later
+        self.assertEqual(len(n.reviewed), 1)
+        self.assertLess(n.reviewed[0] - t0, 2.5)  # and the review starts right after #2
+        self.assertLess(end - t0, 3)
+
+    def test_work_wakes_the_loop_even_when_the_ticket_raises(self):
+        n = self.night([])
+        n.running = {7: "default"}
+        n.build_ticket = mock.Mock(side_effect=RuntimeError("boom"))
+        n.stop_night = lambda *a: None
+        n.work(issue(7))
+        self.assertTrue(n.wake.is_set())
+        self.assertEqual(n.running, {})
 
 
 class Guard(unittest.TestCase):
