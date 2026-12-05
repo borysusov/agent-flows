@@ -8,6 +8,8 @@ Build GitHub issue #$ARGUMENTS of the repo in the current directory, working onl
 
 1. Read the ticket from `.night-flow/ticket.md`: the issue and the comments from people with write access. Read the spec it belongs to from `.night-flow/spec.md` (if there is one) and tonight's other tickets from `.night-flow/tonight.md`: other agents build those in parallel tonight. Don't fetch issues from GitHub yourself (run by hand with no such files: `gh issue view $ARGUMENTS --comments` and its parent issue). State its title. The worktree is set up: night-flow already ran the config's `setup` (for example `npm ci`), if it has one.
    - Build only your own ticket, but as part of the whole: follow the spec's implementation decisions, reuse shared code that already exists, and put logic other tickets will need where the spec says, not inside your feature. Don't build what another ticket tonight owns.
+   - Follow `.night-flow/notes.md`, if there is one: prep's decisions that tonight's tickets share.
+   - Nothing built earlier tonight has shipped: change tonight's code and file formats in place, with no migration and no support for an in-between format.
 2. Another agent already committed failing acceptance tests for this ticket (`git log`: `test: acceptance tests for #$ARGUMENTS`). Your job is to make them pass. Never change, skip or delete them; the script checks. If one contradicts the ticket or can't pass, stop with `blocked` and say which test and why.
 3. Make the acceptance tests pass one at a time, each with the least code that does it. Add a test only where an acceptance criterion has none.
 4. Run the full test suite (and typecheck/lint if the project has them). All must pass.

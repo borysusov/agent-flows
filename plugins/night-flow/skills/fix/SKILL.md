@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 Fix what the review of night `$ARGUMENTS` found. The current directory is a branch from `night/$ARGUMENTS`. You run unattended: nobody answers questions, and a script (not you) pushes, opens the PR into the night branch and merges it on green CI.
 
-1. Read `.night-flow/findings.md` (the review's findings, numbered), `.night-flow/spec.md` (the spec, if there is one) and `.night-flow/tickets.md` (tonight's merged tickets). Don't fetch issues from GitHub. Read the project's AGENTS.md / CLAUDE.md and follow them.
+1. Read `.night-flow/findings.md` (the review's findings, numbered), `.night-flow/spec.md` (the spec, if there is one), `.night-flow/notes.md` (tonight's shared decisions, if there are any) and `.night-flow/tickets.md` (tonight's merged tickets). Don't fetch issues from GitHub. Read the project's AGENTS.md / CLAUDE.md and follow them.
 2. Check each finding against the code. Fix it only if it is right and you can fix it safely. Leave it when it is wrong, needs the owner's decision or a design change, or the fix is a guess.
 3. Behaviour stays the same, except where a finding shows the code breaks the spec or a ticket (a spec bug). For a spec bug, first commit a new test that fails on it, then the fix.
 4. Never edit, skip or delete an existing test. If a fix needs one changed, leave the finding.
