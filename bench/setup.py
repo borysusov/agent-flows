@@ -159,8 +159,14 @@ def copy_answers(src, dst, yes=False):
     to the same issue numbers in another bench repo, so both runs get the same human input.
     GitHub history can't be undone, so without `yes` this only prints what it would do."""
     _, tickets = plan()
+    if src == dst:
+        sys.exit("source and destination are the same repo; nothing was written")
+    issues = range(1, len(tickets) + 2)  # the spec and the tickets; prep's new issues are not copied
+    for n in issues:  # a second run would post every answer twice
+        if json.loads(run("gh", "issue", "view", str(n), "-R", dst, "--json", "comments"))["comments"]:
+            sys.exit(f"{dst} already has comments on #{n}; it is not a fresh bench repo. Nothing was written")
     todo = []
-    for n in range(1, len(tickets) + 2):  # the spec and the tickets; prep's new issues are not copied
+    for n in issues:
         comments = json.loads(run("gh", "issue", "view", str(n), "-R", src, "--json", "comments"))["comments"]
         for c in comments:
             if c["authorAssociation"] not in ("OWNER", "MEMBER", "COLLABORATOR"):
@@ -171,6 +177,8 @@ def copy_answers(src, dst, yes=False):
     print(f"{'copying' if yes else 'would copy'} {len(todo)} comments from {src} to {dst}:")
     for n, body in todo:
         print(f"  #{n}: {len(body)} chars")
+    if not todo and yes:
+        sys.exit("nothing to copy; has prep run on the source repo?")
     if not yes:
         print(f"nothing written. Check the destination is right, then add --yes: copy-answers {src} {dst} --yes")
         return

@@ -25,14 +25,16 @@ def comment(body, assoc="OWNER"):
 class FakeGh:
     """Stands in for setup.run. Canned comments per issue number; records every write."""
 
-    def __init__(self, comments):
-        self.comments = comments  # {issue number: [comment, ...]}
+    def __init__(self, comments, dst=None):
+        self.comments = comments  # {issue number: [comment, ...]} on me/src
+        self.dst = dst or {}      # the same, on me/dst (empty = a fresh repo)
         self.calls = []
 
     def __call__(self, *cmd, **kw):
         self.calls.append(cmd)
         if cmd[:3] == ("gh", "issue", "view"):
-            return json.dumps({"comments": self.comments.get(int(cmd[3]), [])})
+            canned = self.dst if "me/dst" in cmd else self.comments
+            return json.dumps({"comments": canned.get(int(cmd[3]), [])})
         return ""
 
     @property
@@ -86,9 +88,23 @@ class CopyAnswers(unittest.TestCase):
         _, _, gh = call("copy-answers", "--yes", "me/src", "me/dst", gh=FakeGh(ANSWERS))
         self.assertEqual(len(gh.writes), 2)
 
-    def test_plan_never_reads_the_destination(self):
-        _, _, gh = call("copy-answers", "me/src", "me/dst", gh=FakeGh(ANSWERS))
-        self.assertTrue(all("me/dst" not in c for c in gh.calls))
+    def test_same_repo_is_refused(self):
+        code, out, gh = call("copy-answers", "me/src", "me/src", "--yes", gh=FakeGh(ANSWERS))
+        self.assertNotEqual(code, 0)
+        self.assertEqual(gh.writes, [])
+
+    def test_destination_with_comments_is_refused_even_for_the_plan(self):
+        for args in (("copy-answers", "me/src", "me/dst"), ("copy-answers", "me/src", "me/dst", "--yes")):
+            gh = FakeGh(ANSWERS, dst={3: [comment("already here")]})
+            code, out, _ = call(*args, gh=gh)
+            self.assertNotEqual(code, 0)
+            self.assertIn("already has", out)
+            self.assertEqual(gh.writes, [])
+
+    def test_nothing_to_copy_is_an_error_with_yes(self):
+        code, out, gh = call("copy-answers", "me/src", "me/dst", "--yes", gh=FakeGh({}))
+        self.assertNotEqual(code, 0)
+        self.assertEqual(gh.writes, [])
 
 
 class Prompt(unittest.TestCase):

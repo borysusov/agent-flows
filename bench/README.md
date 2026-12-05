@@ -145,7 +145,7 @@ Check that the destination is `nf-bench-spec-answers-2`, then run it again with 
 bench/setup.py copy-answers <owner>/nf-bench-script <owner>/nf-bench-spec-answers-2 --yes
 ```
 
-It copies the comments written by people with write access on #1–#12. Tickets prep created (#13 and up) and labels are not copied. GitHub history can't be undone, so nothing is written without `--yes`.
+It copies the comments written by people with write access on #1–#12. Tickets prep created (#13 and up) and labels are not copied. GitHub history can't be undone, so nothing is written without `--yes`. It also refuses if the destination already has comments (so a second run can't double them) or is the same repo as the source.
 
 **4. The night**: step 4 of the user flow, from `~/bench/nf-bench-script`. State, logs and per-run costs are in `~/.night-flow/<owner>-nf-bench-script/<date>/`.
 
