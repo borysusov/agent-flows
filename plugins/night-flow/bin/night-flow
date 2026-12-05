@@ -277,7 +277,7 @@ class Night:
         while True:
             if not self.stops:
                 new = gh_json("issue", "list", "--state", "all", "--search", f"created:>{snap['started']}",
-                              "--json", "number")
+                              "--json", "number", "--limit", "500")
                 if new:
                     self.stop_night("new issue(s) created during the night, review them first: "
                                     + ", ".join(f"#{i['number']}" for i in new))
