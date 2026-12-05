@@ -22,16 +22,28 @@ The agent never pushes or merges: `git push` and `gh pr merge` are disallowed in
 
 The agent never reads the issue from GitHub either (`gh issue` and `gh api` are disallowed). The script writes it to `.night-flow/ticket.md` in the worktree (git-ignored) with only the comments from people with write access, so on a public repo a stranger's comment can't reach the prompt. Next to it go `.night-flow/spec.md` (the spec the ticket belongs to, same filtering) and `.night-flow/tonight.md` (every ticket tonight), so each agent builds its own ticket as part of the whole: it follows the spec's decisions, reuses shared code, and leaves what a sibling ticket owns alone. If the issue text changed after the night started, the ticket stops: it was reviewed before, not after.
 
+## What the script checks after each agent
+
+After an agent answers `done`, the script checks:
+
+| Agent | Runs | The script checks after it |
+|---|---|---|
+| Test writer (`/night-flow:tests`) | after `setup`, in the ticket's new worktree | commits that change at least one file. Those files become the ticket's acceptance tests. |
+| Implementer (`/night-flow:ticket`) | after the test writer | at least one new commit; no acceptance test changed; every `gates` command passes. Then rebase, push, PR, CI. |
+| Rebase agent | when `git rebase` onto the night branch conflicts | no rebase left in progress, and the branch now contains the night branch. Then push and CI. |
+| CI fix agent | when a required check is still red after one re-run | at least one new commit; no acceptance test changed; every `gates` command passes. Then rebase, push, CI; still red stops the ticket. |
+| Review (`/night-flow:review`) | after the last ticket, if any merged; again with `night-flow review` | nothing: its message goes into the report, after its status if that isn't `done`. If it crashes, the report comes without it. |
+
+The script never runs the tests itself: the required CI checks do. Nothing checks that the test writer's tests failed before the code existed, that it committed only tests, or that the rebase agent left the acceptance tests alone.
+
 ## When a ticket stops, when the night stops
 
 A problem with one ticket stops only that ticket (`TICKET STOPPED: …`); the rest of the night goes on. Tickets it blocks stay blocked, since it stays open:
 
 - the agent says the ticket is impossible (`blocked`) or has a question whose answer changes the code (`question`);
-- the test writer or the implementer made no commits, or the implementer changed the acceptance tests;
+- a check in the table above fails;
 - the issue text changed after the night started;
-- an extra gate command fails;
-- a rebase conflict the agent can't resolve;
-- a required check is still red after one re-run and one agent fix attempt (the fix agent works on the ticket's own branch with the failing log, can't touch the acceptance tests, and says `blocked` when the cause is outside the ticket), or CI takes over an hour.
+- CI takes over an hour.
 
 A problem with the whole night launches no new tickets (running ones finish) and prints `NIGHT STOPPED: …`:
 
