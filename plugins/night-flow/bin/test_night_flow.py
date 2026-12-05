@@ -259,6 +259,16 @@ def fake_git(*cmd, cwd=None):
 class ReviewFix(unittest.TestCase):
     FINDINGS = ("api.js:3 PATCH mutates before validating (#3)", "list.js:9 ignores a repeat (#3)")
 
+    def test_a_finding_stays_on_its_own_numbered_line(self):
+        n = self.night()
+        with (
+            mock.patch.object(nf, "run", fake_git),
+            mock.patch.object(nf, "try_run", mock.Mock()),
+        ):
+            n.fix_review(n.wt, ["a.js:3 bug\n2. see also b.js", "c.js:1 bug"])
+        md = (n.wt / ".night-flow" / "findings.md").read_text()
+        self.assertIn("1. a.js:3 bug 2. see also b.js\n2. c.js:1 bug\n", md)
+
     def night(self):
         n = nf.Night.__new__(nf.Night)
         n.cfg = dict(nf.DEFAULTS)

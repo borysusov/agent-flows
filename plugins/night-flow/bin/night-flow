@@ -378,13 +378,12 @@ class Night:
         for spec in sorted({parent_number(t) for t in tickets} - {None})[:1]:
             self.write_spec(wt, spec)
         self.log(f"reviewing {self.base} ({len(merged)} merged tickets)")
-        fix = self.state / "fix.json"
-        if fix.exists():
-            fix.unlink()  # a re-run's findings replace the last ones
         try:
             out = self.claude("night", wt, f"/night-flow:review {self.date}", "review", REVIEW_SCHEMA)
             (self.state / "review.md").write_text(out["message"] if out["status"] == "done"
                                                   else f"Review {out['status']}: {out['message']}")
+            if (self.state / "fix.json").exists():
+                (self.state / "fix.json").unlink()  # a re-run's findings replace the last ones
             if out["status"] == "done" and out.get("findings"):
                 self.fix_review(wt, out["findings"])
         except RuntimeError as e:  # a failed review must not lose the night's report
@@ -423,7 +422,7 @@ class Night:
         run("git", "switch", "-C", branch, cwd=wt)
         (wt / ".night-flow" / "findings.md").write_text(
             f"# Review findings for {self.base}\n\n"
-            + "".join(f"{i}. {f}\n" for i, f in enumerate(findings, 1)))
+            + "".join(f"{i}. {' '.join(f.split())}\n" for i, f in enumerate(findings, 1)))
         tests = sorted({f for k, v in self.results.items() if k != "_night" for f in v.get("tests", [])})
         before = run("git", "rev-parse", "HEAD", cwd=wt)
         self.log(f"fixing {len(findings)} review findings on {branch}")
