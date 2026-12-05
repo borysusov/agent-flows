@@ -310,7 +310,7 @@ class Night:
         self.preflight()
         snap = self.open_night()
         self.log(f"queue: {snap['tickets']}, cap {self.cfg['cap']}, model {self.cfg['model']}"
-                 + (f", models {self.cfg['models']}" if self.cfg["models"] else ""))
+                 + (f", models {json.dumps(self.cfg['models'])}" if self.cfg["models"] else ""))
         while True:
             self.wake.clear()  # before reading state, so an end after this point is not missed
             if not self.stops:
