@@ -68,6 +68,18 @@ def try_run(*cmd, cwd=None):
     return _exec(cmd[0] if shell else cmd, cwd, shell)
 
 
+ROLES = ("tests", "build", "fix", "review")
+
+
+def models_error(cfg):
+    """Why `models` in the config is wrong, or None. A typo'd role would silently use `model`."""
+    models = cfg["models"]
+    if not isinstance(models, dict):
+        return '"models" must be an object like {"build": "<model>"}'
+    bad = sorted(set(models) - set(ROLES))
+    return f"unknown role in \"models\": {', '.join(bad)} (roles: {', '.join(ROLES)})" if bad else None
+
+
 def model_for(cfg, kind):
     """The model for one agent run: the role's own, else `model`. A rebase agent is a fix agent."""
     role = "fix" if kind == "rebase" else kind
@@ -177,6 +189,8 @@ class Night:
         os.chdir(top)
         path = Path(top) / ".night-flow.json"
         self.cfg = {**DEFAULTS, **(json.loads(path.read_text()) if path.exists() else {})}
+        if models_error(self.cfg):
+            sys.exit(f"night-flow: {path}: {models_error(self.cfg)}")
         if not self.cfg["requiredChecks"]:
             sys.exit(f"night-flow: set requiredChecks in {path}")
         self.repo = gh_json("repo", "view", "--json", "nameWithOwner")["nameWithOwner"]
