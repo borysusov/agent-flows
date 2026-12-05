@@ -63,6 +63,12 @@ In the target repo:
   `model` is the default for every agent. `models` sets one per role and is optional: `tests` (test writer), `build` (implementer), `fix` (CI fix, rebase and review fix agents), `review` (the end-of-night review). A role not listed uses `model`; an unknown role name stops `night-flow start`.
 
   `gates` run in the ticket's worktree before push; `setup` runs once in each new worktree. Project rules stay in the repo's `AGENTS.md` / `CLAUDE.md`.
+
+  Each gate is a shell command, and a non-zero exit stops the ticket. A grep gate turns a rule into a check. This one fails on a `vi.mock` of the project's own modules (a relative or `@/` path) in any test file of the repo, so one already on `main` stops every ticket:
+
+  ```json
+  "gates": ["! git grep -nE 'vi\\.mock\\(.(\\.|@/)' -- '*.test.*' '*.spec.*'"]
+  ```
 - Night agents run with the repo's settings only (`claude -p --setting-sources project --strict-mcp-config`, night-flow itself loaded with `--plugin-dir`). Your own skills, hooks and MCP servers don't reach them; they were about 18k tokens on every agent start. What the repo needs goes in the repo itself, committed: hooks in `.claude/settings.json` (`settings.local.json` is skipped too), MCP servers in `.mcp.json`, which the script passes with `--mcp-config` so they load without the usual approval. The script doesn't use `--bare`, because that would also skip night-flow's guard hook.
 - Repo settings: allow auto-merge and rebase merging.
 - A ruleset on `refs/heads/night/**` that requires a PR and your CI checks. `night-flow start` refuses to run without it, because without required checks auto-merge would merge at once.
