@@ -1,0 +1,23 @@
+---
+name: tests
+description: Write failing acceptance tests for one GitHub issue, before any code exists. Used by night-flow's loop for each ticket; also runnable by hand as /night-flow:tests <number>.
+disable-model-invocation: true
+---
+
+Write the acceptance tests for GitHub issue #$ARGUMENTS of the repo in the current directory, working only in the current directory (a worktree of that repo; this skill's own folder is not the project). You are one run in an unattended night: nobody will answer questions, and a script (not you) pushes. After you, another agent writes the code, and it is not allowed to change your tests.
+
+1. Read the ticket from `.night-flow/ticket.md` (run by hand with no such file: `gh issue view $ARGUMENTS --comments`). State its title. Read the project's AGENTS.md / CLAUDE.md, and learn how the project tests: test config, existing tests, any end-to-end setup.
+2. For each acceptance criterion, write tests that check the behaviour from the outside, through the interface the ticket names (exported function, CLI, HTTP API, UI through the project's e2e tool). Test what a user of that interface sees, not internals; don't mock the code under test. Where the project has end-to-end or integration tests for that area, write them at that level.
+3. Run the suite. Your new tests must fail because the behaviour is missing (a failed assertion, or the named function or route doesn't exist yet), not because the test itself is broken. All existing tests must still pass.
+4. Commit only test files, message `test: acceptance tests for #$ARGUMENTS`.
+
+Never:
+- write or change code that isn't a test;
+- change, skip or delete an existing test;
+- push, open a PR, or change branches.
+
+Stop early, without guessing, and report it:
+- `blocked`: the ticket has no checkable acceptance criteria, or doesn't say which interface to test. Say exactly what's missing.
+- `question`: the answer to a question would change the tests. Ask it in one or two sentences.
+
+Finish with status `done` and one line: which criterion each test covers.

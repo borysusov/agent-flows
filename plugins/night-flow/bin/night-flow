@@ -1,0 +1,553 @@
+#!/usr/bin/env python3
+"""night-flow: run a reviewed queue of GitHub issues to merged code on a night branch.
+
+  night-flow start          run tonight's queue (from the target repo's checkout)
+  night-flow review [date]  review a night's branch again, into its report (default: the latest night)
+  night-flow report [date]  print a night's report (default: the latest night)
+
+The script decides (next ticket, how many, rebase, push, merge, stop); a fresh
+`claude -p` per ticket writes the code. See the plugin README.
+"""
+import datetime
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+PLUGIN = Path(__file__).resolve().parent.parent
+DEFAULTS = {
+    "label": "ready-for-agent",
+    "cap": 2,
+    "model": "claude-opus-5-5",
+    "maxBudgetUsd": 5,
+    "requiredChecks": None,
+    "gates": [],
+    "setup": "",
+}
+STATUS_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "status": {"type": "string", "enum": ["done", "question", "blocked"]},
+        "message": {"type": "string"},
+    },
+    "required": ["status", "message"],
+}
+POLL = int(os.environ.get("NIGHT_FLOW_POLL", "30"))
+STOP_LABEL = "night-flow-stopped"  # own label, so it never mixes with a repo's needs-human
+CI_TIMEOUT = 3600  # seconds a PR may wait for checks before the night stops
+TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}  # comment authors with write access
+TICKET_FILE = ".night-flow/ticket.md"  # in each worktree, git-ignored via info/exclude
+GIT_LOCK = threading.Lock()  # one git command at a time: worktrees share refs
+
+
+def _exec(cmd, cwd, shell):
+    if not shell and cmd[0] == "git":
+        with GIT_LOCK:
+            return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
+    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, shell=shell)
+
+
+def run(*cmd, cwd=None):
+    """Run a command; return its output text. Throw if it fails."""
+    r = _exec(cmd, cwd, shell=False)
+    if r.returncode:
+        raise RuntimeError(f"{' '.join(map(str, cmd))} failed: {(r.stderr or r.stdout).strip()[-500:]}")
+    return r.stdout.strip()
+
+
+def try_run(*cmd, cwd=None):
+    """Run a command; never throw. Return the result (.returncode, .stdout, .stderr).
+    One string argument (e.g. a gate from the config) runs through the shell."""
+    shell = len(cmd) == 1
+    return _exec(cmd[0] if shell else cmd, cwd, shell)
+
+
+def gh_json(*args):
+    return json.loads(run("gh", *args) or "null")
+
+
+def lane(issue):
+    return next((l for l in issue["labels"] if l.startswith("lane:")), "default")
+
+
+def pick(candidates, running, cap, label):
+    """Tickets to start now. candidates: issue dicts in queue order; running: {number: lane}."""
+    busy, picks = set(running.values()), []
+    for c in candidates:
+        if len(running) + len(picks) >= cap:
+            break
+        if (c["number"] in running or c["state"] != "OPEN" or label not in c["labels"]
+                or c["assignees"] or c["has_branch"]
+                or any(b["state"] != "CLOSED" for b in c["blockedBy"])):
+            continue
+        if lane(c) in busy:
+            continue
+        busy.add(lane(c))
+        picks.append(c["number"])
+    return picks
+
+
+def body_hash(body):
+    return hashlib.sha256((body or "").encode()).hexdigest()[:16]
+
+
+def ticket_markdown(issue):
+    """What the agent reads: the issue and only comments from people with write access.
+    On a public repo anyone can comment, so other comments never reach the prompt."""
+    parts = [f"# #{issue['number']} {issue['title']}", "", issue["body"] or ""]
+    for c in issue["comments"]:
+        if c["authorAssociation"] in TRUSTED:
+            parts += ["", f"## Comment by {c['author']['login']}", "", c["body"]]
+    return "\n".join(parts) + "\n"
+
+
+def names(checks):
+    return ", ".join(c["name"] for c in checks)
+
+
+def run_ids(checks):
+    return sorted({m for c in checks for m in re.findall(r"/runs/(\d+)", c["link"])})
+
+
+def state_root():
+    repo = gh_json("repo", "view", "--json", "nameWithOwner")["nameWithOwner"]
+    return Path.home() / ".night-flow" / repo.replace("/", "-")
+
+
+def latest_night(date=None):
+    root = state_root()
+    nights = sorted(d.name for d in root.iterdir()) if root.exists() else []
+    date = date or (nights[-1] if nights else None)
+    if not date or not (root / date).exists():
+        sys.exit(f"night-flow: no night found in {root}")
+    return date
+
+
+class Night:
+    def __init__(self, date=None):
+        top = run("git", "rev-parse", "--show-toplevel")
+        os.chdir(top)
+        path = Path(top) / ".night-flow.json"
+        self.cfg = {**DEFAULTS, **(json.loads(path.read_text()) if path.exists() else {})}
+        if not self.cfg["requiredChecks"]:
+            sys.exit(f"night-flow: set requiredChecks in {path}")
+        self.repo = gh_json("repo", "view", "--json", "nameWithOwner")["nameWithOwner"]
+        info = gh_json("api", f"repos/{self.repo}")
+        if not (info["allow_auto_merge"] and info["allow_rebase_merge"]):
+            sys.exit("night-flow: enable auto-merge and rebase merging in the repo settings")
+        self.date = date or datetime.date.today().isoformat()
+        self.base = f"night/{self.date}"
+        self.state = state_root() / self.date
+        (self.state / "runs").mkdir(parents=True, exist_ok=True)
+        self.lock = threading.Lock()
+        self.running = {}  # number -> lane
+        self.results = self._load_results()
+        self.stops = []  # night-level stops: once non-empty, no new tickets start
+
+    # -- bookkeeping ---------------------------------------------------------
+    def log(self, msg):
+        line = f"{datetime.datetime.now():%H:%M:%S} {msg}"
+        print(line, flush=True)
+        with self.lock, open(self.state / "night.log", "a") as f:
+            f.write(line + "\n")
+
+    def _load_results(self):
+        p = self.state / "results.json"
+        return json.loads(p.read_text()) if p.exists() else {}
+
+    def record(self, n, **fields):
+        with self.lock:
+            self.results.setdefault(str(n), {}).update(fields)
+            (self.state / "results.json").write_text(json.dumps(self.results, indent=2))
+
+    def skip(self, n, reason, comment=None):
+        """A problem with one ticket: stop that ticket, the rest of the night goes on.
+        Tickets it blocks stay blocked, because it stays open."""
+        self.log(f"TICKET STOPPED: #{n} {reason}")
+        self.record(n, status="stopped", reason=reason)
+        try_run("gh", "issue", "comment", str(n), "--body", comment or
+                f"night-flow stopped on this ticket ({self.base}); the rest of the night went on:\n\n{reason}")
+        try_run("gh", "issue", "edit", str(n), "--add-label", STOP_LABEL)
+
+    def stop_night(self, reason, n=None):
+        """A problem with the whole night (setup, claude -p itself, new issues): start no new tickets."""
+        with self.lock:
+            self.stops.append(reason)
+        if n:
+            self.skip(n, reason, f"night-flow stopped the night ({self.base}) on this ticket:\n\n{reason}")
+        with self.lock:
+            self.results.setdefault("_night", {"stops": []})["stops"].append(reason)
+            (self.state / "results.json").write_text(json.dumps(self.results, indent=2))
+        self.log(f"NIGHT STOPPED: {reason}")
+
+    # -- start ---------------------------------------------------------------
+    def preflight(self):
+        if not json.loads(run("claude", "auth", "status")).get("loggedIn"):
+            sys.exit("night-flow: claude -p is not signed in. Run `claude auth login`, or for unattended "
+                     "nights `claude setup-token` and export CLAUDE_CODE_OAUTH_TOKEN")
+        if os.environ.get("ANTHROPIC_API_KEY"):
+            self.log("WARNING: ANTHROPIC_API_KEY is set; claude -p will bill the API, not your subscription")
+        rules = gh_json("api", f"repos/{self.repo}/rules/branches/{self.base}")
+        have = {c["context"] for r in rules if r["type"] == "required_status_checks"
+                for c in r["parameters"]["required_status_checks"]}
+        missing = set(self.cfg["requiredChecks"]) - have
+        if missing:
+            sys.exit(f"night-flow: no ruleset requires {sorted(missing)} on {self.base}; "
+                     "add one for night/** so auto-merge waits for CI")
+        run("gh", "label", "create", STOP_LABEL, "--color", "d93f0b", "--force",
+            "--description", "night-flow stopped on this ticket; see its comment")
+
+    def open_night(self):
+        run("git", "fetch", "origin", "--tags")
+        if run("git", "ls-remote", "--heads", "origin", self.base):
+            self.log(f"reusing {self.base}")
+        else:
+            sha = run("git", "rev-parse", "origin/main")
+            run("git", "push", "origin", f"{sha}:refs/tags/night-start-{self.date}", f"{sha}:refs/heads/{self.base}")
+            self.log(f"created {self.base} and tag night-start-{self.date} at {sha[:7]}")
+        run("git", "fetch", "origin", "--tags")
+        exclude = Path(run("git", "rev-parse", "--git-path", "info/exclude"))
+        exclude.parent.mkdir(parents=True, exist_ok=True)
+        if ".night-flow/" not in (exclude.read_text() if exclude.exists() else ""):
+            with open(exclude, "a") as f:
+                f.write("\n.night-flow/\n")
+        snap = self.state / "snapshot.json"
+        if not snap.exists():
+            issues = gh_json("issue", "list", "--state", "open", "--label", self.cfg["label"],
+                             "--json", "number,body", "--limit", "500")
+            snap.write_text(json.dumps({
+                "started": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "tickets": sorted(i["number"] for i in issues),
+                "bodies": {str(i["number"]): body_hash(i["body"]) for i in issues}}))
+        self.snap = json.loads(snap.read_text())
+        return self.snap
+
+    def candidates(self, tickets):
+        branches = run("git", "ls-remote", "--heads", "origin", "ticket/*")
+        taken = {int(m) for m in re.findall(r"refs/heads/ticket/(\d+)-", branches)}
+        out = []
+        for n in tickets:
+            if str(n) in self.results or n in self.running:
+                continue
+            i = gh_json("issue", "view", str(n), "--json", "number,title,state,labels,assignees,blockedBy")
+            i["labels"] = [l["name"] for l in i["labels"]]
+            i["blockedBy"] = (i["blockedBy"] or {}).get("nodes", [])  # gh returns {nodes: [...]}
+            i["has_branch"] = n in taken
+            out.append(i)
+        return out
+
+    def run(self):
+        self.preflight()
+        snap = self.open_night()
+        self.log(f"queue: {snap['tickets']}, cap {self.cfg['cap']}, model {self.cfg['model']}")
+        while True:
+            if not self.stops:
+                new = gh_json("issue", "list", "--state", "all", "--search", f"created:>{snap['started']}",
+                              "--json", "number")
+                if new:
+                    self.stop_night("new issue(s) created during the night, review them first: "
+                                    + ", ".join(f"#{i['number']}" for i in new))
+            started = []
+            if not self.stops:
+                cands = self.candidates(snap["tickets"])
+                with self.lock:
+                    started = pick(cands, self.running, self.cfg["cap"], self.cfg["label"])
+                    for c in cands:
+                        if c["number"] in started:
+                            self.running[c["number"]] = lane(c)
+                for c in cands:
+                    if c["number"] in started:
+                        self.log(f"start #{c['number']} {c['title']} [{lane(c)}]")
+                        threading.Thread(target=self.work, args=(c,), daemon=True).start()
+            with self.lock:
+                idle = not self.running
+            if idle and not started:
+                break
+            time.sleep(POLL)
+        if any(v.get("status") == "merged" for v in self.results.values()):
+            self.review()
+        report = render_report(self.state)
+        (self.state / "report.md").write_text(report)
+        print("\n" + report)
+        stopped = any(v.get("status") == "stopped" for k, v in self.results.items() if k != "_night")
+        return 1 if self.stops or stopped else 0
+
+    def review(self):
+        """Review the whole night branch while the owner sleeps; the report shows it in the morning."""
+        merged = [k for k, v in self.results.items() if v.get("status") == "merged"]
+        run("git", "fetch", "origin", "--tags", self.base)
+        wt = self.state / "wt" / "review"
+        try_run("git", "worktree", "remove", "--force", str(wt))
+        run("git", "worktree", "prune")
+        run("git", "worktree", "add", "--detach", str(wt), f"origin/{self.base}")
+        (wt / ".night-flow").mkdir(exist_ok=True)
+        (wt / ".night-flow" / "tickets.md").write_text("\n".join(ticket_markdown(gh_json(
+            "issue", "view", k, "--json", "number,title,body,comments")) for k in sorted(merged, key=int)))
+        self.log(f"reviewing {self.base} ({len(merged)} merged tickets)")
+        try:
+            out = self.claude("night", wt, f"/night-flow:review {self.date}", "review")
+            (self.state / "review.md").write_text(out["message"] if out["status"] == "done"
+                                                  else f"Review {out['status']}: {out['message']}")
+        except RuntimeError as e:  # a failed review must not lose the night's report
+            self.log(f"review failed: {e}")
+        finally:
+            try_run("git", "worktree", "remove", "--force", str(wt))
+
+    # -- one ticket ----------------------------------------------------------
+    def work(self, issue):
+        n = issue["number"]
+        try:
+            self.build_ticket(issue)
+        except Exception as e:  # any surprise stops the night, never silently skips
+            self.stop_night(f"#{n} error: {e}", n)
+        finally:
+            with self.lock:
+                self.running.pop(n, None)
+
+    def build_ticket(self, issue):
+        n = issue["number"]
+        slug = re.sub(r"[^a-z0-9]+", "-", issue["title"].lower()).strip("-")[:40]
+        branch = f"ticket/{n}-{slug}"
+        wt = self.state / "wt" / str(n)
+        run("gh", "issue", "edit", str(n), "--add-assignee", "@me")
+        run("git", "fetch", "origin", self.base)
+        try_run("git", "worktree", "remove", "--force", str(wt))
+        run("git", "worktree", "prune")
+        run("git", "worktree", "add", "-B", branch, str(wt), f"origin/{self.base}")
+        self.record(n, title=issue["title"], branch=branch, status="running")
+        changed = self.write_ticket(n, wt)
+        if changed:
+            return self.skip(n, changed)
+        if self.cfg["setup"]:
+            r = try_run(self.cfg["setup"], cwd=wt)
+            if r.returncode:
+                return self.stop_night(f"#{n} setup failed: {r.stdout[-500:]}{r.stderr[-500:]}", n)
+        # 1. a test writer commits failing acceptance tests from the ticket alone (no code exists yet)
+        start = run("git", "rev-parse", "HEAD", cwd=wt)
+        out = self.claude(n, wt, f"/night-flow:tests {n}", "tests")
+        if out["status"] != "done":
+            return self.skip(n, f"test writer says {out['status']}: {out['message']}")
+        tests = run("git", "diff", "--name-only", f"{start}..HEAD", cwd=wt).splitlines()
+        if not tests:
+            return self.skip(n, "test writer reported done but committed no tests")
+        # 2. a separate implementer makes them pass, and may not touch them
+        tests_head = run("git", "rev-parse", "HEAD", cwd=wt)
+        out = self.claude(n, wt, f"/night-flow:ticket {n}", "build")
+        if out["status"] != "done":
+            return self.skip(n, f"agent says {out['status']}: {out['message']}")
+        if run("git", "rev-list", "--count", f"{tests_head}..HEAD", cwd=wt) == "0":
+            return self.skip(n, "agent reported done but made no commits")
+        touched = self.touched(wt, tests_head, tests)
+        if touched:
+            return self.skip(n, f"the implementer changed the acceptance tests: {', '.join(touched)}")
+        failed_gate = self.gates(wt)
+        if failed_gate:
+            return self.skip(n, failed_gate)
+        pr, fix_tried = None, False
+        while True:
+            if not self.rebase(n, wt, branch):
+                return self.skip(n, f"could not rebase {branch} onto {self.base}")
+            run("git", "push", "--force-with-lease", "origin", f"HEAD:refs/heads/{branch}", cwd=wt)
+            if pr is None:
+                pr = run("gh", "pr", "create", "--base", self.base, "--head", branch,
+                         "--title", f"{issue['title']} (#{n})",
+                         "--body", f"Closes #{n}\n\nOpened by night-flow for {self.base}.")
+                run("gh", "pr", "merge", pr, "--rebase", "--auto")
+                self.record(n, pr=pr)
+                self.log(f"#{n} PR {pr}, auto-merge on")
+            result, detail = self.wait(pr)
+            if result == "merged":
+                run("gh", "issue", "close", str(n), "--comment", f"Merged into {self.base} by {pr}.")
+                try_run("git", "worktree", "remove", "--force", str(wt))
+                try_run("git", "branch", "-D", branch)
+                self.record(n, status="merged")
+                self.log(f"#{n} merged")
+                return
+            if result == "red" and not fix_tried:  # one agent attempt, then the loop pushes and waits again
+                fix_tried = True
+                reason = self.fix_ci(n, wt, detail, tests)
+                if reason:
+                    return self.skip(n, reason)
+                continue
+            if result == "red":
+                return self.skip(n, f"CI still red after a fix attempt ({names(detail)}): {pr}")
+            if result == "stop":
+                return self.skip(n, detail)
+            self.log(f"#{n} PR conflicts with {self.base}, rebasing")
+
+    def gates(self, wt):
+        """Run the config's extra gate commands; return the first failure, or None."""
+        for gate in self.cfg["gates"]:
+            r = try_run(gate, cwd=wt)
+            if r.returncode:
+                return f"gate `{gate}` failed: {(r.stdout + r.stderr)[-800:]}"
+        return None
+
+    def fix_ci(self, n, wt, failed, tests):
+        """CI is red after a re-run: let an agent try one fix on this ticket's branch.
+        Return a reason to stop the ticket, or None when there is a fix commit to push."""
+        log = "\n".join(try_run("gh", "run", "view", run_id, "--log-failed").stdout[-20000:]
+                        for run_id in run_ids(failed))
+        (wt / ".night-flow" / "ci.log").write_text(log)
+        self.log(f"#{n} CI red ({names(failed)}), asking the agent for one fix")
+        before = run("git", "rev-parse", "HEAD", cwd=wt)
+        out = self.claude(n, wt, (
+            f"Required CI checks ({names(failed)}) failed on this branch, also after a re-run. The failing "
+            f"logs are in .night-flow/ci.log, the ticket in .night-flow/ticket.md. Find the cause and fix it "
+            f"on this branch: run the full test suite, then commit. Never change these acceptance tests: "
+            f"{', '.join(tests)}; never skip or weaken any test. Do not push. If the cause is outside this "
+            f"ticket (another ticket's code, the CI setup, a flaky service) or needs its own ticket, change "
+            f"nothing and return status blocked with the cause."), "fix")
+        if out["status"] != "done":
+            return f"CI red ({names(failed)}); the fix agent says {out['status']}: {out['message']}"
+        if run("git", "rev-list", "--count", f"{before}..HEAD", cwd=wt) == "0":
+            return f"CI red ({names(failed)}); the fix agent made no commits"
+        touched = self.touched(wt, before, tests)
+        if touched:
+            return f"the CI fix agent changed the acceptance tests: {', '.join(touched)}"
+        return self.gates(wt)
+
+    def touched(self, wt, since, files):
+        """Which of these files changed in the commits after `since`."""
+        return run("git", "diff", "--name-only", f"{since}..HEAD", "--", *files, cwd=wt).splitlines()
+
+    def write_ticket(self, n, wt):
+        """Write the ticket for the agent into the worktree. Return a reason to stop if the
+        issue text changed after tonight's snapshot (it was reviewed before, not after)."""
+        issue = gh_json("issue", "view", str(n), "--json", "number,title,body,comments")
+        was = self.snap.get("bodies", {}).get(str(n))
+        if was and was != body_hash(issue["body"]):
+            return "the issue text changed after the night started; review it again"
+        (wt / TICKET_FILE).parent.mkdir(exist_ok=True)
+        (wt / TICKET_FILE).write_text(ticket_markdown(issue))
+        return None
+
+    def claude(self, n, wt, prompt, kind):
+        cmd = ["claude", "-p", prompt,
+               # the agent reads the ticket from TICKET_FILE, never straight from GitHub
+               "--disallowedTools", "Bash(git push:*)", "Bash(gh pr merge:*)", "Bash(gh issue:*)", "Bash(gh api:*)",
+               "--plugin-dir", str(PLUGIN), "--model", self.cfg["model"],
+               "--permission-mode", "auto", "--permission-prompts", "none",
+               "--max-budget-usd", str(self.cfg["maxBudgetUsd"]),
+               "--output-format", "json", "--json-schema", json.dumps(STATUS_SCHEMA)]
+        r = subprocess.run(cmd, cwd=wt, capture_output=True, text=True)
+        stamp = datetime.datetime.now().strftime("%H%M%S")
+        (self.state / "runs" / f"{n}-{kind}-{stamp}.json").write_text(r.stdout or r.stderr)
+        # claude -p itself failing (signed out, usage limit, crash) is a night problem: raise,
+        # and work() stops the night. The agent answering blocked/question is a ticket problem.
+        try:
+            data = json.loads(r.stdout)
+        except ValueError:
+            raise RuntimeError(f"claude -p exit {r.returncode}: {r.stderr.strip()[-500:]}")
+        self.log(f"#{n} {kind} run: ${data.get('total_cost_usd', 0):.2f}")
+        out = data.get("structured_output")
+        if r.returncode or data.get("is_error") or not isinstance(out, dict):
+            raise RuntimeError(f"claude -p failed: {str(data.get('result'))[-500:]}")
+        return out
+
+    def rebase(self, n, wt, branch):
+        run("git", "fetch", "origin", self.base)
+        onto = f"origin/{self.base}"
+        if try_run("git", "rebase", onto, cwd=wt).returncode == 0:
+            return True
+        try_run("git", "rebase", "--abort", cwd=wt)
+        self.log(f"#{n} rebase conflict, asking the agent once")
+        out = self.claude(n, wt, (
+            f"Rebase this branch ({branch}) onto {onto}: run `git rebase {onto}`, resolve every conflict "
+            f"keeping the intent of both sides, run the full test suite, and finish the rebase. Do not push. "
+            f"If you cannot resolve it cleanly, run `git rebase --abort` and return status blocked with why."),
+            "rebase")
+        in_progress = any((wt / run("git", "rev-parse", "--git-path", d, cwd=wt)).exists()
+                          for d in ("rebase-merge", "rebase-apply"))
+        return (out["status"] == "done" and not in_progress
+                and try_run("git", "merge-base", "--is-ancestor", onto, "HEAD", cwd=wt).returncode == 0)
+
+    def wait(self, pr):
+        """Wait for the PR. Returns (result, detail): ("merged", None), ("conflict", None),
+        ("red", failed checks after one re-run), or ("stop", reason)."""
+        rerun, stale, deadline = False, set(), time.time() + CI_TIMEOUT
+        while time.time() < deadline:
+            v = gh_json("pr", "view", pr, "--json", "state,mergeStateStatus")
+            if v["state"] == "MERGED":
+                return "merged", None
+            if v["state"] == "CLOSED":
+                return "stop", f"{pr} was closed without merging"
+            if v["mergeStateStatus"] == "DIRTY":
+                return "conflict", None
+            r = try_run("gh", "pr", "checks", pr, "--required", "--json", "name,bucket,link")
+            try:
+                checks = json.loads(r.stdout)
+            except ValueError:
+                checks = []  # no required checks reported yet
+            failed = [c for c in checks if c["bucket"] in ("fail", "cancel") and c["link"] not in stale]
+            if failed:
+                if rerun:
+                    return "red", failed
+                for run_id in run_ids(failed):
+                    run("gh", "run", "rerun", run_id, "--failed")
+                stale |= {c["link"] for c in failed}
+                rerun = True
+                self.log(f"{pr} CI red ({names(failed)}), re-running once")
+            time.sleep(POLL)
+        return "stop", f"timed out after {CI_TIMEOUT // 60} min waiting for CI on {pr}"
+
+
+def render_report(state):
+    p = state / "results.json"
+    results = json.loads(p.read_text()) if p.exists() else {}
+    night = results.pop("_night", {"stops": []})
+    snap = json.loads((state / "snapshot.json").read_text()) if (state / "snapshot.json").exists() else {"tickets": []}
+    costs = {}
+    for f in sorted((state / "runs").glob("*.json")):
+        try:
+            c = json.loads(f.read_text()).get("total_cost_usd", 0)
+        except (ValueError, AttributeError):
+            c = 0
+        costs.setdefault(f.name.split("-")[0], []).append((f.stem.split("-")[1], c))
+    date = state.name
+    lines = [f"# night-flow report {date}", ""]
+    for status in ("merged", "stopped", "running"):
+        rows = {k: v for k, v in results.items() if v.get("status") == status}
+        if rows:
+            lines.append(f"## {status.capitalize()} ({len(rows)})")
+            for k, v in sorted(rows.items(), key=lambda kv: int(kv[0])):
+                runs = ", ".join(f"{kind} ${c:.2f}" for kind, c in costs.get(k, []))
+                extra = f" — {v['reason']}" if status == "stopped" else ""
+                lines.append(f"- #{k} {v.get('title', '')} {v.get('pr', '')} ({runs}){extra}")
+            lines.append("")
+    rest = [n for n in snap["tickets"] if str(n) not in results]
+    if rest:
+        lines += [f"## Not started ({len(rest)})", "- " + ", ".join(f"#{n}" for n in rest), ""]
+    for s in night["stops"]:
+        lines += [f"Night stopped: {s}", ""]
+    total = sum(c for runs in costs.values() for _, c in runs)
+    lines += [f"Total cost: ${total:.2f} (total_cost_usd; notional on a subscription)", "",
+              f"Diff: git diff night-start-{date}..night/{date}"]
+    if (state / "review.md").exists():
+        lines += ["", "## Review", "", (state / "review.md").read_text().strip()]
+    return "\n".join(lines)
+
+
+def main(argv):
+    if len(argv) >= 2 and argv[1] == "start":
+        return Night().run()
+    if len(argv) >= 2 and argv[1] == "review":
+        night = Night(latest_night(argv[2] if len(argv) > 2 else None))
+        night.review()
+        print(render_report(night.state))
+        return 0
+    if len(argv) >= 2 and argv[1] == "report":
+        date = latest_night(argv[2] if len(argv) > 2 else None)
+        print(render_report(state_root() / date))
+        return 0
+    print(__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
