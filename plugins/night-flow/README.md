@@ -9,7 +9,7 @@ It follows the shape of Matt Pocock's [`implement-spec`](https://github.com/matt
 ## How a night runs
 
 1. `night-flow start` creates `night/<date>` from `main` and tags it `night-start-<date>`.
-2. It snapshots the open issues labelled `ready-for-agent`. Only those run tonight.
+2. It snapshots the open issues labelled `night-flow:tonight`, the ones `/night-flow:prep` checked with you this evening. Only those run tonight; a spec (an issue with sub-issues, or labelled `spec`) never runs as a ticket.
 3. A ticket is ready when: it's open, labelled, unassigned, all its "blocked by" issues are closed, and no `ticket/<n>-*` branch exists. Up to `cap` tickets run at once; tickets with the same `lane:*` label run one after another.
 4. For each ticket, in its own worktree: claim it (assign); a test writer (`claude -p "/night-flow:tests <n>"`) commits failing acceptance tests from the ticket alone; a separate implementer (`claude -p "/night-flow:ticket <n>"`) makes them pass, and the ticket stops if it changed those tests; run any extra `gates`; rebase onto the night branch, push, open a PR into `night/<date>`, `gh pr merge --rebase --auto`.
 5. GitHub merges the PR when the required checks pass. The script closes the issue (issues don't auto-close on non-default branches) and picks the next ticket.
@@ -46,7 +46,7 @@ In the target repo:
 
   ```json
   {
-    "label": "ready-for-agent",
+    "label": "night-flow:tonight",
     "cap": 2,
     "model": "claude-opus-5-5",
     "maxBudgetUsd": 5,
@@ -59,7 +59,7 @@ In the target repo:
   `gates` run in the ticket's worktree before push; `setup` runs once in each new worktree. Project rules stay in the repo's `AGENTS.md` / `CLAUDE.md`.
 - Repo settings: allow auto-merge and rebase merging.
 - A ruleset on `refs/heads/night/**` that requires a PR and your CI checks. `night-flow start` refuses to run without it, because without required checks auto-merge would merge at once.
-- Labels: `ready-for-agent` on reviewed tickets, `lane:<area>` to split work into lanes (the evening prep proposes them). Dependencies use GitHub's "blocked by".
+- Labels: `ready-for-agent` on written tickets; the evening prep puts `night-flow:tonight` and `lane:<area>` on the ones that run tonight. Dependencies use GitHub's "blocked by"; tickets of one spec are its sub-issues (or say `## Parent #N`).
 
 On the machine:
 

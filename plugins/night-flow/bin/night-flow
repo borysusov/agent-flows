@@ -21,7 +21,7 @@ from pathlib import Path
 
 PLUGIN = Path(__file__).resolve().parent.parent
 DEFAULTS = {
-    "label": "ready-for-agent",
+    "label": "night-flow:tonight",  # set by /night-flow:prep on the tickets it checked with the owner
     "cap": 2,
     "model": "claude-opus-5-5",
     "maxBudgetUsd": 5,
@@ -75,13 +75,18 @@ def lane(issue):
     return next((l for l in issue["labels"] if l.startswith("lane:")), "default")
 
 
+def is_spec(issue):
+    """A spec is the parent of tickets, never a ticket itself."""
+    return "spec" in issue["labels"] or (issue.get("subIssuesSummary") or {}).get("total", 0) > 0
+
+
 def pick(candidates, running, cap, label):
     """Tickets to start now. candidates: issue dicts in queue order; running: {number: lane}."""
     busy, picks = set(running.values()), []
     for c in candidates:
         if len(running) + len(picks) >= cap:
             break
-        if (c["number"] in running or c["state"] != "OPEN" or label not in c["labels"]
+        if (c["number"] in running or c["state"] != "OPEN" or label not in c["labels"] or is_spec(c)
                 or c["assignees"] or c["has_branch"]
                 or any(b["state"] != "CLOSED" for b in c["blockedBy"])):
             continue
@@ -201,6 +206,8 @@ class Night:
                      "add one for night/** so auto-merge waits for CI")
         run("gh", "label", "create", STOP_LABEL, "--color", "d93f0b", "--force",
             "--description", "night-flow stopped on this ticket; see its comment")
+        run("gh", "label", "create", self.cfg["label"], "--color", "0e8a16", "--force",
+            "--description", "checked by /night-flow:prep; night-flow builds it tonight")
 
     def open_night(self):
         run("git", "fetch", "origin", "--tags")
@@ -234,7 +241,8 @@ class Night:
         for n in tickets:
             if str(n) in self.results or n in self.running:
                 continue
-            i = gh_json("issue", "view", str(n), "--json", "number,title,state,labels,assignees,blockedBy")
+            i = gh_json("issue", "view", str(n), "--json",
+                        "number,title,state,labels,assignees,blockedBy,subIssuesSummary")
             i["labels"] = [l["name"] for l in i["labels"]]
             i["blockedBy"] = (i["blockedBy"] or {}).get("nodes", [])  # gh returns {nodes: [...]}
             i["has_branch"] = n in taken
