@@ -112,7 +112,7 @@ class Night:
         self.lock = threading.Lock()
         self.running = {}  # number -> lane
         self.results = self._load_results()
-        self.stops = []
+        self.stops = []  # night-level stops: once non-empty, no new tickets start
 
     # -- bookkeeping ---------------------------------------------------------
     def log(self, msg):
@@ -130,20 +130,25 @@ class Night:
             self.results.setdefault(str(n), {}).update(fields)
             (self.state / "results.json").write_text(json.dumps(self.results, indent=2))
 
-    def stop(self, n, reason):
+    def skip(self, n, reason, comment=None):
+        """A problem with one ticket: stop that ticket, the rest of the night goes on.
+        Tickets it blocks stay blocked, because it stays open."""
+        self.log(f"TICKET STOPPED: #{n} {reason}")
+        self.record(n, status="stopped", reason=reason)
+        try_run("gh", "issue", "comment", str(n), "--body", comment or
+                f"night-flow stopped on this ticket ({self.base}); the rest of the night went on:\n\n{reason}")
+        try_run("gh", "issue", "edit", str(n), "--add-label", STOP_LABEL)
+
+    def stop_night(self, reason, n=None):
+        """A problem with the whole night (setup, claude -p itself, new issues): start no new tickets."""
         with self.lock:
-            self.stops.append((n, reason))
-        where = f"#{n} " if n else ""
-        self.log(f"NIGHT STOPPED: {where}{reason}")
+            self.stops.append(reason)
         if n:
-            self.record(n, status="stopped", reason=reason)
-            try_run("gh", "issue", "comment", str(n), "--body",
-                    f"night-flow stopped the night ({self.base}) on this ticket:\n\n{reason}")
-            try_run("gh", "issue", "edit", str(n), "--add-label", STOP_LABEL)
-        else:
-            with self.lock:
-                self.results.setdefault("_night", {"stops": []})["stops"].append(reason)
-                (self.state / "results.json").write_text(json.dumps(self.results, indent=2))
+            self.skip(n, reason, f"night-flow stopped the night ({self.base}) on this ticket:\n\n{reason}")
+        with self.lock:
+            self.results.setdefault("_night", {"stops": []})["stops"].append(reason)
+            (self.state / "results.json").write_text(json.dumps(self.results, indent=2))
+        self.log(f"NIGHT STOPPED: {reason}")
 
     # -- start ---------------------------------------------------------------
     def preflight(self):
@@ -203,8 +208,8 @@ class Night:
                 new = gh_json("issue", "list", "--state", "all", "--search", f"created:>{snap['started']}",
                               "--json", "number")
                 if new:
-                    self.stop(None, "new issue(s) created during the night, review them first: "
-                              + ", ".join(f"#{i['number']}" for i in new))
+                    self.stop_night("new issue(s) created during the night, review them first: "
+                                    + ", ".join(f"#{i['number']}" for i in new))
             started = []
             if not self.stops:
                 cands = self.candidates(snap["tickets"])
@@ -225,7 +230,8 @@ class Night:
         report = render_report(self.state)
         (self.state / "report.md").write_text(report)
         print("\n" + report)
-        return 1 if self.stops else 0
+        stopped = any(v.get("status") == "stopped" for k, v in self.results.items() if k != "_night")
+        return 1 if self.stops or stopped else 0
 
     # -- one ticket ----------------------------------------------------------
     def work(self, issue):
@@ -233,7 +239,7 @@ class Night:
         try:
             self.build_ticket(issue)
         except Exception as e:  # any surprise stops the night, never silently skips
-            self.stop(n, f"error: {e}")
+            self.stop_night(f"#{n} error: {e}", n)
         finally:
             with self.lock:
                 self.running.pop(n, None)
@@ -252,21 +258,21 @@ class Night:
         if self.cfg["setup"]:
             r = try_run(self.cfg["setup"], cwd=wt)
             if r.returncode:
-                return self.stop(n, f"setup failed: {r.stdout[-500:]}{r.stderr[-500:]}")
+                return self.stop_night(f"#{n} setup failed: {r.stdout[-500:]}{r.stderr[-500:]}", n)
         start = run("git", "rev-parse", "HEAD", cwd=wt)
         out = self.claude(n, wt, f"/night-flow:ticket {n}", "build")
         if out["status"] != "done":
-            return self.stop(n, f"agent says {out['status']}: {out['message']}")
+            return self.skip(n, f"agent says {out['status']}: {out['message']}")
         if run("git", "rev-list", "--count", f"{start}..HEAD", cwd=wt) == "0":
-            return self.stop(n, "agent reported done but made no commits")
+            return self.skip(n, "agent reported done but made no commits")
         for gate in self.cfg["gates"]:
             r = try_run(gate, cwd=wt)
             if r.returncode:
-                return self.stop(n, f"gate `{gate}` failed: {(r.stdout + r.stderr)[-800:]}")
+                return self.skip(n, f"gate `{gate}` failed: {(r.stdout + r.stderr)[-800:]}")
         pr = None
         while True:
             if not self.rebase(n, wt, branch):
-                return self.stop(n, f"could not rebase {branch} onto {self.base}")
+                return self.skip(n, f"could not rebase {branch} onto {self.base}")
             run("git", "push", "--force-with-lease", "origin", f"HEAD:refs/heads/{branch}", cwd=wt)
             if pr is None:
                 pr = run("gh", "pr", "create", "--base", self.base, "--head", branch,
@@ -284,7 +290,7 @@ class Night:
                 self.log(f"#{n} merged")
                 return
             if result != "conflict":
-                return self.stop(n, result)
+                return self.skip(n, result)
             self.log(f"#{n} PR conflicts with {self.base}, rebasing")
 
     def claude(self, n, wt, prompt, kind):
@@ -297,14 +303,16 @@ class Night:
         r = subprocess.run(cmd, cwd=wt, capture_output=True, text=True)
         stamp = datetime.datetime.now().strftime("%H%M%S")
         (self.state / "runs" / f"{n}-{kind}-{stamp}.json").write_text(r.stdout or r.stderr)
+        # claude -p itself failing (signed out, usage limit, crash) is a night problem: raise,
+        # and work() stops the night. The agent answering blocked/question is a ticket problem.
         try:
             data = json.loads(r.stdout)
         except ValueError:
-            return {"status": "blocked", "message": f"claude -p exit {r.returncode}: {r.stderr.strip()[-500:]}"}
+            raise RuntimeError(f"claude -p exit {r.returncode}: {r.stderr.strip()[-500:]}")
         self.log(f"#{n} {kind} run: ${data.get('total_cost_usd', 0):.2f}")
         out = data.get("structured_output")
         if r.returncode or data.get("is_error") or not isinstance(out, dict):
-            return {"status": "blocked", "message": f"claude -p failed: {str(data.get('result'))[-500:]}"}
+            raise RuntimeError(f"claude -p failed: {str(data.get('result'))[-500:]}")
         return out
 
     def rebase(self, n, wt, branch):

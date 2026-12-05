@@ -17,15 +17,21 @@ It follows the shape of Matt Pocock's [`implement-spec`](https://github.com/matt
 
 The agent never pushes or merges: `git push` and `gh pr merge` are disallowed in ticket runs, and auto mode blocks unapproved merges too.
 
-## When the night stops
+## When a ticket stops, when the night stops
 
-The night launches no new tickets (running ones finish) and prints `NIGHT STOPPED: …` when:
+A problem with one ticket stops only that ticket (`TICKET STOPPED: …`); the rest of the night goes on. Tickets it blocks stay blocked, since it stays open:
 
 - the agent says the ticket is impossible (`blocked`) or has a question whose answer changes the code (`question`);
-- a required check is red after one re-run, or CI takes over an hour;
+- the agent made no commits;
 - an extra gate command fails;
 - a rebase conflict the agent can't resolve;
-- a new issue was created during the night (unreviewed tickets never run).
+- a required check is red after one re-run, or CI takes over an hour.
+
+A problem with the whole night launches no new tickets (running ones finish) and prints `NIGHT STOPPED: …`:
+
+- a new issue was created during the night (unreviewed tickets never run);
+- the `setup` command fails;
+- `claude -p` itself fails (signed out, usage limit, crash), or any unexpected error.
 
 A stopped ticket gets a comment with the reason and the `night-flow-stopped` label.
 
