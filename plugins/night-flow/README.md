@@ -101,6 +101,8 @@ In a Claude session in the target repo: `/night-flow:morning` (or `/night-flow:m
 - Running `night-flow start` again on the same date continues that night: same snapshot, finished and stopped tickets are skipped.
 - A stopped ticket stays assigned with its worktree kept under `~/.night-flow/…/wt/<n>` for inspection; unassign it to let a later night retry.
 - The loop runs on your machine: if it sleeps or the login expires, the night stops.
+- The script runs one git command at a time (ticket worktrees share one `.git`), but git commands the agents run inside `claude -p` don't wait for that lock. A rare collision fails with a git "lock exists" error, never corrupts the repo, and the agent usually retries. Fix if it ever shows up: an OS file lock (`fcntl.flock`) shared by the script and a small `git` wrapper that a hook routes the agents' git commands through.
+- Only `gh issue` and `gh api` are blocked for the agents; on a public repo an agent could still open the issue page on the web. The prompt tells it not to.
 
 ## Tried on
 
@@ -123,3 +125,5 @@ python3 -m unittest discover -s plugins/night-flow/bin
 - Free the slot while a PR waits for CI.
 - Re-run a few finished tickets as a benchmark before a night on a new model.
 - Resume a stopped night; a live dashboard; running on a CI runner instead of a laptop.
+
+Ideas with more detail are open issues in this repo.
