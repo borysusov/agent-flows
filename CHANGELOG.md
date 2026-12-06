@@ -2,6 +2,11 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.4.41
+
+- Each `portEnv` variable gets a free port of its own, the same for every run in that worktree: `WEB_PORT` and `API_PORT` no longer share one (#184).
+- Classic branch protection patterns match as GitHub does, `*` stopping at a slash: a `*` rule with a required review no longer stops a night; a `night/*` rule still does (#184).
+
 ## 0.4.40
 
 - A `claude -p` run that fails (output that isn't JSON, or an error that isn't a budget or usage limit) runs once more after a minute. A second failure stops only that ticket (gap kind `agent-error`) and the night goes on; when `claude auth status` says it is signed out, the night still stops. Before, one network blip ended a night (#183).

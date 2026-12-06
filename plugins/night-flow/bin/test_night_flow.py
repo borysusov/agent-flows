@@ -6329,6 +6329,10 @@ class PreFlight(unittest.TestCase):
             {"graphql": {"data": {"repository": {"branchProtectionRules": main_only}}}}
         )
         self.assertEqual(nf.protection_stops("o/app", "night/2026-12-06", github), [])
+        # #184: in a classic rule `*` stops at a slash, as on GitHub
+        star = {"nodes": [{"pattern": "*", "requiresApprovingReviews": True}]}
+        github = FakeGitHub({"graphql": {"data": {"repository": {"branchProtectionRules": star}}}})
+        self.assertEqual(nf.protection_stops("o/app", "night/2026-12-06", github), [])
         unreadable = FakeGitHub({"graphql": RuntimeError("HTTP 403")})
         self.assertEqual(nf.protection_stops("o/app", "night/2026-12-06", unreadable), [])
 
@@ -6781,9 +6785,14 @@ class Ports(unittest.TestCase):
         self.assertEqual(taken, {5000, 5001})
 
     def test_port_env_names_the_variables(self):
-        self.n.cfg["portEnv"] = ["PORT", "E2E_PORT"]
-        env = self.n.env(Path(tempfile.mkdtemp()))
-        self.assertEqual(env["PORT"], env["E2E_PORT"])
+        self.n.cfg["portEnv"] = ["WEB_PORT", "API_PORT"]
+        wt = Path(tempfile.mkdtemp())
+        env = self.n.env(wt)
+        self.assertNotEqual(env["WEB_PORT"], env["API_PORT"])  # #184: each its own port
+        self.assertEqual(
+            {k: env[k] for k in ("WEB_PORT", "API_PORT")},
+            {k: self.n.env(wt, setup=True)[k] for k in ("WEB_PORT", "API_PORT")},
+        )  # the same for every run in that worktree
         for bad in ("PORT", ["port"], ["A-B"], [1]):
             self.assertIn("portEnv", nf.config_error({**nf.DEFAULTS, "portEnv": bad}), bad)
         self.assertIsNone(nf.config_error({**nf.DEFAULTS, "portEnv": []}))

@@ -1,7 +1,6 @@
 """The checks before a night (#112): what stops it before any agent runs, what only warns,
 and the default branch's own tests, run once so the agents know which failures aren't theirs."""
 
-import fnmatch
 import os
 import re
 import shutil
@@ -122,7 +121,7 @@ def protection_stops(repo, base, github=PLAIN):
     rules = (repo_data.get("branchProtectionRules") or {}).get("nodes") or []
     out = []
     for r in rules:
-        if not fnmatch.fnmatchcase(base, r.get("pattern") or ""):
+        if not glob_match(r.get("pattern") or "", base):  # `*` stops at a slash (#184)
             continue
         blocks = [
             text
