@@ -152,6 +152,42 @@ class Pick(unittest.TestCase):
         self.assertTrue(all(3 not in s for s in seen if s != [3]))
         self.assertIn(2, {len(s) for s in seen})  # the others still ran two at a time
 
+    def test_a_ticket_that_ends_while_the_queue_is_read_does_not_end_the_night(self):
+        """#5 runs; the queue read leaves solo #3 waiting; #5 ends before the loop checks for
+        an idle night. #3 must still start."""
+        n = Waiting.night(Waiting(), [5, 3])
+        n.cfg["cap"] = 2
+        n.candidates = lambda ts: [
+            issue(t, f"l{t}", solo=t == 3)
+            for t in ts
+            if str(t) not in n.results and t not in n.running
+        ]
+        running5 = threading.Event()
+
+        def build_ticket(i):
+            running5.set()
+            time.sleep(0.05)
+            n.results[str(i["number"])] = {"status": "merged"}
+
+        n.build_ticket = build_ticket
+        queue = n.view.queue
+
+        def queue_then_5_ends(waits):
+            queue(waits)
+            end = time.time() + 2
+            while 3 in waits and running5.is_set() and 5 in n.running and time.time() < end:
+                time.sleep(0.005)
+
+        n.view.queue = queue_then_5_ends
+        with (
+            mock.patch.object(nf, "POLL", 0.01),
+            mock.patch.object(nf, "ISSUE_POLL", 0),
+            mock.patch.object(nf, "gh_json", lambda *a: []),
+            mock.patch.object(nf, "render_report", lambda state: ""),
+        ):
+            n.run()
+        self.assertEqual(n.results.get("3"), {"status": "merged"})
+
 
 class TicketMarkdown(unittest.TestCase):
     def test_only_comments_from_people_with_write_access(self):

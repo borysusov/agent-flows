@@ -1242,13 +1242,15 @@ class Night:
                 self.view.step(f"usage limit: no ticket starts before {self.paused_until:%H:%M}")
             else:
                 self.view.done()
+            # idle before the queue read: a ticket that ends during it may free a waiting one
+            # (a solo ticket), so the night ends only if nothing ran while the queue was read
+            with self.lock:
+                idle = not self.running
             if may_start and not self.paused():
                 try:
                     started = self.start_ready(snap, woke, checked)
                 except NightStop as e:  # GitHub's rate limit resets too late
                     self.stop_night(str(e))
-            with self.lock:
-                idle = not self.running
             if idle and not started and not (may_start and self.paused()):
                 break
             woke = self.wake.wait(POLL)
