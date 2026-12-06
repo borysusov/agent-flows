@@ -20,7 +20,7 @@ The script checks each PR every 10 seconds (`NIGHT_FLOW_POLL=<seconds>` changes 
 
 In the terminal, `night-flow start` first says where the night's log and state are and that Ctrl+C stops the night. While agents run, it prints a heartbeat every 4 minutes, one line per agent: `20:16:02 #3 build agent running (9 min)`. Outside a git repo it prints one line and exits 1.
 
-Ctrl+C stops the night at once: the script stops every running agent (each `claude -p` runs in a process group of its own, which the script ends), marks the tickets in flight `stopped` ("stopped by you", no comment on the issue), and prints them with the commands to retry them in a later night. No traceback. `night-flow start` again continues the night without them.
+Ctrl+C stops the night at once: the script stops every running agent (each `claude -p` runs in a process group of its own, which the script ends), marks the tickets in flight `stopped` ("stopped by you", no comment on the issue), and prints them with the commands to retry them in a later night. A ticket whose PR was already open keeps it: auto-merge is on, so it can still merge on green CI, and the printed command closes it. Git and `gh` commands cut short by the Ctrl+C don't count as a ticket error. No traceback. `night-flow start` again continues the night without them.
 
 The agent never pushes or merges: `git push` and `gh pr merge` are disallowed in ticket runs, and auto mode blocks unapproved merges too.
 
