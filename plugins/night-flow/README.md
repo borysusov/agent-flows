@@ -1,6 +1,6 @@
 # night-flow
 
-v0.2, experimental. Tested only on a toy sandbox repo so far.
+v0.3, experimental. Tested only on a toy sandbox repo so far.
 
 A Claude Code plugin plus a small script that works through a queue of reviewed GitHub issues overnight: one fresh `claude -p` per ticket, one PR per ticket into a night branch, merged by GitHub auto-merge once CI passes. In the morning a human reviews the whole night branch and merges it into `main`.
 
@@ -177,6 +177,13 @@ In every session with the plugin enabled, a `PreToolUse` hook blocks: `gh pr mer
 ```bash
 python3 -m unittest discover -s plugins/night-flow/bin
 ```
+
+## Changes in 0.3.0
+
+- `deadline`: after this local time no new ticket starts; running ones finish (#15).
+- `night-flow setup` installs a short `night-flow` command; on a Mac, `night-flow start` keeps the machine awake itself (#16).
+- Friendlier terminal output: where the log is, a heartbeat per running agent, a clean Ctrl+C that stops every agent, one line outside a git repo (#17).
+- Prep says how many tickets are ready and flags duplicates; you decide tonight's set size (#12).
 
 ## Changes in 0.2.0
 
