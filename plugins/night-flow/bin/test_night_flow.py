@@ -7,6 +7,7 @@ import importlib.util
 import io
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -856,8 +857,10 @@ class Terminal(unittest.TestCase):
 
     def test_a_heartbeat_names_each_running_agent_and_its_minutes(self):
         self.assertLessEqual(nf.HEARTBEAT, 300)
-        p = object()
-        agents = [("#3 build", 100.0, p), ("night review", 400.0, p)]
+        agents = [
+            nf.Agent(3, "#3 build", 100.0, None),
+            nf.Agent("night", "night review", 400.0, None),
+        ]
         self.assertEqual(
             nf.heartbeat_lines(agents, 640.0),
             ["#3 build agent running (9 min)", "night review agent running (4 min)"],
@@ -913,6 +916,50 @@ class Terminal(unittest.TestCase):
         self.assertNotIn("Traceback", err.getvalue())
         self.assertEqual(n.results["1"]["status"], "stopped")
         self.assertEqual(n.results["1"]["reason"], "stopped by you")
+
+    def test_ctrl_c_names_an_open_pr_that_could_still_merge(self):
+        n = self.night()
+        n.results["2"] = {"title": "Sum", "branch": "ticket/2-sum", "pr": "https://pr/7"}
+        lines = "\n".join(n.stop_lines([2], []))
+        self.assertIn("https://pr/7", lines)
+        self.assertIn("gh pr close https://pr/7 --delete-branch", lines)
+
+    def test_ctrl_c_during_the_review_stops_the_review_agent(self):
+        # the review runs on the main thread, so Ctrl+C lands inside its claude() call
+        n = self.night(())
+        n.results["1"] = {"status": "merged"}
+        n.review = lambda: n.claude("night", n.wt, "x", "review")
+        pids = []
+
+        def ctrl_c():
+            end = time.time() + 10
+            while not n.agents and time.time() < end:
+                time.sleep(0.01)
+            pids.extend(n.agents)
+            os.kill(os.getpid(), signal.SIGINT)
+
+        threading.Thread(target=ctrl_c, daemon=True).start()
+        out = io.StringIO()
+        with (
+            mock.patch.object(nf, "agent_cmd", agent_that("import time; time.sleep(60)")),
+            mock.patch.object(nf, "gh_json", lambda *a: []),
+            contextlib.redirect_stdout(out),
+        ):
+            self.assertEqual(n.run(), 130)
+        self.assertEqual(len(pids), 1)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pids[0], 0)
+        self.assertIn("`night-flow review` runs", out.getvalue())
+
+    def test_a_command_cut_by_ctrl_c_is_not_a_ticket_error(self):
+        # git or gh in a ticket's thread gets the terminal's Ctrl+C too: the ticket must not
+        # be stopped with a comment on the issue
+        kill = "import os, signal; os.kill(os.getpid(), signal.SIGINT)"
+        with self.assertRaises(nf.Stopped):
+            nf.try_run(sys.executable, "-c", kill)
+        with self.assertRaises(nf.Stopped):
+            nf.try_run("exit 130")
+        self.assertEqual(nf.try_run("exit 3").returncode, 3)
 
     def test_no_new_agent_starts_after_ctrl_c(self):
         n = self.night()

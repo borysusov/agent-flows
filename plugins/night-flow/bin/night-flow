@@ -10,6 +10,7 @@ The script decides (next ticket, how many, rebase, push, merge, stop); a fresh
 `claude -p` per ticket writes the code. See the plugin README.
 """
 
+import collections
 import contextlib
 import datetime
 import hashlib
@@ -85,12 +86,20 @@ class Stopped(BaseException):
     handlers that stop a ticket or the night on any error don't catch it."""
 
 
+# one running claude -p: `ticket` is its number, or "night" for the review and its fix
+Agent = collections.namedtuple("Agent", "ticket label start process")
+
+
 def _exec(cmd, cwd, shell):
     if not shell and cmd[0] == "git":
         with GIT_LOCK:
-            return subprocess.run(cmd, check=False, cwd=cwd, capture_output=True, text=True)  # noqa: S603
-    # a gate or setup string from the owner's config runs through the shell on purpose
-    return subprocess.run(cmd, check=False, cwd=cwd, capture_output=True, text=True, shell=shell)  # noqa: S603
+            r = subprocess.run(cmd, check=False, cwd=cwd, capture_output=True, text=True)  # noqa: S603
+    else:
+        # a gate or setup string from the owner's config runs through the shell on purpose
+        r = subprocess.run(cmd, check=False, cwd=cwd, capture_output=True, text=True, shell=shell)  # noqa: S603
+    if r.returncode in (-signal.SIGINT, 128 + signal.SIGINT):
+        raise Stopped  # Ctrl+C reached this command too: not a failure of the ticket
+    return r
 
 
 def run(*cmd, cwd=None):
@@ -297,10 +306,10 @@ def run_ids(checks):
 
 
 def heartbeat_lines(agents, now):
-    """One line per running agent: agents are (label, start, process), times in seconds."""
+    """One line per running Agent; times in seconds."""
     return [
-        f"{label} agent running ({int(now - start) // 60} min)"
-        for label, start, _ in sorted(agents, key=lambda a: a[1])
+        f"{a.label} agent running ({int(now - a.start) // 60} min)"
+        for a in sorted(agents, key=lambda a: a.start)
     ]
 
 
@@ -536,7 +545,7 @@ class Night:
         threading.Thread(target=self.heartbeat, args=(done,), daemon=True).start()
         try:
             return self.run_queue()
-        except KeyboardInterrupt:
+        except (KeyboardInterrupt, Stopped):
             return self.stopped_by_you()
         finally:
             done.set()
@@ -556,8 +565,8 @@ class Night:
                 self.stopping = True
                 agents = list(self.agents.values())
                 flight = sorted(self.running)
-            for _, _, p in agents:
-                stop_agent(p)
+            for a in agents:
+                stop_agent(a.process)
             self.log("Stopped by you")
             for n in flight:
                 self.record(n, status="stopped", reason="stopped by you")
@@ -573,23 +582,33 @@ class Night:
             lines = [
                 f"In flight, now stopped (assigned to you, worktrees under {self.state / 'wt'}):"
             ]
+            retry = []
             for n in flight:
                 r = self.results.get(str(n), {})
-                lines.append(f"- #{n} {r.get('title', '')}".rstrip())
-            lines.append(
-                "To build one in a later night, unassign it and delete its branch if it was pushed:"
-            )
-            for n in flight:
-                branch = self.results.get(str(n), {}).get("branch", f"ticket/{n}-*")
+                pr = r.get("pr")
+                # an open PR has auto-merge on: it still merges on green CI until it's closed
                 lines.append(
-                    f"  gh issue edit {n} --remove-assignee @me; git push origin --delete {branch}"
+                    f"- #{n} {r.get('title', '')}"
+                    + (f" (PR {pr} is open with auto-merge on and may still merge)" if pr else "")
                 )
+                retry.append(
+                    f"  gh pr close {pr} --delete-branch; gh issue edit {n} --remove-assignee @me"
+                    if pr
+                    else f"  gh issue edit {n} --remove-assignee @me; "
+                    f"git push origin --delete {r.get('branch', f'ticket/{n}-*')}"
+                )
+            lines += [
+                "To build one in a later night, unassign it and delete its branch if it was pushed:",
+                *retry,
+            ]
         lines.append(
             "Next: `night-flow start` continues tonight's queue without them; "
             "`night-flow report` shows the night so far."
         )
-        if any(label.startswith("night ") for label, _, _ in agents):
-            lines.append("The review was running: `night-flow review` runs it again.")
+        if any(a.ticket == "night" for a in agents):
+            lines.append(
+                "The night's review or its fix was running: `night-flow review` runs both again."
+            )
         return lines
 
     def run_queue(self):
@@ -600,8 +619,9 @@ class Night:
             f"queue: {snap['tickets']}, cap {self.cfg['cap']}, model {self.cfg['model']}"
             + (f", models {json.dumps(self.cfg['models'])}" if self.cfg["models"] else "")
         )
-        deadline = self.cfg["deadline"] and deadline_at(self.cfg["deadline"], now())
-        if deadline:
+        deadline = None
+        if self.cfg["deadline"]:
+            deadline = deadline_at(self.cfg["deadline"], now())
             self.log(f"deadline {deadline:%Y-%m-%d %H:%M}: no new ticket starts after it")
         late = False
         while True:
@@ -764,7 +784,8 @@ class Night:
         except Stopped:
             pass  # Ctrl+C: stopped_by_you reports it
         except Exception as e:  # any surprise stops the night, never silently skips
-            self.stop_night(f"#{n} error: {e}", n)
+            if not self.stopping:  # after Ctrl+C an error is its echo, not the ticket's
+                self.stop_night(f"#{n} error: {e}", n)
         finally:
             with self.lock:
                 self.running.pop(n, None)
@@ -1005,12 +1026,12 @@ class Night:
                 text=True,
                 start_new_session=True,
             )
-            self.agents[p.pid] = (label, time.monotonic(), p)
-        try:
-            stdout, stderr = p.communicate()
-        finally:
-            with self.lock:
-                self.agents.pop(p.pid, None)
+            self.agents[p.pid] = Agent(n, label, time.monotonic(), p)
+        # Ctrl+C here (the review runs on the main thread) leaves it in self.agents, so
+        # stopped_by_you stops it
+        stdout, stderr = p.communicate()
+        with self.lock:
+            self.agents.pop(p.pid, None)
         if self.stopping:
             raise Stopped
         r = subprocess.CompletedProcess(cmd, p.returncode, stdout, stderr)
@@ -1214,8 +1235,8 @@ def setup(plugin, home, path):
     print(f"Installed {dest}. Start a night with `night-flow start` from the root of the repo.")
     if str(dest.parent) not in path.split(os.pathsep):
         print(
-            "~/.local/bin is not on your PATH. Add this line to ~/.zshrc, then open a new "
-            'terminal:\n  export PATH="$HOME/.local/bin:$PATH"'
+            "~/.local/bin is not on your PATH. Add this line to your shell's startup file "
+            '(~/.zshrc on a Mac), then open a new terminal:\n  export PATH="$HOME/.local/bin:$PATH"'
         )
     return 0
 
@@ -1229,7 +1250,7 @@ def keep_awake(platform=sys.platform, popen=subprocess.Popen):
 def main(argv):
     try:
         return command(argv)
-    except KeyboardInterrupt:  # outside a night's own handler: before it starts, or a report
+    except (KeyboardInterrupt, Stopped):  # outside a night's handler: before it starts, a report
         print("\nStopped by you.")
         return 130
 
@@ -1247,7 +1268,7 @@ def command(argv):
         night = Night(latest_night(argv[2] if len(argv) > 2 else None))
         try:
             night.review()
-        except KeyboardInterrupt:
+        except (KeyboardInterrupt, Stopped):
             return night.stopped_by_you()
         print(render_report(night.state))
         return 0
