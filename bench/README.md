@@ -98,19 +98,16 @@ bench/setup.py compare <owner>/nf-bench-script <owner>/nf-bench-spec-clean
 bench/setup.py compare <owner>/nf-bench-script <owner>/nf-bench-spec-answers-2
 ```
 
-Each repo gets:
+Each repo is plain, as a user's would be, and gets:
 - the same seed commit (same SHA);
-- auto-merge and rebase merging enabled;
-- a ruleset requiring a PR and the `test` check on `night/**`;
+- GitHub's default settings: no ruleset, no auto-merge, no `.night-flow.json`. night-flow needs none of them, and `verify` fails if one is there;
 - the labels;
 - issue #1 (the spec, label `spec`, so night-flow doesn't pick it up);
 - issues #2–#12 with `ready-for-agent` only, native "blocked by" links, and sub-issue links to #1.
 
-`.night-flow.json` is in the seed of every repo, so they stay byte-identical. `implement-spec` ignores it.
-
 ## Run A: night-flow
 
-The user flow above, on `nf-bench-script`, from `main` with the prep gate (PR #10) merged. Same model as B: `claude-opus-5-5`, set in `.night-flow.json`.
+The user flow above, on `nf-bench-script`, from `main` with the prep gate (PR #10) merged. Same model as B: `claude-opus-5-5`.
 
 Every run command below comes from `bench/setup.py prompt <run>`, so no prompt is copied by hand. Print one to read it; wrap it in `eval "$(...)"` to run it.
 
@@ -118,7 +115,11 @@ Every run command below comes from `bench/setup.py prompt <run>`, so no prompt i
 gh repo clone <owner>/nf-bench-script ~/bench/nf-bench-script
 ```
 
-Install the plugin as in step 2 of the user flow.
+Install the plugin as in step 2 of the user flow. Then set the model, in night-flow's settings outside the repo (use `<plugin-dir>/bin/night-flow` until prep installs the short command):
+
+```bash
+cd ~/bench/nf-bench-script && night-flow config set model claude-opus-5-5 && night-flow config set maxBudgetUsd 5
+```
 
 **1. Evening prep**, with the owner at the keyboard. From this repo's root:
 
