@@ -725,36 +725,66 @@ class CiAndGateTries(unittest.TestCase):
         self.assertIsNone(nf.config_error({**nf.DEFAULTS, "maxFixTries": 0}))
 
 
+def build(reviews=((),), ship=("https://pr/1", None), dirty="", labels=(), claude=None, **cfg):
+    """build_ticket(#1) with fake agents and git: each ticket review answers the next of
+    `reviews` (its findings), every other agent run is `claude` (else a plain done);
+    `dirty` is what `git status` shows after a review."""
+    n = fix_night(**cfg)
+    n.state = Path(tempfile.mkdtemp())
+    n.lock, n.results, n.stops = threading.Lock(), {}, []
+    n.lines = []
+    n.log = n.lines.append
+    n.write_ticket = lambda num, wt: (wt / ".night-flow").mkdir(parents=True) and None
+    answers = iter(reviews)
+
+    def agent(num, wt, prompt, kind, schema=None, cfg=None):
+        if kind != "review":
+            if claude:
+                return claude(num, wt, prompt, kind, schema=schema, cfg=cfg)
+            return {"status": "done", "message": "ok"}
+        return {"status": "done", "message": "# Review", "findings": list(next(answers))}
+
+    n.claude = mock.Mock(side_effect=agent)
+    n.gates_fixed = mock.Mock(return_value=None)
+    n.ship = mock.Mock(return_value=ship)
+    n.git = []
+
+    def fake_run(*c, cwd=None):  # the test writer committed one test; nothing touched it
+        n.git.append(c)
+        if c[1] == "diff":
+            if "--" in c:
+                return ""
+            return "+the ticket's change" if "..." in c[2] else "test/a.test.js"
+        if c[1] == "status":
+            return dirty
+        return "1" if c[1] == "rev-list" else "abc"
+
+    with (
+        mock.patch.object(nf, "run", fake_run),
+        mock.patch.object(nf, "gh", mock.Mock(return_value="")),
+        mock.patch.object(nf, "try_run", mock.Mock()),
+    ):
+        n.build_ticket({"number": 1, "title": "Sum", "labels": list(labels)})
+    return n
+
+
+def agent_runs(n):
+    return [c.args[2:4] for c in n.claude.call_args_list]
+
+
 class TestWriterSwitch(unittest.TestCase):
     def build(self, ship=("https://pr/1", None), labels=(), claude=None, **cfg):
-        n = fix_night(**cfg)
-        n.state = Path(tempfile.mkdtemp())
-        n.lock, n.results, n.stops = threading.Lock(), {}, []
-        n.lines = []
-        n.log = n.lines.append
-        n.write_ticket = lambda num, wt: (wt / ".night-flow").mkdir(parents=True) and None
-        n.claude = mock.Mock(side_effect=claude, return_value={"status": "done", "message": "ok"})
-        n.gates_fixed = mock.Mock(return_value=None)
-        n.ship = mock.Mock(return_value=ship)
-
-        def fake_run(*c, cwd=None):  # the test writer committed one test; nothing touched it
-            if c[1] == "diff":
-                return "" if "--" in c else "test/a.test.js"
-            return "1" if c[1] == "rev-list" else "abc"
-
-        with (
-            mock.patch.object(nf, "run", fake_run),
-            mock.patch.object(nf, "gh", mock.Mock(return_value="")),
-            mock.patch.object(nf, "try_run", mock.Mock()),
-        ):
-            n.build_ticket({"number": 1, "title": "Sum", "labels": list(labels)})
-        return n
+        return build(ship=ship, labels=labels, claude=claude, **cfg)
 
     def test_default_runs_the_test_writer_then_the_code_writer(self):
         n = self.build()
         self.assertEqual(
-            [c.args[2:4] for c in n.claude.call_args_list],
-            [("/night-flow:tests 1", "tests"), ("/night-flow:ticket 1", "build")],
+            agent_runs(n),
+            [
+                ("/night-flow:tests 1", "tests"),
+                ("/night-flow:ticket 1", "build"),
+                ("/night-flow:ticket-review 1", "review"),
+            ],
         )
         self.assertEqual(n.ship.call_args.args[5], ["test/a.test.js"])
         self.assertFalse((n.state / "wt" / "1" / ".night-flow" / "no-test-writer.md").exists())
@@ -777,10 +807,8 @@ class TestWriterSwitch(unittest.TestCase):
         )
 
     def test_off_the_code_writer_writes_the_tests_and_ships_on_ci(self):
-        n = self.build(testWriter=False)
-        self.assertEqual(
-            [c.args[2:4] for c in n.claude.call_args_list], [("/night-flow:ticket 1", "build")]
-        )
+        n = self.build(testWriter=False, ticketReview=False)
+        self.assertEqual(agent_runs(n), [("/night-flow:ticket 1", "build")])
         self.assertTrue((n.state / "wt" / "1" / ".night-flow" / "no-test-writer.md").exists())
         self.assertEqual(n.ship.call_args.args[5], [])  # no acceptance tests to guard
         self.assertEqual(n.results["1"]["status"], "merged")
@@ -805,27 +833,32 @@ class TicketLabels(unittest.TestCase):
 
     build = TestWriterSwitch.build
 
+    REVIEW = ("review", nf.DEFAULTS["model"])  # the ticket review keeps the night's models
+
     def models(self, n):
-        """(kind, model) of each agent run."""
+        """(kind, model) of each agent run; a run without its own cfg uses the night's."""
         return [
-            (c.args[3], nf.model_for(c.kwargs["cfg"], c.args[3])) for c in n.claude.call_args_list
+            (c.args[3], nf.model_for(c.kwargs.get("cfg", n.cfg), c.args[3]))
+            for c in n.claude.call_args_list
         ]
 
     def test_no_labels_runs_on_the_night_config(self):
         n = self.build(models={"build": "m-build"})
-        self.assertEqual(self.models(n), [("tests", nf.DEFAULTS["model"]), ("build", "m-build")])
+        self.assertEqual(
+            self.models(n), [("tests", nf.DEFAULTS["model"]), ("build", "m-build"), self.REVIEW]
+        )
         self.assertEqual(
             n.results["1"]["setup"], {"tests": nf.DEFAULTS["model"], "build": "m-build"}
         )
 
     def test_model_sonnet_label_runs_tests_and_build_on_sonnet(self):
         n = self.build(labels=["night-flow:tonight", "night-flow:model-sonnet"])
-        self.assertEqual(self.models(n), [("tests", nf.SONNET), ("build", nf.SONNET)])
+        self.assertEqual(self.models(n), [("tests", nf.SONNET), ("build", nf.SONNET), self.REVIEW])
         self.assertEqual(n.results["1"]["setup"], {"tests": nf.SONNET, "build": nf.SONNET})
 
     def test_tests_off_label_skips_the_test_writer(self):
         n = self.build(labels=["night-flow:tests-off"])
-        self.assertEqual([c.args[3] for c in n.claude.call_args_list], ["build"])
+        self.assertEqual([c.args[3] for c in n.claude.call_args_list], ["build", "review"])
         self.assertTrue((n.state / "wt" / "1" / ".night-flow" / "no-test-writer.md").exists())
         self.assertEqual(n.ship.call_args.args[5], [])
         self.assertIsNone(n.results["1"]["setup"]["tests"])
@@ -841,7 +874,8 @@ class TicketLabels(unittest.TestCase):
     def test_an_unknown_night_flow_label_is_ignored_with_a_log_line(self):
         n = self.build(labels=["night-flow:tonight", "night-flow:model-sonet", "lane:a", "bug"])
         self.assertEqual(
-            self.models(n), [("tests", nf.DEFAULTS["model"]), ("build", nf.DEFAULTS["model"])]
+            self.models(n),
+            [("tests", nf.DEFAULTS["model"]), ("build", nf.DEFAULTS["model"]), self.REVIEW],
         )
         self.assertIn("#1 ignoring unknown label(s): night-flow:model-sonet", n.lines)
         self.assertEqual(
@@ -1005,6 +1039,95 @@ class PrBody(unittest.TestCase):
             self.assertIsNone(nf.config_error({**nf.DEFAULTS, "assetsBranch": good}), good)
         for bad in ("", "a..b", "has space", "main", "night/x", "ticket/1-x", 5, None):
             self.assertIsNotNone(nf.config_error({**nf.DEFAULTS, "assetsBranch": bad}), bad)
+
+
+class TicketReview(unittest.TestCase):
+    """#7: a fresh review of each ticket's own change before its push."""
+
+    F1, F2 = "sum.js:4 standards: a magic number", "sum.js:9 spec: an empty list throws"
+    REVIEW = ("/night-flow:ticket-review 1", "review")
+    FIX = "fix"
+
+    def wt(self, n):
+        return n.state / "wt" / "1"
+
+    def test_a_clean_review_ships_and_reads_only_the_tickets_diff(self):
+        n = build()
+        self.assertEqual(agent_runs(n)[-1], self.REVIEW)
+        self.assertEqual(n.claude.call_args.args[4], nf.REVIEW_SCHEMA)
+        self.assertIn(("git", "diff", "origin/night/2026-12-06...HEAD"), n.git)
+        self.assertEqual((self.wt(n) / nf.TICKET_DIFF).read_text(), "+the ticket's change\n")
+        self.assertEqual(n.results["1"]["review"], [])
+        self.assertEqual(n.results["1"]["status"], "merged")
+        n.ship.assert_called_once()
+
+    def test_findings_get_one_fix_try_then_a_second_look_then_ship(self):
+        n = build(reviews=([self.F1, self.F2], []))
+        runs = agent_runs(n)
+        self.assertEqual(runs[2:], [self.REVIEW, runs[3], self.REVIEW])
+        self.assertEqual(runs[3][1], self.FIX)
+        self.assertIn("review-findings.md", runs[3][0])
+        findings = (self.wt(n) / nf.REVIEW_FINDINGS).read_text()
+        self.assertIn(f"1. {self.F1}\n2. {self.F2}\n", findings)
+        self.assertEqual(n.gates_fixed.call_count, 2)  # after the code, and after the fix
+        self.assertEqual(n.results["1"]["reviewAfterFix"], [])
+        self.assertEqual(n.results["1"]["status"], "merged")
+
+    def test_findings_that_still_stand_stop_the_ticket_with_them_as_the_reason(self):
+        n = build(reviews=([self.F1, self.F2], [self.F2]))
+        n.ship.assert_not_called()
+        self.assertEqual(n.results["1"]["status"], "stopped")
+        reason = n.results["1"]["reason"]
+        self.assertIn("still stand after a fix try", reason)
+        self.assertIn(f"1. {self.F2}", reason)
+        self.assertNotIn(self.F1, reason)
+        self.assertEqual([r[1] for r in agent_runs(n)].count(self.FIX), 1)  # one fix try only
+
+    def test_no_fix_tries_stops_at_the_first_findings(self):
+        n = build(reviews=([self.F1],), maxFixTries=0)
+        self.assertNotIn(self.FIX, [r[1] for r in agent_runs(n)])
+        n.ship.assert_not_called()
+        self.assertIn(self.F1, n.results["1"]["reason"])
+
+    def test_a_fix_with_no_commit_stops_and_names_the_findings(self):
+        n = fix_night()
+        n.claude = mock.Mock(return_value={"status": "done", "message": "it is fine"})
+        n.reviewed = mock.Mock(return_value=[self.F1])
+        wt = Path(tempfile.mkdtemp())
+        (wt / ".night-flow").mkdir()
+        n.state, n.lock, n.results = wt, threading.Lock(), {}
+        with mock.patch.object(nf, "run", lambda *c, cwd=None: "0" if "rev-list" in c else "x"):
+            reason = n.ticket_review(1, wt, ["t.js"])
+        self.assertIn("the fix agent made no commits", reason)
+        self.assertIn(self.F1, reason)
+        n.reviewed.assert_called_once()  # no second look without a fix
+
+    def test_off_no_review(self):
+        n = build(ticketReview=False)
+        self.assertNotIn(self.REVIEW, agent_runs(n))
+        self.assertNotIn("review", n.results["1"])
+        n.ship.assert_called_once()
+
+    def test_a_review_that_changes_the_code_stops_the_ticket(self):
+        with self.assertRaises(nf.TicketStop) as e:
+            build(dirty=" M sum.js")
+        self.assertIn("ticket review changed the code", str(e.exception))
+
+    def test_a_blocked_review_stops_the_ticket(self):
+        n = fix_night()
+        n.claude = mock.Mock(return_value={"status": "blocked", "message": "empty diff"})
+        wt = Path(tempfile.mkdtemp())
+        (wt / ".night-flow").mkdir()
+        with (
+            mock.patch.object(nf, "run", lambda *c, cwd=None: "x"),
+            self.assertRaises(nf.TicketStop) as e,
+        ):
+            n.reviewed(1, wt)
+        self.assertIn("ticket review says blocked: empty diff", str(e.exception))
+
+    def test_ticket_review_must_be_true_or_false(self):
+        self.assertIsNotNone(nf.config_error({**nf.DEFAULTS, "ticketReview": "yes"}))
+        self.assertIsNone(nf.config_error({**nf.DEFAULTS, "ticketReview": False}))
 
 
 class Deadline(unittest.TestCase):

@@ -39,6 +39,7 @@ DEFAULTS = {
     "gates": [],
     "setup": "",
     "testWriter": True,  # false: no /night-flow:tests; the implementer writes the tests
+    "ticketReview": True,  # false: no /night-flow:ticket-review before each ticket's push
     "deadline": None,  # "07:00": no new ticket starts after this local time
     "assetsBranch": "night-flow-assets",  # where the script pushes the images a ticket PR shows
 }
@@ -95,6 +96,8 @@ MAX_IMAGE = 10 * 2**20  # bytes; a bigger evidence file isn't published
 MAX_BODY = 30000
 ASSETS_LOCK = threading.Lock()  # one ticket at a time pushes to the assets branch
 SETUP_FAILED = ".night-flow/setup-failed.md"  # tells /night-flow:review to review by reading
+TICKET_DIFF = ".night-flow/diff.patch"  # the ticket's own change, for /night-flow:ticket-review
+REVIEW_FINDINGS = ".night-flow/review-findings.md"  # the ticket review's findings, for the fix
 NOTES_MARKER = "## night-flow notes"  # first line of prep's notes comment on the spec issue
 GIT_LOCK = threading.Lock()  # one git command at a time: worktrees share refs
 HEARTBEAT = 240  # seconds between "agent running" lines, so the terminal never looks stuck
@@ -217,8 +220,9 @@ def config_error(cfg):
     tries = cfg["maxFixTries"]
     if type(tries) is not int or tries < 0:  # not isinstance: True is an int too
         return '"maxFixTries" must be a whole number, 0 or more'
-    if not isinstance(cfg["testWriter"], bool):
-        return '"testWriter" must be true or false'
+    for key in ("testWriter", "ticketReview"):
+        if not isinstance(cfg[key], bool):
+            return f'"{key}" must be true or false'
     deadline = cfg["deadline"]
     if deadline is not None and not (
         isinstance(deadline, str) and re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", deadline)
@@ -1130,9 +1134,9 @@ class Night:
         """Return a reason the fix stopped, or None once its PR merged."""
         branch = f"review-fix/{self.date}-{datetime.datetime.now():%H%M%S}"
         run("git", "switch", "-C", branch, cwd=wt)
+        lines = numbered(findings, "\n")
         (wt / ".night-flow" / "findings.md").write_text(
-            f"# Review findings for {self.base}\n\n"
-            + "".join(f"{i}. {' '.join(f.split())}\n" for i, f in enumerate(findings, 1))
+            f"# Review findings for {self.base}\n\n{lines}\n"
         )
         tests = sorted(
             {f for k, v in self.results.items() if k != "_night" for f in v.get("tests", [])}
@@ -1236,7 +1240,7 @@ class Night:
             return self.skip(
                 n, f"the implementer changed the acceptance tests: {', '.join(touched)}"
             )
-        reason = self.gates_fixed(n, wt, tests)
+        reason = self.gates_fixed(n, wt, tests) or self.ticket_review(n, wt, tests)
         if reason:
             return self.skip(n, reason)
         pr, reason = self.ship(
@@ -1253,6 +1257,54 @@ class Night:
         gh("issue", "close", str(n), "--comment", f"Merged into {self.base} by {pr}.", retry=False)
         self.record(n, status="merged")
         self.log(f"#{n} merged")
+
+    def ticket_review(self, n, wt, tests):
+        """A fresh review agent reads only this ticket's change. Its findings get one fix-agent
+        run (none with maxFixTries 0), then the gates and a second review of those findings.
+        Return a reason to stop the ticket (the findings that still stand), or None to ship."""
+        if not self.cfg["ticketReview"]:
+            return None
+        findings = self.reviewed(n, wt)
+        self.record(n, review=findings)
+        if not findings:
+            return None
+        if self.cfg["maxFixTries"] == 0:
+            return (
+                f"the ticket review found (no fix tries with maxFixTries 0): {numbered(findings)}"
+            )
+        lines = numbered(findings, "\n")
+        (wt / REVIEW_FINDINGS).write_text(f"# Review findings for #{n}\n\n{lines}\n")
+        self.log(f"#{n} ticket review: {len(findings)} findings, one fix try")
+        reason = self.fix(
+            n,
+            wt,
+            "A reviewer read this ticket's change and found the problems numbered in "
+            ".night-flow/review-findings.md. Fix each one that is right.",
+            tests,
+            "ticket review findings",
+        ) or self.gates_fixed(n, wt, tests)
+        if reason:
+            return f"{reason}. The review found: {numbered(findings)}"
+        still = self.reviewed(n, wt)
+        self.record(n, reviewAfterFix=still)
+        if still:
+            return f"the ticket review's findings still stand after a fix try: {numbered(still)}"
+        return None
+
+    def reviewed(self, n, wt):
+        """One /night-flow:ticket-review run on this ticket's diff; return its findings. With
+        REVIEW_FINDINGS in the worktree, it checks only whether those still stand."""
+        diff = run("git", "diff", f"origin/{self.base}...HEAD", cwd=wt)
+        (wt / TICKET_DIFF).write_text(diff + "\n")
+        before = run("git", "rev-parse", "HEAD", cwd=wt)
+        out = self.claude(n, wt, f"/night-flow:ticket-review {n}", "review", REVIEW_SCHEMA)
+        if out["status"] != "done":
+            raise TicketStop(f"the ticket review says {out['status']}: {out['message']}")
+        if run("git", "rev-parse", "HEAD", cwd=wt) != before or run(
+            "git", "status", "--porcelain", "--untracked-files=no", cwd=wt
+        ):
+            raise TicketStop("the ticket review changed the code; it may only read it")
+        return out["findings"]
 
     def ship(self, n, wt, branch, title, body, tests, on_pr):
         """Rebase, push, open a PR into the night branch with auto-merge, and wait for it: up to
@@ -1707,6 +1759,12 @@ def render_report(state):
     if (state / "fix.json").exists():
         lines += ["", *fix_lines(json.loads((state / "fix.json").read_text()))]
     return "\n".join(lines)
+
+
+def numbered(findings, sep=" "):
+    """Findings numbered, each on one line, joined by `sep`: a space for a stop reason (one
+    report line), a newline for a findings file."""
+    return sep.join(f"{i}. {' '.join(f.split())}" for i, f in enumerate(findings, 1))
 
 
 def fix_lines(fix):
