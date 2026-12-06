@@ -36,6 +36,7 @@ def bare_night():
     prints plain lines, as when piped."""
     n = nf.Night.__new__(nf.Night)
     n.view = nf.View(live=False)
+    n.repo, n.methods, n.no_ci_wait = "o/r", list(nf.MERGE_METHODS), nf.NO_CI_WAIT
     n.sources = dict.fromkeys(nf.DEFAULTS, "default")  # where each of n.cfg's settings came from
     return n
 
@@ -1066,17 +1067,23 @@ class LaptopConfig(unittest.TestCase):
         self.laptop = self.home / ".night-flow" / "config.json"
         self.laptop.parent.mkdir(parents=True)
 
-    def write(self, repo=None, laptop=None):
+    def write(self, repo=None, laptop=None, mine=None):
         """Each argument a dict (written as JSON), or str or bytes (written as is); None writes
-        no file."""
-        for path, data in ((self.top / ".night-flow.json", repo), (self.laptop, laptop)):
+        no file. `mine` is this repo's file under ~/.night-flow."""
+        self.mine = self.home / ".night-flow" / "o-app" / "config.json"
+        self.mine.parent.mkdir(parents=True, exist_ok=True)
+        for path, data in (
+            (self.top / ".night-flow.json", repo),
+            (self.laptop, laptop),
+            (self.mine, mine),
+        ):
             if isinstance(data, bytes):
                 path.write_bytes(data)
             elif data is not None:
                 path.write_text(data if isinstance(data, str) else json.dumps(data))
 
-    def load(self, cap=None):
-        return nf.load_config(self.top, self.home, cap)
+    def load(self, cap=None, ruleset=()):
+        return nf.load_config(self.top, self.home, cap, "o/app", ruleset)
 
     def refused(self, cap=None):
         """The one line a wrong file stops the night with."""
@@ -1157,9 +1164,11 @@ class LaptopConfig(unittest.TestCase):
 
     def test_the_printout_names_every_setting_and_its_source(self):
         self.write(repo={"setup": "npm ci"}, laptop={"model": "m"})
-        lines = nf.settings_lines(*self.load(cap=3))
+        lines = nf.settings_lines(*self.load(cap=3), "o/app")
         self.assertIn(
-            "default < repo .night-flow.json < laptop ~/.night-flow/config.json", lines[0]
+            "default < ruleset or lockfile < repo .night-flow.json < laptop "
+            "~/.night-flow/config.json < per-repo ~/.night-flow/o-app/config.json < flag --cap",
+            lines[0],
         )
         self.assertEqual(len(lines), 1 + len(nf.DEFAULTS))
         body = {line.split()[0]: line for line in lines[1:]}
@@ -1179,19 +1188,107 @@ class LaptopConfig(unittest.TestCase):
             mock.patch.object(nf, "render_report", lambda state: ""),
         ):
             n.run()
-        settings = nf.settings_lines(n.cfg, n.sources)
+        settings = nf.settings_lines(n.cfg, n.sources, n.repo)
         self.assertEqual([x for x in logged if x in settings], settings)
         self.write(laptop={"cap": 6})
+        (self.top / "package-lock.json").write_text("{}")
+        out = self.config("config")
+        self.assertEqual(
+            out, "\n".join(nf.settings_lines(*self.load(ruleset=["test"]), "o/app")) + "\n"
+        )
+        self.assertIn("(laptop)", out)
+        self.assertIn('requiredChecks  ["test"]  (ruleset)', out)
+        self.assertIn('setup           "npm ci"  (package-lock.json)', out)
+
+    def config(self, *args, rules=("test",)):
+        """`night-flow <args>` on the fake repo and home, GitHub's ruleset requiring `rules`;
+        return what it prints."""
         out = io.StringIO()
         with (
             mock.patch.object(nf, "need_repo"),
             mock.patch.object(nf, "repo_top", lambda: self.top),
+            mock.patch.object(nf, "repo_name", lambda: "o/app"),
+            mock.patch.object(nf, "ruleset_checks", lambda repo, base: list(rules)),
             mock.patch.object(nf.Path, "home", lambda: self.home),
             contextlib.redirect_stdout(out),
         ):
-            self.assertEqual(nf.main(["night-flow", "config"]), 0)
-        self.assertEqual(out.getvalue(), "\n".join(nf.settings_lines(*self.load())) + "\n")
-        self.assertIn("(laptop)", out.getvalue())
+            self.assertEqual(nf.main(["night-flow", *args]), 0)
+        return out.getvalue()
+
+    def test_this_repos_file_under_home_holds_any_key_and_wins_over_the_laptop(self):
+        self.write(
+            repo={"setup": "make", "cap": 3},
+            laptop={"cap": 4},
+            mine={"cap": 1, "assetsBranch": "pics", "gates": ["npm run lint"]},
+        )
+        cfg, sources = self.load(cap=None)
+        got = {k: (cfg[k], sources[k]) for k in ("cap", "assetsBranch", "gates", "setup")}
+        self.assertEqual(
+            got,
+            {
+                "cap": (1, "per-repo"),
+                "assetsBranch": ("pics", "per-repo"),
+                "gates": (["npm run lint"], "per-repo"),
+                "setup": ("make", "repo"),
+            },
+        )
+        self.assertEqual(self.load(cap=2)[0]["cap"], 2)  # the flag still wins
+
+    def test_a_wrong_per_repo_file_is_refused_with_its_path(self):
+        self.write(mine={"requiredChecks": "test"})
+        line = self.refused()
+        self.assertIn(str(self.mine), line)
+        self.assertIn('"requiredChecks" must be a list', line)
+
+    def test_required_checks_from_the_ruleset_unless_a_file_names_them(self):
+        cfg, sources = self.load(ruleset=["test", "lint"])
+        self.assertEqual(
+            (cfg["requiredChecks"], sources["requiredChecks"]), (["lint", "test"], "ruleset")
+        )
+        cfg, sources = self.load()
+        self.assertEqual((cfg["requiredChecks"], sources["requiredChecks"]), (None, "default"))
+        self.write(mine={"requiredChecks": ["test"]})
+        cfg, sources = self.load(ruleset=["test", "lint"])
+        self.assertEqual((cfg["requiredChecks"], sources["requiredChecks"]), (["test"], "per-repo"))
+
+    def test_setup_from_the_lockfile(self):
+        self.assertEqual(self.load()[0]["setup"], "")
+        for name, cmd in (
+            ("yarn.lock", "yarn install --frozen-lockfile"),
+            ("package-lock.json", "npm ci"),
+            ("pnpm-lock.yaml", "pnpm install"),  # the first in LOCKFILES wins
+        ):
+            (self.top / name).write_text("")
+            cfg, sources = self.load()
+            self.assertEqual((cfg["setup"], sources["setup"]), (cmd, name))
+        self.write(mine={"setup": ""})  # a file's value wins, even an empty one
+        self.assertEqual(self.load()[1]["setup"], "per-repo")
+
+    def test_config_set_writes_this_repos_file_and_checks_the_value(self):
+        self.write()
+        out = self.config("config", "set", "assetsBranch", "pics")
+        self.assertEqual(out, f'set assetsBranch to "pics" in {self.mine}\n')
+        self.config("config", "set", "cap", "3")
+        self.config("config", "set", "gates", '["npm run lint"]')
+        self.assertEqual(
+            json.loads(self.mine.read_text()),
+            {"assetsBranch": "pics", "cap": 3, "gates": ["npm run lint"]},
+        )
+        self.config("config", "set", "cap", "null")
+        self.assertNotIn("cap", json.loads(self.mine.read_text()))
+        for bad, why in ((["kap", "3"], "unknown setting"), (["cap", "0"], '"cap" must be')):
+            with self.assertRaises(SystemExit) as e:
+                self.config("config", "set", *bad)
+            self.assertIn(why, str(e.exception.code))
+        self.assertEqual(set(json.loads(self.mine.read_text())), {"assetsBranch", "gates"})
+        self.assertFalse((self.top / ".night-flow.json").exists())  # nothing in the repo
+
+    def test_nights_ignore_the_repos_config_file(self):
+        root = self.home / ".night-flow" / "o-app"
+        for name in ("2026-12-05", "2026-12-06"):
+            (root / name).mkdir(parents=True)
+        self.write(mine={"cap": 1})
+        self.assertEqual(nf.nights(root), ["2026-12-05", "2026-12-06"])
 
 
 class PrBody(unittest.TestCase):
@@ -1754,7 +1851,7 @@ class LiveView(unittest.TestCase):
         steps = {
             4: S("rebasing onto night/2026-12-06", 600.0),  # its fix agent runs: that line wins
             12: S("waiting for CI on PR 31", 520.0),
-            5: S("CI green, waiting for GitHub to merge PR 30", 600.0),
+            5: S("merging PR 30", 600.0),
             "night": S("setting up the review", 620.0),  # its agent runs
             "queue": S("GitHub rate limit, retrying at 04:10", 580.0),
         }
@@ -1764,7 +1861,7 @@ class LiveView(unittest.TestCase):
             [
                 "#3 build agent running (9 min)",
                 "#4 fix agent running (10 min)",
-                "#5 CI green, waiting for GitHub to merge PR 30 (40 s)",
+                "#5 merging PR 30 (40 s)",
                 "#7 waiting for a lane (lane:math) (10 min)",
                 "#8 ticket review agent running (2 min)",
                 "#12 waiting for CI on PR 31 (2 min)",
@@ -1819,8 +1916,8 @@ class LiveView(unittest.TestCase):
         self.assertEqual(
             v.lines([]), ["#3 waiting for CI on PR 9 (2 min)", "#4 running setup (1 min)"]
         )
-        v.step("CI green, waiting for GitHub to merge PR 9")
-        self.assertEqual(v.lines([])[0], "#3 CI green, waiting for GitHub to merge PR 9 (0 s)")
+        v.step("merging PR 9")
+        self.assertEqual(v.lines([])[0], "#3 merging PR 9 (0 s)")
         v.done()
         self.assertEqual(v.lines([]), ["#4 running setup (1 min)"])
 
@@ -1877,7 +1974,12 @@ class LiveView(unittest.TestCase):
         def view(*a):
             rollup = next(polls)
             state = "MERGED" if rollup == "MERGED" else "OPEN"
-            return {"state": state, "mergeStateStatus": "BLOCKED", "statusCheckRollup": rollup}
+            return {
+                "state": state,
+                "mergeStateStatus": "BLOCKED",
+                "headRefOid": "abc",
+                "statusCheckRollup": rollup,
+            }
 
         def pause(seconds):
             t[0] += seconds
@@ -1885,6 +1987,7 @@ class LiveView(unittest.TestCase):
 
         with (
             mock.patch.object(nf, "gh_json", view),
+            mock.patch.object(nf, "gh", mock.Mock(return_value="")),
             mock.patch.object(nf, "clock", lambda: t[0]),
             mock.patch.object(nf, "pause", pause),
             mock.patch.object(nf, "POLL", 30),
@@ -1895,8 +1998,8 @@ class LiveView(unittest.TestCase):
             [
                 "#3 waiting for CI on PR 9 (30 s)",
                 "#3 waiting for CI on PR 9 (1 min)",
-                "#3 CI green, waiting for GitHub to merge PR 9 (30 s)",
-                "#3 CI green, waiting for GitHub to merge PR 9 (1 min)",
+                "#3 merging PR 9 (30 s)",
+                "#3 merging PR 9 (1 min)",
             ],
         )
 
@@ -2034,7 +2137,7 @@ def fake_board(others=(), stops=()):
             "running",
             pr=PR + "41",
             started=0.0,
-            step=S("CI green, waiting for GitHub to merge PR 41", 690.0),
+            step=S("merging PR 41", 690.0),
         ),
     )
     return nf.Board(
@@ -2068,7 +2171,7 @@ class Board(unittest.TestCase):
                 "    ✓ tests                        3m 40s",
                 "    ⠋ build                        1m 05s",
                 f"▶ #17 Export  {PR}41 · 12m 00s",
-                "    ⠋ waiting for GitHub to merge  30s",
+                "    ⠋ merging                      30s",
                 "",
                 "◷ #15 Dark mode  waiting for a lane (lane:ui)  7m 00s",
                 "· #16 Weekly goals",
@@ -2517,7 +2620,7 @@ class Gaps(unittest.TestCase):
                 "22:04:00 #1 PR conflicts with night/2026-12-06, rebasing",
                 "22:04:01 #1 rebase conflict, rebase agent try 1/2",
                 "22:05:00 TICKET STOPPED: #2 " + question,
-                "22:06:00 PR 5 green and clean but not merged after 60 s, merging",
+                f"22:06:00 {self.PR}5 merge refused: Required status check is expected",
                 "22:07:00 #1 merged",
                 "22:08:00 start #3 c [default]",
                 "22:09:00 #3 build: usage limit, retrying at 05:00; no new ticket starts before",
@@ -2541,7 +2644,7 @@ class Gaps(unittest.TestCase):
                 "Prep let through a ticket that stopped on a question or a blocker",
                 "CI went red on a PR",
                 "Tickets conflicted on the night branch",
-                "GitHub didn't merge a green PR by itself",
+                "GitHub refused to merge a green PR",
                 "An agent was refused a tool",
                 "A config or label problem",
                 "Tickets in tonight's queue never started",
@@ -2558,8 +2661,8 @@ class Gaps(unittest.TestCase):
         ci = found["CI went red on a PR"]
         self.assertIn(f"- #1: {self.PR}5 CI red (test), re-running once (night.log 22:02:00)", ci)
         self.assertIn("- #1 CI red (test), fix try 1/2 (night.log 22:03:00)", ci)
-        unmerged = found["GitHub didn't merge a green PR by itself"]
-        self.assertIn("- #1: PR 5 green and clean", unmerged)
+        unmerged = found["GitHub refused to merge a green PR"]
+        self.assertIn(f"- #1: {self.PR}5 merge refused: Required status check", unmerged)
         self.assertIn(f"- #3: {self.PR}7 not merged", unmerged)
         self.assertIn(f"night.log 22:20:00; {self.PR}7)", unmerged)
         self.assertIn(
@@ -2611,14 +2714,13 @@ class Gaps(unittest.TestCase):
             "1": {"title": "a", "status": "running"},
             "2": {"title": "b", "status": "merged"},
         }
-        log = ["22:00:00 start #1 a [default]", "22:01:00 #1 PR x, auto-merge on"]
+        log = ["22:00:00 start #1 a [default]", "22:01:00 #1 PR x"]
         state = night_state(results, log=log, snapshot={"tickets": [1, 2, 3]})
         found = gaps_of(nf.render_report(state))
         # #3 never started because the night died, not for a reason of its own
         self.assertEqual(list(found), ["The night ended with a ticket still running"])
         self.assertIn(
-            "- #1: still `running` in results.json (night.log ends at 22:01:00: #1 PR x, "
-            "auto-merge on)",
+            "- #1: still `running` in results.json (night.log ends at 22:01:00: #1 PR x)",
             found["The night ended with a ticket still running"],
         )
         results["_night"]["pid"] = os.getpid()  # `night-flow report` while the night runs
@@ -2799,7 +2901,7 @@ class FewerGitHubCalls(unittest.TestCase):
             },
         ]
         self.assertEqual(
-            nf.required_checks(rollup, ["test", "lint", "deploy"]),
+            nf.pr_checks(rollup, ["test", "lint", "deploy"]),
             [
                 {
                     "name": "test",
@@ -2821,44 +2923,56 @@ GREEN = {
 
 
 class StuckPr(unittest.TestCase):
-    """#59: auto-merge on, the required check green, CLEAN, and GitHub never merges."""
+    """The checks are green and the script merges, but GitHub keeps refusing (a ruleset asks
+    for a review, say): the ticket stops after the stall limit, not the night."""
 
     PR = "https://github.com/o/r/pull/13"
 
-    def wait(self, merges_on_nudge):
+    def wait(self, refuse=True):
         n = fix_night(requiredChecks=["test"])
-        lines, t, merged = [], [0.0], []
+        lines, t = [], [0.0]
         n.log = lines.append
-
-        def pause(seconds):
-            t[0] += seconds
+        merged = []
 
         def view(*a):
-            state = "MERGED" if merged and merges_on_nudge else "OPEN"
-            return {"state": state, "mergeStateStatus": "CLEAN", "statusCheckRollup": [GREEN]}
+            state = "MERGED" if merged else "OPEN"
+            return {
+                "state": state,
+                "mergeStateStatus": "BLOCKED",
+                "headRefOid": "abc1234",
+                "statusCheckRollup": [GREEN],
+            }
 
-        nudge = mock.Mock(side_effect=lambda *a, **k: merged.append(t[0]) or "")
+        def merge(*a, **k):
+            if refuse:
+                raise RuntimeError("gh pr merge failed: Required approving review")
+            merged.append(a)
+
+        gh = mock.Mock(side_effect=merge)
         with (
             mock.patch.object(nf, "gh_json", view),
-            mock.patch.object(nf, "gh_quiet", nudge),
+            mock.patch.object(nf, "gh", gh),
             mock.patch.object(nf, "clock", lambda: t[0]),
-            mock.patch.object(nf, "pause", pause),
+            mock.patch.object(nf, "pause", lambda s: t.__setitem__(0, t[0] + s)),
         ):
             result = n.wait(self.PR)
-        return result, lines, nudge, merged, t[0]
+        return result, lines, gh, t[0]
 
-    def test_one_nudge_after_a_minute_then_it_merges(self):
-        result, lines, nudge, merged, _ = self.wait(merges_on_nudge=True)
+    def test_a_green_pr_merges_by_its_head_sha(self):
+        result, lines, gh, _ = self.wait(refuse=False)
         self.assertEqual(result, ("merged", None))
-        nudge.assert_called_once_with("pr", "merge", self.PR, "--rebase")
-        self.assertEqual(lines, ["PR 13 green and clean but not merged after 60 s, merging"])
-        self.assertLessEqual(merged[0], nf.NUDGE_AFTER + nf.POLL)
+        gh.assert_called_once_with(
+            "pr", "merge", self.PR, "--rebase", "--match-head-commit", "abc1234", retry=False
+        )
+        self.assertEqual(lines, [])
 
-    def test_a_pr_that_stays_stuck_stops_after_the_stall_limit(self):
-        result, _, nudge, _, end = self.wait(merges_on_nudge=False)
+    def test_a_pr_github_keeps_refusing_stops_after_the_stall_limit(self):
+        result, lines, gh, end = self.wait()
         self.assertEqual(result[0], "stop")
         self.assertIn("nothing changed for 12 min", result[1])
-        self.assertEqual(nudge.call_count, 1)
+        self.assertIn("GitHub said: Required approving review", result[1])
+        self.assertEqual(gh.call_count, nf.MERGE_TRIES)
+        self.assertEqual(lines[0], f"{self.PR} merge refused: Required approving review")
         self.assertLess(end, nf.CI_TIMEOUT)
         self.assertTrue(10 * 60 <= nf.STALL_LIMIT <= 15 * 60)
 
@@ -2866,10 +2980,21 @@ class StuckPr(unittest.TestCase):
         n = fix_night(requiredChecks=["test"])
         n.rebase = mock.Mock(return_value=None)
         t = [0.0]
-        view = {"state": "OPEN", "mergeStateStatus": "BLOCKED", "statusCheckRollup": [GREEN]}
+        view = {
+            "state": "OPEN",
+            "mergeStateStatus": "BLOCKED",
+            "headRefOid": "abc1234",
+            "statusCheckRollup": [GREEN],
+        }
+
+        def gh(*a, **k):
+            if a[:2] == ("pr", "merge"):
+                raise RuntimeError("gh pr merge failed: blocked")
+            return self.PR
+
         with (
             mock.patch.object(nf, "run", lambda *c, cwd=None: ""),
-            mock.patch.object(nf, "gh", lambda *a, **k: self.PR),
+            mock.patch.object(nf, "gh", gh),
             mock.patch.object(nf, "gh_json", lambda *a: view),
             mock.patch.object(nf, "clock", lambda: t[0]),
             mock.patch.object(nf, "pause", lambda s: t.__setitem__(0, t[0] + s)),
@@ -2898,6 +3023,358 @@ class StuckPr(unittest.TestCase):
         )
         self.assertEqual(n.results["1"]["status"], "stopped")
         self.assertEqual(n.stops, [])
+
+
+def check(name, state="pass", link=""):
+    """A statusCheckRollup entry: a check run passed, failed or still running."""
+    status, conclusion = {
+        "pass": ("COMPLETED", "SUCCESS"),
+        "fail": ("COMPLETED", "FAILURE"),
+        "pending": ("IN_PROGRESS", ""),
+    }[state]
+    return {
+        "__typename": "CheckRun",
+        "name": name,
+        "status": status,
+        "conclusion": conclusion,
+        "detailsUrl": link,
+    }
+
+
+def pr_view(sha, *checks, state="OPEN", merge_state="BLOCKED"):
+    """A fake `gh pr view --json ...` answer."""
+    return {
+        "stdout": json.dumps(
+            {
+                "state": state,
+                "mergeStateStatus": merge_state,
+                "headRefOid": sha,
+                "statusCheckRollup": list(checks),
+            }
+        )
+    }
+
+
+MERGED = pr_view("x", state="MERGED", merge_state="UNKNOWN")
+
+
+class GhClock(FakeGh):
+    """A fake gh that answers in order, a fake clock that sleeps no time, and a bare Night."""
+
+    PR = "https://github.com/o/r/pull/7"
+
+    def setUp(self):
+        super().setUp()
+
+        def seconds():  # the fake clock as clock() gives it
+            return (self.clock[0] - self.T0).total_seconds()
+
+        p = mock.patch.object(nf, "clock", seconds)
+        p.start()
+        self.addCleanup(p.stop)
+        self.n = fix_night()
+        self.logged = []
+        self.n.log = self.logged.append
+
+    def merges(self):
+        return [c for c in self.calls() if c.startswith("pr merge")]
+
+
+class MergeAfterGreen(GhClock):
+    """#93: the script merges a night PR itself, only once every check on its head commit has
+    passed, by that commit's SHA."""
+
+    def test_merges_after_two_green_polls_on_the_head_sha(self):
+        self.answers(
+            pr_view("aaa", check("test", "pending"), check("lint", "pass")),
+            pr_view("aaa", check("test", "pass"), check("lint", "pass")),
+            pr_view("aaa", check("test", "pass"), check("lint", "pass")),
+            {},  # the merge
+            MERGED,
+        )
+        self.assertEqual(self.n.wait(self.PR), ("merged", None))
+        calls = self.calls()
+        self.assertEqual(calls[3], f"pr merge {self.PR} --rebase --match-head-commit aaa")
+        self.assertEqual(len(self.merges()), 1)
+        self.assertTrue(all(c.startswith("pr view") for c in calls[:3]))
+
+    def test_red_never_merges(self):
+        link = "https://github.com/o/r/actions/runs/5/job/1"
+        self.answers(
+            pr_view("aaa", check("test", "fail", link), check("lint", "pass")),
+            {},  # gh run rerun 5 --failed
+            pr_view("aaa", check("test", "fail", link), check("lint", "pass")),  # not re-run yet
+            pr_view("aaa", check("test", "fail", link + "0"), check("lint", "pass")),
+        )
+        result, failed = self.n.wait(self.PR)
+        self.assertEqual((result, nf.names(failed)), ("red", "test"))
+        self.assertIn("run rerun 5 --failed", self.calls())
+        self.assertEqual(self.merges(), [])
+
+    def test_a_check_being_re_run_is_not_green_while_it_hasnt_shown_again(self):
+        link = "https://github.com/o/r/actions/runs/5/job/1"
+        self.answers(
+            pr_view("aaa", check("test", "fail", link), check("lint", "pass")),
+            {},  # gh run rerun
+            pr_view("aaa", check("test", "fail", link), check("lint", "pass")),
+            pr_view("aaa", check("test", "fail", link), check("lint", "pass")),
+            pr_view("aaa", check("test", "pass", link + "0"), check("lint", "pass")),
+            pr_view("aaa", check("test", "pass", link + "0"), check("lint", "pass")),
+            {},
+            MERGED,
+        )
+        self.assertEqual(self.n.wait(self.PR), ("merged", None))
+        self.assertEqual(self.merges(), [f"pr merge {self.PR} --rebase --match-head-commit aaa"])
+        self.assertEqual(self.calls().index(self.merges()[0]), 6)
+
+    def test_pending_never_merges(self):
+        self.answers(*[pr_view("aaa", check("test", "pending"))] * 7)
+        with mock.patch.object(nf, "POLL", 600):
+            result = self.n.wait(self.PR)
+        self.assertEqual(result[0], "stop")
+        self.assertIn("timed out after 60 min", result[1])
+        self.assertEqual(self.merges(), [])
+
+    def test_one_green_poll_is_not_enough(self):
+        self.answers(
+            pr_view("aaa", check("test", "pass")),
+            pr_view("aaa", check("test", "pending"), check("e2e", "pending")),  # a late check
+            pr_view("aaa", check("test", "pass"), check("e2e", "fail")),  # no run to re-run
+            pr_view("aaa", check("test", "pass"), check("e2e", "fail", "x")),
+        )
+        self.assertEqual(self.n.wait(self.PR)[0], "red")
+        self.assertEqual(self.merges(), [])
+
+    def test_a_new_push_changes_the_sha_and_the_wait_starts_again(self):
+        self.answers(
+            pr_view("aaa", check("test", "pass")),
+            pr_view("bbb"),  # someone pushed: no checks on the new head yet
+            pr_view("bbb", check("test", "pass")),
+            pr_view("bbb", check("test", "pass")),
+            {},
+            MERGED,
+        )
+        self.assertEqual(self.n.wait(self.PR), ("merged", None))
+        self.assertEqual(self.merges(), [f"pr merge {self.PR} --rebase --match-head-commit bbb"])
+
+    def test_green_on_the_old_sha_does_not_count_for_the_new_one(self):
+        self.answers(
+            pr_view("aaa", check("test", "pass")),
+            pr_view("bbb", check("test", "pass")),
+            pr_view("ccc", check("test", "pass")),
+            pr_view("ccc", check("test", "pass")),
+            {},
+            MERGED,
+        )
+        self.assertEqual(self.n.wait(self.PR), ("merged", None))
+        self.assertEqual(self.merges(), [f"pr merge {self.PR} --rebase --match-head-commit ccc"])
+
+    def test_github_refuses_a_merge_after_a_push_and_the_new_head_waits_again(self):
+        # the SHA moved between the view and the merge: --match-head-commit refuses
+        self.answers(
+            pr_view("aaa", check("test", "pass")),
+            pr_view("aaa", check("test", "pass")),
+            {"code": 1, "stderr": "Head branch was modified. Review and try the merge again."},
+            pr_view("bbb", check("test", "pending")),
+            pr_view("bbb", check("test", "pass")),
+            pr_view("bbb", check("test", "pass")),
+            {},
+            MERGED,
+        )
+        self.assertEqual(self.n.wait(self.PR), ("merged", None))
+        self.assertEqual(
+            self.merges(),
+            [
+                f"pr merge {self.PR} --rebase --match-head-commit aaa",
+                f"pr merge {self.PR} --rebase --match-head-commit bbb",
+            ],
+        )
+        self.assertIn("merge refused: Head branch was modified", self.logged[0])
+
+    def test_no_checks_at_all_never_merges_in_the_wait(self):
+        self.answers(*[pr_view("aaa")] * 7)
+        with mock.patch.object(nf, "POLL", 60):
+            self.assertEqual(self.n.wait(self.PR), ("no-ci", "aaa"))
+        self.assertEqual(self.merges(), [])
+        self.assertGreaterEqual(nf.clock(), nf.NO_CI_WAIT)
+
+    def test_a_required_check_that_never_shows_is_never_green(self):
+        self.n.cfg["requiredChecks"] = ["e2e"]
+        self.n.sources["requiredChecks"] = "ruleset"
+        self.answers(*[pr_view("aaa", check("test", "pass"))] * 7)
+        with mock.patch.object(nf, "POLL", 600):
+            result = self.n.wait(self.PR)
+        self.assertIn("timed out", result[1])
+        self.assertEqual(self.merges(), [])
+
+    def test_required_checks_from_a_file_narrow_the_list(self):
+        self.n.cfg["requiredChecks"] = ["test"]
+        self.n.sources["requiredChecks"] = "per-repo"
+        self.answers(
+            pr_view("aaa", check("test", "pass"), check("flaky", "fail")),
+            pr_view("aaa", check("test", "pass"), check("flaky", "fail")),
+            {},
+            MERGED,
+        )
+        self.assertEqual(self.n.wait(self.PR), ("merged", None))
+        self.assertEqual(len(self.merges()), 1)
+
+    def test_rebase_not_allowed_merges_with_the_next_method(self):
+        self.n.methods = nf.merge_methods(
+            {"allow_rebase_merge": False, "allow_squash_merge": True, "allow_merge_commit": True}
+        )
+        self.answers(pr_view("aaa", check("t")), pr_view("aaa", check("t")), {}, MERGED)
+        self.assertEqual(self.n.wait(self.PR), ("merged", None))
+        self.assertEqual(self.merges(), [f"pr merge {self.PR} --squash --match-head-commit aaa"])
+
+    def test_a_merge_method_github_refuses_falls_back_and_says_so(self):
+        self.answers(
+            pr_view("aaa", check("t")),
+            pr_view("aaa", check("t")),
+            {"code": 1, "stderr": "Merge method rebase merging is not allowed on this repository"},
+            {"code": 1, "stderr": "Merge method squash merging is not allowed on this repository"},
+            {},
+            MERGED,
+        )
+        self.assertEqual(self.n.wait(self.PR), ("merged", None))
+        self.assertEqual([m.split()[3] for m in self.merges()], ["--rebase", "--squash", "--merge"])
+        self.assertEqual(self.n.methods, ["merge"])
+        self.assertEqual(
+            self.logged,
+            [
+                "GitHub refused rebase merging here: night PRs merge with squash",
+                "GitHub refused squash merging here: night PRs merge with merge",
+            ],
+        )
+
+    def test_merge_methods_from_the_repo(self):
+        self.assertEqual(nf.merge_methods({}), ["rebase", "squash", "merge"])
+        self.assertEqual(
+            nf.merge_methods({"allow_rebase_merge": False, "allow_squash_merge": False}),
+            ["merge"],
+        )
+
+
+class FreshRepo(GhClock):
+    """#92, #93, #96: a fresh GitHub repo with CI and nothing set up for night-flow (no
+    ruleset, no .night-flow.json, no file under ~/.night-flow, auto-merge off): `night-flow
+    start` gets through its checks and merges a ticket's PR once CI passes, and writes nothing
+    into the repo."""
+
+    def setUp(self):
+        super().setUp()
+        root = Path(tempfile.mkdtemp())
+        self.top, self.home = root / "app", root / "home"
+        self.top.mkdir()
+        self.home.mkdir()
+        (self.top / "package-lock.json").write_text("{}")
+        claude = self.dir / "claude"
+        claude.write_text(f"#!{sys.executable}\nprint('{{\"loggedIn\": true}}')\n")
+        claude.chmod(0o755)
+        for p in (
+            mock.patch.object(nf, "repo_top", lambda: self.top),
+            mock.patch.object(nf.os, "chdir", lambda path: None),
+            mock.patch.object(nf.Path, "home", lambda: self.home),
+        ):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_start_needs_no_setup_and_merges_after_green(self):
+        settings = {
+            "allow_auto_merge": False,
+            "allow_rebase_merge": True,
+            "allow_squash_merge": True,
+            "allow_merge_commit": True,
+        }
+        self.answers(
+            {"stdout": '{"nameWithOwner": "o/app"}'},  # gh repo view
+            {"stdout": "[]"},  # no ruleset on night/**
+            {"stdout": json.dumps(settings)},
+            {"stdout": "1"},  # one GitHub Actions workflow
+            {},  # the stop label
+            {},  # tonight's label
+            {"stdout": self.PR},  # gh pr create
+            pr_view("abc", check("test", "pending")),
+            pr_view("abc", check("test", "pass")),
+            pr_view("abc", check("test", "pass")),
+            {},  # the merge
+            MERGED,
+        )
+        n = nf.Night(date="2026-12-06")
+        n.log = self.logged.append
+        n.preflight()
+        self.assertIsNone(n.cfg["requiredChecks"])
+        self.assertEqual((n.cfg["setup"], n.sources["setup"]), ("npm ci", "package-lock.json"))
+        self.assertEqual(n.methods[0], "rebase")
+        self.assertEqual(n.no_ci_wait, nf.NO_CI_WAIT)
+        n.rebase = mock.Mock(return_value=None)
+        with mock.patch.object(nf, "run", lambda *c, cwd=None: ""):
+            pr, reason = n.ship(1, self.top, "ticket/1-x", "t", "b", [], lambda pr: None)
+        self.assertEqual((pr, reason), (self.PR, None))
+        calls = self.calls()
+        self.assertIn(f"pr merge {self.PR} --rebase --match-head-commit abc", calls)
+        self.assertFalse(any("--auto" in c or "rulesets" in c for c in calls), calls)
+        self.assertEqual(sorted(x.name for x in self.top.iterdir()), ["package-lock.json"])
+        self.assertEqual(self.logged, [f"#1 PR {self.PR}"])
+
+    def test_a_repo_without_ci_merges_after_the_gates_pass_here(self):
+        self.answers(
+            {"stdout": '{"nameWithOwner": "o/app"}'},
+            {"stdout": "[]"},
+            {"stdout": "{}"},
+            {"stdout": "0"},  # no workflow
+            {},
+            {},
+            {"stdout": self.PR},
+            *[pr_view("abc")] * 3,
+            {},  # the merge
+        )
+        n = nf.Night(date="2026-12-06")
+        n.log = self.logged.append
+        n.cfg["gates"] = ["true"]
+        n.preflight()
+        self.assertEqual(n.no_ci_wait, nf.NO_CI_QUICK)
+        n.rebase = mock.Mock(return_value=None)
+        n.record = mock.Mock()
+        with (
+            mock.patch.object(nf, "run", lambda *c, cwd=None: "abc" if "rev-parse" in c else ""),
+            mock.patch.object(nf, "POLL", 30),
+        ):
+            pr, reason = n.ship(1, self.top, "ticket/1-x", "t", "b", [], lambda pr: None)
+        self.assertEqual((pr, reason), (self.PR, None))
+        self.assertEqual(self.merges(), [f"pr merge {self.PR} --rebase --match-head-commit abc"])
+        n.record.assert_called_with(1, noCi=1)
+        self.assertEqual(
+            self.logged,
+            [
+                "no CI in this repo (no GitHub Actions workflow): a PR merges after the gates "
+                "pass here",
+                f"#1 PR {self.PR}",
+                f"#1 no CI checks ran on {self.PR}: running the gates here instead",
+            ],
+        )
+
+    def test_without_ci_a_failing_gate_never_merges(self):
+        n = self.n
+        n.cfg["gates"] = ["false"]
+        n.cfg["maxFixTries"] = 0
+        with mock.patch.object(nf, "run", lambda *c, cwd=None: "abc"):
+            result = n.without_ci("night", self.top, self.PR, "abc", [])
+        self.assertEqual(result[0], "stop")
+        self.assertIn("gate `false` failed", result[1])
+        self.assertEqual(self.merges() if (self.dir / "calls").exists() else [], [])
+
+    def test_the_report_says_a_ticket_merged_without_ci(self):
+        state = night_state(
+            {
+                "1": {"title": "a", "status": "merged", "pr": self.PR, "noCi": 2},
+                "2": {"title": "b", "status": "merged", "pr": self.PR, "noCi": 0},
+            },
+            snapshot={"tickets": [1, 2]},
+        )
+        report = nf.render_report(state)
+        self.assertIn("no CI checks ran on its PR: 2 gate(s) ran here instead", report)
+        self.assertIn("no CI checks ran on its PR and no gates are set", report)
 
 
 # what claude -p 2.1 printed for `--max-budget-usd 0.0001` (trimmed): exit 1, no structured_output

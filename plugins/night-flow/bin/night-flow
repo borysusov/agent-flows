@@ -5,6 +5,7 @@
   night-flow start [--cap N]  run tonight's queue (from the target repo's checkout); --cap N
                               runs at most N tickets at once, whatever the config says
   night-flow config           print the settings a night would run on, each with its source
+  night-flow config set K V   set one for this repo, in ~/.night-flow/<owner>-<repo>/config.json
   night-flow review [date]    review a night's branch again and fix what it finds (default: the latest night)
   night-flow report [date]    print a night's report (default: the latest night)
 
@@ -37,7 +38,7 @@ DEFAULTS = {
     "models": {},  # per role: tests, build, fix (also the rebase and review-fix agents), review
     "maxBudgetUsd": 5,
     "maxFixTries": 2,  # agent runs per problem on one ticket: a rebase conflict, red CI, a failed gate
-    "requiredChecks": None,
+    "requiredChecks": None,  # None: every check that runs on the PR, and any a ruleset requires
     "gates": [],
     "setup": "",
     "testWriter": True,  # false: no /night-flow:tests; the implementer writes the tests
@@ -45,10 +46,20 @@ DEFAULTS = {
     "deadline": None,  # "07:00": no new ticket starts after this local time
     "assetsBranch": "night-flow-assets",  # where the script pushes the images a ticket PR shows
 }
-REPO_CONFIG = ".night-flow.json"  # at the repo's root: the team's settings, any key
+REPO_CONFIG = (
+    ".night-flow.json"  # at the repo's root, if a team commits one: any key; never asked for
+)
 HOME_DIR = ".night-flow"  # in the home folder: this laptop's config and each repo's nights
 LAPTOP_CONFIG = Path(HOME_DIR) / "config.json"  # this laptop's settings
 LAPTOP_KEYS = ("cap", "model", "models", "maxBudgetUsd", "deadline")  # all it may hold
+REPO_SETTINGS = "config.json"  # in ~/.night-flow/<owner>-<repo>/: one repo's settings, any key
+# `setup` when no file sets it: the first lockfile at the repo's root decides
+LOCKFILES = (
+    ("pnpm-lock.yaml", "pnpm install"),
+    ("package-lock.json", "npm ci"),
+    ("yarn.lock", "yarn install --frozen-lockfile"),
+)
+MERGE_METHODS = ("rebase", "squash", "merge")  # the first one the repo allows merges night PRs
 STATUS_SCHEMA = {
     "type": "object",
     "properties": {
@@ -97,7 +108,11 @@ MODEL_SONNET = "night-flow:model-sonnet"  # set by prep: SONNET for the ticket's
 TESTS_OFF = "night-flow:tests-off"  # set by prep: no separate test writer for the ticket
 SONNET = "claude-sonnet-5-5"  # the README's label table names it too
 CI_TIMEOUT = 3600  # seconds a PR may wait for checks before its ticket stops
-NUDGE_AFTER = 60  # seconds a green, CLEAN PR may sit unmerged before the script merges it itself
+GREEN_POLLS = 2  # polls in a row a head commit's checks must be green before the script merges it
+MERGE_TRIES = 3  # merge calls per head commit GitHub may refuse before the script stops trying
+SLOW_CALL = 60  # seconds: a gh call that took longer waited out a rate limit, unwatched
+NO_CI_WAIT = 5 * 60  # seconds a PR may show no check at all before it counts as having no CI
+NO_CI_QUICK = 60  # the same, in a repo with no GitHub Actions workflow
 STALL_LIMIT = 12 * 60  # seconds a PR may sit with its checks done and nothing changing
 TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}  # comment authors with write access
 TICKET_FILE = ".night-flow/ticket.md"  # in each worktree, git-ignored via info/exclude
@@ -134,6 +149,10 @@ USAGE_LIMIT = re.compile(
 )
 MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 RATE_LIMITED = re.compile(r"rate limit|HTTP 429", re.I)
+# GitHub refusing a merge method: the repo's settings or a ruleset allow another one
+METHOD_REFUSED = re.compile(
+    r"merge method|merges? (are|is) not allowed|not allowed on this repo", re.I
+)
 TRANSIENT = re.compile(
     r"HTTP 5\d\d|timeout|timed out|connection (reset|refused)|could not resolve|no such host"
     r"|unexpected EOF|TLS handshake|network is unreachable|broken pipe",
@@ -248,6 +267,16 @@ def config_error(cfg):
     for key in ("testWriter", "ticketReview"):
         if not isinstance(cfg[key], bool):
             return f'"{key}" must be true or false'
+    checks = cfg["requiredChecks"]
+    if checks is not None and not (
+        isinstance(checks, list) and all(isinstance(c, str) and c for c in checks)
+    ):
+        return '"requiredChecks" must be a list of check names, like ["test"], or null'
+    if not (isinstance(cfg["gates"], list) and all(isinstance(g, str) for g in cfg["gates"])):
+        return '"gates" must be a list of commands, like ["npm run lint"]'
+    for key in ("setup", "label"):
+        if not isinstance(cfg[key], str) or (key == "label" and not cfg[key]):
+            return f'"{key}" must be a string'
     deadline = cfg["deadline"]
     if deadline is not None and not (
         isinstance(deadline, str) and re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", deadline)
@@ -269,16 +298,43 @@ def read_config(path):
     return data
 
 
-def load_config(top, home, cap=None):
-    """The settings a night runs on, and where each came from: the default, then the repo's
-    file, then this laptop's, then `start --cap N`. Exit with one line on a wrong file."""
+def repo_dir(home, repo):
+    """This repo's folder under ~/.night-flow: its settings and its nights."""
+    return home / HOME_DIR / repo.replace("/", "-")
+
+
+def lockfile_setup(top):
+    """`setup` from the first lockfile at the repo's root: (command, lockfile), or None."""
+    return next(((cmd, name) for name, cmd in LOCKFILES if (top / name).is_file()), None)
+
+
+def config_files(top, home, repo=None):
+    """The files a night's settings come from, by source, the later winning."""
     files = {"repo": top / REPO_CONFIG, "laptop": home / LAPTOP_CONFIG}
-    layers = {name: read_config(path) for name, path in files.items()}
+    if repo:
+        files["per-repo"] = repo_dir(home, repo) / REPO_SETTINGS
+    return files
+
+
+def load_config(top, home, cap=None, repo=None, ruleset=()):
+    """The settings a night runs on, and where each came from: the default, then what
+    night-flow finds itself (the checks a ruleset requires, `setup` from the lockfile), then a
+    committed .night-flow.json, this laptop's file, this repo's file under ~/.night-flow, and
+    `start --cap N`. Exit with one line on a wrong file."""
+    files = config_files(top, home, repo)
+    found = {}
+    if ruleset:
+        found["ruleset"] = {"requiredChecks": sorted(ruleset)}
+    lock = lockfile_setup(top)
+    if lock:
+        found[lock[1]] = {"setup": lock[0]}
+    layers = {**found, **{name: read_config(path) for name, path in files.items()}}
     extra = sorted(set(layers["laptop"]) - set(LAPTOP_KEYS))
     if extra:
+        where = files.get("per-repo", f"~/{HOME_DIR}/<owner>-<repo>/{REPO_SETTINGS}")
         sys.exit(
             f"night-flow: {files['laptop']}: {', '.join(extra)} can't go here; it holds only "
-            f"{', '.join(LAPTOP_KEYS)}. The rest goes in the repo's {REPO_CONFIG}"
+            f"{', '.join(LAPTOP_KEYS)}. The rest goes in {where}"
         )
     for name, path in files.items():  # each file on its own, so the error names the right one
         error = config_error({**DEFAULTS, **layers[name]})
@@ -287,18 +343,71 @@ def load_config(top, home, cap=None):
     layers["flag"] = {} if cap is None else {"cap": cap}  # the value the owner confirmed in prep
     cfg, sources = dict(DEFAULTS), dict.fromkeys(DEFAULTS, "default")
     for name, layer in layers.items():
-        cfg.update(layer)
-        sources.update(dict.fromkeys(layer, name))
+        known = {k: v for k, v in layer.items() if k in DEFAULTS}  # an unknown key is ignored
+        cfg.update(known)
+        sources.update(dict.fromkeys(known, name))
     return cfg, sources
 
 
-def settings_lines(cfg, sources):
+def settings_lines(cfg, sources, repo=None):
     """Every setting with its value and source, as `night-flow start` and `config` print them."""
     width = max(map(len, DEFAULTS))
+    mine = f"~/{HOME_DIR}/{repo.replace('/', '-') if repo else '<owner>-<repo>'}/{REPO_SETTINGS}"
     return [
-        f"settings (default < repo {REPO_CONFIG} < laptop ~/{LAPTOP_CONFIG} < flag --cap):",
+        f"settings, each from the last of: default < ruleset or lockfile < repo {REPO_CONFIG} "
+        f"< laptop ~/{LAPTOP_CONFIG} < per-repo {mine} < flag --cap",
         *(f"  {k:<{width}}  {json.dumps(cfg[k])}  ({sources[k]})" for k in DEFAULTS),
     ]
+
+
+def set_setting(path, key, text):
+    """`night-flow config set KEY VALUE`: write one setting to this repo's file under
+    ~/.night-flow (VALUE as JSON, else as a string; null removes the key). Return the line
+    that says what changed; exit with one line on an unknown key or a wrong value."""
+    if key not in DEFAULTS:
+        sys.exit(f"night-flow: unknown setting {key!r}; settings: {', '.join(DEFAULTS)}")
+    try:
+        value = json.loads(text)
+    except ValueError:
+        value = text  # a plain word, like a branch name or a command
+    data = read_config(path)
+    if value is None:
+        data.pop(key, None)
+    else:
+        data[key] = value
+    error = config_error({**DEFAULTS, **data})
+    if error:
+        sys.exit(f"night-flow: {key} not set: {error}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2) + "\n")
+    if value is None:
+        return f"removed {key} from {path}"
+    return f"set {key} to {json.dumps(value)} in {path}"
+
+
+def ruleset_checks(repo, base):
+    """The checks the repo's rulesets require on branch `base`. GitHub refuses a merge without
+    them, so a night waits for them even before they show on a PR."""
+    rules = gh_json("api", f"repos/{repo}/rules/branches/{base}") or []
+    return sorted(
+        {
+            c["context"]
+            for r in rules
+            if r.get("type") == "required_status_checks"
+            for c in r["parameters"]["required_status_checks"]
+        }
+    )
+
+
+def merge_methods(info):
+    """The merge methods the repo allows (`gh api repos/<repo>`), in night-flow's order."""
+    keys = {
+        "rebase": "allow_rebase_merge",
+        "squash": "allow_squash_merge",
+        "merge": "allow_merge_commit",
+    }
+    allowed = [m for m in MERGE_METHODS if info.get(keys[m]) is not False]
+    return allowed or list(MERGE_METHODS)
 
 
 def assets_error(branch):
@@ -713,13 +822,13 @@ def ticket_body(n, base, text, left=()):
     return "\n\n".join(p for p in parts if p)
 
 
-def required_checks(rollup, required):
-    """The required checks in a PR's statusCheckRollup, like `gh pr checks --required`:
-    [{name, bucket (pass, fail, cancel or pending), link}]."""
+def pr_checks(rollup, only=None):
+    """The checks in a PR's statusCheckRollup (its head commit's), like `gh pr checks`:
+    [{name, bucket (pass, fail, cancel or pending), link}]. `only`: just these names."""
     out = []
     for c in rollup or []:
         name = c.get("name") or c.get("context")
-        if name not in required:
+        if only is not None and name not in only:
             continue
         if c.get("__typename") == "StatusContext":  # a commit status, not an Actions check run
             bucket = {"SUCCESS": "pass", "FAILURE": "fail", "ERROR": "fail"}.get(c.get("state"))
@@ -974,7 +1083,7 @@ SHORT_STEPS = (  # a step's text -> its short name in the view
     (re.compile(r"^(\w+) agent running$"), r"\1"),
     (re.compile(r"^rebasing onto "), "rebase"),
     (re.compile(r"^waiting for CI on PR .*"), "waiting for CI"),
-    (re.compile(r"^CI green, waiting for GitHub to merge.*"), "waiting for GitHub to merge"),
+    (re.compile(r"^merging PR .*"), "merging"),
     (re.compile(r"^setting up its worktree$"), "worktree"),
     (re.compile(r"^running setup$"), "setup"),
     (re.compile(r"^running gate `(.*)`$"), r"gate \1"),
@@ -1233,15 +1342,29 @@ def need_repo(cmd):
         sys.exit(f"Run night-flow {cmd} from the root of the repo you want to build")
 
 
+def repo_name():
+    """owner/name of the GitHub repo the command runs in."""
+    return gh_json("repo", "view", "--json", "nameWithOwner")["nameWithOwner"]
+
+
 def state_root():
-    repo = gh_json("repo", "view", "--json", "nameWithOwner")["nameWithOwner"]
-    return Path.home() / HOME_DIR / repo.replace("/", "-")
+    return repo_dir(Path.home(), repo_name())
+
+
+NIGHT_NAME = re.compile(r"\d{4}-\d\d-\d\d")  # a night's folder; the repo's config.json sits beside
+
+
+def nights(root):
+    """The nights in a repo's folder under ~/.night-flow, oldest first."""
+    if not root.exists():
+        return []
+    return sorted(d.name for d in root.iterdir() if d.is_dir() and NIGHT_NAME.fullmatch(d.name))
 
 
 def latest_night(date=None):
     root = state_root()
-    nights = sorted(d.name for d in root.iterdir()) if root.exists() else []
-    date = date or (nights[-1] if nights else None)
+    found = nights(root)
+    date = date or (found[-1] if found else None)
     if not date or not (root / date).exists():
         sys.exit(f"night-flow: no night found in {root}")
     return date
@@ -1251,16 +1374,16 @@ class Night:
     def __init__(self, date=None, cap=None):
         top = repo_top()
         os.chdir(top)
-        self.cfg, self.sources = load_config(top, Path.home(), cap)
-        if not self.cfg["requiredChecks"]:
-            sys.exit(f"night-flow: set requiredChecks in {top / REPO_CONFIG}")
-        self.repo = gh_json("repo", "view", "--json", "nameWithOwner")["nameWithOwner"]
-        info = gh_json("api", f"repos/{self.repo}")
-        if not (info["allow_auto_merge"] and info["allow_rebase_merge"]):
-            sys.exit("night-flow: enable auto-merge and rebase merging in the repo settings")
+        self.repo = repo_name()
         self.date = date or datetime.date.today().isoformat()
         self.base = f"night/{self.date}"
-        self.state = state_root() / self.date
+        self.cfg, self.sources = load_config(
+            top, Path.home(), cap, self.repo, ruleset_checks(self.repo, self.base)
+        )
+        # the script merges each PR itself once its checks pass: no auto-merge, no ruleset
+        self.methods = merge_methods(gh_json("api", f"repos/{self.repo}"))
+        self.no_ci_wait = NO_CI_WAIT  # preflight shortens it in a repo with no workflow
+        self.state = repo_dir(Path.home(), self.repo) / self.date
         (self.state / "runs").mkdir(parents=True, exist_ok=True)
         self.lock = threading.Lock()
         self.deadline = None  # the datetime of cfg["deadline"], once the night starts
@@ -1346,19 +1469,17 @@ class Night:
             self.log(
                 "WARNING: ANTHROPIC_API_KEY is set; claude -p will bill the API, not your subscription"
             )
-        rules = gh_json("api", f"repos/{self.repo}/rules/branches/{self.base}")
-        have = {
-            c["context"]
-            for r in rules
-            if r["type"] == "required_status_checks"
-            for c in r["parameters"]["required_status_checks"]
-        }
-        missing = set(self.cfg["requiredChecks"]) - have
-        if missing:
-            sys.exit(
-                f"night-flow: no ruleset requires {sorted(missing)} on {self.base}; "
-                "add one for night/** so auto-merge waits for CI"
+        workflows = gh_json("api", f"repos/{self.repo}/actions/workflows", "--jq", ".total_count")
+        if not workflows and not self.cfg["requiredChecks"]:
+            self.no_ci_wait = NO_CI_QUICK
+            gates = (
+                "the gates pass here"
+                if self.cfg["gates"]
+                else "its agents' own checks, no gates set"
             )
+            self.log(f"no CI in this repo (no GitHub Actions workflow): a PR merges after {gates}")
+        if self.methods[0] != "rebase":
+            self.log(f"rebase merging is off in this repo: night PRs merge with {self.methods[0]}")
         gh(
             "label",
             "create",
@@ -1456,7 +1577,7 @@ class Night:
         """Run tonight's queue, then the review and the report. Ctrl+C stops it cleanly."""
         self.log(f"log: {self.state / 'night.log'}; state and report in {self.state}")
         self.log("Ctrl+C stops the night")
-        for line in settings_lines(self.cfg, self.sources):
+        for line in settings_lines(self.cfg, self.sources, self.repo):
             self.log(line)
         done = threading.Event()
         beat = threading.Thread(target=self.heartbeat, args=(done,), daemon=True)
@@ -1560,11 +1681,7 @@ class Night:
             for n in flight:
                 r = self.results.get(str(n), {})
                 pr = r.get("pr")
-                # an open PR has auto-merge on: it still merges on green CI until it's closed
-                lines.append(
-                    f"- #{n} {r.get('title', '')}"
-                    + (f" (PR {pr} is open with auto-merge on and may still merge)" if pr else "")
-                )
+                lines.append(f"- #{n} {r.get('title', '')}" + (f" (PR {pr} is open)" if pr else ""))
                 retry.append(
                     f"  gh pr close {pr} --delete-branch; gh issue edit {n} --remove-assignee @me"
                     if pr
@@ -2007,9 +2124,10 @@ class Night:
         return f"setup failed: {r.stdout[-500:]}{r.stderr[-500:]}" if r.returncode else None
 
     def ship(self, n, wt, branch, title, body, tests, on_pr):
-        """Rebase, push, open a PR into the night branch with auto-merge, and wait for it: up to
-        maxFixTries CI fix runs while red, a rebase on conflict. Return (pr, None) once merged,
-        else (pr, reason)."""
+        """Rebase, push, open a PR into the night branch, and wait for its checks; wait() merges
+        it once they pass. Up to maxFixTries CI fix runs while red, a rebase on conflict; a PR
+        that gets no check at all merges once the gates pass here. Return (pr, None) once
+        merged, else (pr, reason)."""
         pr, fixes, tries = None, 0, self.cfg["maxFixTries"]
         while True:
             reason = self.rebase(n, wt, branch, tests)
@@ -2031,10 +2149,13 @@ class Night:
                     body,
                     retry=False,
                 )
-                gh("pr", "merge", pr, "--rebase", "--auto")
                 on_pr(pr)
-                self.log(f"#{n} PR {pr}, auto-merge on")
+                self.log(f"{who(n)} PR {pr}")
             result, detail = self.wait(pr)
+            if result == "no-ci":
+                result, detail = self.without_ci(n, wt, pr, detail, tests)
+                if result == "fixed":
+                    continue  # a gate fix: push it, and its PR waits again
             if result == "merged":
                 try_run("git", "worktree", "remove", "--force", str(wt))
                 try_run("git", "branch", "-D", branch)
@@ -2050,6 +2171,42 @@ class Night:
             if result == "stop":
                 return pr, detail
             self.log(f"#{n} PR conflicts with {self.base}, rebasing")
+
+    def without_ci(self, n, wt, pr, sha, tests):
+        """No check ran on the PR's head commit `sha`: the gates run here instead, with fix
+        tries, then the script merges it. Return ("merged", None), ("fixed", None) when a gate
+        fix left a commit to push, or ("stop", reason)."""
+        self.log(f"{who(n)} no CI checks ran on {pr}: running the gates here instead")
+        if isinstance(n, int):
+            self.record(n, noCi=len(self.cfg["gates"]))
+        if run("git", "rev-parse", "HEAD", cwd=wt) != sha:
+            return "stop", f"{pr} not merged: its head {sha[:7]} isn't what night-flow pushed"
+        reason = self.gates_fixed(n, wt, tests)
+        if reason:
+            return "stop", reason
+        if run("git", "rev-parse", "HEAD", cwd=wt) != sha:
+            return "fixed", None
+        error = self.merge(pr, sha)
+        if error:
+            return "stop", f"{pr} not merged: GitHub refused the merge: {error}"
+        return "merged", None
+
+    def merge(self, pr, sha):
+        """Merge the PR, only if its head is still `sha`, by the first method the repo allows
+        (rebase, then squash, then a merge commit). Return None, or GitHub's reason it refused."""
+        while True:
+            method = self.methods[0]
+            try:
+                gh("pr", "merge", pr, f"--{method}", "--match-head-commit", sha, retry=False)
+                return None
+            except RuntimeError as e:
+                error = str(e).split(" failed: ", 1)[-1]
+            if not (METHOD_REFUSED.search(error) and len(self.methods) > 1):
+                return error[-300:]
+            self.methods.pop(0)
+            self.log(
+                f"GitHub refused {method} merging here: night PRs merge with {self.methods[0]}"
+            )
 
     def pr_body(self, n, wt, summary):
         """The PR body from the agent's pr.md, its images pushed to the assets branch and linked
@@ -2351,19 +2508,31 @@ class Night:
         return f"could not rebase {branch} onto {self.base} in {tries} tries"
 
     def wait(self, pr):
-        """Wait for the PR, with one GitHub call per poll. Returns (result, detail): ("merged",
-        None), ("conflict", None), ("red", failed checks after one re-run), or ("stop", reason).
-        A green, CLEAN PR that auto-merge leaves alone gets merged once; one that stays stuck with
-        its checks done stops after STALL_LIMIT (its ticket, not the night)."""
-        required = self.cfg["requiredChecks"]
-        rerun, stale, deadline = False, set(), clock() + CI_TIMEOUT
-        last, since, nudged = None, clock(), False
+        """Wait for the checks on the PR's head commit, with one GitHub call per poll, and merge
+        it once they pass: every check that ran on it, and each check the config's
+        requiredChecks names (explicit names: only those). Only a head commit seen green on
+        GREEN_POLLS polls in a row merges, by its SHA, so a push in between waits again.
+        Returns (result, detail): ("merged", None), ("conflict", None), ("red", failed checks
+        after one re-run), ("no-ci", head SHA) when no check showed on the head commit within
+        no_ci_wait and none is required, or ("stop", reason). A green PR GitHub won't merge
+        stops after STALL_LIMIT (its ticket, not the night)."""
+        required = self.cfg["requiredChecks"] or []
+        # names set in a file narrow the list; from a ruleset they only add to it
+        only = (
+            required if self.sources.get("requiredChecks") not in ("default", "ruleset") else None
+        )
+        rerun, stale, deadline = False, {}, clock() + CI_TIMEOUT  # stale: re-run link -> name
+        sha = last = refused = None
+        since = seen = clock()
+        greens = merges = 0
         while clock() < deadline:
             if self.stopping:  # Ctrl+C or a crash: this ticket is already marked stopped
                 raise Stopped
             asked = clock()
-            v = gh_json("pr", "view", pr, "--json", "state,mergeStateStatus,statusCheckRollup")
-            if clock() - asked > NUDGE_AFTER:  # a rate-limit wait: the PR wasn't watched meanwhile
+            v = gh_json(
+                "pr", "view", pr, "--json", "state,mergeStateStatus,headRefOid,statusCheckRollup"
+            )
+            if clock() - asked > SLOW_CALL:  # a rate-limit wait: the PR wasn't watched meanwhile
                 last = None
             if v["state"] == "MERGED":
                 return "merged", None
@@ -2371,49 +2540,42 @@ class Night:
                 return "stop", f"{pr} was closed without merging"
             if v["mergeStateStatus"] == "DIRTY":
                 return "conflict", None
-            live = [
-                c
-                for c in required_checks(v.get("statusCheckRollup"), required)
-                if c["link"] not in stale
+            if v.get("headRefOid") != sha:  # a new head commit: its checks start from nothing
+                sha, seen, greens, merges = v.get("headRefOid"), clock(), 0, 0
+            checks = [
+                c for c in pr_checks(v.get("statusCheckRollup"), only) if c["link"] not in stale
             ]
-            failed = [c for c in live if c["bucket"] in ("fail", "cancel")]
+            failed = [c for c in checks if c["bucket"] in ("fail", "cancel")]
             if failed:
                 if rerun:
                     return "red", failed
                 for run_id in run_ids(failed):
                     gh("run", "rerun", run_id, "--failed")
-                stale |= {c["link"] for c in failed}
+                stale.update({c["link"]: c["name"] for c in failed})
                 rerun = True
                 self.log(f"{pr} CI red ({names(failed)}), re-running once")
-            pr_state = (v["mergeStateStatus"], sorted(tuple(c.values()) for c in live))
+                checks = [c for c in checks if c not in failed]
+            # a required or re-run check that hasn't shown yet is not green
+            missing = (set(required) | set(stale.values())) - {c["name"] for c in checks}
+            green = bool(checks) and not missing and all(c["bucket"] == "pass" for c in checks)
+            greens = greens + 1 if green and not failed else 0
+            pr_state = (sha, v["mergeStateStatus"], sorted(tuple(c.values()) for c in checks))
             if pr_state != last:
                 last, since = pr_state, clock()
-            green = set(required) <= {c["name"] for c in live} and all(
-                c["bucket"] == "pass" for c in live
-            )
-            unchanged = clock() - since
-            number = pr.rsplit("/", 1)[-1]
-            self.view.step(
-                f"CI green, waiting for GitHub to merge PR {number}"
-                if green
-                else f"waiting for CI on PR {number}"
-            )
-            if (
-                green
-                and v["mergeStateStatus"] == "CLEAN"
-                and not nudged
-                and unchanged >= NUDGE_AFTER
-            ):
-                nudged = True
-                self.log(
-                    f"PR {pr.rsplit('/', 1)[-1]} green and clean but not merged after "
-                    f"{NUDGE_AFTER} s, merging"
-                )
-                gh_quiet("pr", "merge", pr, "--rebase")
-            elif green and unchanged >= STALL_LIMIT:
+            number = pr_number(pr)
+            self.view.step(f"merging PR {number}" if green else f"waiting for CI on PR {number}")
+            if greens >= GREEN_POLLS and merges < MERGE_TRIES:
+                merges += 1
+                refused = self.merge(pr, sha)
+                if refused:
+                    self.log(f"{pr} merge refused: {refused}")
+            elif not checks and not missing and clock() - seen >= self.no_ci_wait:
+                return "no-ci", sha
+            if green and clock() - since >= STALL_LIMIT:
                 return "stop", (
                     f"{pr} not merged: checks green, merge state {v['mergeStateStatus']}, "
                     f"nothing changed for {STALL_LIMIT // 60} min"
+                    + (f"; GitHub said: {refused}" if refused else "")
                 )
             pause(POLL)
         return "stop", f"timed out after {CI_TIMEOUT // 60} min waiting for CI on {pr}"
@@ -2447,6 +2609,13 @@ def render_report(state):
                 extra = f" — {v['reason']}" if status == "stopped" else ""
                 if v.get("noTests"):
                     extra = " — no automated tests: criteria are by hand" + extra
+                if "noCi" in v:
+                    extra = (
+                        f" — no CI checks ran on its PR: {v['noCi']} gate(s) ran here instead"
+                        if v["noCi"]
+                        else " — no CI checks ran on its PR and no gates are set: only the "
+                        "agents' own test runs checked it"
+                    ) + extra
                 lines.append(
                     f"- #{k} {v.get('title', '')} {v.get('pr', '')} ({runs_text}){setup}{extra}"
                 )
@@ -2543,10 +2712,16 @@ GAPS = {  # kind -> Gap, in the order the report lists them
         "night-flow prep: put tickets that change the same files in one lane",
     ),
     "unmerged": Gap(
-        "GitHub didn't merge a green PR by itself",
-        "`gh pr view <pr> --json mergeStateStatus,autoMergeRequest` and the repo's rules for "
-        "night/**: what held the merge?",
-        "night-flow: green PRs that GitHub's auto-merge leaves alone",
+        "GitHub refused to merge a green PR",
+        "Read GitHub's answer in the night.log line, then `gh pr view <pr> --json "
+        "mergeStateStatus` and the repo's rules for night/**: a review or an up-to-date branch?",
+        "night-flow: green PRs GitHub won't merge",
+    ),
+    "no-ci": Gap(
+        "A PR got no CI checks",
+        "Read the triggers in .github/workflows: does `pull_request` run for PRs into night/**? "
+        "Without it the night merges on the gates alone.",
+        "night-flow: PRs into night branches get no CI",
     ),
     "slow-ci": Gap(
         "CI took longer than the night waits",
@@ -2632,7 +2807,7 @@ STOP_KINDS = (  # a stop reason's kind: the first pattern its start matches (the
     (r"rebase conflict|could not rebase|the rebase agent", "rebase"),
     (r"CI (still )?red", "ci"),
     (r"gate `", "gate"),
-    (r"\S+ not merged: checks green", "unmerged"),
+    (r"\S+ not merged: ", "unmerged"),
     (r"timed out after", "slow-ci"),
     (r"(the )?ticket review", "review"),
     (r"the issue text changed", "edited"),
@@ -2643,7 +2818,8 @@ LOG_KINDS = (  # night.log lines that show a gap even when the ticket went on
     (r"^#\S+ CI red .*, fix try|CI red .*, re-running once", "ci"),
     (r"^#\S+ gate `.*` failed, fix try", "gate"),
     (r"^#\S+ (PR conflicts with|rebase conflict)", "rebase"),
-    (r"^PR \d+ green and clean but not merged", "unmerged"),
+    (r"^\S+ merge refused: ", "unmerged"),
+    (r"^\S+ no CI checks ran on ", "no-ci"),
     (r"^GitHub rate limit, retrying|^gh \S+ \S+ .*failed", "github"),  # a retry, or given up
     (r"^\S+ \w+: usage limit, retrying", "usage"),  # "#3 build: …", "night review: …"
     (r"^WARNING: ANTHROPIC_API_KEY|^#\d+ ignoring unknown label", "config"),
@@ -3004,6 +3180,27 @@ def start_cap(args):
     sys.exit("night-flow: usage: night-flow start [--cap N], N a whole number, 1 or more")
 
 
+def config(args):
+    """`night-flow config`: print the settings and where each comes from. `night-flow config
+    set KEY VALUE`: write one to this repo's file under ~/.night-flow."""
+    top, home = repo_top(), Path.home()
+    try:
+        repo = repo_name()
+    except RuntimeError as e:
+        sys.exit(f"night-flow: can't read the GitHub repo: {e}")
+    if args[:1] == ["set"]:
+        if len(args) != 3:
+            sys.exit("night-flow: usage: night-flow config set KEY VALUE (null removes KEY)")
+        print(set_setting(repo_dir(home, repo) / REPO_SETTINGS, args[1], args[2]))
+        return 0
+    if args:
+        sys.exit("night-flow: usage: night-flow config [set KEY VALUE]")
+    base = f"night/{datetime.date.today().isoformat()}"
+    cfg, sources = load_config(top, home, None, repo, ruleset_checks(repo, base))
+    print("\n".join(settings_lines(cfg, sources, repo)))
+    return 0
+
+
 def command(argv):
     cmd = argv[1] if len(argv) >= 2 else None
     if cmd == "setup":
@@ -3015,8 +3212,7 @@ def command(argv):
         keep_awake()
         return Night(cap=cap).run()
     if cmd == "config":
-        print("\n".join(settings_lines(*load_config(repo_top(), Path.home()))))
-        return 0
+        return config(argv[2:])
     if cmd == "review":
         night = Night(latest_night(argv[2] if len(argv) > 2 else None))
         try:
