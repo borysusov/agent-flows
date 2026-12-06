@@ -94,6 +94,7 @@ MAX_IMAGE = 10 * 2**20  # bytes; a bigger evidence file isn't published
 # of 128 KiB, which 30,000 characters of up to 4 bytes each stay under
 MAX_BODY = 30000
 ASSETS_LOCK = threading.Lock()  # one ticket at a time pushes to the assets branch
+SETUP_FAILED = ".night-flow/setup-failed.md"  # tells /night-flow:review to review by reading
 NOTES_MARKER = "## night-flow notes"  # first line of prep's notes comment on the spec issue
 GIT_LOCK = threading.Lock()  # one git command at a time: worktrees share refs
 HEARTBEAT = 240  # seconds between "agent running" lines, so the terminal never looks stuck
@@ -1059,20 +1060,35 @@ class Night:
         )
         for spec in sorted({parent_number(t) for t in tickets} - {None})[:1]:
             self.write_spec(wt, spec)
+        # the review runs the tests, so it needs the project's dependencies
+        setup_failed = None
+        if self.cfg["setup"]:
+            r = try_run(self.cfg["setup"], cwd=wt)
+            if r.returncode:
+                setup_failed = f"setup failed: {r.stdout[-500:]}{r.stderr[-500:]}".strip()
+                self.log(f"review: {setup_failed}; reviewing by reading only")
+                (wt / SETUP_FAILED).write_text(setup_failed + "\n")
         self.log(f"reviewing {self.base} ({len(merged)} merged tickets)")
         try:
             out = self.claude(
                 "night", wt, f"/night-flow:review {self.date}", "review", REVIEW_SCHEMA
             )
             (self.state / "review.md").write_text(
-                out["message"]
-                if out["status"] == "done"
-                else f"Review {out['status']}: {out['message']}"
+                (
+                    f"The review read the code without running the tests: {setup_failed}\n\n"
+                    if setup_failed
+                    else ""
+                )
+                + (
+                    out["message"]
+                    if out["status"] == "done"
+                    else f"Review {out['status']}: {out['message']}"
+                )
             )
             if (self.state / "fix.json").exists():
                 (self.state / "fix.json").unlink()  # a re-run's findings replace the last ones
             if out["status"] == "done" and out.get("findings"):
-                self.fix_review(wt, out["findings"])
+                self.fix_review(wt, out["findings"], setup_failed)
         except (TicketStop, NightStop) as e:  # the cap, or a usage limit past the deadline
             if isinstance(e, NightStop):
                 self.stop_night(str(e))
@@ -1083,9 +1099,10 @@ class Night:
         finally:
             try_run("git", "worktree", "remove", "--force", str(wt))
 
-    def fix_review(self, wt, findings):
+    def fix_review(self, wt, findings, setup_failed=None):
         """One agent fixes what it safely can of the review's findings, on a branch from the night
-        branch that ships like a ticket. fix.json says which findings were fixed and which are left."""
+        branch that ships like a ticket. fix.json says which findings were fixed and which are left.
+        The review already ran `setup` in `wt`; if it failed, the fix stops before it starts."""
         fix = {"findings": findings, "status": "running", "left": {}}
 
         def save(**fields):
@@ -1094,7 +1111,7 @@ class Night:
 
         save()
         try:
-            reason = self.fix_findings(wt, findings, save)
+            reason = setup_failed or self.fix_findings(wt, findings, save)
         except TicketStop as e:  # e.g. the fix agent hit maxBudgetUsd: only the fix stops
             reason = str(e)
         except NightStop as e:
@@ -1111,10 +1128,6 @@ class Night:
 
     def fix_findings(self, wt, findings, save):
         """Return a reason the fix stopped, or None once its PR merged."""
-        if self.cfg["setup"]:
-            r = try_run(self.cfg["setup"], cwd=wt)
-            if r.returncode:
-                return f"setup failed: {r.stdout[-500:]}{r.stderr[-500:]}"
         branch = f"review-fix/{self.date}-{datetime.datetime.now():%H%M%S}"
         run("git", "switch", "-C", branch, cwd=wt)
         (wt / ".night-flow" / "findings.md").write_text(

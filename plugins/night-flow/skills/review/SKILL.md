@@ -4,17 +4,19 @@ description: Review a whole night-flow night branch on two axes, standards and s
 disable-model-invocation: true
 ---
 
-Review the night `$ARGUMENTS`. The current directory is a throwaway checkout of `night/$ARGUMENTS`; `night-start-$ARGUMENTS` marks where the night began. You run unattended: nobody answers questions. Change no files, commit nothing, push nothing.
+Review the night `$ARGUMENTS`. The current directory is a throwaway checkout of `night/$ARGUMENTS`; `night-start-$ARGUMENTS` marks where the night began. night-flow already ran the config's `setup` here (for example `npm ci`), if it has one. You run unattended: nobody answers questions. Change no tracked files, commit nothing, push nothing.
 
 1. `git fetch origin --tags`, then confirm `night-start-$ARGUMENTS` resolves and `git diff night-start-$ARGUMENTS..HEAD` is non-empty.
 2. The spec is `.night-flow/spec.md` (the parent issue, if the tickets have one) and the merged tickets in `.night-flow/tickets.md` (the issues plus comments from people with write access). Don't fetch issues from GitHub.
-3. Review `git diff night-start-$ARGUMENTS..HEAD` yourself on two separate axes:
+3. Run the project's full test suite (and typecheck/lint if it has them), the way its AGENTS.md, CLAUDE.md or package scripts say. Note the command and the result: passed, or which tests fail. A failing test is a finding. If `.night-flow/setup-failed.md` exists, setup failed: install nothing, say so, and review by reading. If the suite can't run for another reason, say why.
+4. Check the testing item by item: every item of the spec's testing section (if it has one) and every acceptance criterion of each ticket. For each, name the test that checks it (`file` and test name) or say "no test". An item with no test, or with a test that doesn't check what the item says, is a spec finding.
+5. Review `git diff night-start-$ARGUMENTS..HEAD` yourself on two separate axes:
    - **Standards**: the repo's documented rules (AGENTS.md, CLAUDE.md, coding standards, lint config) and tonight's shared decisions in `.night-flow/notes.md`, if there is one.
    - **Spec**: for each ticket, missing, wrong or unasked-for behaviour. Quote the ticket.
-4. Look hardest where tickets meet: two tickets merged on the same night were never tested together until this branch.
+6. Look hardest where tickets meet: two tickets merged on the same night were never tested together until this branch. Try the edge cases a ticket names (an empty value, a different case, a repeat) against the code.
 
 A fix agent acts on your findings after you, so report only real problems, each one you'd want changed.
 
 Finish with status `done` and:
-- `message`: the review in Markdown: findings per axis, most severe first, each with `file:line`, the ticket number and why it matters, then one line with the worst finding per axis. No findings on an axis: say so in one line.
-- `findings`: the same findings as a list, most severe first, one string each that stands on its own: `file:line`, the axis, the ticket number, what is wrong and why it matters. No findings: an empty list.
+- `message`: the review in Markdown: a `Tests:` line (the command and its result, or why it didn't run); the testing items, one line each with its test or "no test"; findings per axis, most severe first, each with `file:line`, the ticket number and why it matters; then one line with the worst finding per axis. No findings on an axis: say so in one line.
+- `findings`: the same findings as a list, most severe first, one line each that stands on its own: `file:line`, the axis, the ticket number, what is wrong and why it matters. No findings: an empty list.
