@@ -4,6 +4,7 @@
   night-flow setup            once, from a Claude session: install the short `night-flow` command
   night-flow start [--cap N]  run tonight's queue (from the target repo's checkout); --cap N
                               runs at most N tickets at once, whatever the config says
+  night-flow config           print the settings a night would run on, each with its source
   night-flow review [date]    review a night's branch again and fix what it finds (default: the latest night)
   night-flow report [date]    print a night's report (default: the latest night)
 
@@ -44,6 +45,9 @@ DEFAULTS = {
     "deadline": None,  # "07:00": no new ticket starts after this local time
     "assetsBranch": "night-flow-assets",  # where the script pushes the images a ticket PR shows
 }
+REPO_CONFIG = ".night-flow.json"  # at the repo's root: the team's settings, any key
+LAPTOP_CONFIG = Path(".night-flow") / "config.json"  # in the home folder: this laptop's settings
+LAPTOP_KEYS = ("cap", "model", "models", "maxBudgetUsd", "deadline")  # all it may hold
 STATUS_SCHEMA = {
     "type": "object",
     "properties": {
@@ -234,6 +238,53 @@ def config_error(cfg):
     ):
         return '"deadline" must be a time like "07:00"'
     return models_error(cfg) or assets_error(cfg["assetsBranch"])
+
+
+def read_config(path):
+    """A config file's settings: {} when it's missing or empty. Exit with one line when it
+    isn't a JSON object."""
+    text = path.read_text() if path.exists() else ""
+    if not text.strip():
+        return {}
+    try:
+        data = json.loads(text)
+    except ValueError as e:
+        sys.exit(f"night-flow: {path}: not valid JSON: {e}")
+    if not isinstance(data, dict):
+        sys.exit(f'night-flow: {path}: must be a JSON object, like {{"cap": 2}}')
+    return data
+
+
+def load_config(top, home, cap=None):
+    """The settings a night runs on, and where each came from: the default, then the repo's
+    file, then this laptop's, then `start --cap N`. Exit with one line on a wrong file."""
+    files = {"repo": top / REPO_CONFIG, "laptop": home / LAPTOP_CONFIG}
+    layers = {name: read_config(path) for name, path in files.items()}
+    extra = sorted(set(layers["laptop"]) - set(LAPTOP_KEYS))
+    if extra:
+        sys.exit(
+            f"night-flow: {files['laptop']}: {', '.join(extra)} can't go here; it holds only "
+            f"{', '.join(LAPTOP_KEYS)}. The rest goes in the repo's {REPO_CONFIG}"
+        )
+    for name, path in files.items():  # each file on its own, so the error names the right one
+        error = config_error({**DEFAULTS, **layers[name]})
+        if error:
+            sys.exit(f"night-flow: {path}: {error}")
+    layers["flag"] = {} if cap is None else {"cap": cap}  # the value the owner confirmed in prep
+    cfg, sources = dict(DEFAULTS), dict.fromkeys(DEFAULTS, "default")
+    for name, layer in layers.items():
+        cfg.update(layer)
+        sources.update(dict.fromkeys(layer, name))
+    return cfg, sources
+
+
+def settings_lines(cfg, sources):
+    """Every setting with its value and source, as `night-flow start` and `config` print them."""
+    width = max(map(len, DEFAULTS))
+    return [
+        f"settings (default < repo {REPO_CONFIG} < laptop ~/{LAPTOP_CONFIG} < flag --cap):",
+        *(f"  {k:<{width}}  {json.dumps(cfg[k])}  ({sources[k]})" for k in DEFAULTS),
+    ]
 
 
 def assets_error(branch):
@@ -826,17 +877,11 @@ def latest_night(date=None):
 
 class Night:
     def __init__(self, date=None, cap=None):
-        top = run("git", "rev-parse", "--show-toplevel")
+        top = Path(run("git", "rev-parse", "--show-toplevel"))
         os.chdir(top)
-        path = Path(top) / ".night-flow.json"
-        self.cfg = {**DEFAULTS, **(json.loads(path.read_text()) if path.exists() else {})}
-        if cap is not None:  # `start --cap N`: the value the owner confirmed in prep
-            self.cfg["cap"] = cap
-        error = config_error(self.cfg)
-        if error:
-            sys.exit(f"night-flow: {path}: {error}")
+        self.cfg, self.sources = load_config(top, Path.home(), cap)
         if not self.cfg["requiredChecks"]:
-            sys.exit(f"night-flow: set requiredChecks in {path}")
+            sys.exit(f"night-flow: set requiredChecks in {top / REPO_CONFIG}")
         self.repo = gh_json("repo", "view", "--json", "nameWithOwner")["nameWithOwner"]
         info = gh_json("api", f"repos/{self.repo}")
         if not (info["allow_auto_merge"] and info["allow_rebase_merge"]):
@@ -1037,6 +1082,8 @@ class Night:
         """Run tonight's queue, then the review and the report. Ctrl+C stops it cleanly."""
         self.log(f"log: {self.state / 'night.log'}; state and report in {self.state}")
         self.log("Ctrl+C stops the night")
+        for line in settings_lines(self.cfg, self.sources):
+            self.log(line)
         done = threading.Event()
         beat = threading.Thread(target=self.heartbeat, args=(done,), daemon=True)
         beat.start()
@@ -2091,12 +2138,16 @@ def command(argv):
     cmd = argv[1] if len(argv) >= 2 else None
     if cmd == "setup":
         return setup(PLUGIN, Path.home(), os.environ.get("PATH", ""))
-    if cmd in ("start", "review", "report"):
+    if cmd in ("start", "review", "report", "config"):
         need_repo(cmd)
     if cmd == "start":
         cap = start_cap(argv[2:])
         keep_awake()
         return Night(cap=cap).run()
+    if cmd == "config":
+        top = Path(run("git", "rev-parse", "--show-toplevel"))
+        print("\n".join(settings_lines(*load_config(top, Path.home()))))
+        return 0
     if cmd == "review":
         night = Night(latest_night(argv[2] if len(argv) > 2 else None))
         try:

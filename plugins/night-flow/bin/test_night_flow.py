@@ -36,6 +36,7 @@ def bare_night():
     prints plain lines, as when piped."""
     n = nf.Night.__new__(nf.Night)
     n.view = nf.View(live=False)
+    n.sources = dict.fromkeys(nf.DEFAULTS, "default")  # where each of n.cfg's settings came from
     return n
 
 
@@ -942,6 +943,139 @@ class Cap(unittest.TestCase):
             for bad in (["--cap"], ["--cap", "0"], ["--cap", "x"], ["--cap", "²"], ["--cop", "3"]):
                 with self.assertRaises(SystemExit):
                     nf.main(["night-flow", "start", *bad])
+
+
+class LaptopConfig(unittest.TestCase):
+    """Settings from the defaults, the repo's .night-flow.json, this laptop's
+    ~/.night-flow/config.json and `--cap`, against a fake repo and a fake home."""
+
+    def setUp(self):
+        root = Path(tempfile.mkdtemp())
+        self.top, self.home = root / "repo", root / "home"
+        self.top.mkdir()
+        self.laptop = self.home / ".night-flow" / "config.json"
+        self.laptop.parent.mkdir(parents=True)
+
+    def write(self, repo=None, laptop=None):
+        """Each argument a dict (written as JSON) or a str (written as is); None writes no file."""
+        for path, data in ((self.top / ".night-flow.json", repo), (self.laptop, laptop)):
+            if data is not None:
+                path.write_text(data if isinstance(data, str) else json.dumps(data))
+
+    def load(self, cap=None):
+        return nf.load_config(self.top, self.home, cap)
+
+    def refused(self, cap=None):
+        """The one line a wrong file stops the night with."""
+        with self.assertRaises(SystemExit) as e:
+            self.load(cap)
+        return str(e.exception.code)
+
+    def test_each_layer_wins_over_the_one_before(self):
+        self.write(
+            repo={"cap": 3, "model": "repo-model", "setup": "npm ci", "maxBudgetUsd": 4},
+            laptop={"cap": 4, "maxBudgetUsd": 2, "deadline": "07:00"},
+        )
+        cfg, sources = self.load()
+        got = {k: (cfg[k], sources[k]) for k in ("cap", "maxBudgetUsd", "deadline", "model")}
+        self.assertEqual(
+            got,
+            {
+                "cap": (4, "laptop"),
+                "maxBudgetUsd": (2, "laptop"),
+                "deadline": ("07:00", "laptop"),
+                "model": ("repo-model", "repo"),
+            },
+        )
+        self.assertEqual((cfg["setup"], sources["setup"]), ("npm ci", "repo"))
+        self.assertEqual((cfg["maxFixTries"], sources["maxFixTries"]), (2, "default"))
+        cfg, sources = self.load(cap=5)
+        self.assertEqual((cfg["cap"], sources["cap"]), (5, "flag"))
+        self.assertEqual((cfg["maxBudgetUsd"], sources["maxBudgetUsd"]), (2, "laptop"))
+
+    def test_cap_in_the_laptop_file_wins_over_the_repo_file_and_the_default(self):
+        self.write(laptop={"cap": 1})
+        self.assertEqual(
+            self.load(),
+            ({**nf.DEFAULTS, "cap": 1}, {**dict.fromkeys(nf.DEFAULTS, "default"), "cap": "laptop"}),
+        )
+        self.write(repo={"cap": 3})
+        cfg, sources = self.load()
+        self.assertEqual((cfg["cap"], sources["cap"]), (1, "laptop"))
+
+    def test_a_missing_or_empty_laptop_file_changes_nothing(self):
+        self.write(repo={"cap": 3, "requiredChecks": ["test"]})
+        expected = self.load()  # no laptop file
+        self.assertEqual(expected[1]["cap"], "repo")
+        for empty in ("", "  \n", "{}"):
+            self.write(laptop=empty)
+            self.assertEqual(self.load(), expected, repr(empty))
+
+    def test_no_file_at_all_is_the_defaults(self):
+        self.assertEqual(self.load(), (nf.DEFAULTS, dict.fromkeys(nf.DEFAULTS, "default")))
+
+    def test_a_wrong_laptop_file_is_refused_with_its_path(self):
+        self.write(repo={"cap": 3})
+        for bad, why in (
+            ("{cap: 3", "not valid JSON"),
+            ("[3]", "must be a JSON object"),
+            ({"cap": 0}, '"cap" must be a whole number'),
+            ({"deadline": "7am"}, '"deadline" must be a time'),
+            ({"models": {"bild": "m"}}, 'unknown role in "models"'),
+            ({"requiredChecks": ["test"]}, "requiredChecks can't go here"),
+            ({"cap": 2, "setup": "npm ci", "kap": 3}, "kap, setup can't go here"),
+        ):
+            self.write(laptop=bad)
+            line = self.refused()
+            self.assertIn(str(self.laptop), line, bad)
+            self.assertIn(why, line, bad)
+
+    def test_a_wrong_repo_file_is_refused_with_its_path(self):
+        for bad, why in (("{", "not valid JSON"), ("3", "must be a JSON object")):
+            self.write(repo=bad)
+            line = self.refused()
+            self.assertIn(str(self.top / ".night-flow.json"), line)
+            self.assertIn(why, line)
+        self.write(repo={"cap": 0}, laptop={"cap": 2})  # every other laptop reads it too
+        self.assertIn(str(self.top / ".night-flow.json"), self.refused(cap=3))
+
+    def test_the_printout_names_every_setting_and_its_source(self):
+        self.write(repo={"setup": "npm ci"}, laptop={"model": "m"})
+        lines = nf.settings_lines(*self.load(cap=3))
+        self.assertIn(
+            "default < repo .night-flow.json < laptop ~/.night-flow/config.json", lines[0]
+        )
+        self.assertEqual(len(lines), 1 + len(nf.DEFAULTS))
+        body = {line.split()[0]: line for line in lines[1:]}
+        self.assertEqual(set(body), set(nf.DEFAULTS))
+        self.assertTrue(body["cap"].endswith("3  (flag)"), body["cap"])
+        self.assertTrue(body["model"].endswith('"m"  (laptop)'), body["model"])
+        self.assertTrue(body["setup"].endswith('"npm ci"  (repo)'), body["setup"])
+        self.assertTrue(body["deadline"].endswith("null  (default)"), body["deadline"])
+
+    def test_start_logs_the_settings_and_config_prints_them(self):
+        n = Waiting.night(Waiting(), [])
+        n.cfg, n.sources = self.load(cap=4)
+        logged = []
+        n.log = lambda msg, terminal=True: logged.append(msg)
+        with (
+            mock.patch.object(nf, "gh_json", lambda *a: []),
+            mock.patch.object(nf, "render_report", lambda state: ""),
+        ):
+            n.run()
+        settings = nf.settings_lines(n.cfg, n.sources)
+        self.assertEqual([x for x in logged if x in settings], settings)
+        self.write(laptop={"cap": 6})
+        out = io.StringIO()
+        with (
+            mock.patch.object(nf, "need_repo"),
+            mock.patch.object(nf, "run", lambda *a: str(self.top)),
+            mock.patch.object(nf.Path, "home", lambda: self.home),
+            contextlib.redirect_stdout(out),
+        ):
+            self.assertEqual(nf.main(["night-flow", "config"]), 0)
+        self.assertEqual(out.getvalue(), "\n".join(nf.settings_lines(*self.load())) + "\n")
+        self.assertIn("(laptop)", out.getvalue())
 
 
 class PrBody(unittest.TestCase):
