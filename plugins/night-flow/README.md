@@ -29,9 +29,9 @@ After an agent answers `done`, the script checks:
 | Agent | Runs | The script checks after it |
 |---|---|---|
 | Test writer (`/night-flow:tests`) | after `setup`, in the ticket's new worktree; not with `testWriter: false` | commits that change at least one file. Those files become the ticket's acceptance tests. |
-| Implementer (`/night-flow:ticket`) | after the test writer; with `testWriter: false` it writes the acceptance tests first | at least one new commit; no acceptance test changed; every `gates` command passes. Then rebase, push, PR, CI. |
+| Implementer (`/night-flow:ticket`) | after the test writer; with `testWriter: false` it writes the acceptance tests first | at least one new commit; no acceptance test changed; every `gates` command passes (a failing one goes to the fix agent). Then rebase, push, PR, CI. |
 | Rebase agent | when `git rebase` onto the night branch conflicts; up to `maxFixTries` runs | no acceptance test changed (the ticket's own change to each test file is the same as before the rebase); no rebase left in progress, and the branch now contains the night branch. Then push and CI. |
-| Fix agent (CI or gate) | when a required check is still red after one re-run, or a `gates` command fails; up to `maxFixTries` runs per problem | at least one new commit; no acceptance test changed. After a CI fix, every `gates` command passes. Then rebase, push, CI. Still red or failing after the last try stops the ticket. |
+| Fix agent (CI or gate) | when a required check is still red after one re-run, or a `gates` command fails; up to `maxFixTries` runs per ticket for CI and as many for the gates | at least one new commit; no acceptance test changed. After a CI fix, every `gates` command passes. Then rebase, push, CI. Still red or failing after the last try stops the ticket. |
 | Review (`/night-flow:review`) | after the last ticket, if any merged; again with `night-flow review` | no checks on the code: its message goes into the report, after its status if that isn't `done`. A `done` with findings starts the review fix agent. If it crashes, the report comes without it. |
 | Review fix agent (`/night-flow:fix`) | after the review, if it has findings; after `setup`, on a `review-fix/<date>-<time>` branch from the night branch | at least one new commit; no acceptance test of tonight's tickets changed; every `gates` command passes. Then rebase, push, PR into the night branch, CI, with fix tries as for a ticket. The report marks each finding fixed or left. |
 
@@ -44,7 +44,7 @@ The script never runs the tests itself: the required CI checks do. Nothing check
 A problem with one ticket stops only that ticket (`TICKET STOPPED: …`); the rest of the night goes on. Tickets it blocks stay blocked, since it stays open:
 
 - the agent says the ticket is impossible (`blocked`) or has a question whose answer changes the code (`question`);
-- a check in the table above fails;
+- a check in the table above fails, once its fix tries are used up;
 - the issue text changed after the night started;
 - CI takes over an hour.
 
@@ -79,9 +79,9 @@ In the target repo:
 
   `model` is the default for every agent. `models` sets one per role and is optional: `tests` (test writer), `build` (implementer), `fix` (CI fix, rebase and review fix agents), `review` (the end-of-night review). A role not listed uses `model`; an unknown role name stops `night-flow start`.
 
-  `maxFixTries` (default 2) is how many runs the rebase agent and the fix agent each get for one problem on one ticket: a rebase conflict, red CI, a failed gate. 0 stops the ticket at the first one.
+  `maxFixTries` (default 2) is how many runs an agent gets on one ticket for each kind of problem: the rebase agent per rebase conflict, the fix agent for red CI and, separately, for failed gates. 0 stops the ticket at the first one.
 
-  `testWriter: false` runs without the test writer (default `true`). The code writer then writes the acceptance tests itself (by the same rules, committed before the code) and the code, and the ticket still merges only on green CI. With no separate test writer there are no tests to guard, so the "no acceptance test changed" checks (after the code writer, rebase, fix and review fix agents) are skipped. The report and `results.json` (`_night.testWriter`) say which mode the night ran in.
+  `testWriter: false` runs without the test writer (default `true`). The implementer then writes the acceptance tests itself (by the same rules, committed before the code) and the code, and the ticket still merges only on green CI. With no separate test writer there are no tests to guard, so the "no acceptance test changed" checks (after the implementer, rebase, fix and review fix agents) are skipped. The report and `results.json` (`_night.testWriter`) say which mode the night ran in.
 
   `cap` is how many tickets run at once. 3 is fine on a 16 GB Mac: each agent takes about 200–400 MB.
 
@@ -171,7 +171,7 @@ python3 -m unittest discover -s plugins/night-flow/bin
 - Less waiting between CI, tickets and the review (#24).
 - Skill lines that changed nothing are gone; the README has a table of checks per agent (#26).
 - CI runs the tests, ruff and the guard hook tests (#27), now also on `bin/night-flow` (#34); the repo has a short `AGENTS.md` (#28).
-- `maxFixTries`: the rebase agent and the fix agent get up to 2 runs per problem, a failed gate gets fix runs too, and a rebase agent that changes an acceptance test stops the ticket (#18).
+- `maxFixTries` (default 2): more than one try for the rebase agent and the fix agent, failed gates get fix runs too, and a rebase agent that changes an acceptance test stops the ticket (#18).
 - `testWriter: false` runs without the separate test writer (#45).
 
 ## Later (not built)

@@ -31,7 +31,7 @@ DEFAULTS = {
     "requiredChecks": None,
     "gates": [],
     "setup": "",
-    "testWriter": True,  # false: no /night-flow:tests; the code writer writes the acceptance tests
+    "testWriter": True,  # false: no /night-flow:tests; the implementer writes the tests
 }
 STATUS_SCHEMA = {
     "type": "object",
@@ -306,6 +306,7 @@ class Night:
         self.wake = threading.Event()  # a ticket thread ended: the loop need not sleep out its poll
         self.results = self._load_results()
         self.stops = []  # night-level stops: once non-empty, no new tickets start
+        self.gate_fixes = {}  # worktree -> gate-fix runs so far
 
     # -- bookkeeping ---------------------------------------------------------
     def log(self, msg):
@@ -666,12 +667,12 @@ class Night:
                 return self.skip(n, "test writer reported done but committed no tests")
             self.record(n, tests=tests)  # the review fix agent may not touch them either
         else:
-            # the code writer writes the acceptance tests itself, so there are none to guard
+            # the implementer writes the acceptance tests itself, so there are none to guard
             (wt / NO_TEST_WRITER).write_text(
                 "No test writer ran tonight: write this ticket's acceptance tests yourself first.\n"
             )
             tests = []
-        # 2. the code writer makes them pass, and may not touch the test writer's tests
+        # 2. a separate implementer makes them pass, and may not touch the test writer's tests
         tests_head = run("git", "rev-parse", "HEAD", cwd=wt)
         out = self.claude(n, wt, f"/night-flow:ticket {n}", "build")
         if out["status"] != "done":
@@ -754,18 +755,21 @@ class Night:
         return None
 
     def gates_fixed(self, n, wt, tests):
-        """Run the gates; while one fails, up to maxFixTries fix-agent runs.
+        """Run the gates; while one fails, fix-agent runs, up to maxFixTries in all for this
+        branch (the gates run again after each CI fix, from the same budget).
         Return a reason to stop the ticket, or None once every gate passes."""
         tries = self.cfg["maxFixTries"]
-        for i in range(tries + 1):
+        while True:
             failed = self.gates(wt)
             if not failed:
                 return None
             gate, output = failed
-            if i == tries:
-                break
+            used = self.gate_fixes.get(wt, 0)
+            if used == tries:
+                return f"gate `{gate}` failed after {tries} fix tries: {output[-800:]}"
+            self.gate_fixes[wt] = used + 1
             (wt / ".night-flow" / "gate.log").write_text(output[-20000:])
-            self.log(f"#{n} gate `{gate}` failed, fix try {i + 1}/{tries}")
+            self.log(f"#{n} gate `{gate}` failed, fix try {used + 1}/{tries}")
             reason = self.fix(
                 n,
                 wt,
@@ -776,7 +780,6 @@ class Night:
             )
             if reason:
                 return reason
-        return f"gate `{gate}` failed after {tries} fix tries: {output[-800:]}"
 
     def fix_ci(self, n, wt, failed, tests, attempt):
         """CI is red after a re-run: one fix-agent run on this branch, then the gates.
@@ -965,7 +968,7 @@ def render_report(state):
         lines += [
             "Test writer: on"
             if night["testWriter"]
-            else "Test writer: off (`testWriter: false`): the code writer wrote the acceptance "
+            else "Test writer: off (`testWriter: false`): the implementer wrote the acceptance "
             "tests, and no check kept later agents off them",
             "",
         ]
