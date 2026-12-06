@@ -245,7 +245,7 @@ class Waiting(unittest.TestCase):
             {},
             [],
         )
-        n.agents, n.stopping, n.deadline = {}, False, None
+        n.agents, n.stopping, n.deadline, n.paused_until = {}, False, None, None
         n.log = lambda msg: None
         n.preflight = lambda: None
         n.open_night = lambda: {"started": "x", "tickets": tickets}
@@ -1368,6 +1368,124 @@ class BudgetCap(unittest.TestCase):
             n.claude(1, n.wt, "x", "build")
         self.assertNotIsInstance(e.exception, (nf.TicketStop, nf.NightStop))
         self.assertIn("Not logged in", str(e.exception))
+
+
+# a usage-limit refusal, in the shape claude -p 2.1 documents: api_error and rate_limit_info
+def limited(reset, text="You've hit your session limit · resets 5am"):
+    return {
+        "type": "result",
+        "subtype": "success",
+        "is_error": True,
+        "result": text,
+        "api_error": "usage_limit_reached",
+        "api_error_params": {"rate_limit_info": {"status": "rejected", "resetsAt": reset}},
+    }
+
+
+class UsageLimit(unittest.TestCase):
+    """#8: wait out a usage limit that resets before the deadline, else stop the night."""
+
+    T0 = datetime.datetime(2026, 12, 7, 3, 0)
+
+    def test_the_reset_time_from_rate_limit_info_or_the_text(self):
+        at = self.T0
+        five = datetime.datetime(2026, 12, 7, 5, 0)
+        self.assertEqual(nf.usage_reset(limited(int(five.timestamp())), at), five)
+        legacy = {"result": f"Claude AI usage limit reached|{int(five.timestamp())}"}
+        self.assertEqual(nf.usage_reset(legacy, at), five)
+        for text, want in (
+            ("You've hit your limit · resets 5am (Europe/Berlin)", five),
+            ("5-hour limit reached ∙ resets 5:30am", five.replace(minute=30)),
+            ("Usage limit reached · resets 15:00", five.replace(hour=15)),
+            ("You've hit your limit · resets 2am", five.replace(day=8, hour=2)),
+            ("You've hit your weekly limit · resets Dec 9, 3pm", five.replace(day=9, hour=15)),
+            ("You've hit your limit", None),
+            ("You've hit your limit · resets 8", None),
+        ):
+            self.assertEqual(nf.usage_reset({"result": text}, at), want, text)
+
+    def test_only_a_usage_limit_counts(self):
+        self.assertTrue(nf.hit_usage_limit(limited(1)))
+        self.assertTrue(
+            nf.hit_usage_limit({"result": "You've hit your session limit · resets 5am"})
+        )
+        self.assertFalse(nf.hit_usage_limit(BUDGET))
+        self.assertFalse(nf.hit_usage_limit({"result": "Not logged in · Please run /login"}))
+
+    def night(self, deadline=None):
+        n = Terminal.night(Terminal())
+        n.base = "night/2026-12-07"
+        n.cfg["deadline"] = deadline
+        n.deadline = nf.deadline_at(deadline, self.T0) if deadline else None
+        self.clock = [self.T0]
+
+        def pause(seconds):
+            self.clock[0] += datetime.timedelta(seconds=seconds)
+
+        for p in (
+            mock.patch.object(nf, "now", lambda: self.clock[0]),
+            mock.patch.object(nf, "pause", pause),
+        ):
+            p.start()
+            self.addCleanup(p.stop)
+        return n
+
+    def test_a_reset_before_the_deadline_waits_and_runs_again(self):
+        n = self.night("07:00")
+        five = int(datetime.datetime(2026, 12, 7, 5, 0).timestamp())
+        with mock.patch.object(nf, "agent_cmd", agent_printing(limited(five), DONE_OUT)):
+            out = n.claude(1, n.wt, "x", "build")
+        self.assertEqual(out["status"], "done")
+        self.assertIn(
+            "#1 build: usage limit, retrying at 05:00; no new ticket starts before", n.lines
+        )
+        self.assertGreaterEqual(self.clock[0], datetime.datetime(2026, 12, 7, 5, 0))
+        self.assertEqual(n.paused_until, datetime.datetime(2026, 12, 7, 5, 0))
+
+    def test_a_reset_after_the_deadline_stops_the_night(self):
+        n = self.night("04:30")
+        five = int(datetime.datetime(2026, 12, 7, 5, 0).timestamp())
+        n.build_ticket = lambda i: n.claude(1, n.wt, "x", "build")
+        with (
+            mock.patch.object(nf, "agent_cmd", agent_printing(limited(five))),
+            mock.patch.object(nf, "gh", mock.Mock(return_value="")),
+        ):
+            n.work(issue(1))
+        reason = "usage limit, resets at 05:00, after the deadline 04:30"
+        self.assertEqual(n.stops, [reason])
+        self.assertEqual(n.results["1"]["reason"], reason)
+        self.assertEqual(self.clock[0], self.T0)  # no wait
+        self.assertIn(f"Night stopped: {reason}", nf.render_report(n.state))
+
+    def test_with_no_deadline_a_reset_more_than_5_hours_away_stops_the_night(self):
+        n = self.night()
+        later = int(datetime.datetime(2026, 12, 9, 15, 0).timestamp())
+        with (
+            mock.patch.object(nf, "agent_cmd", agent_printing(limited(later))),
+            self.assertRaises(nf.NightStop) as e,
+        ):
+            n.claude(1, n.wt, "x", "build")
+        self.assertEqual(str(e.exception), "usage limit, resets at 15:00, more than 5 h away")
+
+    def test_no_new_ticket_starts_while_waiting(self):
+        n = Waiting.night(
+            Waiting(), [1, 2]
+        )  # cap 1: #2 starts when #1 ends, once the pause is over
+
+        def build_ticket(i):
+            n.started[i["number"]] = time.time()
+            if i["number"] == 1:
+                n.paused_until = datetime.datetime.now() + datetime.timedelta(seconds=0.4)
+                time.sleep(0.1)
+            n.results[str(i["number"])] = {"status": "merged"}
+
+        n.build_ticket = build_ticket
+        with (
+            mock.patch.object(nf, "gh_json", lambda *a: []),
+            mock.patch.object(nf, "POLL", 0.02),
+        ):
+            n.run()
+        self.assertGreaterEqual(n.started[2] - n.started[1], 0.35)
 
 
 class Guard(unittest.TestCase):
