@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """night-flow: run a reviewed queue of GitHub issues to merged code on a night branch.
 
-  night-flow setup          once, from a Claude session: install the short `night-flow` command
-  night-flow start          run tonight's queue (from the target repo's checkout)
-  night-flow review [date]  review a night's branch again and fix what it finds (default: the latest night)
-  night-flow report [date]  print a night's report (default: the latest night)
+  night-flow setup            once, from a Claude session: install the short `night-flow` command
+  night-flow start [--cap N]  run tonight's queue (from the target repo's checkout); --cap N
+                              runs at most N tickets at once, whatever the config says
+  night-flow review [date]    review a night's branch again and fix what it finds (default: the latest night)
+  night-flow report [date]    print a night's report (default: the latest night)
 
 The script decides (next ticket, how many, rebase, push, merge, stop); a fresh
 `claude -p` per ticket writes the code. See the plugin README.
@@ -73,6 +74,7 @@ FIX_SCHEMA = with_fields(
 )
 POLL = int(os.environ.get("NIGHT_FLOW_POLL", "10"))
 STOP_LABEL = "night-flow-stopped"  # own label, so it never mixes with a repo's needs-human
+SOLO = "night-flow:solo"  # set by prep: the ticket runs with no other ticket beside it
 CI_TIMEOUT = 3600  # seconds a PR may wait for checks before its ticket stops
 NUDGE_AFTER = 60  # seconds a green, CLEAN PR may sit unmerged before the script merges it itself
 STALL_LIMIT = 12 * 60  # seconds a PR may sit with its checks done and nothing changing
@@ -192,6 +194,9 @@ def models_error(cfg):
 
 def config_error(cfg):
     """Why the config is wrong, or None."""
+    cap = cfg["cap"]
+    if type(cap) is not int or cap < 1:
+        return '"cap" must be a whole number, 1 or more'
     tries = cfg["maxFixTries"]
     if type(tries) is not int or tries < 0:  # not isinstance: True is an int too
         return '"maxFixTries" must be a whole number, 0 or more'
@@ -381,9 +386,18 @@ def is_spec(issue):
     return "spec" in issue["labels"] or (issue.get("subIssuesSummary") or {}).get("total", 0) > 0
 
 
+def slot(issue):
+    """What a running ticket holds: SOLO (the whole machine) or its lane."""
+    return SOLO if SOLO in issue["labels"] else lane(issue)
+
+
 def pick(candidates, running, cap, label):
-    """Tickets to start now. candidates: issue dicts in queue order; running: {number: lane}."""
+    """Tickets to start now. candidates: issue dicts in queue order; running: {number: slot}.
+    A solo ticket starts only when nothing runs, and nothing starts beside it; the others go
+    ahead of it meanwhile."""
     busy, picks = set(running.values()), []
+    if SOLO in busy:
+        return []
     for c in candidates:
         if len(running) + len(picks) >= cap:
             break
@@ -397,6 +411,10 @@ def pick(candidates, running, cap, label):
             or any(b["state"] != "CLOSED" for b in c["blockedBy"])
         ):
             continue
+        if SOLO in c["labels"]:
+            if running or picks:
+                continue
+            return [c["number"]]
         if lane(c) in busy:
             continue
         busy.add(lane(c))
@@ -525,11 +543,13 @@ def latest_night(date=None):
 
 
 class Night:
-    def __init__(self, date=None):
+    def __init__(self, date=None, cap=None):
         top = run("git", "rev-parse", "--show-toplevel")
         os.chdir(top)
         path = Path(top) / ".night-flow.json"
         self.cfg = {**DEFAULTS, **(json.loads(path.read_text()) if path.exists() else {})}
+        if cap is not None:  # `start --cap N`: the value the owner confirmed in prep
+            self.cfg["cap"] = cap
         error = config_error(self.cfg)
         if error:
             sys.exit(f"night-flow: {path}: {error}")
@@ -547,7 +567,7 @@ class Night:
         self.deadline = None  # the datetime of cfg["deadline"], once the night starts
         self.paused_until = None  # a usage limit's reset: no new ticket starts before it
         GH_WAIT.update(log=self.log, too_late=self.too_late)
-        self.running = {}  # number -> lane
+        self.running = {}  # number -> slot(): its lane, or SOLO
         self.wake = threading.Event()  # a ticket thread ended: the loop need not sleep out its poll
         self.results = self._load_results()
         self.stops = []  # night-level stops: once non-empty, no new tickets start
@@ -892,7 +912,8 @@ class Night:
                 )
                 return []
         with self.lock:
-            free, idle = len(self.running) < self.cfg["cap"], not self.running
+            free = len(self.running) < self.cfg["cap"] and SOLO not in self.running.values()
+            idle = not self.running
         if not free or not (woke or idle or self.due(checked, "queue")):
             return []
         checked["queue"] = clock()
@@ -901,10 +922,11 @@ class Night:
             started = pick(cands, self.running, self.cfg["cap"], self.cfg["label"])
             for c in cands:
                 if c["number"] in started:
-                    self.running[c["number"]] = lane(c)
+                    self.running[c["number"]] = slot(c)
         for c in cands:
             if c["number"] in started:
-                self.log(f"start #{c['number']} {c['title']} [{lane(c)}]")
+                solo = ", solo" if slot(c) == SOLO else ""
+                self.log(f"start #{c['number']} {c['title']} [{lane(c)}{solo}]")
                 threading.Thread(target=self.work, args=(c,), daemon=True).start()
         return started
 
@@ -1583,6 +1605,15 @@ def main(argv):
         return 130
 
 
+def start_cap(args):
+    """The N of `night-flow start --cap N`, or None with no flag. Exit on anything else."""
+    if not args:
+        return None
+    if len(args) == 2 and args[0] == "--cap" and args[1].isdigit() and int(args[1]) >= 1:
+        return int(args[1])
+    sys.exit("night-flow: usage: night-flow start [--cap N], N a whole number, 1 or more")
+
+
 def command(argv):
     cmd = argv[1] if len(argv) >= 2 else None
     if cmd == "setup":
@@ -1590,8 +1621,9 @@ def command(argv):
     if cmd in ("start", "review", "report"):
         need_repo(cmd)
     if cmd == "start":
+        cap = start_cap(argv[2:])
         keep_awake()
-        return Night().run()
+        return Night(cap=cap).run()
     if cmd == "review":
         night = Night(latest_night(argv[2] if len(argv) > 2 else None))
         try:
