@@ -1,0 +1,63 @@
+# Changelog
+
+night-flow versions. Numbers in brackets are issues in this repo.
+
+## 0.4.6
+
+- A coloured, grouped live view in the terminal: a progress header, a block per ticket with a spinner and timers, ✓ and ✗ marks, clickable issue and PR links, and a summary at the end (#83).
+
+## 0.4.5
+
+- `night-flow start` runs even when `caffeinate` can't start (#82).
+- Prep reads only files that exist, so a normal run shows no red error step (#81).
+
+## 0.4.4
+
+- The night removes its worktrees when it ends, except for stopped tickets (#76).
+- Fixed a race where a solo ticket could be left unrun at the end of a night.
+
+## 0.4.3
+
+- The morning report ends with the night's gaps (#14).
+
+## 0.4.2
+
+- One config per machine, on top of the repo's (#13).
+
+## 0.4.1
+
+- Morning shows the risky lines first, and its retro proposes checks (#5, #6).
+
+## 0.4.0
+
+- GitHub errors never end a night silently: `gh` retries, a rate limit is waited out with a plain line, fewer GitHub calls, and an unexpected error still writes the log, report and stop labels (#58).
+- A green, clean PR that auto-merge forgot gets merged; a PR stuck past the stall limit stops its ticket, not the night (#59).
+- An agent run that hits `maxBudgetUsd` stops only its ticket (#52); a usage limit that resets before the `deadline` is waited out (#8).
+- Prep: the night's `label` from `.night-flow.json`, counts from a command, `maxBudgetUsd` explained per run, a quiet setup check (#53).
+- Prep marks tickets that must run alone (`night-flow:solo`), asks about tickets that change data outside the repo, and suggests the night's `cap` (#56).
+- Prep proposes a model and test writer per ticket (`night-flow:model-sonnet`, `night-flow:tests-off`); the report shows each ticket's setup (#62).
+- The ticket agent runs every check the repo and ticket ask for, and writes the PR body and evidence images; the script publishes them, images on `assetsBranch` (#57, #54).
+- A review per ticket before its push, with one fix round (`ticketReview`, on by default) (#7).
+- The night review installs dependencies, runs the tests and checks the spec's testing items (#60).
+- A live view per ticket in the terminal, waits on GitHub included (#63).
+
+## 0.3.0
+
+- `deadline`: after this local time no new ticket starts; running ones finish (#15).
+- `night-flow setup` installs a short `night-flow` command; on a Mac, `night-flow start` keeps the machine awake itself (#16).
+- Friendlier terminal output: where the log is, a heartbeat per running agent, a clean Ctrl+C that stops every agent, one line outside a git repo (#17).
+- Prep says how many tickets are ready and flags duplicates; you decide tonight's set size (#12).
+
+## 0.2.0
+
+- One fix agent acts on the night review's findings (#19).
+- Agents start with the repo's settings only, not your own skills, hooks and MCP servers (#20).
+- Prep owns what tickets share: prefactor tickets and a `## night-flow notes` comment (#21), and sets lanes by the files tickets touch (#25).
+- Leaner acceptance tests: one per criterion, no mocks of the project's own modules (#22).
+- A model per agent role: `models` (#23).
+- Less waiting between CI, tickets and the review (#24).
+- Skill lines that changed nothing are gone; the README has a table of checks per agent (#26).
+- CI runs the tests, ruff and the guard hook tests (#27), now also on `bin/night-flow` (#34); the repo has a short `AGENTS.md` (#28).
+- `maxFixTries` (default 2): more than one try for the rebase agent and the fix agent, failed gates get fix runs too, and a rebase agent that changes an acceptance test stops the ticket (#18).
+- `testWriter: false` runs without the separate test writer (#45).
+
