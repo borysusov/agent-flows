@@ -232,6 +232,18 @@ claude -p "Three implementations of the same spec are in ~/bench/X.diff, ~/bench
 
 Unblind with `key.txt`.
 
+## After a run
+
+Every run leaves a public repo, a clone in `~/bench/<name>` and night-flow's state in `~/.night-flow/<owner>-<name>/`. Once you have scored it, remove all three:
+
+```bash
+bench/setup.py cleanup <owner>/nf-bench-script
+```
+
+Without `--yes` it only lists what it would archive and delete. With `--yes` it first copies the night state (without the `wt/` worktrees) to `~/bench/archive/night-flow-state/`, the only raw record of the run (`night.log`, the report, the review, cost per agent run), and stops if that copy fails. Then it deletes the clone, the state folder and the GitHub repo. It refuses any repo whose name doesn't start with `nf-`. Deleting a repo needs the `delete_repo` scope: `gh auth refresh -h github.com -s delete_repo`.
+
+`bench/smoke.py` prints this cleanup as its last step, for after the report is in the release PR; `--keep` leaves it out.
+
 ## Fairness notes
 
 - Same seed commit, issues, model, CI and permission mode, and every build runs unattended.

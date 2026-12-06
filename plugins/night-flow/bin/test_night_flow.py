@@ -2082,6 +2082,43 @@ class NeverDieSilently(unittest.TestCase):
         )
 
 
+class ClearWorktrees(unittest.TestCase):
+    def test_the_night_end_removes_worktrees_but_a_stopped_tickets(self):
+        n = bare_night()
+        n.state = Path(tempfile.mkdtemp())
+        n.results = {"1": {"status": "merged"}, "2": {"status": "stopped"}}
+        for name in ("1", "2", "review"):
+            (n.state / "wt" / name / "node_modules").mkdir(parents=True)
+        git = mock.Mock()
+        with mock.patch.object(nf, "try_run", git):
+            n.clear_worktrees()
+        self.assertEqual([p.name for p in (n.state / "wt").iterdir()], ["2"])
+        self.assertIn(
+            mock.call("git", "worktree", "remove", "--force", str(n.state / "wt" / "1")),
+            git.call_args_list,
+        )
+        self.assertEqual(git.call_args_list[-1], mock.call("git", "worktree", "prune"))
+
+    def test_no_stopped_ticket_leaves_no_wt_folder(self):
+        n = bare_night()
+        n.state = Path(tempfile.mkdtemp())
+        n.results = {"1": {"status": "merged"}}
+        (n.state / "wt" / "1").mkdir(parents=True)
+        with mock.patch.object(nf, "try_run", mock.Mock()):
+            n.clear_worktrees()
+        self.assertFalse((n.state / "wt").exists())
+
+    def test_finish_clears_worktrees_before_the_report(self):
+        n = bare_night()
+        n.state = Path(tempfile.mkdtemp())
+        n.results, n.stops = {}, []
+        order = []
+        n.clear_worktrees = lambda: order.append("clear")
+        with mock.patch.object(nf, "render_report", lambda state: order.append("report") or ""):
+            n.finish()
+        self.assertEqual(order, ["clear", "report"])
+
+
 def night_state(results=None, log=(), runs=None, snapshot=None, fix=None):
     """A night's state folder from fake files, as the report reads them."""
     state = Path(tempfile.mkdtemp()) / "2026-12-06"

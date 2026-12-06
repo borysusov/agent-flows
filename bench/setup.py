@@ -8,6 +8,10 @@
                                            print which owner comments (prep answers) would be copied to
                                            the same issues in <to>; writes them only with --yes
   bench/setup.py prompt <run>              print the command for run A, B-clean or B-answers
+  bench/setup.py cleanup <owner>/<nf-name> [--yes]
+                                           print what it would archive and delete; with --yes,
+                                           copy the night state to ~/bench/archive/night-flow-state/,
+                                           then delete the clone, the state and the GitHub repo
 
 Tickets get `ready-for-agent` only: lanes and tonight's set are /night-flow:prep's job.
 
@@ -39,6 +43,9 @@ B_PROMPT = (
     "its tickets are its sub-issues #2-#12.{answers} You run unattended: nobody will answer questions."
 )
 ANSWERS = " Comments by the repo owner on these issues are the owner's decisions."  # B-answers only
+CLONES = Path.home() / "bench"  # each bench repo's clone: ~/bench/<name>
+ARCHIVE = CLONES / "archive" / "night-flow-state"  # the night state, kept after a cleanup
+STATE = Path.home() / ".night-flow"  # night-flow's state: ~/.night-flow/<owner>-<name>/<date>/
 COMMIT_ENV = {
     "GIT_AUTHOR_NAME": "bench",
     "GIT_AUTHOR_EMAIL": "bench@example.invalid",
@@ -62,6 +69,12 @@ def run(*cmd, cwd=None, env=None, input=None):
     if r.returncode:
         sys.exit(f"{' '.join(cmd)} failed: {(r.stderr or r.stdout).strip()}")
     return r.stdout.strip()
+
+
+def probe(*cmd):
+    """Run a command that may fail; return (ok, its stdout and stderr)."""
+    r = subprocess.run(cmd, capture_output=True, text=True, check=False)  # noqa: S603
+    return r.returncode == 0, r.stdout + r.stderr
 
 
 def api(path, *args, input=None):
@@ -346,6 +359,44 @@ def prompt(name):
     )
 
 
+def cleanup(repo, yes=False):
+    """Remove one test repo: archive its night state first (without the worktrees), then
+    delete its clone, its state folder and the GitHub repo. Only `nf-` repos. Without `yes`
+    it only prints the plan."""
+    owner, name = repo.split("/")
+    if not name.startswith("nf-"):
+        sys.exit(f"{repo}: not a bench repo (its name must start with nf-). Nothing deleted.")
+    state, clone = STATE / f"{owner}-{name}", CLONES / name
+    archive = ARCHIVE / state.name
+    on_github = probe("gh", "repo", "view", repo, "--json", "name")[0]
+    print(f"{repo}:")
+    print(f"  archive {state} (without wt/) to {archive}" if state.exists() else f"  no {state}")
+    for path in (clone, state):
+        print(f"  delete {path}" if path.exists() else f"  no {path}")
+    print(f"  delete the GitHub repo {repo}" if on_github else f"  no GitHub repo {repo}")
+    if not yes:
+        print(f"Nothing deleted. Check {repo} is the repo to remove, then add --yes.")
+        return
+    if on_github and "delete_repo" not in probe("gh", "auth", "status")[1]:
+        sys.exit(
+            "gh can't delete repos: its token lacks the delete_repo scope. Run "
+            "`gh auth refresh -h github.com -s delete_repo`, then this again. Nothing deleted."
+        )
+    if state.exists():
+        try:
+            shutil.copytree(state, archive, ignore=shutil.ignore_patterns("wt"), dirs_exist_ok=True)
+        except (OSError, shutil.Error) as e:
+            sys.exit(f"archiving {state} failed: {e}. Nothing deleted.")
+        print(f"archived {state} to {archive}")
+    for path in (clone, state):
+        if path.exists():
+            shutil.rmtree(path)
+            print(f"deleted {path}")
+    if on_github:
+        run("gh", "repo", "delete", repo, "--yes")
+        print(f"deleted the GitHub repo {repo}")
+
+
 def compare(a, b):
     sa, sb = snapshot(a), snapshot(b)
     diffs = [k for k in sa if sa[k] != sb[k]]
@@ -364,7 +415,7 @@ def main(argv):
     cmd, *args = argv or ["help"]
     yes = "--yes" in args
     args = [a for a in args if a != "--yes"]
-    if yes and cmd != "copy-answers":
+    if yes and cmd not in ("copy-answers", "cleanup"):
         sys.exit(__doc__)
     if cmd == "create" and len(args) == 1:
         create(args[0])
@@ -374,6 +425,8 @@ def main(argv):
         compare(*args)
     elif cmd == "copy-answers" and len(args) == 2:
         copy_answers(*args, yes=yes)
+    elif cmd == "cleanup" and len(args) == 1 and args[0].count("/") == 1:
+        cleanup(args[0], yes=yes)
     elif cmd == "prompt" and len(args) == 1:
         print(prompt(args[0]))
     else:
