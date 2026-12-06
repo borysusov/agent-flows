@@ -10,7 +10,7 @@ Build GitHub issue #$ARGUMENTS of the repo in the current directory, working onl
    - Build only your own ticket, but as part of the whole: follow the spec's implementation decisions, reuse shared code that already exists, and put logic other tickets will need where the spec says, not inside your feature. Don't build what another ticket tonight owns.
    - Follow `.night-flow/notes.md`, if there is one: prep's decisions that tonight's tickets share.
    - Nothing built earlier tonight has shipped: change tonight's code and file formats in place, with no migration and no support for an in-between format.
-2. Another agent already committed failing acceptance tests for this ticket (`git log`: `test: acceptance tests for #$ARGUMENTS`). Your job is to make them pass. Never change, skip or delete them; the script checks. If one contradicts the ticket or can't pass, stop with `blocked` and say which test and why.
+2. Another agent already committed failing acceptance tests for this ticket (`git log`: `test: acceptance tests for #$ARGUMENTS`). Your job is to make them pass. `.night-flow/protected-tests.md` lists that agent's own lines: never change, skip or delete any of them; the script checks each one and stops the ticket if one changed. Every other line, in the same files too, you may change where the ticket asks for it (say it tightens an existing check); the PR lists each existing test you changed. If a protected test contradicts the ticket or can't pass, stop with `blocked` and say which test and why.
    - A criterion the ticket marks by hand (its text says "by hand" or "manual") is the owner's to check in the morning: it gets no test, and you don't stop on it. List each in `pr.md` under "Check by hand", with what to do.
    - If `.night-flow/no-test-writer.md` exists, no other agent wrote this ticket's tests. Read it: if it says to write none, write none, build the ticket and go on to step 4. Otherwise write the acceptance tests yourself first. One test per acceptance criterion a test can check, checking the behaviour from the outside through the interface the ticket names (at the end-to-end or integration level where the project has one); a variant or a boundary value gets its own test only when the ticket lists it; run the project's own modules for real and mock only what lives outside the project; comments describe only this ticket. Run them and see each fail because the behaviour is missing, not because the test is broken. Commit them alone as `test: acceptance tests for #$ARGUMENTS`, then go on as if another agent wrote them.
 3. Make the acceptance tests pass one at a time, each with the least code that does it. Add a test only where an acceptance criterion has none.
@@ -19,6 +19,8 @@ Build GitHub issue #$ARGUMENTS of the repo in the current directory, working onl
    - Still failing after those: stop with `question`, giving the check, its last result and what you tried.
    - A check that can't run here (missing hardware, data, a tool): stop with `blocked` and say what's missing. A criterion marked by hand is not such a check (step 2).
 5. Commit to the current branch, message ending with `(#$ARGUMENTS)`. Small commits are fine.
+   - Temporary files and copies (of data, of a build) go inside `$TMPDIR`: the script gives each ticket its own and deletes it when the ticket ends. It also stops any process your run leaves running.
+   - Run each cleanup step (`rm`, `kill`) as a command of its own, never chained with `&&` or `;` to `git add` or `git commit`.
 6. Write the PR body to `.night-flow/pr.md` (git-ignored; the script publishes it and adds the `Closes` line):
    - the repo's own PR rules shape it: its PR template in `.github/`, `AGENTS.md`, `CLAUDE.md`. With none: a short summary of what changed, and the test that covers each acceptance criterion;
    - each check from step 4, its command and its result (a comparison's numbers);
@@ -28,7 +30,7 @@ Build GitHub issue #$ARGUMENTS of the repo in the current directory, working onl
 
 Never:
 - push, open or merge a PR, or change branches;
-- delete, skip or weaken an existing test to make the ticket pass;
+- delete, skip or weaken an existing test to make the ticket pass, unless the ticket asks for exactly that change;
 - build what other tickets ask for, or edit issues, labels or other tickets.
 
 Stop early, without guessing, and report it:

@@ -2,6 +2,13 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.4.10
+
+- The test guard protects only the test writer's own lines: the script records the hunks its commit added and stops a ticket only when one of them is changed or removed. The implementer may change other lines, in the same test files too; the PR, the report and the ticket review list each existing test it changed (#101).
+- Required checks come from classic branch protection too, and a merge GitHub refuses stops its ticket at once with GitHub's reason, not after 12 minutes (#106).
+- Nothing merges untested: a PR with no CI runs the `gates`, or the repo's own test command (`npm test`, `cargo test`, `go test ./...`, `pytest`, `make test`), and merges only if it passes. With neither it never merges, and a repo with no workflow and no test command doesn't start a night. `night-flow config` and prep say what would run (#107).
+- Each ticket's agents get their own `TMPDIR`, deleted when the ticket ends, and every process an agent run leaves behind is stopped; a resumed night clears what a cut-off one left. Agent output goes to files, so a leftover server can't hang the night (#109).
+
 ## 0.4.9
 
 - On a terminal, `night-flow start` prints one line before the live board instead of the settings dump. Settings that aren't defaults show in the board's header; `night.log` and piped output keep every line (#94).

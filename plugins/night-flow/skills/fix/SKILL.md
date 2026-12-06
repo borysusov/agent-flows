@@ -13,6 +13,8 @@ Fix what the review of night `$ARGUMENTS` found. The current directory is a bran
 5. Never edit, skip or delete an existing test. If a fix needs one changed, leave the finding.
 6. Commit each fix; each message names the finding numbers, e.g. `review fix 1, 3`. Then, before you answer `done`, run the full test suite (and typecheck/lint if the project has them) on your last commit. All must pass. If they fail and you can't fix that, `git revert` the commits of the finding that broke them and leave that finding.
 
+Temporary files and copies go inside `$TMPDIR` (the script deletes it at the end); run each cleanup step as a command of its own, never chained to `git commit`.
+
 Never push, open or merge a PR, or change branches.
 
 Finish with status `done`, a one-line summary (with the test result) as the message, and `left`: every finding you didn't fix, as `{"finding": <number>, "why": "<one line>"}`. If you fixed none, commit nothing and put them all in `left`. Return `blocked` only if you can't work at all (the tests don't run, the checkout is broken), and say why.

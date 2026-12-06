@@ -187,7 +187,7 @@ class Pick(unittest.TestCase):
             mock.patch.object(nf, "render_report", lambda state: ""),
         ):
             n.run()
-        self.assertEqual(n.results.get("3"), {"status": "merged"})
+        self.assertEqual(n.results.get("3"), {"status": "merged", "tmp": "removed"})
 
 
 class TicketMarkdown(unittest.TestCase):
@@ -344,6 +344,7 @@ class Waiting(unittest.TestCase):
         n.log = lambda msg, terminal=True: None
         n.preflight = lambda: None
         n.retry_cut_off = lambda: None  # Resume tests it, with no real git or GitHub
+        n.protection = lambda: None  # BranchProtection tests it
         n.open_night = lambda: {"started": "x", "tickets": tickets}
         n.started, n.reviewed = {}, []
 
@@ -411,7 +412,14 @@ class ReviewFix(unittest.TestCase):
         n.state = Path(tempfile.mkdtemp())
         (n.state / "runs").mkdir()
         n.lock = threading.Lock()
-        n.results = {"3": {"status": "merged", "title": "t3", "tests": ["test/api.test.js"]}}
+        n.results = {
+            "3": {
+                "status": "merged",
+                "title": "t3",
+                "tests": ["test/api.test.js"],
+                "protected": {"test/api.test.js": [["it('sums')"]]},
+            }
+        }
         n.log = lambda msg, terminal=True: None
         n.wt = n.state / "wt" / "review"
         (n.wt / ".night-flow").mkdir(parents=True)
@@ -422,7 +430,7 @@ class ReviewFix(unittest.TestCase):
                 "left": [{"finding": 2, "why": "needs the owner"}],
             }
         )
-        n.touched = mock.Mock(return_value=[])
+        n.broken = mock.Mock(return_value="")
         n.gates_fixed = mock.Mock(return_value=None)
         n.ship_reason = None
 
@@ -452,7 +460,9 @@ class ReviewFix(unittest.TestCase):
         self.assertIn(f"1. {self.FINDINGS[0]}\n2. {self.FINDINGS[1]}\n", findings)
         args = n.ship.call_args.args
         self.assertTrue(args[2].startswith("review-fix/2026-12-05"))
-        self.assertEqual(args[5], ["test/api.test.js"])  # tonight's acceptance tests stay guarded
+        # the test writers' lines of tonight's tickets stay guarded
+        self.assertEqual(args[5], {"test/api.test.js": [["it('sums')"]]})
+        self.assertIn("it('sums')", (n.wt / nf.PROTECTED).read_text())
         self.assertIn("https://pr/9", report)
         self.assertIn(f"1. fixed — {self.FINDINGS[0]}", report)
         self.assertIn(f"2. left (needs the owner) — {self.FINDINGS[1]}", report)
@@ -465,7 +475,7 @@ class ReviewFix(unittest.TestCase):
 
     def test_changed_acceptance_test_is_not_shipped_and_named(self):
         n = self.night()
-        n.touched.return_value = ["test/api.test.js"]
+        n.broken.return_value = "test/api.test.js (lines the test writer wrote were changed)"
         report = self.fix(n)
         n.ship.assert_not_called()
         self.assert_all_left(report, "test/api.test.js")
@@ -585,12 +595,11 @@ class ReviewFix(unittest.TestCase):
     def test_no_findings_no_fix_agent(self):
         self.review([]).fix_review.assert_not_called()
 
-    def test_touched_with_no_files_is_empty_not_every_file(self):
-        # `git diff --name-only a..b --` with no paths would list every changed file
+    def test_nothing_protected_is_nothing_broken(self):
         n = bare_night()
-        with mock.patch.object(nf, "run", mock.Mock(return_value="x.js")) as run:
-            self.assertEqual(n.touched(Path("."), "abc", []), [])
-        run.assert_not_called()
+        with mock.patch.object(nf, "try_run", mock.Mock()) as try_run:
+            self.assertEqual(n.broken(Path("."), "abc", {}), "")
+        try_run.assert_not_called()
 
 
 def git(*args, cwd):
@@ -687,7 +696,7 @@ class RebaseTries(unittest.TestCase):
     def rebase(self, claude, **cfg):
         n = fix_night(**cfg)
         n.claude = claude
-        return n.rebase(1, self.wt, "ticket/1-x", [self.TEST])
+        return n.rebase(1, self.wt, "ticket/1-x", {self.TEST: [["new"]]})
 
     def test_resolved_without_touching_the_tests_goes_on(self):
         claude = self.agent()
@@ -719,7 +728,180 @@ class RebaseTries(unittest.TestCase):
     def test_no_tests_to_guard_still_rebases(self):
         n = fix_night()
         n.claude = self.agent()
-        self.assertIsNone(n.rebase(1, self.wt, "ticket/1-x", []))
+        self.assertIsNone(n.rebase(1, self.wt, "ticket/1-x", {}))
+
+
+OLD_TEST = "it('caps the size', () => {\n  expect(size).toBeLessThan(500)\n})\n"
+NEW_TEST = "it('sums', () => {\n  expect(sum(1, 2)).toBe(3)\n})\n"
+
+
+class TestGuard(unittest.TestCase):
+    """#101: the guard protects exactly the lines the test writer's commit added; every other
+    line, in the same file too, the builder may change. A real repo in a temp dir."""
+
+    FILE = "test/app.test.js"
+
+    def setUp(self):
+        identity(self)
+        self.wt = Path(tempfile.mkdtemp())
+        git("init", "-q", cwd=self.wt)
+        (self.wt / ".git" / "info" / "exclude").write_text(".night-flow/\n")
+        (self.wt / ".night-flow").mkdir()
+        commit(self.wt, {"app.js": "x = 1\n", self.FILE: OLD_TEST}, "base")
+        start = git("rev-parse", "HEAD", cwd=self.wt)
+        commit(self.wt, {self.FILE: OLD_TEST + "\n" + NEW_TEST}, "test: acceptance tests for #1")
+        self.head = git("rev-parse", "HEAD", cwd=self.wt)
+        self.protected = nf.added_lines(self.wt, start)
+        self.n = fix_night()
+        self.n.state, self.n.lock, self.n.results = self.wt, threading.Lock(), {}
+
+    def build(self, text):
+        commit(self.wt, {self.FILE: text, "app.js": "x = 2\n"}, "build (#1)")
+        return self.n.broken(self.wt, self.head, self.protected)
+
+    def test_it_records_only_the_test_writers_own_lines(self):
+        self.assertEqual(self.protected, {self.FILE: [NEW_TEST.splitlines()]})
+
+    def test_an_older_test_tightened_in_the_same_file_carries_on_and_is_listed(self):
+        tightened = OLD_TEST.replace("500", "200")
+        self.assertEqual(self.build(tightened + "\n" + NEW_TEST), "")
+        self.assertEqual(self.n.changed_tests(1, self.wt, self.head, self.protected), [self.FILE])
+        self.assertEqual(self.n.results["1"]["changedTests"], [self.FILE])
+        self.assertIn(self.FILE, (self.wt / nf.CHANGED_TESTS).read_text())
+
+    def test_lines_added_around_and_inside_older_tests_carry_on(self):
+        text = "import { sum } from '../app'\n" + OLD_TEST + "\n" + NEW_TEST + "// more\n"
+        self.assertEqual(self.build(text), "")
+
+    def test_a_changed_test_writer_line_stops(self):
+        broken = self.build(OLD_TEST + "\n" + NEW_TEST.replace("toBe(3)", "toBeTruthy()"))
+        self.assertIn(self.FILE, broken)
+        self.assertIn("changed or removed", broken)
+
+    def test_a_deleted_test_writer_test_stops(self):
+        self.assertIn(self.FILE, self.build(OLD_TEST))
+
+    def test_a_deleted_test_file_stops(self):
+        git("rm", "-q", self.FILE, cwd=self.wt)
+        git("commit", "-qm", "build (#1)", cwd=self.wt)
+        self.assertIn(self.FILE, self.n.broken(self.wt, self.head, self.protected))
+
+    def test_lines_already_changed_before_an_agent_run_are_not_its_doing(self):
+        # e.g. a later ticket tightened an earlier one's test: the night's review fix isn't
+        # blamed for it
+        changed = self.build(OLD_TEST + "\n" + NEW_TEST.replace("3", "4"))
+        self.assertTrue(changed)
+        later = git("rev-parse", "HEAD", cwd=self.wt)
+        commit(self.wt, {"app.js": "x = 3\n"}, "review fix 1")
+        self.assertEqual(self.n.broken(self.wt, later, self.protected), "")
+
+    def test_the_builder_and_fix_agents_are_told_which_lines(self):
+        text = nf.protected_md(self.protected)
+        self.assertIn(f"## {self.FILE}", text)
+        self.assertIn("expect(sum(1, 2)).toBe(3)", text)
+        self.assertNotIn("toBeLessThan(500)", text)
+
+    def test_the_pr_body_and_report_name_changed_existing_tests(self):
+        body = nf.ticket_body(1, "night/x", "Adds sum.", changed=[self.FILE])
+        self.assertIn(f"Changed existing tests: {self.FILE}", body)
+        state = night_state(
+            {"1": {"title": "a", "status": "merged", "pr": "u", "changedTests": [self.FILE]}},
+            snapshot={"tickets": [1]},
+        )
+        self.assertIn(f"changed existing tests: {self.FILE}", nf.render_report(state))
+
+    def test_blank_lines_alone_guard_nothing(self):
+        self.assertTrue(nf.intact(["a", "b"], [["a"], ["b"]]))
+        self.assertFalse(nf.intact(["b", "a"], [["a"], ["b"]]))  # out of order
+        self.assertFalse(nf.intact(["a"], [["a", "b"]]))
+
+
+class Cleanup(unittest.TestCase):
+    """#109: each ticket's agents get their own TMPDIR, deleted when the ticket ends, and
+    nothing an agent run started is left running after it, even in a session of its own."""
+
+    AGENT = """
+import json, os, subprocess, sys
+tmp = os.environ["TMPDIR"]
+open(os.path.join(tmp, "copy-of-data.txt"), "w").write("private")
+sleep = [sys.executable, "-c", "import time; time.sleep(60)"]
+kids = [subprocess.Popen(sleep), subprocess.Popen(sleep, start_new_session=True)]
+open(os.path.join(os.environ["PIDS"], "pids"), "w").write(" ".join(str(k.pid) for k in kids))
+print(json.dumps({"structured_output": {"status": "done", "message": "ok"}}))
+"""
+
+    def setUp(self):
+        self.n = Waiting.night(Waiting(), [])
+        self.n.repo, self.n.date, self.n.base = "o/app", "2026-12-06", "night/2026-12-06"
+        (self.n.state / "runs").mkdir()
+        self.lines = []
+        self.n.log = lambda msg, terminal=True: self.lines.append(msg)
+        self.pids = Path(tempfile.mkdtemp())
+        env = mock.patch.dict(os.environ, {"PIDS": str(self.pids)})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def kids(self):
+        return [int(p) for p in (self.pids / "pids").read_text().split()]
+
+    def gone(self, pid):
+        end = time.time() + 10
+        while time.time() < end:
+            if not nf.running_pid(pid):
+                return True
+            time.sleep(0.05)
+        return False
+
+    def test_a_run_leaves_no_process_and_the_ticket_no_temp_folder(self):
+        wt = Path(tempfile.mkdtemp())
+        self.n.open_tmp(3)
+        tmp = self.n.tmp(3)
+        r = self.n.agent_run(3, "build", wt, [sys.executable, "-c", self.AGENT])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((tmp / "copy-of-data.txt").read_text(), "private")  # its TMPDIR
+        self.assertTrue(all(self.gone(p) for p in self.kids()), self.kids())
+        self.assertIn("#3 build run left 2 process(es) running: stopped them", self.lines)
+        self.n.close_tmp(3)
+        self.assertFalse(tmp.exists())
+        self.assertEqual(self.n.results["3"]["tmp"], "removed")
+
+    def test_a_stopped_ticket_cleans_up_too(self):
+        def build_ticket(i):
+            self.n.agent_run(i["number"], "build", wt, [sys.executable, "-c", self.AGENT])
+            raise nf.TicketStop("gate `lint` failed")
+
+        wt = Path(tempfile.mkdtemp())
+        self.n.build_ticket = build_ticket
+        self.n.skip = lambda n, reason, *a: self.n.record(n, status="stopped", reason=reason)
+        self.n.work(issue(4))
+        self.assertEqual(self.n.results["4"]["status"], "stopped")
+        self.assertEqual(self.n.results["4"]["tmp"], "removed")
+        self.assertFalse(self.n.tmp(4).exists())
+        self.assertTrue(all(self.gone(p) for p in self.kids()))
+
+    def test_a_resumed_night_removes_what_a_cut_off_start_left(self):
+        left = self.n.tmp(5)
+        left.mkdir(parents=True)
+        mark = {nf.RUN_MARK: f"{self.n.mark(5)}build-1"}
+        sleeper = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(60)"],
+            env={**os.environ, **mark},
+            start_new_session=True,
+        )
+        self.addCleanup(sleeper.kill)
+        self.n.clear_tmp()
+        self.assertFalse(left.exists())
+        self.assertTrue(self.gone(sleeper.pid))
+        self.assertIn(
+            "stopped 1 process(es) an earlier start of this night left running", self.lines
+        )
+
+    def test_the_report_says_the_temp_folder_went(self):
+        state = night_state(
+            {"1": {"title": "a", "status": "merged", "pr": "u", "tmp": "removed"}},
+            snapshot={"tickets": [1]},
+        )
+        self.assertIn("temp folder removed", nf.render_report(state))
 
 
 class CiAndGateTries(unittest.TestCase):
@@ -733,7 +915,9 @@ class CiAndGateTries(unittest.TestCase):
             mock.patch.object(nf, "gh", lambda *a, **k: "https://pr/1"),
             mock.patch.object(nf, "try_run", mock.Mock()),
         ):
-            _, reason = n.ship(1, Path("."), "ticket/1-x", "t", "b", ["t.js"], lambda pr: None)
+            _, reason = n.ship(
+                1, Path("."), "ticket/1-x", "t", "b", {"t.js": [["x"]]}, lambda pr: None
+            )
         return n, reason
 
     RED = ("red", [{"name": "test", "link": "x/runs/5/job/1"}])
@@ -755,7 +939,7 @@ class CiAndGateTries(unittest.TestCase):
         (wt / ".night-flow").mkdir()
         rs = [mock.Mock(returncode=rc, stdout="out", stderr="") for rc in gate_results]
         with mock.patch.object(nf, "try_run", mock.Mock(side_effect=rs)):
-            return n, n.gates_fixed(1, wt, ["t.js"])
+            return n, n.gates_fixed(1, wt, {"t.js": [["x"]]})
 
     def test_the_gate_budget_is_per_ticket_not_per_check(self):
         # gates run again after every CI fix: that must not hand out a fresh budget each time
@@ -765,8 +949,8 @@ class CiAndGateTries(unittest.TestCase):
         (wt / ".night-flow").mkdir()
         rs = [mock.Mock(returncode=rc, stdout="out", stderr="") for rc in (1, 0, 1, 1)]
         with mock.patch.object(nf, "try_run", mock.Mock(side_effect=rs)):
-            self.assertIsNone(n.gates_fixed(1, wt, ["t.js"]))  # one fix used
-            reason = n.gates_fixed(1, wt, ["t.js"])  # after a CI fix: one left
+            self.assertIsNone(n.gates_fixed(1, wt, {"t.js": [["x"]]}))  # one fix used
+            reason = n.gates_fixed(1, wt, {"t.js": [["x"]]})  # after a CI fix: one left
         self.assertEqual(n.fix.call_count, 2)
         self.assertIn("2 fix tries", reason)
 
@@ -814,6 +998,7 @@ def build(reviews=((),), ship=("https://pr/1", None), dirty="", labels=(), claud
     n.claude = mock.Mock(side_effect=agent)
     n.gates_fixed = mock.Mock(return_value=None)
     n.ship = mock.Mock(return_value=ship)
+    n.broken = mock.Mock(return_value="")
     n.git = []
 
     def fake_run(*c, cwd=None):  # the test writer committed one test; nothing touched it
@@ -830,9 +1015,13 @@ def build(reviews=((),), ship=("https://pr/1", None), dirty="", labels=(), claud
         mock.patch.object(nf, "run", fake_run),
         mock.patch.object(nf, "gh", mock.Mock(return_value="")),
         mock.patch.object(nf, "try_run", mock.Mock()),
+        mock.patch.object(nf, "added_lines", lambda wt, since: dict(PROTECTED)),
     ):
         n.build_ticket({"number": 1, "title": "Sum", "labels": list(labels)})
     return n
+
+
+PROTECTED = {"test/a.test.js": [["it('sums')"]]}  # the fake test writer's own lines
 
 
 def agent_runs(n):
@@ -853,7 +1042,7 @@ class TestWriterSwitch(unittest.TestCase):
                 ("/night-flow:ticket-review 1", "review"),
             ],
         )
-        self.assertEqual(n.ship.call_args.args[5], ["test/a.test.js"])
+        self.assertEqual(n.ship.call_args.args[5], PROTECTED)
         self.assertFalse((n.state / "wt" / "1" / ".night-flow" / "no-test-writer.md").exists())
         # no pr.md: the body carries the implementer's done summary
         self.assertEqual(
@@ -877,7 +1066,7 @@ class TestWriterSwitch(unittest.TestCase):
         n = self.build(testWriter=False, ticketReview=False)
         self.assertEqual(agent_runs(n), [("/night-flow:ticket 1", "build")])
         self.assertTrue((n.state / "wt" / "1" / ".night-flow" / "no-test-writer.md").exists())
-        self.assertEqual(n.ship.call_args.args[5], [])  # no acceptance tests to guard
+        self.assertEqual(n.ship.call_args.args[5], {})  # no acceptance tests to guard
         self.assertEqual(n.results["1"]["status"], "merged")
 
     def test_the_mode_is_in_results_and_report(self):
@@ -933,7 +1122,7 @@ class NoTests(unittest.TestCase):
         )
         note = (n.state / "wt" / "1" / nf.NO_TEST_WRITER).read_text()
         self.assertIn("Write no acceptance tests", note)
-        self.assertEqual(n.ship.call_args.args[5], [])  # no acceptance tests to guard
+        self.assertEqual(n.ship.call_args.args[5], {})  # no acceptance tests to guard
         self.assertEqual(n.results["1"]["status"], "merged")
         self.assertIs(n.results["1"]["noTests"], True)
         self.assertIn("no automated tests: criteria are by hand", nf.render_report(n.state))
@@ -1001,7 +1190,7 @@ class TicketLabels(unittest.TestCase):
         n = self.build(labels=["night-flow:tests-off"])
         self.assertEqual([c.args[3] for c in n.claude.call_args_list], ["build", "review"])
         self.assertTrue((n.state / "wt" / "1" / ".night-flow" / "no-test-writer.md").exists())
-        self.assertEqual(n.ship.call_args.args[5], [])
+        self.assertEqual(n.ship.call_args.args[5], {})
         self.assertIsNone(n.results["1"]["setup"]["tests"])
 
     def test_labels_change_one_ticket_only(self):
@@ -1199,7 +1388,10 @@ class LaptopConfig(unittest.TestCase):
         (self.top / "package-lock.json").write_text("{}")
         out = self.config("config")
         self.assertEqual(
-            out, "\n".join(nf.settings_lines(*self.load(ruleset=["test"]), "o/app")) + "\n"
+            out,
+            "\n".join(nf.settings_lines(*self.load(ruleset=["test"]), "o/app"))
+            + "\na PR with no CI runs here instead: nothing found, so such a PR never merges; "
+            "set `gates`\n",
         )
         self.assertIn("(laptop)", out)
         self.assertIn('requiredChecks  ["test"]  (ruleset)', out)
@@ -1479,7 +1671,7 @@ class TicketReview(unittest.TestCase):
         (wt / ".night-flow").mkdir()
         n.state, n.lock, n.results = wt, threading.Lock(), {}
         with mock.patch.object(nf, "run", lambda *c, cwd=None: "0" if "rev-list" in c else ""):
-            return n, n.ticket_review(1, wt, ["t.js"])
+            return n, n.ticket_review(1, wt, {"t.js": [["x"]]})
 
     def test_a_fix_agent_may_decline_a_wrong_finding_and_the_second_look_decides(self):
         n, reason = self.review_with_no_fix_commit(second_look=[])
@@ -3009,12 +3201,14 @@ GREEN = {
 
 
 class StuckPr(unittest.TestCase):
-    """The checks are green and the script merges, but GitHub keeps refusing (a ruleset asks
-    for a review, say): the ticket stops after the stall limit, not the night."""
+    """The checks are green and the script merges, but GitHub refuses (a ruleset asks for a
+    review, say): the ticket stops at once with GitHub's reason, not the night (#106). Only a
+    branch that moved under the merge is tried again, and stops after the stall limit."""
 
     PR = "https://github.com/o/r/pull/13"
+    MOVED = "Base branch was modified. Review and try the merge again."
 
-    def wait(self, refuse=True):
+    def wait(self, refuse="Required approving review"):
         n = fix_night(requiredChecks=["test"])
         lines, t = [], [0.0]
         n.log = lines.append
@@ -3031,7 +3225,7 @@ class StuckPr(unittest.TestCase):
 
         def merge(*a, **k):
             if refuse:
-                raise RuntimeError("gh pr merge failed: Required approving review")
+                raise RuntimeError(f"gh pr merge failed: {refuse}")
             merged.append(a)
 
         gh = mock.Mock(side_effect=merge)
@@ -3045,20 +3239,31 @@ class StuckPr(unittest.TestCase):
         return result, lines, gh, t[0]
 
     def test_a_green_pr_merges_by_its_head_sha(self):
-        result, lines, gh, _ = self.wait(refuse=False)
+        result, lines, gh, _ = self.wait(refuse=None)
         self.assertEqual(result, ("merged", None))
         gh.assert_called_once_with(
             "pr", "merge", self.PR, "--rebase", "--match-head-commit", "abc1234", retry=False
         )
         self.assertEqual(lines, [])
 
-    def test_a_pr_github_keeps_refusing_stops_after_the_stall_limit(self):
+    def test_a_refused_merge_stops_its_ticket_at_once_with_githubs_reason(self):
         result, lines, gh, end = self.wait()
+        self.assertEqual(
+            result,
+            ("stop", f"{self.PR} not merged: GitHub refused the merge: Required approving review"),
+        )
+        self.assertEqual(gh.call_count, 1)
+        self.assertEqual(lines, [f"{self.PR} merge refused: Required approving review"])
+        self.assertLess(end, 5 * nf.POLL)  # no 12-minute wait
+        self.assertEqual(nf.stop_kind(result[1]), "unmerged")
+
+    def test_a_branch_that_keeps_moving_under_the_merge_stops_after_the_stall_limit(self):
+        result, lines, gh, end = self.wait(refuse=self.MOVED)
         self.assertEqual(result[0], "stop")
         self.assertIn("nothing changed for 12 min", result[1])
-        self.assertIn("GitHub said: Required approving review", result[1])
+        self.assertIn(f"GitHub said: {self.MOVED}", result[1])
         self.assertEqual(gh.call_count, nf.MERGE_TRIES)
-        self.assertEqual(lines[0], f"{self.PR} merge refused: Required approving review")
+        self.assertEqual(lines[0], f"{self.PR} merge refused: {self.MOVED}")
         self.assertLess(end, nf.CI_TIMEOUT)
         self.assertTrue(10 * 60 <= nf.STALL_LIMIT <= 15 * 60)
 
@@ -3087,7 +3292,7 @@ class StuckPr(unittest.TestCase):
         ):
             pr, reason = n.ship(1, Path("."), "ticket/1-x", "t", "b", [], lambda pr: None)
         self.assertEqual(pr, self.PR)
-        self.assertIn("merge state BLOCKED, nothing changed for 12 min", reason)
+        self.assertEqual(reason, f"{self.PR} not merged: GitHub refused the merge: blocked")
 
     def test_running_checks_are_not_a_stall(self):
         # a long CI run keeps CI_TIMEOUT, not the stall limit
@@ -3433,14 +3638,14 @@ class FreshRepo(RepoAndHome):
             pr, reason = n.ship(1, self.top, "ticket/1-x", "t", "b", [], lambda pr: None)
         self.assertEqual((pr, reason), (self.PR, None))
         self.assertEqual(self.merges(), [f"pr merge {self.PR} --rebase --match-head-commit abc"])
-        n.record.assert_called_with(1, noCi=1)
+        n.record.assert_called_with(1, noCi={"ran": ["true"], "from": "gates"})
         self.assertEqual(
             self.logged,
             [
-                "no CI in this repo (no GitHub Actions workflow): a PR merges after the gates "
-                "pass here",
+                "no CI in this repo (no GitHub Actions workflow): a PR merges after true "
+                "(gates) passes here",
                 f"#1 PR {self.PR}",
-                f"#1 no CI checks ran on {self.PR}: running the gates here instead",
+                f"#1 no CI checks ran on {self.PR}: running true here instead",
             ],
         )
 
@@ -3455,16 +3660,154 @@ class FreshRepo(RepoAndHome):
         self.assertEqual(self.merges() if (self.dir / "calls").exists() else [], [])
 
     def test_the_report_says_a_ticket_merged_without_ci(self):
+        ran = {"ran": ["npm test"], "from": "package.json"}
         state = night_state(
             {
-                "1": {"title": "a", "status": "merged", "pr": self.PR, "noCi": 2},
-                "2": {"title": "b", "status": "merged", "pr": self.PR, "noCi": 0},
+                "1": {"title": "a", "status": "merged", "pr": self.PR, "noCi": ran},
+                "2": {"title": "b", "status": "merged", "pr": self.PR, "noCi": 2},  # 0.4.9
+                "3": {"title": "c", "status": "merged", "pr": self.PR, "noCi": 0},  # 0.4.9
             },
-            snapshot={"tickets": [1, 2]},
+            snapshot={"tickets": [1, 2, 3]},
         )
         report = nf.render_report(state)
+        self.assertIn("no CI checks ran on its PR: `npm test` (package.json) ran here", report)
         self.assertIn("no CI checks ran on its PR: 2 gate(s) ran here instead", report)
         self.assertIn("no CI checks ran on its PR and no gates are set", report)
+
+
+class NeverUntested(GhClock):
+    """#107: a PR with no CI merges only after a test command passes here: the gates, or the
+    repo's own; with neither, it never merges."""
+
+    def setUp(self):
+        super().setUp()
+        identity(self)
+        self.wt = Path(tempfile.mkdtemp())
+        git("init", "-q", cwd=self.wt)
+        (self.wt / ".night-flow").mkdir()  # git-ignored in a real worktree; untracked here
+        self.n.record = mock.Mock()
+        self.n.fix = mock.Mock(return_value=None)
+        self.n.cfg["maxFixTries"] = 1
+
+    def repo(self, files):
+        commit(self.wt, files, "base")
+        return git("rev-parse", "HEAD", cwd=self.wt)
+
+    def without_ci(self, sha):
+        self.answers({})  # the merge
+        return self.n.without_ci(1, self.wt, self.PR, sha, {})
+
+    def test_no_ci_and_gates_that_pass_merges(self):
+        self.n.cfg["gates"] = ["true"]
+        sha = self.repo({"a.txt": "a"})
+        self.assertEqual(self.without_ci(sha), ("merged", None))
+        self.assertEqual(self.merges(), [f"pr merge {self.PR} --rebase --match-head-commit {sha}"])
+
+    def test_no_ci_and_a_found_test_command_that_fails_never_merges_and_gets_a_fix(self):
+        pkg = {"scripts": {"test": "exit 1"}}
+        sha = self.repo({"package.json": json.dumps(pkg)})
+        result = self.n.without_ci(1, self.wt, self.PR, sha, {})
+        self.assertEqual(result[0], "stop")
+        self.assertIn("gate `npm test` failed after 1 fix tries", result[1])
+        self.n.fix.assert_called_once()
+        self.assertEqual(self.merges() if (self.dir / "calls").exists() else [], [])
+        self.n.record.assert_called_with(1, noCi={"ran": ["npm test"], "from": "package.json"})
+
+    def test_no_ci_and_no_test_command_stops_and_never_merges(self):
+        sha = self.repo({"README.md": "hi"})
+        result = self.n.without_ci(1, self.wt, self.PR, sha, {})
+        self.assertEqual(result[0], "stop")
+        self.assertTrue(result[1].startswith("no CI and no test command: won't merge untested"))
+        self.assertEqual(nf.stop_kind(result[1]), "no-ci")
+        self.assertFalse((self.dir / "calls").exists())  # no merge, no GitHub call at all
+        self.n.fix.assert_not_called()
+
+    def test_test_commands_found_from_the_repos_files(self):
+        def found(files):
+            top = Path(tempfile.mkdtemp())
+            for name, text in files.items():
+                (top / name).parent.mkdir(parents=True, exist_ok=True)
+                (top / name).write_text(text)
+            return nf.test_command(top)
+
+        test = json.dumps({"scripts": {"test": "vitest run"}})
+        placeholder = json.dumps({"scripts": {"test": 'echo "Error: no test specified" && exit 1'}})
+        cases = [
+            ({"package.json": test}, ("npm test", "package.json")),
+            ({"package.json": test, "pnpm-lock.yaml": ""}, ("pnpm test", "package.json")),
+            ({"package.json": test, "yarn.lock": ""}, ("yarn test", "package.json")),
+            ({"package.json": placeholder}, None),
+            ({"package.json": "{not json"}, None),
+            ({"Cargo.toml": ""}, ("cargo test", "Cargo.toml")),
+            ({"go.mod": ""}, ("go test ./...", "go.mod")),
+            (
+                {"pyproject.toml": "", "tests/test_a.py": ""},
+                ("python3 -m pytest", "pyproject.toml"),
+            ),
+            ({"pyproject.toml": ""}, None),  # Python config, but no tests folder
+            ({"Makefile": "build:\n\tcc a.c\ntest:\n\t./t\n"}, ("make test", "Makefile")),
+            ({"Makefile": "build:\n\tcc a.c\n"}, None),
+            ({"README.md": ""}, None),
+        ]
+        for files, want in cases:
+            self.assertEqual(found(files), want, files)
+
+    def test_a_repo_with_no_workflow_and_no_test_command_doesnt_start(self):
+        n = fix_night()
+        n.repo = "o/app"
+        with (
+            mock.patch.object(nf, "run", lambda *c, cwd=None: '{"loggedIn": true}'),
+            mock.patch.object(nf, "gh_json", lambda *a: 0),
+            mock.patch.object(nf, "repo_top", lambda: self.wt),
+            self.assertRaises(SystemExit) as e,
+        ):
+            n.preflight()
+        self.assertIn("no test command found, so no PR would merge", str(e.exception))
+
+
+class BranchProtection(GhClock):
+    """#106: classic branch protection's required checks count too."""
+
+    def test_required_checks_from_classic_protection(self):
+        body = {"contexts": ["lint"], "checks": [{"context": "e2e", "app_id": 1}]}
+        self.answers({"stdout": json.dumps(body)})
+        self.assertEqual(nf.protection_checks("o/r", "night/2026-12-06"), ["e2e", "lint"])
+        self.assertEqual(
+            self.calls(),
+            ["api repos/o/r/branches/night/2026-12-06/protection/required_status_checks"],
+        )
+
+    def test_no_protection_or_no_rights_is_none(self):
+        for err in ("gh: Branch not protected (HTTP 404)", "gh: Not Found (HTTP 404)", "HTTP 403"):
+            self.answers({"code": 1, "stderr": err})
+            self.assertEqual(nf.protection_checks("o/r", "night/x"), [], err)
+
+    def test_the_night_adds_them_to_a_rulesets_and_waits_for_them(self):
+        n = self.n
+        n.cfg["requiredChecks"], n.sources["requiredChecks"] = ["test"], "ruleset"
+        self.answers(
+            {"stdout": json.dumps({"contexts": ["e2e"]})},  # the protection
+            pr_view("aaa", check("test", "pass")),  # e2e hasn't shown: not green
+            pr_view("aaa", check("test", "pass")),
+            pr_view("aaa", check("test", "pass"), check("e2e", "pending")),
+            pr_view("aaa", check("test", "pass"), check("e2e", "pass")),
+            pr_view("aaa", check("test", "pass"), check("e2e", "pass")),
+            {},  # the merge
+            MERGED,
+        )
+        n.protection()
+        self.assertEqual(n.cfg["requiredChecks"], ["e2e", "test"])
+        self.assertEqual(n.sources["requiredChecks"], "ruleset, branch protection")
+        self.assertEqual(self.logged, ["branch protection on night/2026-12-06 requires: e2e"])
+        self.assertEqual(n.wait(self.PR), ("merged", None))
+        self.assertEqual(self.calls().index(self.merges()[0]), 6)
+
+    def test_a_list_from_a_config_file_stays_the_owners(self):
+        n = self.n
+        n.cfg["requiredChecks"], n.sources["requiredChecks"] = ["test"], "per-repo"
+        self.answers({"stdout": json.dumps({"contexts": ["e2e"]})})
+        n.protection()
+        self.assertEqual(n.cfg["requiredChecks"], ["test"])
 
 
 class Resume(RepoAndHome):
