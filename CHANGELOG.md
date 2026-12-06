@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.4.12
+
+- The ticket review, the night review and the review fix follow a change to what a file, schema or function accepts to every reader or caller, found by a search: each review lists them as covered, not affected or a finding, and a fix for one reader covers the others (#121).
+
 ## 0.4.11
 
 - A `night-flow:solo` ticket waits, up to `calmWaitMinutes` (15), for a calm machine: low load and, on a Mac, no thermal throttling or low power mode. It samples the machine while it runs; its PR and the report say whether its timing ran on a calm machine, with the numbers. `calmCheck: false` turns it off (#102).

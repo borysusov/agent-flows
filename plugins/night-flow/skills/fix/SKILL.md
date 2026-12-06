@@ -8,6 +8,7 @@ Fix what the review of night `$ARGUMENTS` found. The current directory is a bran
 
 1. Read `.night-flow/findings.md` (the review's findings, numbered), `.night-flow/spec.md` (the spec, if there is one), `.night-flow/notes.md` (tonight's shared decisions, if there are any) and `.night-flow/tickets.md` (tonight's merged tickets). Don't fetch issues from GitHub. Read the project's AGENTS.md / CLAUDE.md and follow them.
 2. Check each finding against the code. Fix it only if it is right and you can fix it safely. Leave it when it is wrong, needs the owner's decision or a design change, or the fix is a guess.
+   A finding about one reader of a file, schema or function covers them all: search the repo for every reader or caller of it (`grep` or `git grep`, not from memory) and fix each one that breaks the same way, or name it in `left`. Fixing only the reader the finding names leaves the others to throw.
 3. Behaviour stays the same, except where a finding shows the code breaks the spec or a ticket (a spec bug). For a spec bug, first commit a new test that fails on it, then the fix.
 4. Leave a finding whose fix changes stored data (what is saved, or its format) or an API answer (a response's shape, status or values), unless the spec or a ticket asks for exactly that change. Say which in `why`.
 5. Never edit, skip or delete an existing test. If a fix needs one changed, leave the finding.
