@@ -4556,6 +4556,119 @@ class MachineWhileCi(unittest.TestCase):
         self.assertEqual(n.parked, set())
 
 
+class PersonDuringNight(unittest.TestCase):
+    """#146: a person's commit or issue edit stops only that ticket; the night branch may get
+    a person's commits. #114: only a new issue with the night's label stops the night."""
+
+    PR = "https://github.com/o/r/pull/7"
+
+    def repo(self):
+        """An origin with a night branch and its start tag, and a clone of it as the cwd."""
+        identity(self)
+        root = Path(tempfile.mkdtemp())
+        origin, clone = root / "origin", root / "clone"
+        origin.mkdir()
+        git("init", "-q", "-b", "night/2026-12-06", cwd=origin)
+        commit(origin, {"app.js": "x = 1\n"}, "base")
+        git("tag", "night-start-2026-12-06", cwd=origin)
+        git("clone", "-q", str(origin), str(clone), cwd=root)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(clone)
+        return origin, clone
+
+    def test_a_foreign_head_on_the_ticket_branch_never_merges(self):
+        green = look("p", check("test"))
+        s, action = nf.wait_step(nf.wait_start(0), green, 0, 0, self.PR, own=["a"])
+        self.assertEqual(action[:2], ("done", "stop"))
+        self.assertEqual(action[2].kind, "changed-by-person")
+        self.assertIn("its branch has commit p, which night-flow didn't push", action[2])
+        _, action = nf.wait_step(s, look("a", check("test")), 0, 0, self.PR, own=["a"])
+        self.assertEqual(action, ("poll",))
+
+    def test_a_persons_commit_on_the_ticket_branch_stops_it_before_the_push(self):
+        origin, clone = self.repo()
+        git("switch", "-qc", "ticket/1-x", cwd=clone)
+        commit(clone, {"app.js": "x = 2\n"}, "build (#1)")
+        git("push", "-q", "origin", "ticket/1-x", cwd=clone)
+        own = [git("rev-parse", "HEAD", cwd=clone)]
+        n = fix_night()
+        self.assertIsNone(n.foreign_push("ticket/1-x", self.PR, own))
+        git("switch", "-q", "ticket/1-x", cwd=origin)
+        commit(origin, {"app.js": "x = 3\n"}, "a person's fix")
+        sha = git("rev-parse", "HEAD", cwd=origin)
+        git("switch", "-q", "night/2026-12-06", cwd=origin)
+        reason = n.foreign_push("ticket/1-x", self.PR, own)
+        self.assertEqual(reason.kind, "changed-by-person")
+        self.assertIn(sha[:7], reason)
+        state = night_state(
+            {"1": {"title": "a", "status": "stopped", "reason": str(reason), "kind": reason.kind}}
+        )
+        report = nf.render_report(state)
+        self.assertIn(sha[:7], report)
+        self.assertIn("A ticket was changed by a person during the night", report)
+
+    def test_an_issue_edited_after_its_ticket_started_stops_it_before_the_merge(self):
+        n = fix_night()
+        n.snap = {"bodies": {"1": nf.body_hash("the ticket")}}
+        n.github = mock.Mock()
+        n.github.json = mock.Mock(return_value={"body": "the ticket, edited"})
+        n.merge = mock.Mock()
+        n.view = nf.View(live=False)
+        n.sources = {}
+        green = look("a", check("test"))
+        with (
+            mock.patch.object(nf, "pause", lambda s: None),
+            mock.patch.object(nf, "clock", lambda: 0.0),
+        ):
+            n.github.json.side_effect = [green, green, {"body": "the ticket, edited"}]
+            result, reason = n.wait(self.PR, 1, own=["a"])
+        n.merge.assert_not_called()
+        self.assertEqual((result, reason.kind), ("stop", "edited"))
+        self.assertIn("the issue changed while the ticket ran", reason)
+        n.github.json = mock.Mock(return_value={"body": "the ticket"})
+        self.assertIsNone(n.issue_changed(1, self.PR))
+
+    def test_a_persons_commit_on_the_night_branch_is_noted_not_a_stop(self):
+        origin, _ = self.repo()
+        commit(origin, {"notes.md": "by hand\n"}, "a person's fix on the night branch")
+        env = {"GIT_COMMITTER_EMAIL": nf.GITHUB_COMMITTER, "GIT_COMMITTER_NAME": "GitHub"}
+        with mock.patch.dict(os.environ, env):
+            commit(origin, {"app.js": "x = 2\n"}, "Sum (#1)")  # a night PR GitHub merged
+        n = fix_night()
+        n.state = Path(tempfile.mkdtemp())
+        n.results, n.lock = {}, threading.Lock()
+        n.person_commits()
+        found = n.results["_night"]["personCommits"]
+        self.assertEqual(len(found), 1)
+        self.assertIn("a person's fix on the night branch", found[0])
+        state = night_state({"_night": {"personCommits": found}})
+        self.assertIn("The night branch got commits from a person", nf.render_report(state))
+
+    def new_issues(self, new):
+        n = fix_night(cap=1)
+        n.state = Path(tempfile.mkdtemp())
+        n.results, n.stops, n.lock = {}, [], threading.Lock()
+        n.view = nf.View(live=False)
+        n.running = {1: "default"}  # no free slot: only the new-issue check runs
+        n.github = mock.Mock()
+        n.github.json = mock.Mock(return_value=new)
+        n.start_ready({"started": "2026-12-06T22:00:00Z", "tickets": [1]}, False, {})
+        return n
+
+    def test_a_new_unlabelled_issue_leaves_the_night_running_and_is_reported(self):
+        n = self.new_issues([{"number": 9, "title": "Typo in docs", "labels": [{"name": "bug"}]}])
+        self.assertEqual(n.stops, [])
+        self.assertEqual(n.results["_night"]["openedDuringNight"], {"9": "Typo in docs"})
+        report = nf.render_report(n.state)
+        self.assertIn("## Opened during the night (1)\n- #9 Typo in docs", report)
+
+    def test_a_new_issue_with_the_nights_label_still_stops_it(self):
+        label = [{"name": nf.DEFAULTS["label"]}]
+        n = self.new_issues([{"number": 9, "title": "x", "labels": label}])
+        self.assertEqual(len(n.stops), 1)
+        self.assertIn("#9", n.stops[0])
+
+
 class GhClock(FakeGh):
     """A fake gh that answers in order, a fake clock that sleeps no time, and a bare Night."""
 

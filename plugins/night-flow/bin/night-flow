@@ -1311,10 +1311,11 @@ def wait_start(now):
     }
 
 
-def wait_step(state, v, now, took, pr, required=(), only=None, no_ci_wait=NO_CI_WAIT):
+def wait_step(state, v, now, took, pr, required=(), only=None, no_ci_wait=NO_CI_WAIT, own=None):
     """One look at the PR (`v`, `gh pr view` at `now`, which took `took` seconds), decided with
     no side effect. Return (state, action), action one of ("done", result, detail), ("rerun",
-    failed checks), ("merge", sha) or ("poll",). Results as Night.wait returns them."""
+    failed checks), ("merge", sha) or ("poll",). Results as Night.wait returns them. `own`: the
+    head commits night-flow pushed; any other head is a person's, and the PR never merges."""
     s = dict(state, stale=dict(state["stale"]))
     if took > SLOW_CALL:  # a rate-limit wait: the PR wasn't watched meanwhile
         s["last"] = None
@@ -1326,6 +1327,9 @@ def wait_step(state, v, now, took, pr, required=(), only=None, no_ci_wait=NO_CI_
         return s, ("done", "conflict", None)
     if now >= s["deadline"]:
         return s, timed_out(pr)
+    head = v.get("headRefOid")
+    if own is not None and head and head not in own:
+        return s, ("done", "stop", foreign(pr, head))
     if v.get("headRefOid") != s["sha"]:  # a new head commit: its checks start from nothing
         s.update(sha=v.get("headRefOid"), seen=now, greens=0, merges=0, rerun=False, refused=None)
     every = [c for c in pr_checks(v.get("statusCheckRollup"), only) if c["link"] not in s["stale"]]
@@ -1367,6 +1371,17 @@ def wait_step(state, v, now, took, pr, required=(), only=None, no_ci_wait=NO_CI_
             ),
         )
     return s, ("poll",)
+
+
+GITHUB_COMMITTER = "noreply@github.com"  # the committer of every merge GitHub makes
+
+
+def foreign(pr, sha):
+    """A stop for a commit on a ticket's branch that night-flow didn't make (#146)."""
+    return Reason(
+        "changed-by-person",
+        f"{pr} not merged: its branch has commit {sha[:7]}, which night-flow didn't push",
+    )
 
 
 def timed_out(pr):
@@ -2988,6 +3003,34 @@ class Night:
         self.github.quiet("issue", "edit", k, "--remove-assignee", "@me")
         return state
 
+    def person_commits(self):
+        """The night branch's commits from a person, not a night PR's merge, for the report: on
+        the first-parent line every commit GitHub made by merging has GitHub as its committer
+        (#146). They are allowed: later tickets rebased onto them."""
+        if not (hasattr(self, "date") and hasattr(self, "base")):  # a night never built
+            return
+        tag = f"night-start-{self.date}"
+        if try_run("git", "fetch", "origin", self.base).returncode:
+            return
+        r = try_run(
+            "git", "log", "--first-parent", "--format=%h %ce %s", f"{tag}..origin/{self.base}"
+        )
+        if r.returncode:
+            return
+        found = [
+            f"{sha} {subject}"
+            for sha, email, subject in (
+                [*line.split(" ", 2), "", ""][:3] for line in r.stdout.splitlines() if line
+            )
+            if email != GITHUB_COMMITTER
+        ]
+        if found:
+            self.record(NIGHT, personCommits=found)
+            self.log(
+                f"the night branch got {len(found)} commit(s) from a person",
+                kind="changed-by-person",
+            )
+
     def clean_stopped(self):
         """The night is over: every ticket it stopped is undone, so the next night redoes it
         like any other ticket. One stopped by you (Ctrl+C) stays for `start --resume`."""
@@ -3021,16 +3064,24 @@ class Night:
                 "--search",
                 f"created:>{snap['started']}",
                 "--json",
-                "number",
+                "number,title,labels",
                 "--limit",
                 str(QUEUE_LIMIT),
             )
-            if new:
+            # only a new issue with the night's label stops it (#114); a new sub-issue or
+            # blocker of a queued ticket keeps that ticket from starting anyway (not_ready)
+            ours = [
+                i for i in new if self.cfg["label"] in [x["name"] for x in i.get("labels") or []]
+            ]
+            others = {str(i["number"]): i.get("title", "") for i in new if i not in ours}
+            if others and others != self.tickets.night.get("openedDuringNight"):
+                self.record(NIGHT, openedDuringNight=others)
+            if ours:
                 self.stop_night(
                     Reason(
                         "new-issues",
-                        "new issue(s) created during the night, review them first: "
-                        + ", ".join(f"#{i['number']}" for i in new),
+                        f"new issue(s) with the night's label {self.cfg['label']}, review them "
+                        "first: " + ", ".join(f"#{i['number']}" for i in ours),
                     )
                 )
                 return []
@@ -3083,6 +3134,7 @@ class Night:
         self.clean_stopped()
         self.clear_worktrees()
         self.clear_labels()
+        self.person_commits()
         self.clear_tmp()
         report = render_report(self.state)
         (self.state / "report.md").write_text(report)
@@ -3557,12 +3609,19 @@ class Night:
         that gets no check at all merges once the gates pass here. Return (pr, None) once
         merged, else (pr, reason)."""
         pr, settle, budget = None, False, self.budget(wt)
+        own = []  # every head commit night-flow pushed to the branch: any other is a person's
         while True:
             reason = self.rebase(n, wt, branch, tests)
             if reason:
                 return pr, reason
+            reason = self.foreign_push(branch, pr, own)
+            if reason:
+                return pr, reason
             self.view.step("pushing" if pr else "pushing and opening its PR")
             run("git", "push", "--force-with-lease", "origin", f"HEAD:refs/heads/{branch}", cwd=wt)
+            pushed = run("git", "rev-parse", "HEAD", cwd=wt)
+            if pushed:
+                own.append(pushed)
             if pr is None:
                 pr = self.github.gh(
                     "pr",
@@ -3580,7 +3639,7 @@ class Night:
                 on_pr(pr)
                 self.log(f"{who(n)} PR {pr}")
             with self.parked_while(n):  # the machine is free for another ticket meanwhile
-                result, detail = self.wait(pr, n, settle)
+                result, detail = self.wait(pr, n, settle, own or None)
             settle = False
             if result == "no-ci":
                 result, detail = self.without_ci(n, wt, pr, detail, tests)
@@ -3607,6 +3666,26 @@ class Night:
                 return pr, Reason("rebase", f"{pr} still conflicts with {self.base} {why}")
             settle = True
             self.note(f"#{n} PR conflicts with {self.base}, rebasing", kind="rebase")
+
+    def issue_changed(self, n, pr):
+        """Before a ticket's PR merges: a stop if its issue text changed after the night's
+        snapshot (the ticket was built from the old text), else None (#146)."""
+        was = (getattr(self, "snap", None) or {}).get("bodies", {}).get(str(n))
+        if not isinstance(n, int) or not was:
+            return None
+        body = self.github.json("issue", "view", str(n), "--json", "body")["body"]
+        if body_hash(body) == was:
+            return None
+        return Reason("edited", f"{pr} not merged: the issue changed while the ticket ran")
+
+    def foreign_push(self, branch, pr, own):
+        """Before a push: a stop if the ticket's branch on GitHub has a head night-flow didn't
+        push (a person's commit), else None (#146)."""
+        if not pr:
+            return None
+        line = run("git", "ls-remote", "origin", f"refs/heads/{branch}")
+        sha = line.split()[0] if line.strip() else ""
+        return foreign(pr, sha) if sha and sha not in own else None
 
     def budget(self, wt):
         """The worktree's FixBudget: maxFixTries per problem, maxTicketFixes in all."""
@@ -3681,14 +3760,15 @@ class Night:
             kind="no-ci",
         )
         if run("git", "rev-parse", "HEAD", cwd=wt) != sha:
-            return "stop", Reason(
-                "unmerged", f"{pr} not merged: its head {sha[:7]} isn't what night-flow pushed"
-            )
+            return "stop", foreign(pr, sha)
         reason = self.gates_fixed(n, wt, tests, cmds)
         if reason:
             return "stop", reason
         if run("git", "rev-parse", "HEAD", cwd=wt) != sha:
             return "fixed", None
+        edited = self.issue_changed(n, pr)
+        if edited:
+            return "stop", edited
         # the same merge tries and stall window as a PR with CI
         start, tries = clock(), 0
         while True:
@@ -4049,7 +4129,7 @@ class Night:
             if try_run("git", "merge-base", "--is-ancestor", onto, "HEAD", cwd=wt).returncode == 0:
                 return None
 
-    def wait(self, pr, n=None, settle=False):
+    def wait(self, pr, n=None, settle=False, own=None):
         """Wait for the checks on the PR's head commit, with one GitHub call per poll, and merge
         it once they pass; wait_step() decides each look, this performs it. The checks: every
         GitHub Actions check, each check a ruleset or branch protection requires, and with
@@ -4076,7 +4156,9 @@ class Night:
                 "pr", "view", pr, "--json", "state,mergeStateStatus,headRefOid,statusCheckRollup"
             )
             took = clock() - asked
-            state, action = wait_step(state, v, clock(), took, pr, required, only, self.no_ci_wait)
+            state, action = wait_step(
+                state, v, clock(), took, pr, required, only, self.no_ci_wait, own
+            )
             if state["outside"] != shown:  # outside checks: on the board and in the report
                 shown = state["outside"]
                 if isinstance(n, int):
@@ -4088,6 +4170,9 @@ class Night:
                     self.github.gh("run", "rerun", run_id, "--failed")
                 self.note(f"{pr} CI red ({names(action[1])}), re-running once", kind="ci")
             elif action[0] == "merge":
+                edited = self.issue_changed(n, pr)
+                if edited:
+                    return "stop", edited
                 refused = self.merge(pr, action[1])
                 if refused:
                     self.note(f"{pr} merge refused: {refused}", warn=True, kind="unmerged")
@@ -4174,6 +4259,17 @@ def render_report(state):
         ]
     for s in night.get("stops", []):
         lines += [f"Night stopped: {s}", ""]
+    opened = night.get("openedDuringNight") or {}
+    if opened:
+        lines += [f"## Opened during the night ({len(opened)})"]
+        lines += [f"- #{k} {v}" for k, v in sorted(opened.items(), key=lambda kv: int(kv[0]))]
+        lines += [""]
+    if night.get("personCommits"):
+        lines += [
+            "The night branch got commits from a person (later tickets rebased onto them): "
+            + "; ".join(night["personCommits"]),
+            "",
+        ]
     labels = night.get("labels") or {}
     if labels.get("tickets"):
         lines += [
