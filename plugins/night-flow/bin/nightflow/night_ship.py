@@ -46,10 +46,20 @@ class ShipMixin:
         merged, else (pr, reason)."""
         pr, settle, budget = None, False, self.budget(wt)
         own = []  # every head commit night-flow pushed to the branch: any other is a person's
+        conflict = False  # the PR conflicted on the last look
         while True:
+            tried = budget.used["rebase"]
             reason = self.rebase(n, wt, branch, tests)
             if reason:
                 return pr, reason
+            if conflict and budget.used["rebase"] == tried:
+                # a conflict the local rebase cleared without the agent still takes a rebase
+                # try (the agent's run took it otherwise), so a conflict GitHub is slow to clear
+                # can't loop (#178)
+                why = budget.take("rebase", agent=False)
+                if why:
+                    return pr, Reason("rebase", f"{pr} still conflicts with {self.base} {why}")
+            conflict = False
             reason = self.foreign_push(branch, pr, own)
             if reason:
                 return pr, reason
@@ -95,12 +105,9 @@ class ShipMixin:
                 continue  # push the fix and wait again
             if result == "stop":
                 return pr, detail
-            # each rebase for a conflict is a rebase try, and the next look waits a poll: a
-            # conflict GitHub is slow to clear can't loop
-            why = budget.take("rebase", agent=False)
-            if why:
-                return pr, Reason("rebase", f"{pr} still conflicts with {self.base} {why}")
-            settle = True
+            # each rebase for a conflict is one rebase try (taken above or by the agent), and
+            # the next look waits a poll
+            settle = conflict = True
             self.note(f"#{n} PR conflicts with {self.base}, rebasing", kind="rebase")
 
     def issue_changed(self, n, pr):

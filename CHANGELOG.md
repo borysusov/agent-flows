@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.4.35
+
+- A PR conflict takes one rebase try, not two: the rebase agent's own run is the try, and only a conflict the local rebase clears without the agent takes one on its own. With `maxFixTries` 1 the rebase agent now runs (#178).
+
 ## 0.4.34
 
 - The guard hook's night rules (no `git reset --hard`, no merging or pulling main, no `gh pr merge --admin`, no force push to main or `night/*`) hold only in a night: for an agent night-flow started, or inside a night's worktree. Every other session, in any repo, is left alone. Prep's rule against pushing to the default branch is unchanged (#122).

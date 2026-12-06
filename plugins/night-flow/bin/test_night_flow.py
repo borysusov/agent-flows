@@ -4523,6 +4523,32 @@ class ShipLimits(unittest.TestCase):
         # after a rebase for a conflict, the next look waits a poll first
         self.assertEqual([c.args[2] for c in n.wait.call_args_list], [False, True, True])
 
+    def test_one_conflict_takes_one_rebase_try_and_the_agent_runs(self):
+        # #178: with maxFixTries 1, a PR conflict that needs the rebase agent gets its one try
+        n = self.night(maxFixTries=1)
+        del n.rebase  # the real rebase(): the local git rebase conflicts, the agent fixes it
+        n.wait = mock.Mock(side_effect=[("conflict", None), ("merged", None)])
+        n.role = mock.Mock(return_value=(None, None))
+        n.note = lambda *a, **k: None
+        n.view.thread = mock.Mock()
+        local = iter([0, 1])  # the first push's rebase is clean, the conflict's isn't
+
+        def git(*args, **kw):
+            code = next(local) if args[1] == "rebase" and args[2] != "--abort" else 0
+            return subprocess.CompletedProcess(args, code, "", "")
+
+        wt = Path(tempfile.mkdtemp())
+        with (
+            patch_all("run", mock.Mock(return_value="")),
+            patch_all("try_run", git),
+            patch_all("close_worktree", lambda *a: None),
+        ):
+            _, reason = n.ship(1, wt, "ticket/1-x", "t", "b", {}, lambda pr: None)
+        self.assertIsNone(reason)
+        self.assertEqual(n.role.call_count, 1)
+        self.assertEqual(n.role.call_args.args[0], "rebase")
+        self.assertEqual(n.budget(wt).attempt("rebase"), "1/1")
+
     def test_a_no_ci_pr_survives_one_refused_merge(self):
         n = self.night()
         n.results, n.lock = {}, threading.Lock()
