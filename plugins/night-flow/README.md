@@ -55,7 +55,7 @@ The **Kind** column says what does each step:
 | CI | Your required checks run on the PR. A red one is re-run once. | deterministic (GitHub, then the script) |
 | CI fix | Still red after the re-run: up to `maxFixTries` runs, then the gates again. | LLM agent `fix` |
 | Merge | The ruleset waits for green required checks; auto-merge merges. | deterministic (GitHub) |
-| Wait | Checks the PR every 10 seconds, one GitHub call each. A conflict with the night branch: rebase again. Closed without merging, or CI over an hour: the ticket stops. | deterministic |
+| Wait | Checks the PR every 10 seconds, one GitHub call each. A conflict with the night branch: rebase again. Green and `CLEAN` but still not merged a minute later: the script merges it itself (`gh pr merge --rebase`, once). Closed without merging, green but stuck for 12 minutes, or CI over an hour: the ticket stops. | deterministic |
 | Close | Closes the issue with a comment (issues don't auto-close on a non-default branch). | deterministic |
 | Stop | A stopped ticket gets a comment with the reason and `night-flow-stopped`; it stays assigned and its worktree stays. | deterministic |
 
@@ -133,6 +133,7 @@ A problem with one ticket stops only that ticket (`TICKET STOPPED: …`); the re
 - a check in the table above fails, once its fix tries are used up;
 - the issue text changed after the night started;
 - its PR was closed without merging;
+- its PR is green but stays unmerged for 12 minutes with nothing changing (the stall limit). A green, `CLEAN` PR that auto-merge didn't merge a minute after its checks passed is first merged by the script, once, with a log line: `PR 13 green and clean but not merged after 60 s, merging`;
 - CI takes over an hour.
 
 A problem with the whole night launches no new tickets (running ones finish) and prints `NIGHT STOPPED: …`:

@@ -627,14 +627,14 @@ class CiAndGateTries(unittest.TestCase):
 
 
 class TestWriterSwitch(unittest.TestCase):
-    def build(self, **cfg):
+    def build(self, ship=("https://pr/1", None), **cfg):
         n = fix_night(**cfg)
         n.state = Path(tempfile.mkdtemp())
-        n.lock, n.results = threading.Lock(), {}
+        n.lock, n.results, n.stops = threading.Lock(), {}, []
         n.write_ticket = lambda num, wt: (wt / ".night-flow").mkdir(parents=True) and None
         n.claude = mock.Mock(return_value={"status": "done", "message": "ok"})
         n.gates_fixed = mock.Mock(return_value=None)
-        n.ship = mock.Mock(return_value=("https://pr/1", None))
+        n.ship = mock.Mock(return_value=ship)
 
         def fake_run(*c, cwd=None):  # the test writer committed one test; nothing touched it
             if c[1] == "diff":
@@ -1212,6 +1212,78 @@ class FewerGitHubCalls(unittest.TestCase):
                 {"name": "deploy", "bucket": "pending", "link": "x"},
             ],
         )
+
+
+GREEN = {
+    "__typename": "CheckRun",
+    "name": "test",
+    "status": "COMPLETED",
+    "conclusion": "SUCCESS",
+}
+
+
+class StuckPr(unittest.TestCase):
+    """#59: auto-merge on, the required check green, CLEAN, and GitHub never merges."""
+
+    PR = "https://github.com/o/r/pull/13"
+
+    def wait(self, merges_on_nudge):
+        n = fix_night(requiredChecks=["test"])
+        lines, t, merged = [], [0.0], []
+        n.log = lines.append
+
+        def pause(seconds):
+            t[0] += seconds
+
+        def view(*a):
+            state = "MERGED" if merged and merges_on_nudge else "OPEN"
+            return {"state": state, "mergeStateStatus": "CLEAN", "statusCheckRollup": [GREEN]}
+
+        nudge = mock.Mock(side_effect=lambda *a, **k: merged.append(t[0]) or "")
+        with (
+            mock.patch.object(nf, "gh_json", view),
+            mock.patch.object(nf, "gh_quiet", nudge),
+            mock.patch.object(nf, "clock", lambda: t[0]),
+            mock.patch.object(nf, "pause", pause),
+        ):
+            result = n.wait(self.PR)
+        return result, lines, nudge, merged, t[0]
+
+    def test_one_nudge_after_a_minute_then_it_merges(self):
+        result, lines, nudge, merged, _ = self.wait(merges_on_nudge=True)
+        self.assertEqual(result, ("merged", None))
+        nudge.assert_called_once_with("pr", "merge", self.PR, "--rebase")
+        self.assertEqual(lines, ["PR 13 green and clean but not merged after 60 s, merging"])
+        self.assertLessEqual(merged[0], nf.NUDGE_AFTER + nf.POLL)
+
+    def test_a_pr_that_stays_stuck_stops_after_the_stall_limit(self):
+        result, _, nudge, _, end = self.wait(merges_on_nudge=False)
+        self.assertEqual(result[0], "stop")
+        self.assertIn("nothing changed for 12 min", result[1])
+        self.assertEqual(nudge.call_count, 1)
+        self.assertLess(end, nf.CI_TIMEOUT)
+        self.assertTrue(10 * 60 <= nf.STALL_LIMIT <= 15 * 60)
+
+    def test_running_checks_are_not_a_stall(self):
+        # a long CI run keeps CI_TIMEOUT, not the stall limit
+        n = fix_night(requiredChecks=["test"])
+        t = [0.0]
+        running = dict(GREEN, status="IN_PROGRESS", conclusion="")
+        view = {"state": "OPEN", "mergeStateStatus": "BLOCKED", "statusCheckRollup": [running]}
+        with (
+            mock.patch.object(nf, "gh_json", lambda *a: view),
+            mock.patch.object(nf, "clock", lambda: t[0]),
+            mock.patch.object(nf, "pause", lambda s: t.__setitem__(0, t[0] + s)),
+        ):
+            result = n.wait(self.PR)
+        self.assertIn("timed out after 60 min", result[1])
+
+    def test_a_stuck_pr_stops_its_ticket_not_the_night(self):
+        n = TestWriterSwitch.build(
+            TestWriterSwitch(), ship=("https://pr/1", "https://pr/1 not merged")
+        )
+        self.assertEqual(n.results["1"]["status"], "stopped")
+        self.assertEqual(n.stops, [])
 
 
 class Guard(unittest.TestCase):

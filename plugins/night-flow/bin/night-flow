@@ -73,7 +73,9 @@ FIX_SCHEMA = with_fields(
 )
 POLL = int(os.environ.get("NIGHT_FLOW_POLL", "10"))
 STOP_LABEL = "night-flow-stopped"  # own label, so it never mixes with a repo's needs-human
-CI_TIMEOUT = 3600  # seconds a PR may wait for checks before the night stops
+CI_TIMEOUT = 3600  # seconds a PR may wait for checks before its ticket stops
+NUDGE_AFTER = 60  # seconds a green, CLEAN PR may sit unmerged before the script merges it itself
+STALL_LIMIT = 12 * 60  # seconds a PR may sit with its checks done and nothing changing
 TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}  # comment authors with write access
 TICKET_FILE = ".night-flow/ticket.md"  # in each worktree, git-ignored via info/exclude
 NO_TEST_WRITER = ".night-flow/no-test-writer.md"  # tells /night-flow:ticket to write the tests
@@ -1261,8 +1263,12 @@ class Night:
 
     def wait(self, pr):
         """Wait for the PR, with one GitHub call per poll. Returns (result, detail): ("merged",
-        None), ("conflict", None), ("red", failed checks after one re-run), or ("stop", reason)."""
+        None), ("conflict", None), ("red", failed checks after one re-run), or ("stop", reason).
+        A green, CLEAN PR that auto-merge leaves alone gets merged once; one that stays stuck with
+        its checks done stops after STALL_LIMIT (its ticket, not the night)."""
+        required = self.cfg["requiredChecks"]
         rerun, stale, deadline = False, set(), clock() + CI_TIMEOUT
+        last, since, nudged = None, clock(), False
         while clock() < deadline:
             v = gh_json("pr", "view", pr, "--json", "state,mergeStateStatus,statusCheckRollup")
             if v["state"] == "MERGED":
@@ -1271,10 +1277,12 @@ class Night:
                 return "stop", f"{pr} was closed without merging"
             if v["mergeStateStatus"] == "DIRTY":
                 return "conflict", None
-            checks = required_checks(v.get("statusCheckRollup"), self.cfg["requiredChecks"])
-            failed = [
-                c for c in checks if c["bucket"] in ("fail", "cancel") and c["link"] not in stale
+            live = [
+                c
+                for c in required_checks(v.get("statusCheckRollup"), required)
+                if c["link"] not in stale
             ]
+            failed = [c for c in live if c["bucket"] in ("fail", "cancel")]
             if failed:
                 if rerun:
                     return "red", failed
@@ -1283,6 +1291,25 @@ class Night:
                 stale |= {c["link"] for c in failed}
                 rerun = True
                 self.log(f"{pr} CI red ({names(failed)}), re-running once")
+            now_state = (v["mergeStateStatus"], sorted(tuple(c.values()) for c in live))
+            if now_state != last:
+                last, since = now_state, clock()
+            green = set(required) <= {c["name"] for c in live} and all(
+                c["bucket"] == "pass" for c in live
+            )
+            idle = clock() - since
+            if green and v["mergeStateStatus"] == "CLEAN" and not nudged and idle >= NUDGE_AFTER:
+                nudged = True
+                self.log(
+                    f"PR {pr.rsplit('/', 1)[-1]} green and clean but not merged after "
+                    f"{NUDGE_AFTER} s, merging"
+                )
+                gh_quiet("pr", "merge", pr, "--rebase")
+            elif green and idle >= STALL_LIMIT:
+                return "stop", (
+                    f"{pr} not merged: checks green, merge state {v['mergeStateStatus']}, "
+                    f"nothing changed for {STALL_LIMIT // 60} min"
+                )
             pause(POLL)
         return "stop", f"timed out after {CI_TIMEOUT // 60} min waiting for CI on {pr}"
 
