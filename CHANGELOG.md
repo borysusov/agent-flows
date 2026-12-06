@@ -2,6 +2,26 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.5.0
+
+Sums up 0.4.12–0.4.43; each line's details are in its own entry below.
+
+- One check before the night: `night-flow start` refuses to start when `claude` is signed out, `gh` is too old, or a rule blocks the night's merges; `night-flow check` gives the same lines, and prep runs it. The default branch's tests run first, so what already fails there isn't blamed on an agent (0.4.27).
+- Each ticket gets its own free port (`PORT`), its own `.venv`, and the git-ignored files listed in `copyFiles` (0.4.28, 0.4.29).
+- Shipping is a decision table with one fix budget per ticket (`maxTicketFixes`); a PR waiting on CI frees its slot, and by default only GitHub Actions checks gate a merge (0.4.24).
+- One module per agent role, one test-guard rule for all, and a `test-wrong` answer when a test contradicts the ticket (0.4.23). Reviews follow a changed contract to every caller (0.4.12).
+- A ticket's status has one owner; each `start` is a new night, and `start --resume` continues a cut-off one (0.4.20). A stopped ticket is cleaned up at the end of the night, so the next night redoes it (0.4.21).
+- A person's change during a night stops only the ticket it touches (0.4.25). A night's labels don't outlive it (0.4.22).
+- Every stop carries its kind, and the report's Gaps read it (0.4.18).
+- Each night gets a self-contained `report.html`; `/night-flow:morning` adds its notes and checks each risk flag before listing it (0.4.33, 0.4.14).
+- Agents list `followUps` outside their ticket instead of doing them, and morning offers to file them (0.4.32).
+- Everything night-flow posts is signed with the repo's attribution line; the ticket review checks the PR body against the repo's template (0.4.31).
+- The report and morning say when a night branch isn't on the default branch yet (0.4.30).
+- The guard hook's night rules hold only in a night, and it protects the repo's default branch, not only `main` (0.4.34, 0.4.42).
+- Fixes from the 0.5.0 smoke night and fresh-user review: a PR conflict takes one rebase try, so the rebase agent runs with `maxFixTries` 1 (0.4.35); the night's own rebase-merged commits aren't a person's, and a stop deletes its branch after its worktree (0.4.36); only `.github/workflows/` files count as CI (0.4.37); a ticket assigned to the owner runs (0.4.38); tests that already fail on the default branch stop the night before any agent (0.4.39); a failed `claude` run is retried once, then stops only its ticket (0.4.40); each `portEnv` variable gets its own port, and branch protection patterns match as GitHub does (0.4.41); a Mac with a battery gets a lid-and-charger warning, and prep handles monorepos and API-key billing (0.4.42); a "not mergeable" refusal right after another ticket merges rebases the ticket instead of stopping it (0.4.43).
+- Prep says what keeps the machine awake, gives a cost ceiling, and checks the short command is on PATH (0.4.15, 0.4.16).
+- The script is a package, `bin/nightflow/`, one file per part; `PRINCIPLES.md` holds what every change keeps (0.4.26, 0.4.17, 0.4.19, 0.4.13).
+
 ## 0.4.43
 
 - A merge GitHub refuses as not mergeable ("the merge commit cannot be cleanly created"), which happens when another ticket merged seconds before, is a conflict: the ticket rebases within its rebase tries instead of stopping as unmerged. A stop reason cut for length starts at a whole word, marked with "…" (#196).
