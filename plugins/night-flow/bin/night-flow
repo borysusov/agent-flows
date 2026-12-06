@@ -90,7 +90,9 @@ PR_FILE = ".night-flow/pr.md"  # the ticket agent's PR body, if it wrote one
 EVIDENCE = ".night-flow/evidence"  # the ticket agent's images, linked from pr.md as evidence/<file>
 IMAGE_TYPES = (".png", ".jpg", ".jpeg", ".gif", ".webp")
 MAX_IMAGE = 10 * 2**20  # bytes; a bigger evidence file isn't published
-MAX_BODY = 60000  # characters of pr.md in a PR body; GitHub refuses a body over 65,536
+# characters of pr.md in a PR body: GitHub takes 65,536, and Linux one argument (gh's --body)
+# of 128 KiB, which 30,000 characters of up to 4 bytes each stay under
+MAX_BODY = 30000
 ASSETS_LOCK = threading.Lock()  # one ticket at a time pushes to the assets branch
 NOTES_MARKER = "## night-flow notes"  # first line of prep's notes comment on the spec issue
 GIT_LOCK = threading.Lock()  # one git command at a time: worktrees share refs
@@ -137,21 +139,22 @@ Agent = collections.namedtuple("Agent", "ticket label start process")
 
 
 def _exec(cmd, cwd, shell, env=None):
+    env = {**os.environ, **env} if env else None
     if not shell and cmd[0] == "git":
-        env = {**os.environ, **env} if env else None
         with GIT_LOCK:
             r = subprocess.run(cmd, check=False, cwd=cwd, capture_output=True, text=True, env=env)  # noqa: S603
     else:
         # a gate or setup string from the owner's config runs through the shell on purpose
-        r = subprocess.run(cmd, check=False, cwd=cwd, capture_output=True, text=True, shell=shell)  # noqa: S603
+        r = subprocess.run(  # noqa: S603
+            cmd, check=False, cwd=cwd, capture_output=True, text=True, shell=shell, env=env
+        )
     if r.returncode in (-signal.SIGINT, 128 + signal.SIGINT):
         raise Stopped  # Ctrl+C reached this command too: not a failure of the ticket
     return r
 
 
 def run(*cmd, cwd=None, env=None):
-    """Run a command; return its output text. Throw if it fails. `env` adds to a git command's
-    environment."""
+    """Run a command; return its output text. Throw if it fails. `env` adds to its environment."""
     r = _exec(cmd, cwd, shell=False, env=env)
     if r.returncode:
         raise RuntimeError(
@@ -558,8 +561,6 @@ def link_evidence(text, urls):
 def ticket_body(n, base, text, left=()):
     """A ticket PR's body: Closes, the agent's text (pr.md or its done summary), the evidence
     left out, and the line that night-flow opened it."""
-    if len(text) > MAX_BODY:
-        text = text[:MAX_BODY] + f"\n\n(cut at {MAX_BODY} characters)"
     parts = [f"Closes #{n}", text.strip()]
     if left:
         parts.append(f"Not published from `{EVIDENCE}/`: {', '.join(left)}.")
@@ -1290,6 +1291,9 @@ class Night:
         pr = wt / PR_FILE
         if not pr.is_file():
             return ticket_body(n, self.base, summary)
+        text = pr.read_text()
+        if len(text) > MAX_BODY:  # cut before the links grow, so no URL is cut in half
+            text = text[:MAX_BODY] + f"\n\n(cut at {MAX_BODY} characters)"
         images, left = evidence(wt)
         urls = {}
         if images:
@@ -1298,7 +1302,7 @@ class Night:
             except RuntimeError as e:  # the PR still opens, without its images
                 self.log(f"#{n} images not published: {e}")
                 left = [f"{f.name} (push failed)" for f in images] + left
-        return ticket_body(n, self.base, link_evidence(pr.read_text(), urls), left)
+        return ticket_body(n, self.base, link_evidence(text, urls), left)
 
     def publish(self, n, wt, images):
         """Push the images to the assets branch under <n>/: one commit on top of it, or an
@@ -1309,30 +1313,35 @@ class Night:
         index = wt / ".night-flow" / "assets.index"  # a scratch index: the worktree's is untouched
         env = {"GIT_INDEX_FILE": str(index)}
         with ASSETS_LOCK:
-            if index.exists():
-                index.unlink()
-            tip = run("git", "ls-remote", "--heads", "origin", ref, cwd=wt).split()
-            parent = ["-p", tip[0]] if tip else []
-            if tip:
-                run("git", "fetch", "origin", ref, cwd=wt)
-                run("git", "read-tree", tip[0], cwd=wt, env=env)
-            for f in images:
-                blob = run("git", "hash-object", "-w", str(f), cwd=wt)
-                run(
-                    "git",
-                    "update-index",
-                    "--add",
-                    "--cacheinfo",
-                    "100644",
-                    blob,
-                    f"{n}/{f.name}",
-                    cwd=wt,
-                    env=env,
-                )
-            tree = run("git", "write-tree", cwd=wt, env=env)
-            sha = run("git", "commit-tree", tree, *parent, "-m", f"Images for #{n}", cwd=wt)
-            run("git", "push", "origin", f"{sha}:{ref}", cwd=wt)
-            index.unlink()
+            try:
+                parent = []
+                if run("git", "ls-remote", "--heads", "origin", ref, cwd=wt):
+                    run("git", "fetch", "origin", ref, cwd=wt)
+                    tip = run(
+                        "git", "rev-parse", "FETCH_HEAD", cwd=wt
+                    )  # what came, not what was listed
+                    parent = ["-p", tip]
+                    run("git", "read-tree", tip, cwd=wt, env=env)
+                for f in images:
+                    blob = run("git", "hash-object", "-w", str(f), cwd=wt)
+                    path = f"{n}/{f.name}"
+                    run(
+                        "git",
+                        "update-index",
+                        "--add",
+                        "--cacheinfo",
+                        "100644",
+                        blob,
+                        path,
+                        cwd=wt,
+                        env=env,
+                    )
+                tree = run("git", "write-tree", cwd=wt, env=env)
+                sha = run("git", "commit-tree", tree, *parent, "-m", f"Images for #{n}", cwd=wt)
+                run("git", "push", "origin", f"{sha}:{ref}", cwd=wt)
+            finally:
+                if index.exists():
+                    index.unlink()
         self.log(f"#{n} {len(images)} images pushed to {branch}")
         return {
             f.name: f"https://github.com/{self.repo}/blob/{quote(branch)}/{n}/{quote(f.name)}?raw=true"

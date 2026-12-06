@@ -49,9 +49,9 @@ The **Kind** column says what does each step:
 | Check each agent | New commits, no acceptance test changed ([table below](#what-the-script-checks-after-each-agent)). | deterministic |
 | `gates` | Your commands, in the worktree, after the implementer and after each CI fix. | deterministic |
 | Gate fix | A gate failed: up to `maxFixTries` runs for the ticket in all. | LLM agent `fix` |
+| Images | Pushes the images in `.night-flow/evidence/` to `assetsBranch` under `<n>/`, and nothing else. | deterministic |
 | Rebase | `git rebase` onto the night branch. | deterministic |
 | Rebase conflict | Resolves it: up to `maxFixTries` runs per conflict. | LLM agent `fix` |
-| Images | Pushes the images in `.night-flow/evidence/` to `assetsBranch` under `<n>/`, and nothing else. | deterministic |
 | Push and PR | Pushes `ticket/<n>-*`, opens a PR into `night/<date>` with the agent's body, turns on auto-merge (`--rebase`). | deterministic |
 | CI | Your required checks run on the PR. A red one is re-run once. | deterministic (GitHub, then the script) |
 | CI fix | Still red after the re-run: up to `maxFixTries` runs, then the gates again. | LLM agent `fix` |
@@ -114,8 +114,10 @@ The agent writes a ticket PR's body; the script publishes it. The agent's last s
 Before it opens the PR, the script:
 
 - pushes the png, jpg, gif and webp files in `.night-flow/evidence/` (up to 10 MB each) to the `assetsBranch` branch (default `night-flow-assets`) under `<n>/`, as one commit; it creates the branch as an orphan if it's missing. Nothing else goes to that branch, and no image goes to the night branch;
-- builds the body: `Closes #<n>`, then `pr.md` with each `evidence/<file>` link replaced by `https://github.com/<owner>/<repo>/blob/<assetsBranch>/<n>/<file>?raw=true` (a link that also shows in a private repo), a line naming any evidence file it didn't publish, then `Opened by night-flow for night/<date>.`;
-- with no `pr.md`, uses the agent's `done` summary in its place.
+- builds the body: `Closes #<n>`, then `pr.md`, a line naming any evidence file it didn't publish, then `Opened by night-flow for night/<date>.` With no `pr.md`, the agent's `done` summary takes its place;
+- points each `evidence/<file>` link in `pr.md` at `https://github.com/<owner>/<repo>/blob/<assetsBranch>/<n>/<file>?raw=true`. That link also shows in a private repo.
+
+The images go out before the rebase, so a ticket that stops after it leaves them on the branch. The fix agents that run later don't update `pr.md`.
 
 If the push fails, the PR still opens, with the links left as they were and a line saying so.
 
@@ -240,7 +242,7 @@ State (worktrees, logs, per-run JSON with cost, report) goes to `~/.night-flow/<
 | `model` | `"claude-opus-5-5"` | The model of every agent role not set in `models`. |
 | `models` | `{}` | One model per role: `tests` (test writer), `build` (implementer), `fix` (gate fix, CI fix, rebase and review fix agents), `review` (the end-of-night review). A role not listed uses `model`; an unknown role stops `night-flow start`. A ticket's `night-flow:model-sonnet` overrides `tests` and `build` for that ticket. Prep and morning run in your own session and use its model. |
 | `maxBudgetUsd` | `5` | A dollar cap for **each agent run**, not for a ticket or the night: the script passes it to every `claude -p` as `--max-budget-usd`. A ticket that merges takes 2 runs (1 with `testWriter: false`) plus one per fix try, and the night adds the review and its fix. So 10 tickets with no fix tries can cost up to 20 × $5 = $100; nothing caps the night as a whole. A run that hits the cap stops only its ticket: `TICKET STOPPED: #3 build agent run hit maxBudgetUsd ($5)`, with the usual comment and label; the rest of the night goes on. For the review, the report says the review hit the cap; for the review fix, the fix stops. |
-| `maxFixTries` | `2` | Agent runs per kind of problem on one ticket: the rebase agent per rebase conflict, the fix agent for red CI and, separately, for failed gates (one count for all of the ticket's gate failures). 0 stops the ticket at the first problem. |
+| `maxFixTries` | `2` | Agent runs per kind of problem on one ticket: the rebase agent per rebase conflict, the fix agent for red CI and, separately, for failed gates (one count for all of the ticket's gate failures). The implementer also gets this many fixes for each check the ticket or the repo's rules ask for. 0 stops the ticket at the first problem. |
 | `gates` | `[]` | Shell commands run in the worktree after the implementer (or the review fix agent) and after each CI fix, before the push. A non-zero exit gets fix tries, then stops the ticket. |
 | `setup` | `""` | One shell command run once in each new worktree (each ticket, and the review fix), for example `npm ci`. If it fails on a ticket, the night stops; on the review fix, only the fix stops. |
 | `testWriter` | `true` | `false` runs without the test writer: the implementer writes the acceptance tests (by the same rules, committed before the code) and then the code. With no separate test writer there are no tests to guard, so the "no acceptance test changed" checks are skipped. The report and `results.json` (`_night.testWriter`) say which mode the night ran in. A ticket's `night-flow:tests-off` turns it off for that ticket alone; the report shows each ticket's setup. |
