@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.4.34
+
+- The guard hook's night rules (no `git reset --hard`, no merging or pulling main, no `gh pr merge --admin`, no force push to main or `night/*`) hold only in a night: for an agent night-flow started, or inside a night's worktree. Every other session, in any repo, is left alone. Prep's rule against pushing to the default branch is unchanged (#122).
+
 ## 0.4.33
 
 - Each night gets `report.html` beside `report.md`: one self-contained page (no JavaScript, nothing loaded from outside, light and dark, fits a phone) with the counts, a card per ticket with each step's time and cost and its stop reason in full, a timeline, the night review and its fix, follow-ups, gaps and links to the raw files. Step times come from `night.log`, which now logs each agent run's start, never from a run file's `duration_ms`. `/night-flow:morning` offers to open it and adds its own notes (`morning.md`) and risk split to it; `night-flow clean` keeps both. The end of a night never prints the full report, piped either: the box on a terminal, then where the page and `report.md` are (#110).

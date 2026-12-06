@@ -134,7 +134,7 @@ Agents can't run `git push`, `gh pr merge`, `gh issue` or `gh api`. They read th
 
 Each ticket's agents get a temp folder of their own (`TMPDIR`), which the script deletes when the ticket ends. After each agent run, the script stops every process that run left running.
 
-The guard hook blocks `gh pr merge --admin`, `git reset --hard`, merging main into a branch, and force pushes to main or `night/*`, in every session. In a session where you ran `/night-flow:prep`, it also blocks any push to the default branch: prep's repo changes go through a PR.
+The guard hook blocks `gh pr merge --admin`, `git reset --hard`, merging main into a branch, and force pushes to main or `night/*`, only in a night: for an agent night-flow started, or in a night's worktree. Your other sessions, in this repo or any other, are left alone. In a session where you ran `/night-flow:prep`, it also blocks any push to the default branch: prep's repo changes go through a PR.
 
 ## Requirements and limits
 

@@ -1,5 +1,5 @@
 {
-  "description": "Blocks gh pr merge --admin, merging main into a branch, git reset --hard, force pushes to main or night/* branches, and, in a prep session, any push to the default branch.",
+  "description": "For a night agent or inside a night's worktree, blocks gh pr merge --admin, merging main into a branch, git reset --hard and force pushes to main or night/* branches; in a prep session, any push to the default branch.",
   "hooks": {
     "PreToolUse": [
       {
