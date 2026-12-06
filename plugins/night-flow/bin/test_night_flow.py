@@ -71,6 +71,7 @@ def bare_night():
     n = nf.Night.__new__(nf.Night)
     n.view = nf.View(live=False)
     n.repo, n.methods, n.no_ci_wait = "o/r", list(nf.MERGE_METHODS), nf.NO_CI_WAIT
+    n.default = "main"
     n.sources = dict.fromkeys(nf.DEFAULTS, "default")  # where each of n.cfg's settings came from
     n.github = nf.GitHub(log=lambda msg: n.log(msg, kind="github"))  # n.log: each test's own
     n.lock = threading.Lock()
@@ -404,6 +405,7 @@ class Waiting(unittest.TestCase):
         n.preflight = lambda: None
         n.retry_cut_off = lambda: None  # Resume tests it, with no real git or GitHub
         n.protection = lambda: None  # BranchProtection tests it
+        n.baseline = lambda: None  # DefaultBranchTests tests it
         n.open_night = lambda: {"started": "x", "tickets": tickets}
         n.started, n.reviewed = {}, []
 
@@ -4931,6 +4933,7 @@ class RepoAndHome(GhClock):
         claude.chmod(0o755)
         for p in (
             patch_all("repo_top", lambda: self.top),
+            patch_all("awake_problem", lambda *a: None),  # a Linux runner has no caffeinate
             mock.patch.object(nf.os, "chdir", lambda path: None),
             mock.patch.object(nf.Path, "home", lambda: self.home),
         ):
@@ -4947,6 +4950,7 @@ class FreshRepo(RepoAndHome):
     def test_start_needs_no_setup_and_merges_after_green(self):
         repo = {
             "nameWithOwner": "o/app",
+            "defaultBranchRef": {"name": "main"},
             "rebaseMergeAllowed": True,
             "squashMergeAllowed": True,
             "mergeCommitAllowed": True,
@@ -4954,6 +4958,9 @@ class FreshRepo(RepoAndHome):
         self.answers(
             {"stdout": json.dumps(repo)},  # gh repo view: the name and the merge methods at once
             {"stdout": "[]"},  # no ruleset on night/**
+            {"stdout": "gh version 2.50.0 (2024-05-29)"},
+            {"stdout": "[]"},  # no ruleset blocks the night
+            {"stdout": "{}"},  # no classic branch protection
             {"stdout": "1"},  # one GitHub Actions workflow
             {},  # the stop label
             {},  # tonight's label
@@ -4978,14 +4985,17 @@ class FreshRepo(RepoAndHome):
         self.assertEqual((pr, reason), (self.PR, None))
         calls = self.calls()
         self.assertIn(f"pr merge {self.PR} --rebase --match-head-commit abc", calls)
-        self.assertFalse(any("--auto" in c or "rulesets" in c for c in calls), calls)
+        self.assertFalse(any("--auto" in c or "--method" in c for c in calls), calls)
         self.assertEqual(sorted(x.name for x in self.top.iterdir()), ["package-lock.json"])
         self.assertEqual(self.logged, [f"#1 PR {self.PR}"])
 
     def test_a_repo_without_ci_merges_after_the_gates_pass_here(self):
         self.answers(
-            {"stdout": '{"nameWithOwner": "o/app"}'},
+            {"stdout": '{"nameWithOwner": "o/app", "defaultBranchRef": {"name": "main"}}'},
             {"stdout": "[]"},
+            {"stdout": "gh version 2.50.0 (2024-05-29)"},
+            {"stdout": "[]"},
+            {"stdout": "{}"},
             {"stdout": "0"},  # no workflow
             {},
             {},
@@ -5197,7 +5207,9 @@ class Resume(RepoAndHome):
 
     def start(self, resume=False):
         self.answers(
-            {"stdout": '{"nameWithOwner": "o/app"}'},  # with the repo's merge settings
+            {
+                "stdout": '{"nameWithOwner": "o/app", "defaultBranchRef": {"name": "main"}}'
+            },  # with the repo's merge settings
             {"stdout": "[]"},  # the ruleset for the night's branch
         )
         with patch_all("night_running", lambda results: None):
@@ -5268,7 +5280,10 @@ class Resume(RepoAndHome):
 
     def test_a_night_still_running_in_another_terminal_is_refused(self):
         self.night_folder(results={"_night": {"pid": 4242}})
-        self.answers({"stdout": '{"nameWithOwner": "o/app"}'}, {"stdout": "[]"})
+        self.answers(
+            {"stdout": '{"nameWithOwner": "o/app", "defaultBranchRef": {"name": "main"}}'},
+            {"stdout": "[]"},
+        )
         ps = subprocess.CompletedProcess([], 0, "python3 /x/bin/night-flow start\n", "")
         real = nf.try_run
         with (
@@ -5988,6 +6003,341 @@ class StatusFile(unittest.TestCase):
         nf.write_json(path, {"2": {}})
         self.assertEqual(json.loads(path.read_text()), {"2": {}})
         self.assertEqual(sorted(x.name for x in path.parent.iterdir()), ["results.json"])
+
+
+class FakeGitHub:
+    """A night's GitHub, answering each call by the first key found in its arguments."""
+
+    def __init__(self, answers):
+        self.answers, self.calls = answers, []
+
+    def json(self, *args):
+        self.calls.append(" ".join(args))
+        for key, value in self.answers.items():
+            if any(key in a for a in args):
+                if isinstance(value, Exception):
+                    raise value
+                return value
+        return None
+
+    def gh(self, *args, **k):
+        return self.json(*args)
+
+    quiet = gh
+
+
+BLOCKING_RULESET = {
+    "id": 7,
+    "name": "protect all",
+    "target": "branch",
+    "enforcement": "active",
+    "current_user_can_bypass": "never",
+    "conditions": {"ref_name": {"include": ["~ALL"], "exclude": []}},
+    "rules": [{"type": "pull_request", "parameters": {"required_approving_review_count": 1}}],
+}
+
+
+def signed_in(*cmd, cwd=None, env=None):
+    """`run` where claude is signed in and gh is new enough."""
+    if cmd[:2] == ("gh", "--version"):
+        return "gh version 2.50.0 (2024-05-29)"
+    if cmd[:1] == ("claude",):
+        return '{"loggedIn": true}'
+    raise RuntimeError(f"{' '.join(cmd)} failed")
+
+
+class PreFlight(unittest.TestCase):
+    """#112: one check before the night, before any agent runs or money is spent."""
+
+    def night(self, answers=None, run=signed_in):
+        n = fix_night(gates=["true"])
+        n.repo, n.state = "o/app", Path(tempfile.mkdtemp())
+        n.github = FakeGitHub({"actions/workflows": 1, **(answers or {})})
+        n.warned = []
+        n.warn = lambda line, *a, **k: n.warned.append(line)
+        n.agent_run = mock.Mock()
+        n.open_night = mock.Mock()
+        for p in (
+            patch_all("run", run),
+            patch_all("try_run", lambda *c, **k: subprocess.CompletedProcess(c, 0, "", "")),
+            patch_all("awake_problem", lambda *a: None),
+            patch_all("repo_top", lambda: n.state),
+        ):
+            p.start()
+            self.addCleanup(p.stop)
+        return n
+
+    def stops(self, n):
+        with self.assertRaises(SystemExit) as e:
+            n.run_queue()
+        n.open_night.assert_not_called()  # nothing pushed, no queue read
+        n.agent_run.assert_not_called()
+        return str(e.exception).splitlines()
+
+    def test_claude_signed_out_stops_before_any_agent(self):
+        def out(*cmd, **k):
+            return '{"loggedIn": false}' if cmd[0] == "claude" else signed_in(*cmd, **k)
+
+        (line,) = self.stops(self.night(run=out))
+        self.assertIn("claude -p is not signed in", line)
+
+    def test_an_old_gh_stops_and_says_how_to_update(self):
+        def old(*cmd, **k):
+            return "gh version 2.4.0 (2022-01-01)" if cmd[0] == "gh" else signed_in(*cmd, **k)
+
+        (line,) = self.stops(self.night(run=old))
+        self.assertIn("gh 2.4.0 is older than 2.13.0", line)
+        self.assertIn("Update it", line)
+        self.assertIsNone(nf.gh_version_problem("gh version 2.13.0 (2022-06-21)"))
+
+    def test_a_ruleset_that_blocks_the_night_stops_it(self):
+        answers = {"rulesets?": [{"id": 7, "target": "branch", "enforcement": "active"}]}
+        (line,) = self.stops(self.night({**answers, "rulesets/7": BLOCKING_RULESET}))
+        self.assertIn('the ruleset "protect all" on night/2026-12-06 blocks merging', line)
+
+    def test_a_tag_ruleset_on_the_start_tag_stops_it(self):
+        tag = {
+            **BLOCKING_RULESET,
+            "target": "tag",
+            "conditions": {"ref_name": {"include": ["refs/tags/night-*"]}},
+            "rules": [{"type": "creation"}],
+        }
+        answers = {"rulesets?": [{"id": 7, "target": "tag", "enforcement": "active"}]}
+        (line,) = self.stops(self.night({**answers, "rulesets/7": tag}))
+        self.assertIn("on night-start-2026-12-06 blocks creating it", line)
+
+    def test_rulesets_the_night_can_live_with_dont_stop_it(self):
+        cases = {
+            "bypass": {**BLOCKING_RULESET, "current_user_can_bypass": "always"},
+            "elsewhere": {
+                **BLOCKING_RULESET,
+                "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"]}},
+            },
+            "checks only": {
+                **BLOCKING_RULESET,
+                "rules": [{"type": "required_status_checks", "parameters": {}}],
+            },
+            "excluded": {
+                **BLOCKING_RULESET,
+                "conditions": {
+                    "ref_name": {"include": ["~ALL"], "exclude": ["refs/heads/night/**"]}
+                },
+            },
+            "evaluate": {**BLOCKING_RULESET, "enforcement": "evaluate"},
+        }
+        for why, ruleset in cases.items():
+            listed = [{"id": 7, "target": "branch", "enforcement": ruleset["enforcement"]}]
+            github = FakeGitHub({"rulesets?": listed, "rulesets/7": ruleset})
+            found = nf.ruleset_stops("o/app", "night/2026-12-06", "night-start-x", "main", github)
+            self.assertEqual(found, [], why)
+
+    def test_classic_protection_on_night_branches_stops_it(self):
+        rules = {"nodes": [{"pattern": "night/*", "requiresApprovingReviews": True}]}
+        graphql = {"data": {"repository": {"branchProtectionRules": rules}}}
+        (line,) = self.stops(self.night({"graphql": graphql}))
+        self.assertIn('branch protection "night/*" on night/2026-12-06 blocks merging', line)
+        main_only = {"nodes": [{"pattern": "main", "requiresApprovingReviews": True}]}
+        github = FakeGitHub(
+            {"graphql": {"data": {"repository": {"branchProtectionRules": main_only}}}}
+        )
+        self.assertEqual(nf.protection_stops("o/app", "night/2026-12-06", github), [])
+        unreadable = FakeGitHub({"graphql": RuntimeError("HTTP 403")})
+        self.assertEqual(nf.protection_stops("o/app", "night/2026-12-06", unreadable), [])
+
+    def test_every_stop_at_once_one_line_each(self):
+        def out(*cmd, **k):
+            return '{"loggedIn": false}' if cmd[0] == "claude" else "gh version 2.0.0"
+
+        answers = {"rulesets?": [{"id": 7, "target": "branch", "enforcement": "active"}]}
+        lines = self.stops(self.night({**answers, "rulesets/7": BLOCKING_RULESET}, run=out))
+        self.assertEqual(len(lines), 3)
+        self.assertTrue(all(x.startswith("night-flow: ") for x in lines))
+
+    def test_an_unreadable_default_branch_stops_the_start(self):
+        with self.assertRaises(SystemExit) as e:
+            nf.default_branch({"nameWithOwner": "o/app"})
+        self.assertIn("can't read the repo's default branch", str(e.exception))
+        self.assertEqual(nf.default_branch({"defaultBranchRef": {"name": "master"}}), "master")
+
+    def test_each_warning_is_one_line_and_the_night_goes_on(self):
+        n = self.night()
+        with (
+            mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "x"}),
+            patch_all("awake_problem", lambda *a: "nothing keeps this machine awake tonight"),
+            patch_all("workflow_texts", lambda ref, show: ["on:\n  push:\n    branches: [main]\n"]),
+        ):
+            n.preflight()
+        self.assertEqual(len(n.warned), 3, n.warned)
+        self.assertIn("ANTHROPIC_API_KEY is set", n.warned[0])
+        self.assertIn("no workflow on main runs on pull requests into night/**", n.warned[1])
+        self.assertIn("nothing keeps this machine awake", n.warned[2])
+
+    def test_which_workflows_run_on_a_night_pr(self):
+        base = "night/2026-12-06"
+        yes = [
+            "on: [push, pull_request]\n",
+            "on: pull_request\n",
+            "on:\n  pull_request:\n  push:\n",
+            "on:\n  pull_request:\n    branches: ['night/**']\n",
+            "on:\n  pull_request:\n    branches:\n      - main\n      - 'night/**'\n",
+            "on:\n  pull_request:\n    branches-ignore: [release/*]\n",
+            "on:\n  - push\n  - pull_request\n",
+        ]
+        no = [
+            "on: push\n",
+            "on:\n  pull_request:\n    branches: [main]\n",
+            "on:\n  pull_request:\n    branches-ignore: ['night/**']\n",
+            "on:\n  pull_request_target:\n",
+        ]
+        for text in yes:
+            self.assertTrue(nf.runs_on_night_prs([text], base), text)
+        for text in no:
+            self.assertFalse(nf.runs_on_night_prs([text], base), text)
+
+    def test_tickets_assigned_to_someone_else_warn_and_the_night_goes_on(self):
+        issues = [
+            {"number": 1, "assignees": [{"login": "other"}]},
+            {"number": 2, "assignees": [{"login": "me"}]},
+            {"number": 3, "assignees": []},
+        ]
+        self.assertEqual(
+            nf.assigned_elsewhere(issues, "me"),
+            ["#1 is assigned to other: night-flow builds it anyway"],
+        )
+
+    def test_check_prints_what_start_would_say_without_starting(self):
+        def answers(blocked):
+            listed = [{"id": 7, "target": "branch", "enforcement": "active"}]
+            return {
+                "nameWithOwner": {"nameWithOwner": "o/app", "defaultBranchRef": {"name": "master"}},
+                "rulesets?": listed if blocked else [],
+                "rulesets/7": BLOCKING_RULESET,
+                "actions/workflows": 1,
+                "issue": [{"number": 4, "assignees": [{"login": "x"}]}],
+            }
+
+        for blocked, code in ((True, 1), (False, 0)):
+            github = FakeGitHub(answers(blocked))
+            out = io.StringIO()
+            with (
+                patch_all("gh_json", lambda *a, github=None, g=github: g.json(*a)),
+                patch_all("gh", lambda *a, **k: "me"),
+                patch_all("run", signed_in),
+                patch_all("try_run", lambda *c, **k: subprocess.CompletedProcess(c, 0, "", "")),
+                patch_all("repo_top", lambda: Path(tempfile.mkdtemp())),
+                patch_all("load_config", lambda *a, **k: ({**nf.DEFAULTS, "gates": ["t"]}, {})),
+                patch_all("awake_problem", lambda *a: None),
+                contextlib.redirect_stdout(out),
+            ):
+                self.assertEqual(nf.main(["night-flow", "check"]), code)
+            lines = out.getvalue().splitlines()
+            self.assertIn("WARNING: #4 is assigned to x: night-flow builds it anyway", lines)
+            if blocked:
+                self.assertTrue(lines[0].startswith('STOP: the ruleset "protect all"'), lines)
+            else:
+                self.assertEqual(lines[-1], "ready: a night would start from master")
+            self.assertFalse(any("--method" in c or "create" in c for c in github.calls))
+
+    def test_no_keep_awake_warns(self):
+        self.assertIn("nothing keeps", nf.awake_problem("linux", lambda name: None))
+        self.assertIsNone(nf.awake_problem("darwin", lambda name: "/usr/bin/caffeinate"))
+        self.assertIn("caffeinate", nf.awake_problem("darwin", lambda name: None))
+
+
+class DefaultBranch(unittest.TestCase):
+    """#112: a repo whose default branch isn't `main`, and its tests run once before the night."""
+
+    def setUp(self):
+        identity(self)
+        root = Path(tempfile.mkdtemp())
+        self.origin, self.top = root / "origin", root / "app"
+        git("init", "-q", "--bare", "-b", "master", str(self.origin), cwd=root)
+        git("clone", "-q", str(self.origin), str(self.top), cwd=root)
+        commit(self.top, {"app.js": "x = 1\n"}, "base")
+        git("push", "-q", "origin", "HEAD:refs/heads/master", cwd=self.top)
+        here = os.getcwd()
+        os.chdir(self.top)
+        self.addCleanup(os.chdir, here)
+
+    def night(self, **cfg):
+        n = fix_night(**cfg)
+        n.repo, n.default, n.state = "o/app", "master", Path(tempfile.mkdtemp())
+        n.warned = []
+        n.warn = lambda line, *a, **k: n.warned.append(line)
+        n.github = FakeGitHub({"issue": [{"number": 1, "title": "t", "body": "b", "labels": []}]})
+        return n
+
+    def test_a_master_repo_runs_a_night(self):
+        n = self.night()
+        snap = n.open_night()
+        self.assertEqual(snap["tickets"], [1])
+        start = git("rev-parse", "origin/master", cwd=self.top)
+        self.assertEqual(git("rev-parse", "origin/night/2026-12-06", cwd=self.top), start)
+        self.assertEqual(git("rev-parse", "night-start-2026-12-06", cwd=self.top), start)
+
+    def test_a_ticket_assigned_to_someone_else_warns_when_the_night_opens(self):
+        n = self.night()
+        n.github = FakeGitHub(
+            {
+                "user": "me",
+                "issue": [
+                    {
+                        "number": 1,
+                        "title": "t",
+                        "body": "b",
+                        "labels": [],
+                        "assignees": [{"login": "x"}],
+                    }
+                ],
+            }
+        )
+        n.open_night()
+        self.assertEqual(n.warned, ["WARNING: #1 is assigned to x: night-flow builds it anyway"])
+
+    def test_a_test_failing_on_the_default_branch_reaches_the_agents_as_not_theirs(self):
+        n = self.night(gates=["echo 'FAIL test_old_bug'; exit 1"])
+        n.baseline()
+        note = (n.state / "already-failing.md").read_text()
+        self.assertIn("FAIL test_old_bug", note)
+        self.assertIn("not yours", note)
+        self.assertEqual(len(n.warned), 1)
+        self.assertIn("already fails on master", n.warned[0])
+        self.assertFalse((n.state / "wt" / "baseline").exists())  # its worktree is gone
+        wt = Path(tempfile.mkdtemp())
+        n.give_baseline(wt)
+        self.assertEqual((wt / ".night-flow" / "already-failing.md").read_text(), note)
+        n.baseline()  # a resumed night doesn't run them again
+        self.assertEqual(len(n.warned), 1)
+
+    def test_every_agent_and_review_is_told_those_failures_are_not_theirs(self):
+        skills = HERE.parent / "skills"
+        for name in ("tests", "ticket", "fix", "ticket-review", "review"):
+            text = (skills / name / "SKILL.md").read_text()
+            self.assertIn(".night-flow/already-failing.md", text, name)
+        for name in ("ticket-review", "review"):
+            text = (skills / name / "SKILL.md").read_text()
+            self.assertIn("it isn't a finding", text, name)
+        n = fix_night()
+        n.view.thread.trying = None
+        n.role = mock.Mock(return_value=mock.Mock(problem=None))
+        n.fix(1, Path("."), "Red.", [], "red", "ci")
+        self.assertIn("already-failing.md", n.role.call_args[0][3])
+
+    def test_a_test_run_over_the_limit_is_cut_off_with_a_warning(self):
+        n = self.night(gates=["sleep 30"])
+        started = time.monotonic()
+        with patch_all("BASELINE_LIMIT", 1):
+            n.baseline()
+        self.assertLess(time.monotonic() - started, 10)
+        self.assertEqual(len(n.warned), 1)
+        self.assertIn("were cut off", n.warned[0])
+        self.assertFalse((n.state / "already-failing.md").exists())
+
+    def test_passing_tests_on_the_default_branch_leave_no_note(self):
+        n = self.night(gates=["true"])
+        n.baseline()
+        self.assertEqual(n.warned, [])
+        self.assertFalse((n.state / "already-failing.md").exists())
 
 
 if __name__ == "__main__":

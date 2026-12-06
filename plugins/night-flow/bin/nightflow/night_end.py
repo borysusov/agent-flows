@@ -191,6 +191,7 @@ class EndMixin:
                 for k in sorted(merged, key=int)
             ]
             (wt / handoff("tickets")).write_text("\n".join(ticket_markdown(t) for t in tickets))
+            self.give_baseline(wt)
             # on purpose only the first spec (the lowest number): one spec.md, as a ticket has;
             # a night that spans specs is rare, and the review reads every ticket anyway
             for spec in sorted({parent_number(t) for t in tickets} - {None})[:1]:

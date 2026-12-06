@@ -19,10 +19,12 @@ from .core import (
     TICKET_FIELDS,
     TICKET_FILE,
     TicketStop,
+    clock,
     cut,
     handoff,
     run,
     try_run,
+    write_json,
 )
 from .issues import (
     all_by_hand,
@@ -37,11 +39,20 @@ from .issues import (
     trusted,
 )
 from .kinds import Reason
+from .preflight import ALREADY_FAILING, BASELINE_LIMIT, already_failing_md, timed_run
 from .report import findings_md, numbered
 from .settings import setup_text, ticket_cfg, ticket_setup, unknown_labels
 from .tickets import BY_YOU
 from .view import TAGS
-from .workspace import TEST_PATH, added_lines, calm_text, head, open_worktree, protected_md
+from .workspace import (
+    TEST_PATH,
+    added_lines,
+    calm_text,
+    close_worktree,
+    head,
+    open_worktree,
+    protected_md,
+)
 
 
 class BuildMixin:
@@ -319,7 +330,67 @@ class BuildMixin:
         (wt / TICKET_FILE).write_text(ticket_markdown(issue))
         self.write_spec(wt, parent_number(issue))
         (wt / handoff("tonight")).write_text(tonight_markdown(self.snap, n))
+        self.give_baseline(wt)
         return None
+
+    def give_baseline(self, wt):
+        """The default branch's failures before tonight, if any, into the worktree `wt`."""
+        found = self.state / ALREADY_FAILING
+        if found.is_file():
+            (wt / handoff("already-failing")).parent.mkdir(exist_ok=True)
+            (wt / handoff("already-failing")).write_text(found.read_text())
+
+    def baseline(self):
+        """Once a night, before any agent: the default branch's own setup and tests, in a
+        worktree of their own, at most BASELINE_LIMIT. A failure is saved for every agent as
+        not theirs; a cut-off run or a failing setup is a warning (#112)."""
+        done = self.state / "baseline.json"
+        if done.exists():  # an earlier start of this night ran them
+            return
+        root = self.state / "wt"
+        wt = root / "baseline"
+        open_worktree(wt, root, "--detach", f"origin/{self.default}")
+        result = {"ran": [], "failing": None}
+        try:
+            cmds, _ = self.local_tests(wt)
+            if cmds:
+                self.log(f"running the tests on {self.default} once, before any ticket")
+                result = self.baseline_run(wt, cmds)
+        finally:
+            close_worktree(wt, root)
+        write_json(done, result)
+
+    def baseline_run(self, wt, cmds):
+        setup = [self.cfg["setup"]] if self.cfg["setup"] else []
+        end, result = clock() + BASELINE_LIMIT, {"ran": [], "failing": None}
+        for cmd in setup + cmds:
+            code, output = timed_run(cmd, wt, max(1, end - clock()))
+            result["ran"].append(cmd)
+            if code is None:
+                self.warn(
+                    f"WARNING: the tests on {self.default} took over "
+                    f"{BASELINE_LIMIT // 60} minutes and were cut off: the agents get no list "
+                    "of failures already there",
+                    kind="config",
+                )
+                return result
+            if code and cmd in setup:
+                self.warn(
+                    f"WARNING: setup fails on {self.default} ({cmd}): its tests didn't run",
+                    kind="config",
+                )
+                return result
+            if code:
+                result["failing"] = cmd
+                (self.state / ALREADY_FAILING).write_text(
+                    already_failing_md(self.default, cmd, output)
+                )
+                self.warn(
+                    f"WARNING: {cmd} already fails on {self.default}: the agents are told "
+                    "those failures aren't theirs",
+                    kind="config",
+                )
+        return result
 
     def write_spec(self, wt, spec):
         """The spec the ticket belongs to, with trusted comments, as .night-flow/spec.md, and prep's

@@ -13,6 +13,7 @@ from .night_end import *  # noqa: F403
 from .night_queue import *  # noqa: F403
 from .night_ship import *  # noqa: F403
 from .nightfiles import *  # noqa: F403
+from .preflight import *  # noqa: F403
 from .queue import *  # noqa: F403
 from .report import *  # noqa: F403
 from .report_gaps import *  # noqa: F403

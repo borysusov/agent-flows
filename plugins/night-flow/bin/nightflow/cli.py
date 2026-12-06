@@ -5,6 +5,7 @@
                               run tonight's queue as a new night (from the target repo's
                               checkout); --resume continues the latest night that was cut off;
                               --cap N runs at most N tickets at once, whatever the config says
+  night-flow check            what would stop a night here, or might hurt it, without starting one
   night-flow config           print the settings a night would run on, each with its source
   night-flow config set K V   set one for this repo, in ~/.night-flow/<owner>-<repo>/config.json
   night-flow review [night]   review a night's branch again and fix what it finds (default: the latest night)
@@ -23,9 +24,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .core import PLUGIN, REPO_SETTINGS, Stopped, now
-from .github import gh_json, merge_methods, ruleset_checks
+from .core import PLUGIN, QUEUE_LIMIT, REPO_SETTINGS, Stopped, now, run, try_run
+from .github import PLAIN, gh, gh_json, merge_methods, ruleset_checks
 from .night import Night
+from .preflight import assigned_elsewhere, no_ci_lines, stop_lines, warning_lines
 from .report import render_report
 from .settings import load_config, repo_dir, set_setting, settings_lines, test_command
 from .workspace import (
@@ -40,7 +42,9 @@ from .workspace import (
 )
 
 # what a night reads of its repo, in one `gh repo view`: its name and the merge methods it allows
-REPO_FIELDS = "nameWithOwner,rebaseMergeAllowed,squashMergeAllowed,mergeCommitAllowed"
+REPO_FIELDS = (
+    "nameWithOwner,defaultBranchRef,rebaseMergeAllowed,squashMergeAllowed,mergeCommitAllowed"
+)
 
 
 def start_night(date=None, cap=None, resume=False):
@@ -67,7 +71,19 @@ def start_night(date=None, cap=None, resume=False):
                 flush=True,
             )
     cfg, sources = load_config(top, Path.home(), cap, repo, ruleset_checks(repo, f"night/{date}"))
-    return Night(repo, date, cfg, sources, merge_methods(info), continued)
+    return Night(repo, date, cfg, sources, merge_methods(info), continued, default_branch(info))
+
+
+def default_branch(info):
+    """The repo's default branch, from `gh repo view`: each night starts from it. Exit if
+    GitHub doesn't say (#112)."""
+    name = (info.get("defaultBranchRef") or {}).get("name")
+    if not name:
+        sys.exit(
+            "night-flow: can't read the repo's default branch from GitHub; check "
+            "`gh repo view --json defaultBranchRef`"
+        )
+    return name
 
 
 VERSION = r"\d+(\.\d+)*"  # a version folder in the plugin cache, e.g. 0.2.0
@@ -184,11 +200,54 @@ def config(args):
     return 0
 
 
+def check():
+    """`night-flow check`: the stops and warnings `night-flow start` would give, without
+    starting a night. Prep runs it. Exit 1 if the night would stop (#112)."""
+    top = repo_top()
+    info = gh_json("repo", "view", "--json", REPO_FIELDS)
+    repo, default = info["nameWithOwner"], default_branch(info)
+    day = datetime.date.today().isoformat()
+    base = f"night/{day}"
+    cfg, _ = load_config(top, Path.home(), None, repo, ruleset_checks(repo, base))
+    stops = stop_lines(repo, base, f"night-start-{day}", default, PLAIN, run)
+    workflows = gh_json("api", f"repos/{repo}/actions/workflows", "--jq", ".total_count")
+    found = test_command(top)
+    if cfg["gates"]:
+        tests = (list(cfg["gates"]), "gates")
+    else:
+        tests = ([found[0]], found[1]) if found else ([], None)
+    stop, no_ci = no_ci_lines(workflows, cfg, tests)
+    stops += [stop] if stop else []
+    try_run("git", "fetch", "origin", default)
+    warnings = warning_lines(base, default, workflows, run) + ([no_ci] if no_ci else [])
+    queue = gh_json(
+        "issue",
+        "list",
+        "--state",
+        "open",
+        "--label",
+        cfg["label"],
+        "--json",
+        "number,assignees",
+        "--limit",
+        str(QUEUE_LIMIT),
+    )
+    if any(i.get("assignees") for i in queue):
+        warnings += assigned_elsewhere(queue, gh("api", "user", "--jq", ".login"))
+    for line in stops:
+        print(f"STOP: {line}")
+    for line in warnings:
+        print(f"WARNING: {line}")
+    if not stops:
+        print(f"ready: a night would start from {default}")
+    return 1 if stops else 0
+
+
 def command(argv):
     cmd = argv[1] if len(argv) >= 2 else None
     if cmd == "setup":
         return setup(PLUGIN, Path.home(), os.environ.get("PATH", ""))
-    if cmd in ("start", "review", "report", "config", "clean"):
+    if cmd in ("start", "review", "report", "config", "clean", "check"):
         need_repo(cmd)
     if cmd == "start":
         cap, resume = start_args(argv[2:])
@@ -200,6 +259,8 @@ def command(argv):
         return 0
     if cmd == "config":
         return config(argv[2:])
+    if cmd == "check":
+        return check()
     if cmd == "review":
         night = start_night(latest_night(argv[2] if len(argv) > 2 else None))
         try:
