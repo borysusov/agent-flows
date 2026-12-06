@@ -8,7 +8,11 @@
                                            print what /night-flow:prep wrote in <from> (comments, new
                                            tickets, labels, links) and would be copied to a fresh <to>;
                                            writes it only with --yes
+  bench/setup.py answers <repo> <batch>    save the owner's prep answers in <repo> (comments by
+                                           people with write access, the spec's notes included) to
+                                           bench/review/<batch>-answers.md, for the blind review
   bench/setup.py prompt <run>              print the command for run A, B-clean or B-answers
+  bench/setup.py prompt review <batch>     print the blind review's command, with that batch's answers
 
 Tickets get `ready-for-agent` only: lanes and tonight's set are /night-flow:prep's job.
 A repo is plain, like a user's: GitHub's default settings, no ruleset, no auto-merge and no
@@ -20,6 +24,7 @@ Python 3 and a signed-in `gh`, nothing else.
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -28,6 +33,7 @@ from pathlib import Path
 
 BENCH = Path(__file__).resolve().parent
 SEED = BENCH / "seed"
+REVIEW = BENCH / "review"  # the blind review prompt, and each batch's owner answers
 LABELS = {
     "ready-for-agent": "0e8a16",
     "spec": "c5def5",
@@ -294,6 +300,29 @@ def answers(issue):
     ]
 
 
+def answers_path(batch):
+    return REVIEW / f"{batch}-answers.md"
+
+
+def save_answers(repo, batch):
+    """Write the owner's prep answers in `repo` to the batch's file. Every run of the batch is
+    scored against this one text, so it is written once and never overwritten."""
+    path = answers_path(batch)
+    if path.exists():
+        sys.exit(f"{path} exists; a batch keeps the answers it was scored with")
+    lines = [f"# Owner's decisions ({repo})", ""]
+    for n, i in sorted(issues(repo).items()):
+        said = answers(i)
+        if said:
+            lines += [f"## #{n} {i['title']}", ""]
+            for body in said:
+                lines += [body.strip(), ""]
+    if len(lines) == 2:
+        sys.exit(f"{repo} has no answers from the owner; run prep there first")
+    path.write_text("\n".join(lines))
+    print(f"wrote {path}")
+
+
 def not_fresh(src, dst, want, have, last):
     """Why prep can't be copied from src to dst; empty if it can."""
     spec, _ = plan()
@@ -442,8 +471,19 @@ def copy_prep(src, dst, yes=False):
     print(f"{len(writes)} writes done. Check: bench/setup.py compare {src} {dst}")
 
 
-def prompt(name):
+def review_prompt(batch):
+    """The blind review's command: the prompt in bench/review/prompt.md, pointed at the batch's answers."""
+    path = answers_path(batch)
+    if not path.exists():
+        sys.exit(f"no {path}; save it first with `bench/setup.py answers <repo> {batch}`")
+    text = (REVIEW / "prompt.md").read_text().strip().replace("{answers}", str(path))
+    return f"cd {shlex.quote(str(BENCH.parent))} && claude -p {shlex.quote(text)} --model {MODEL}"
+
+
+def prompt(name, batch=None):
     """The command for one run, so nobody copies a prompt by hand. B-clean must not hint that answers exist."""
+    if name == "review" and batch:
+        return review_prompt(batch)
     if name == "A":  # the evening prep; it prints the night's start command at the end
         return f'cd ~/bench/nf-bench-script && claude --model {MODEL} "/night-flow:prep"'
     b_runs = {
@@ -489,8 +529,10 @@ def main(argv):
         compare(*args)
     elif cmd == "copy-prep" and len(args) == 2:
         copy_prep(*args, yes=yes)
-    elif cmd == "prompt" and len(args) == 1:
-        print(prompt(args[0]))
+    elif cmd == "answers" and len(args) == 2:
+        save_answers(*args)
+    elif cmd == "prompt" and len(args) in (1, 2):
+        print(prompt(*args))
     else:
         sys.exit(__doc__)
 

@@ -54,7 +54,8 @@ All three are scored the same way, with tests none of them has seen.
 | `spec.md` | The spec, in Matt's `to-spec` template. It becomes issue #1. |
 | `tickets.json` | 11 tickets in Matt's `to-tickets` issue template, with "blocked by", a suggested lane and the expected outcome (lane and outcome are not published). They become issues #2–#12, sub-issues of #1. |
 | `hidden-tests/` | Acceptance tests for every ticket. They never go into the bench repos. `run.sh <checkout>` runs them plus the seed's original tests and prints pass/fail per ticket. `BENCH_T10` picks the T10 tests that match the owner's answer. |
-| `setup.py` | Creates a bench repo, verifies it, compares two, copies what prep wrote from one to another (`copy-prep`, only with `--yes`), and prints each run's command (`prompt`). `python3 -m unittest discover -s bench` tests it with a fake `gh`. |
+| `review/` | The blind review prompt (`prompt.md`), and each batch's owner answers (`<batch>-answers.md`) it is scored against. |
+| `setup.py` | Creates a bench repo, verifies it, compares two, copies what prep wrote from one to another (`copy-prep`, only with `--yes`), saves the owner's answers for the blind review (`answers`), and prints each run's command (`prompt`). `python3 -m unittest discover -s bench` tests it with a fake `gh`. |
 
 ## The tickets
 
@@ -209,10 +210,22 @@ Do the same for `nf-bench-spec-answers-2`.
 printf "A\nB-clean\nB-answers\n" | sort -R | paste -d' ' <(printf "X\nY\nZ\n") - > ~/bench/key.txt
 ```
 
-Write the diff of each final branch against the seed commit into `~/bench/X.diff`, `Y.diff` and `Z.diff`, as `key.txt` says. Then, from `bench/`:
+Write the diff of each final branch against the seed commit into `~/bench/X.diff`, `Y.diff` and `Z.diff`, as `key.txt` says.
+
+The reviewer gets the owner's prep answers too, so a choice the owner made isn't marked down as scope creep. Save them once per batch, from the repo where prep ran (A's), into `bench/review/<batch>-answers.md`, and commit that file, so a later re-score uses the same text:
 
 ```bash
-claude -p "Three implementations of the same spec are in ~/bench/X.diff, ~/bench/Y.diff and ~/bench/Z.diff; the spec is bench/spec.md. Review all three on the same rubric: correctness against the spec, test quality (behaviour from the outside, no weakened tests), code clarity, and scope creep. List the findings for each, then score each 1-10 per criterion with one line of reasoning. Don't guess which tool made which." --model claude-opus-5-5
+bench/setup.py answers <owner>/nf-bench-script round-1
+```
+
+Every run of the batch is scored against that one file, B-clean too: the prompt says the answers are the owner's decisions, whether or not a run saw them. Then print the review's command, built from `bench/review/prompt.md`, and run it:
+
+```bash
+bench/setup.py prompt review round-1
+```
+
+```bash
+eval "$(bench/setup.py prompt review round-1)"
 ```
 
 Unblind with `key.txt`.

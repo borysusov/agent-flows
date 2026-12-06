@@ -4,7 +4,10 @@ import contextlib
 import copy
 import io
 import json
+import shlex
+import shutil
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -414,13 +417,66 @@ class Prompt(unittest.TestCase):
         self.assertIn("prompt", str(e.exception.code))
 
 
+class Answers(unittest.TestCase):
+    """The blind review scores every run of a batch against one saved text of the owner's answers."""
+
+    def setUp(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        self.review = Path(tmp)
+        shutil.copy(HERE / "review" / "prompt.md", self.review / "prompt.md")
+        patch = mock.patch.object(setup, "REVIEW", self.review)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_saves_the_owners_answers_and_the_spec_notes_only(self):
+        gh, out = cli("answers", "me/src", "round-1")
+        text = (self.review / "round-1-answers.md").read_text()
+        for said in ("spec answer", "errors live in src/errors.js", "T1 answer", "goes first"):
+            self.assertIn(said, text)
+        for not_said in ("drive-by", "night-flow stopped"):
+            self.assertNotIn(not_said, text)
+        self.assertLess(text.index("## #1 Spec"), text.index("## #2 T1"))
+        self.assertNotIn("## #3", text)  # no answers there
+        self.assertIn("round-1-answers.md", out)
+        self.assertFalse(gh.writes())
+
+    def test_never_overwrites_a_batchs_answers(self):
+        (self.review / "round-1-answers.md").write_text("scored with this")
+        with self.assertRaises(SystemExit):
+            cli("answers", "me/src", "round-1")
+        self.assertEqual((self.review / "round-1-answers.md").read_text(), "scored with this")
+
+    def test_refuses_a_repo_without_answers(self):
+        with self.assertRaises(SystemExit) as e:
+            cli("answers", "me/dst", "round-1")
+        self.assertIn("no answers", str(e.exception.code))
+        self.assertFalse((self.review / "round-1-answers.md").exists())
+
+    def test_the_review_prompt_points_at_the_batchs_answers(self):
+        cli("answers", "me/src", "round-1")
+        cmd = cli("prompt", "review", "round-1")[1].strip()
+        text = shlex.split(cmd)[shlex.split(cmd).index("-p") + 1]
+        self.assertIn(str(self.review / "round-1-answers.md"), text)
+        self.assertIn("never count it as scope creep", text)
+        self.assertIn("whether or not a run saw them", text)
+        self.assertNotIn("{answers}", text)
+        self.assertIn("--model claude-opus-5-5", cmd)
+
+    def test_no_review_prompt_without_saved_answers(self):
+        with self.assertRaises(SystemExit) as e:
+            cli("prompt", "review", "round-9")
+        self.assertIn("bench/setup.py answers", str(e.exception.code))
+
+
 class Readme(unittest.TestCase):
     text = (HERE / "README.md").read_text()
 
     def test_run_commands_come_from_setup_py(self):
-        for run in ("A", "B-clean", "B-answers"):
+        for run in ("A", "B-clean", "B-answers", "review round-1"):
             self.assertIn(f"bench/setup.py prompt {run}", self.text)
         self.assertNotIn("implement-spec The spec", self.text)
+        self.assertNotIn("Review all three", self.text)  # the review prompt lives in review/
         self.assertIn(
             "bench/setup.py copy-prep <owner>/nf-r2-default-1 <owner>/nf-r2-default-2 --yes",
             self.text,
