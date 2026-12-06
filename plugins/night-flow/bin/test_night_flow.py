@@ -5037,7 +5037,7 @@ class FreshRepo(RepoAndHome):
             {"stdout": "gh version 2.94.0 (2026-06-10)"},
             {"stdout": "[]"},  # no ruleset blocks the night
             {"stdout": "{}"},  # no classic branch protection
-            {"stdout": "1"},  # one GitHub Actions workflow
+            {"stdout": json.dumps(CI)},  # one GitHub Actions workflow
             {},  # the stop label
             {},  # tonight's label
             {"stdout": self.PR},  # gh pr create
@@ -6164,13 +6164,23 @@ def signed_in(*cmd, cwd=None, env=None):
     raise RuntimeError(f"{' '.join(cmd)} failed")
 
 
+CI = {"workflows": [{"path": ".github/workflows/ci.yml"}]}
+# GitHub's own workflows: listed by the API, but no workflow file runs a PR's checks (#180)
+DYNAMIC = {
+    "workflows": [
+        {"path": "dynamic/dependabot/dependabot-updates"},
+        {"path": "dynamic/pages/pages-build-deployment"},
+    ]
+}
+
+
 class PreFlight(unittest.TestCase):
     """#112: one check before the night, before any agent runs or money is spent."""
 
     def night(self, answers=None, run=signed_in):
         n = fix_night(gates=["true"])
         n.repo, n.state = "o/app", Path(tempfile.mkdtemp())
-        n.github = FakeGitHub({"actions/workflows": 1, **(answers or {})})
+        n.github = FakeGitHub({"actions/workflows": CI, **(answers or {})})
         n.warned = []
         n.warn = lambda line, *a, **k: n.warned.append(line)
         n.agent_run = mock.Mock()
@@ -6191,6 +6201,15 @@ class PreFlight(unittest.TestCase):
         n.open_night.assert_not_called()  # nothing pushed, no queue read
         n.agent_run.assert_not_called()
         return str(e.exception).splitlines()
+
+    def test_only_githubs_own_workflows_and_no_test_command_stops(self):
+        n = self.night({"actions/workflows": DYNAMIC})
+        n.cfg["gates"] = []
+        n.local_tests = lambda top: ([], None)
+        (line,) = self.stops(n)
+        self.assertIn("no CI in this repo", line)
+        self.assertEqual(nf.ci_workflows("o/app", FakeGitHub({"actions/workflows": DYNAMIC})), 0)
+        self.assertEqual(nf.ci_workflows("o/app", FakeGitHub({"actions/workflows": CI})), 1)
 
     def test_claude_signed_out_stops_before_any_agent(self):
         def out(*cmd, **k):
@@ -6331,7 +6350,7 @@ class PreFlight(unittest.TestCase):
                 "nameWithOwner": {"nameWithOwner": "o/app", "defaultBranchRef": {"name": "master"}},
                 "rulesets?": listed if blocked else [],
                 "rulesets/7": BLOCKING_RULESET,
-                "actions/workflows": 1,
+                "actions/workflows": CI,
                 "issue": [{"number": 4, "assignees": [{"login": "x"}]}],
             }
 
