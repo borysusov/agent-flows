@@ -76,6 +76,10 @@ State, logs and reports go to `~/.night-flow/<owner>-<repo>/<date>/`, never into
 
 In a terminal, `night-flow start` prints one line (where the log and report are) and then a live board: a header with the repo, night, cap and model and any setting that isn't a default, then a block per ticket. A done ticket's line shows its PR's full URL, which any terminal that makes links clickable opens. The board shows every state, wait, fix try and warning the log has: a stop's full reason (up to three lines, the rest in the report) and what happens next, a queued ticket that won't run tonight and why, a ticket's latest notes, and the night's warnings under the header. At the end it prints only a summary box (each merged PR's URL, each stop's reason) and `Next: /night-flow:morning`; the full report is in `report.md`. Piped to a file, and in `night.log`, it prints every line and the report instead.
 
+## The night branch
+
+A ticket's issue closes when its PR merges into `night/<id>`, but its code reaches the default branch only when you merge the night branch. Until then the report's first line and the end box say `night/<id> isn't on <default> yet`, with its PR once one is open; `/night-flow:morning` offers to open it, and helps with a rebase when the default branch moved and the PR conflicts. Nothing merges it for you.
+
 ## When a ticket stops
 
 The rest of the night goes on. A stopped ticket gets a comment (its reason, and the question if an agent asked one) and the `night-flow-stopped` label. When the night ends, the script undoes it: it closes its PR, deletes its `ticket/*` branch and worktree, and unassigns it. The next night then redoes it from the start like any other ticket, and the next prep asks the owner any question it stopped on. A ticket stopped by you (Ctrl+C) is kept for `night-flow start --resume`. A ticket stops when:
@@ -102,7 +106,7 @@ The rest of the night goes on. A stopped ticket gets a comment (its reason, and 
 - GitHub doesn't say which is the repo's default branch, which each night starts from;
 - the repo has no CI and no test command (see above).
 
-It warns, one line each, and goes on when no workflow runs on pull requests into `night/**`, a queued ticket is assigned to someone else, nothing keeps the machine awake, or `ANTHROPIC_API_KEY` is set.
+It warns, one line each, and goes on when an earlier night branch isn't on the default branch yet (its PR unmerged, or none opened), no workflow runs on pull requests into `night/**`, a queued ticket is assigned to someone else, nothing keeps the machine awake, or `ANTHROPIC_API_KEY` is set.
 
 Then it runs `setup` and the tests (`gates`, or the repo's own test command) once on the default branch, in a worktree of their own, for at most 15 minutes. If they already fail there, each agent gets their output in `.night-flow/already-failing.md` as not its own to fix, and the reviews don't count those failures as findings. A run cut off at 15 minutes, or a failing `setup`, is a warning.
 

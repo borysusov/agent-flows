@@ -406,6 +406,7 @@ class Waiting(unittest.TestCase):
         n.retry_cut_off = lambda: None  # Resume tests it, with no real git or GitHub
         n.protection = lambda: None  # BranchProtection tests it
         n.baseline = lambda: None  # DefaultBranchTests tests it
+        n.branch_state = lambda: None  # NightBranch tests it
         n.open_night = lambda: {"started": "x", "tickets": tickets}
         n.started, n.reviewed = {}, []
 
@@ -6560,6 +6561,101 @@ class Ports(unittest.TestCase):
         self.assertIn("portEnv", prep)
         ticket = (HERE.parent / "skills" / "ticket" / "SKILL.md").read_text()
         self.assertIn("listens on `$PORT`", ticket)
+
+
+class NightBranch(unittest.TestCase):
+    """#120: a merged ticket's issue closes, but its code is on the default branch only once
+    the night branch is: the start, the report and the end box say when it isn't yet."""
+
+    def setUp(self):
+        identity(self)
+        root = Path(tempfile.mkdtemp())
+        self.origin, self.top = root / "origin", root / "app"
+        git("init", "-q", "--bare", "-b", "main", str(self.origin), cwd=root)
+        git("clone", "-q", str(self.origin), str(self.top), cwd=root)
+        commit(self.top, {"app.js": "x = 1\n"}, "base")
+        git("push", "-q", "origin", "HEAD:refs/heads/main", cwd=self.top)
+        # 12-03: squash-merged by its PR; 12-04: nothing merged into it; 12-05: never merged
+        for night in ("night/2026-12-03", "night/2026-12-05"):
+            git("switch", "-qc", night, "main", cwd=self.top)
+            commit(self.top, {f"{night[-2:]}.js": "y\n"}, f"ticket of {night}")
+            git("push", "-q", "origin", f"HEAD:refs/heads/{night}", cwd=self.top)
+        git("push", "-q", "origin", "main:refs/heads/night/2026-12-04", cwd=self.top)
+        git("push", "-q", "origin", "main:refs/heads/night/2026-12-06", cwd=self.top)
+        git("fetch", "-q", "origin", cwd=self.top)
+        here = os.getcwd()
+        os.chdir(self.top)
+        self.addCleanup(os.chdir, here)
+        self.prs = [
+            {"headRefName": "night/2026-12-03", "state": "MERGED", "url": "https://pr/3"},
+            {"headRefName": "night/2026-12-05", "state": "CLOSED", "url": "https://pr/4"},
+            {"headRefName": "feature", "state": "OPEN", "url": "https://pr/9"},
+        ]
+
+    def test_an_unmerged_earlier_night_branch_gives_one_warning_line_at_start(self):
+        real = nf.core.run
+        n = PreFlight.night(self, {"headRefName": self.prs})
+        n.date, n.base = "2026-12-06", "night/2026-12-06"
+
+        def real_git(*cmd, **k):
+            return real(*cmd, **k) if cmd[0] == "git" else signed_in(*cmd, **k)
+
+        with patch_all("run", real_git):
+            n.preflight()
+        self.assertEqual(
+            n.warned,
+            [
+                "WARNING: night/2026-12-05 isn't on main yet: no PR yet; "
+                "/night-flow:morning opens one"
+            ],
+        )
+
+    def test_an_open_pr_is_named(self):
+        prs = [
+            *self.prs,
+            {"headRefName": "night/2026-12-05", "state": "OPEN", "url": "https://pr/5"},
+        ]
+        lines = nf.unmerged_nights(
+            "main", "night/2026-12-06", FakeGitHub({"headRefName": prs}), nf.core.run
+        )
+        self.assertEqual(lines, ["night/2026-12-05 isn't on main yet: merge its PR https://pr/5"])
+
+    def test_the_report_and_the_end_box_say_whether_the_night_branch_is_merged(self):
+        n = fix_night()
+        n.state = night_state({"1": {"title": "a", "status": "merged"}})
+        n.date, n.base, n.default = "2026-12-05", "night/2026-12-05", "main"
+        n.github = FakeGitHub({"headRefName": self.prs})
+        n.results = json.loads((n.state / "results.json").read_text())
+        n.branch_state()
+        report = nf.render_report(n.state)
+        line = "night/2026-12-05 isn't on main yet: no PR yet; /night-flow:morning opens one"
+        self.assertIn(line, report.splitlines())
+        b = fake_board()
+        box = nf.summary_box(
+            b, "/r.md", nf.Style(), 200, nf.branch_line(n.results["_night"]["nightBranch"])
+        )
+        self.assertTrue(any(line in row for row in box), box)
+        merged = {
+            "branch": "night/2026-12-03",
+            "default": "main",
+            "merged": True,
+            "pr": "https://pr/3",
+        }
+        self.assertEqual(nf.branch_line(merged), "night/2026-12-03 is on main (https://pr/3)")
+
+    def test_a_night_with_nothing_merged_says_nothing_about_its_branch(self):
+        n = fix_night()
+        n.state = night_state({"1": {"title": "a", "status": "stopped", "reason": "x"}})
+        n.results = json.loads((n.state / "results.json").read_text())
+        n.github = FakeGitHub({})
+        n.branch_state()
+        self.assertNotIn("isn't on", nf.render_report(n.state))
+        self.assertEqual(n.github.calls, [])
+
+    def test_morning_says_so_and_has_a_step_for_a_conflicting_pr(self):
+        morning = (HERE.parent / "skills" / "morning" / "SKILL.md").read_text()
+        self.assertIn("isn't on", morning)
+        self.assertIn("conflict", morning)
 
 
 if __name__ == "__main__":

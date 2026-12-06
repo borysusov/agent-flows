@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.4.30
+
+- The report's first line and the end box say whether the night branch is on the default branch yet, with its PR once one is open: a merged ticket's issue closes, but its code isn't on the default branch until then. `night-flow start` and `night-flow check` warn once for each earlier night branch that isn't merged. `/night-flow:morning` says so too, and has a step for a night PR that conflicts: a rebase, or a fix agent, on the owner's OK (#120).
+
 ## 0.4.29
 
 - Each ticket gets its own free port: every agent run, gate and setup in its worktree has it in `PORT` (or the variables in the new `portEnv` setting), and two tickets at once never share one. Prep checks that the repo's e2e config reads it, and with a fixed port says so and proposes `cap` 1 or a config change. The ticket skill starts servers on `$PORT` (#130).
