@@ -2,7 +2,6 @@
 and the default branch's own tests, run once so the agents know which failures aren't theirs."""
 
 import fnmatch
-import json
 import os
 import re
 import shutil
@@ -10,6 +9,7 @@ import signal
 import subprocess
 import sys
 
+from .agents import claude_signed_in
 from .github import PLAIN
 from .settings import test_command
 
@@ -297,11 +297,7 @@ def stop_lines(repo, base, tag, default, github=PLAIN, run_cmd=None):
     """Why a night of `repo` can't work, one line each, before any agent runs: claude signed
     out, gh too old, a rule that blocks the night's merges into `base` or its tag `tag`."""
     out = []
-    try:
-        signed_in = json.loads(run_cmd("claude", "auth", "status")).get("loggedIn")
-    except (RuntimeError, ValueError):
-        signed_in = False
-    if not signed_in:
+    if not claude_signed_in(run_cmd):
         out.append(
             "claude -p is not signed in. Run `claude auth login`, or for unattended nights "
             "`claude setup-token` and export CLAUDE_CODE_OAUTH_TOKEN"

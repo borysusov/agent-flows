@@ -95,6 +95,7 @@ The rest of the night goes on. A stopped ticket gets a comment (its reason, and 
 - the issue was edited after the night started (checked when the ticket starts, and again before its PR merges);
 - its branch has a commit night-flow didn't push (a person's), checked before each push and before the merge;
 - an agent run hit `maxBudgetUsd`;
+- a `claude -p` run failed twice in a row (a crash, the network, an API error): a failed run runs once more after a minute first;
 - CI takes over an hour, or GitHub refuses to merge a green PR (a rule that asks for a review, say);
 - a PR with no CI fails its gates or test command after `maxFixTries`, or has no test command to run.
 
@@ -117,7 +118,7 @@ No new ticket starts and running ones finish. The night stops when:
 
 - a new issue with the night's label is opened during the night. Other new issues don't stop it: the report lists them under "Opened during the night";
 - `setup` fails;
-- `claude -p` itself fails;
+- `claude -p` fails twice in a row and `claude auth status` says it is signed out;
 - a usage limit or GitHub rate limit resets after the `deadline` (or more than 5 hours away if no `deadline` is set).
 
 ## When someone changes things during a night

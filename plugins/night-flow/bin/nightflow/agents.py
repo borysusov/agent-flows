@@ -17,6 +17,7 @@ from .core import (
     TicketStop,
     cut,
     now,
+    pause,
     run,
     try_run,
     who,
@@ -203,15 +204,42 @@ def role_problem(role, wt, before, answer, tests, what, kind, may_skip, guard):
     return None
 
 
+def claude_signed_in(run_cmd=run):
+    """Whether `claude auth status` says claude -p is signed in."""
+    try:
+        return bool(json.loads(run_cmd("claude", "auth", "status")).get("loggedIn"))
+    except (RuntimeError, ValueError, AttributeError):
+        return False
+
+
+AGENT_RETRY = 60  # seconds before a failed claude -p runs once more: a network blip passes (#183)
+
+
+def retry_pause(seconds):
+    """The pause before that run: core's, looked up at the call, so tests can patch it."""
+    pause(seconds)
+
+
 class Runner:
     """Runs one `claude -p` for an agent and returns its structured answer. `launch(n, kind, wt,
     cmd)` starts the process and returns its CompletedProcess (the seam tests replace);
     `wait_for_usage(label, at)` waits out a usage limit or raises NightStop."""
 
-    def __init__(self, cfg, launch, wait_for_usage, log=None, spend=None):
+    def __init__(
+        self,
+        cfg,
+        launch,
+        wait_for_usage,
+        log=None,
+        spend=None,
+        pause=None,
+        signed_in=None,
+    ):
         self.cfg, self.launch, self.wait_for_usage = cfg, launch, wait_for_usage
         self.log = log or (lambda *a, **k: None)
         self.spend = spend or (lambda *a: None)
+        self.pause = pause or retry_pause
+        self.signed_in = signed_in or claude_signed_in
 
     def ask(self, n, wt, prompt, kind, schema=STATUS_SCHEMA, cfg=None):
         """One agent run, on `cfg` (a ticket's own, else the night's); return its structured
@@ -219,19 +247,22 @@ class Runner:
         to handle. claude -p itself failing:
         - maxBudgetUsd hit: TicketStop, only this ticket (or the review, or its fix) stops;
         - the usage limit: wait for its reset and run it again, or NightStop if that's too late;
-        - anything else (signed out, a crash): RuntimeError, and work() stops the night."""
+        - anything else (a crash, the network, an API error): run once more after AGENT_RETRY;
+          a second failure is a TicketStop, or a NightStop when claude is signed out (#183)."""
         cmd = agent_cmd(cfg or self.cfg, prompt, kind, wt, schema)
         label = f"{who(n)} {kind}"
-        for _ in range(USAGE_WAITS):
+        waits, failed = 0, False
+        while waits < USAGE_WAITS:
             self.log(f"#{n} {kind} run started")  # the report times each run from the log (#110)
             r = self.launch(n, kind, wt, cmd)
             try:
                 data = json.loads(r.stdout)
             except ValueError:
                 data = None
+            error = None
             if not isinstance(data, dict):
                 if not USAGE_LIMIT.search(r.stderr):
-                    raise RuntimeError(f"claude -p exit {r.returncode}: {r.stderr.strip()[-500:]}")
+                    error = f"claude -p exit {r.returncode}: {r.stderr.strip()[-500:]}"
                 data = {"result": r.stderr}
             else:
                 self.log(f"#{n} {kind} run: ${data.get('total_cost_usd', 0):.2f}")
@@ -247,8 +278,33 @@ class Runner:
                         )
                     )
                 if not hit_usage_limit(data):
-                    raise RuntimeError(f"claude -p failed: {run_text(data).strip()[-500:]}")
+                    error = f"claude -p failed: {run_text(data).strip()[-500:]}"
+            if error:
+                self.failed(n, kind, error, failed)
+                failed = True
+                continue
+            waits += 1
             self.wait_for_usage(label, usage_reset(data, now()))
         raise NightStop(
             Reason("usage", f"usage limit: {label} still refused after {USAGE_WAITS} waits")
         )
+
+    def failed(self, n, kind, error, before):
+        """claude -p failed with `error`: pause before the one more run, or, failed `before`
+        too, stop the ticket; signed out, the night."""
+        if not before:
+            self.log(
+                f"#{n} {kind} run failed, running it again in {AGENT_RETRY}s: {cut(error, 200)}",
+                kind="agent-error",
+            )
+            self.pause(AGENT_RETRY)
+            return
+        if not self.signed_in():
+            raise NightStop(
+                Reason(
+                    "agent-error",
+                    "claude -p is not signed in. Run `claude auth login`, or for unattended "
+                    f"nights `claude setup-token` and export CLAUDE_CODE_OAUTH_TOKEN ({error})",
+                )
+            )
+        raise TicketStop(Reason("agent-error", f"{kind} agent run failed twice: {error}"))
