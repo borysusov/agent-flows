@@ -52,6 +52,7 @@ from .preflight import (
 )
 from .queue import lane
 from .report import render_report
+from .report_html import PAGE, write_html
 from .settings import repo_dir, settings_lines, settings_short
 from .shipping import MergeMethods
 from .tickets import Tickets
@@ -316,8 +317,9 @@ class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):
                 f"log and report: {self.state} · settings: `night-flow config` · "
                 "Ctrl+C stops the night"
             )
-        with contextlib.suppress(FileNotFoundError):
-            (self.state / "report.md").unlink()  # from an earlier start: this one isn't done
+        for name in ("report.md", PAGE):  # from an earlier start: this one isn't done
+            with contextlib.suppress(FileNotFoundError):
+                (self.state / name).unlink()
         if getattr(self, "continued", None):
             snap = json.loads((self.state / "snapshot.json").read_text())
             merged = len(self.tickets.numbers("merged"))
@@ -461,22 +463,23 @@ class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):
         self.person_commits()
         self.clear_tmp()
         self.branch_state()
-        report = render_report(self.state)
-        (self.state / "report.md").write_text(report)
-        if self.view.fancy:  # on a terminal, only the night in a box: the report is in its file
+        (self.state / "report.md").write_text(render_report(self.state))
+        page = write_html(self.state) or self.state / "report.md"
+        paths = f"Page: {page}\nMarkdown: {self.state / 'report.md'}"
+        # never the full report, piped too: it is in its files (#110)
+        if self.view.fancy:  # on a terminal, the night in a box
             width = shutil.get_terminal_size().columns - 1
             branch = (self.results.get(NIGHT) or {}).get("nightBranch")
             follow = [follow_up_line(f) for f in merged_follow_ups(read_night(self.state).follow)]
             box = summary_box(
                 self.board(),
-                self.state / "report.md",
+                page,
                 self.view.style,
                 width,
                 branch_line(branch) if branch else None,
                 follow,
             )
-            self.view.print("\n" + "\n".join(box) + "\nNext: `/night-flow:morning`")
-        else:  # piped or logged: the whole report, as before
-            self.view.print("\n" + report)
+            self.view.print("\n" + "\n".join(box))
+        self.view.print(f"{paths}\nNext: `/night-flow:morning`")
         # any stop, this start's or an earlier start's of the same night
         return 1 if self.stops or self.tickets.any_stop() else 0

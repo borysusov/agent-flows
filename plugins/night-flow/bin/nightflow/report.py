@@ -28,6 +28,25 @@ def next_step(entry):
     return "; the next night redoes it" if entry.get("cleaned") else ""
 
 
+def ticket_notes(v):
+    """What the report says after a ticket's line, in order: no CI, changed tests, a calm
+    machine, by-hand criteria, its stop reason and what comes next, outside checks."""
+    notes = []
+    if "noCi" in v:
+        notes.append(no_ci_text(v["noCi"])[3:])  # without its leading " — "
+    if v.get("changedTests"):
+        notes.append(f"changed existing tests: {', '.join(v['changedTests'])}")
+    if v.get("calm"):
+        notes.append(calm_text(v["calm"]))
+    if v.get("noTests"):
+        notes.append("no automated tests: criteria are by hand")
+    if v.get("status") == "stopped":
+        notes.append(f"{v['reason']}{next_step(v)}")
+    if v.get("outsideChecks"):
+        notes.append(f"outside checks, not gating: {', '.join(v['outsideChecks'])}")
+    return notes
+
+
 def render_report(state):
     t = read_night(state)
     results, night, snap = t.results, t.night, t.snap
@@ -57,17 +76,7 @@ def render_report(state):
                 if v.get("tmp"):
                     runs_text += f"; temp folder {v['tmp']}"
                 setup = f" [{setup_text(v['setup'])}]" if "setup" in v else ""
-                extra = f" — {v['reason']}{next_step(v)}" if status == "stopped" else ""
-                if v.get("noTests"):
-                    extra = " — no automated tests: criteria are by hand" + extra
-                if v.get("calm"):
-                    extra = f" — {calm_text(v['calm'])}" + extra
-                if v.get("outsideChecks"):
-                    extra += f" — outside checks, not gating: {', '.join(v['outsideChecks'])}"
-                if v.get("changedTests"):
-                    extra = f" — changed existing tests: {', '.join(v['changedTests'])}" + extra
-                if "noCi" in v:
-                    extra = no_ci_text(v["noCi"]) + extra
+                extra = "".join(f" — {x}" for x in ticket_notes(v))
                 lines.append(
                     f"- #{k} {v.get('title', '')} {v.get('pr', '')} ({runs_text}){setup}{extra}"
                 )

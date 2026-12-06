@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.4.33
+
+- Each night gets `report.html` beside `report.md`: one self-contained page (no JavaScript, nothing loaded from outside, light and dark, fits a phone) with the counts, a card per ticket with each step's time and cost and its stop reason in full, a timeline, the night review and its fix, follow-ups, gaps and links to the raw files. Step times come from `night.log`, which now logs each agent run's start, never from a run file's `duration_ms`. `/night-flow:morning` offers to open it and adds its own notes (`morning.md`) and risk split to it; `night-flow clean` keeps both. The end of a night never prints the full report, piped either: the box on a terminal, then where the page and `report.md` are (#110).
+
 ## 0.4.32
 
 - Agents list what they find outside their ticket (a bug elsewhere, a missing test, a cleanup) as `followUps`, each a title and one line, instead of doing it. The report and the end box list them, the same title once with every ticket that found it, and `/night-flow:morning` offers to file each as an issue (#118).

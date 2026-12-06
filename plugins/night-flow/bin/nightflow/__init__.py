@@ -17,6 +17,7 @@ from .preflight import *  # noqa: F403
 from .queue import *  # noqa: F403
 from .report import *  # noqa: F403
 from .report_gaps import *  # noqa: F403
+from .report_html import *  # noqa: F403
 from .settings import *  # noqa: F403
 from .shipping import *  # noqa: F403
 from .tickets import *  # noqa: F403

@@ -223,6 +223,7 @@ class Runner:
         cmd = agent_cmd(cfg or self.cfg, prompt, kind, wt, schema)
         label = f"{who(n)} {kind}"
         for _ in range(USAGE_WAITS):
+            self.log(f"#{n} {kind} run started")  # the report times each run from the log (#110)
             r = self.launch(n, kind, wt, cmd)
             try:
                 data = json.loads(r.stdout)
