@@ -6461,13 +6461,16 @@ class WorktreeFiles(unittest.TestCase):
             env = nf.worktree_env(self.wt)
         self.assertTrue((self.wt / ".venv" / "bin" / "python").exists())
         self.assertEqual(env["VIRTUAL_ENV"], str(self.wt / ".venv"))
+        self.assertEqual(env["PYTHONDONTWRITEBYTECODE"], "1")
         self.assertNotIn(str(owner / "bin"), env["PATH"].split(os.pathsep))
         self.assertEqual(show({**mine, **env}), "worktree")
         self.assertEqual(git("status", "--porcelain", cwd=self.wt), "M app.py")  # .venv ignored
 
     def test_without_a_venv_the_owner_s_is_still_left_out(self):
         env = nf.worktree_env(self.wt, {"VIRTUAL_ENV": "/o/venv", "PATH": "/o/venv/bin:/usr/bin"})
-        self.assertEqual(env, {"VIRTUAL_ENV": None, "PATH": "/usr/bin"})
+        self.assertEqual(
+            env, {"VIRTUAL_ENV": None, "PATH": "/usr/bin", "PYTHONDONTWRITEBYTECODE": "1"}
+        )
 
 
 if __name__ == "__main__":

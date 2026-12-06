@@ -14,6 +14,8 @@ from .core import NIGHT, VENV, elapsed, run, try_run
 from .github import gh_json
 from .settings import repo_dir
 
+NO_BYTECODE = {"PYTHONDONTWRITEBYTECODE": "1"}  # no __pycache__ an agent could commit
+
 
 def worktree_env(wt, environ=None):
     """What a command in the worktree `wt` runs with, on top of the environment: never the
@@ -29,13 +31,14 @@ def worktree_env(wt, environ=None):
     ]
     venv = Path(wt) / VENV
     if not (venv / "bin" / "python").exists():
-        return {"VIRTUAL_ENV": None, "PATH": os.pathsep.join(path)}
+        return {"VIRTUAL_ENV": None, "PATH": os.pathsep.join(path), **NO_BYTECODE}
     # its own code first, also from a test file in a subfolder (src/ for a src layout)
     code = [str(d) for d in (Path(wt), Path(wt) / "src") if d.is_dir()]
     return {
         "VIRTUAL_ENV": str(venv),
         "PATH": os.pathsep.join([str(venv / "bin"), *path]),
         "PYTHONPATH": os.pathsep.join(code),
+        **NO_BYTECODE,
     }
 
 
@@ -69,7 +72,8 @@ def exclude_night_folder():
     exclude = Path(run("git", "rev-parse", "--git-path", "info/exclude"))
     exclude.parent.mkdir(parents=True, exist_ok=True)
     have = exclude.read_text() if exclude.exists() else ""
-    for folder in (".night-flow/", f"/{VENV}/"):  # a Python worktree's venv, too (#116)
+    # a Python worktree's venv and bytecode, too (#116)
+    for folder in (".night-flow/", f"/{VENV}/", "__pycache__/"):
         if folder not in have.splitlines():
             with open(exclude, "a") as f:
                 f.write(f"\n{folder}\n")
