@@ -1080,6 +1080,7 @@ class CiAndGateTries(unittest.TestCase):
         n.rebase = mock.Mock(return_value=None)
         n.wait = mock.Mock(side_effect=results)
         n.fix_ci = mock.Mock(return_value=None)
+        n.state = Path(tempfile.mkdtemp())  # its wt/: "." below is not in it, so nothing goes
         with (
             mock.patch.object(nf, "run", lambda *c, cwd=None: "https://pr/1"),
             mock.patch.object(nf, "gh", lambda *a, **k: "https://pr/1"),
@@ -4811,7 +4812,8 @@ class Workspace(unittest.TestCase):
         self.assertGreater(len(named), 10)
         self.assertEqual(named - set(nf.HANDOFF.values()), set())
 
-    def test_a_leftover_folder_doesnt_stop_a_ticket_or_the_review_worktree(self):
+    def repo(self):
+        """A real repo with one commit, as the current folder; return the night's wt/ root."""
         identity(self)
         repo = Path(tempfile.mkdtemp()) / "app"
         repo.mkdir()
@@ -4819,23 +4821,37 @@ class Workspace(unittest.TestCase):
         commit(repo, {"a.txt": "a\n"}, "base")
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(repo)
-        state = Path(tempfile.mkdtemp())
+        return Path(tempfile.mkdtemp()) / "wt"
+
+    def test_a_leftover_folder_doesnt_stop_a_ticket_or_the_review_worktree(self):
+        root = self.repo()
         for name, add in (("7", ("-B", "ticket/7-x", "main")), ("review", ("--detach", "main"))):
-            wt = state / "wt" / name
+            wt = root / name
             (wt / "node_modules").mkdir(parents=True)  # an earlier run's, unknown to git
-            nf.open_worktree(wt, *add)
+            nf.open_worktree(wt, root, *add)
             self.assertEqual((wt / "a.txt").read_text(), "a\n")
             self.assertFalse((wt / "node_modules").exists())
-            nf.close_worktree(wt)
+            nf.close_worktree(wt, root)
             self.assertFalse(wt.exists())
+        self.assertNotIn(str(root), git("worktree", "list", cwd=Path.cwd()))
 
-    def test_closing_never_deletes_a_folder_outside_a_nights_wt(self):
-        checkout = Path(tempfile.mkdtemp()) / "app"
-        (checkout / "src").mkdir(parents=True)
-        with mock.patch.object(nf, "try_run", mock.Mock()):
-            nf.close_worktree(checkout)
-            nf.close_worktree(Path("."))
-        self.assertTrue((checkout / "src").is_dir())
+    def test_closing_touches_nothing_outside_the_nights_own_wt(self):
+        root = self.repo()
+        linked = Path(tempfile.mkdtemp()) / "linked"  # a linked worktree, like a session's own
+        git("worktree", "add", "-q", "--detach", str(linked), "main", cwd=Path.cwd())
+        elsewhere = Path(tempfile.mkdtemp()) / "wt" / "7"  # a wt/ folder, but not this night's
+        (elsewhere / "src").mkdir(parents=True)
+        for path in (Path("."), linked, elsewhere, root, root / ".." / "x"):
+            nf.close_worktree(path, root)
+        self.assertTrue((Path.cwd() / "a.txt").exists())
+        self.assertTrue((linked / "a.txt").exists())
+        self.assertIn(str(linked.resolve()), git("worktree", "list", cwd=Path.cwd()))
+        self.assertTrue((elsewhere / "src").is_dir())
+        os.chdir(linked)  # "." is now the linked worktree itself
+        nf.close_worktree(Path("."), root)
+        self.assertTrue((linked / "a.txt").exists())
+        with self.assertRaises(RuntimeError):
+            nf.open_worktree(Path("."), root, "--detach", "main")
 
 
 class StatusFile(unittest.TestCase):
