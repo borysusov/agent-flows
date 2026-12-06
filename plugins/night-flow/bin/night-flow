@@ -75,6 +75,9 @@ FIX_SCHEMA = with_fields(
 POLL = int(os.environ.get("NIGHT_FLOW_POLL", "10"))
 STOP_LABEL = "night-flow-stopped"  # own label, so it never mixes with a repo's needs-human
 SOLO = "night-flow:solo"  # set by prep: the ticket runs with no other ticket beside it
+MODEL_SONNET = "night-flow:model-sonnet"  # set by prep: SONNET for the ticket's tests and build
+TESTS_OFF = "night-flow:tests-off"  # set by prep: no separate test writer for the ticket
+SONNET = "claude-sonnet-5-5"
 CI_TIMEOUT = 3600  # seconds a PR may wait for checks before its ticket stops
 NUDGE_AFTER = 60  # seconds a green, CLEAN PR may sit unmerged before the script merges it itself
 STALL_LIMIT = 12 * 60  # seconds a PR may sit with its checks done and nothing changing
@@ -222,6 +225,36 @@ def model_for(cfg, kind):
     """The model for one agent run: the role's own, else `model`. A rebase agent is a fix agent."""
     role = "fix" if kind == "rebase" else kind
     return cfg["models"].get(role, cfg["model"])
+
+
+def ticket_cfg(cfg, labels):
+    """The config for one ticket: its labels override the night's, for this ticket only."""
+    out = dict(cfg)
+    if MODEL_SONNET in labels:
+        out["models"] = {**cfg["models"], "tests": SONNET, "build": SONNET}
+    if TESTS_OFF in labels:
+        out["testWriter"] = False
+    return out
+
+
+def unknown_labels(cfg, labels):
+    """A ticket's night-flow: labels that mean nothing to the script, e.g. a typo."""
+    known = {cfg["label"], SOLO, MODEL_SONNET, TESTS_OFF}
+    return sorted(x for x in labels if x.startswith("night-flow:") and x not in known)
+
+
+def ticket_setup(cfg):
+    """What a ticket runs with, for results.json and the report: the test writer's model (None:
+    no test writer) and the implementer's."""
+    return {
+        "tests": model_for(cfg, "tests") if cfg["testWriter"] else None,
+        "build": model_for(cfg, "build"),
+    }
+
+
+def setup_text(setup):
+    tests = f"tests {setup['tests']}" if setup["tests"] else "no test writer"
+    return f"{tests}, build {setup['build']}"
 
 
 def agent_cmd(cfg, prompt, kind, wt, schema=STATUS_SCHEMA):
@@ -1082,7 +1115,13 @@ class Night:
         try_run("git", "worktree", "remove", "--force", str(wt))
         run("git", "worktree", "prune")
         run("git", "worktree", "add", "-B", branch, str(wt), f"origin/{self.base}")
-        self.record(n, title=issue["title"], branch=branch, status="running")
+        cfg = ticket_cfg(self.cfg, issue["labels"])
+        unknown = unknown_labels(self.cfg, issue["labels"])
+        if unknown:
+            self.log(f"#{n} ignoring unknown label(s): {', '.join(unknown)}")
+        setup = ticket_setup(cfg)
+        self.log(f"#{n} {setup_text(setup)}")
+        self.record(n, title=issue["title"], branch=branch, status="running", setup=setup)
         changed = self.write_ticket(n, wt)
         if changed:
             return self.skip(n, changed)
@@ -1090,10 +1129,10 @@ class Night:
             r = try_run(self.cfg["setup"], cwd=wt)
             if r.returncode:
                 return self.stop_night(f"#{n} setup failed: {r.stdout[-500:]}{r.stderr[-500:]}", n)
-        if self.cfg["testWriter"]:
+        if cfg["testWriter"]:
             # 1. a test writer commits failing acceptance tests from the ticket alone (no code yet)
             start = run("git", "rev-parse", "HEAD", cwd=wt)
-            out = self.claude(n, wt, f"/night-flow:tests {n}", "tests")
+            out = self.claude(n, wt, f"/night-flow:tests {n}", "tests", cfg=cfg)
             if out["status"] != "done":
                 return self.skip(n, f"test writer says {out['status']}: {out['message']}")
             tests = run("git", "diff", "--name-only", f"{start}..HEAD", cwd=wt).splitlines()
@@ -1103,12 +1142,12 @@ class Night:
         else:
             # the implementer writes the acceptance tests itself, so there are none to guard
             (wt / NO_TEST_WRITER).write_text(
-                "No test writer ran tonight: write this ticket's acceptance tests yourself first.\n"
+                "No test writer ran for this ticket: write its acceptance tests yourself first.\n"
             )
             tests = []
         # 2. a separate implementer makes them pass, and may not touch the test writer's tests
         tests_head = run("git", "rev-parse", "HEAD", cwd=wt)
-        out = self.claude(n, wt, f"/night-flow:ticket {n}", "build")
+        out = self.claude(n, wt, f"/night-flow:ticket {n}", "build", cfg=cfg)
         if out["status"] != "done":
             return self.skip(n, f"agent says {out['status']}: {out['message']}")
         if run("git", "rev-list", "--count", f"{tests_head}..HEAD", cwd=wt) == "0":
@@ -1291,13 +1330,14 @@ class Night:
         if notes:
             (wt / ".night-flow" / "notes.md").write_text(notes[-1].strip() + "\n")
 
-    def claude(self, n, wt, prompt, kind, schema=STATUS_SCHEMA):
-        """One agent run; return its structured answer (status, message, ...). The agent answering
-        blocked or question is the caller's to handle. claude -p itself failing:
+    def claude(self, n, wt, prompt, kind, schema=STATUS_SCHEMA, cfg=None):
+        """One agent run, on `cfg` (a ticket's own, else the night's); return its structured answer
+        (status, message, ...). The agent answering blocked or question is the caller's to handle.
+        claude -p itself failing:
         - maxBudgetUsd hit: TicketStop, only this ticket (or the review, or its fix) stops;
         - the usage limit: wait for its reset and run it again, or NightStop if that's too late;
         - anything else (signed out, a crash): RuntimeError, and work() stops the night."""
-        cmd = agent_cmd(self.cfg, prompt, kind, wt, schema)
+        cmd = agent_cmd(cfg or self.cfg, prompt, kind, wt, schema)
         label = f"#{n} {kind}" if isinstance(n, int) else f"{n} {kind}"
         for _ in range(USAGE_WAITS):
             r = self.agent_run(n, kind, label, wt, cmd)
@@ -1502,8 +1542,11 @@ def render_report(state):
             lines.append(f"## {status.capitalize()} ({len(rows)})")
             for k, v in sorted(rows.items(), key=lambda kv: int(kv[0])):
                 runs = ", ".join(f"{kind} ${c:.2f}" for kind, c in costs.get(k, []))
+                setup = f" [{setup_text(v['setup'])}]" if "setup" in v else ""
                 extra = f" — {v['reason']}" if status == "stopped" else ""
-                lines.append(f"- #{k} {v.get('title', '')} {v.get('pr', '')} ({runs}){extra}")
+                lines.append(
+                    f"- #{k} {v.get('title', '')} {v.get('pr', '')} ({runs}){setup}{extra}"
+                )
             lines.append("")
     rest = [n for n in snap["tickets"] if str(n) not in results]
     if rest:

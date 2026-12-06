@@ -676,10 +676,12 @@ class CiAndGateTries(unittest.TestCase):
 
 
 class TestWriterSwitch(unittest.TestCase):
-    def build(self, ship=("https://pr/1", None), **cfg):
+    def build(self, ship=("https://pr/1", None), labels=(), **cfg):
         n = fix_night(**cfg)
         n.state = Path(tempfile.mkdtemp())
         n.lock, n.results, n.stops = threading.Lock(), {}, []
+        n.lines = []
+        n.log = n.lines.append
         n.write_ticket = lambda num, wt: (wt / ".night-flow").mkdir(parents=True) and None
         n.claude = mock.Mock(return_value={"status": "done", "message": "ok"})
         n.gates_fixed = mock.Mock(return_value=None)
@@ -695,7 +697,7 @@ class TestWriterSwitch(unittest.TestCase):
             mock.patch.object(nf, "gh", mock.Mock(return_value="")),
             mock.patch.object(nf, "try_run", mock.Mock()),
         ):
-            n.build_ticket({"number": 1, "title": "Sum"})
+            n.build_ticket({"number": 1, "title": "Sum", "labels": list(labels)})
         return n
 
     def test_default_runs_the_test_writer_then_the_code_writer(self):
@@ -730,6 +732,60 @@ class TestWriterSwitch(unittest.TestCase):
         for bad in (0, -1, "2", True, 1.5):
             self.assertIsNotNone(nf.config_error({**nf.DEFAULTS, "cap": bad}), bad)
         self.assertIsNone(nf.config_error({**nf.DEFAULTS, "cap": 1}))
+
+    def models(self, n):
+        """(kind, model) of each agent run."""
+        return [
+            (c.args[3], nf.model_for(c.kwargs["cfg"], c.args[3])) for c in n.claude.call_args_list
+        ]
+
+    def test_no_labels_runs_on_the_night_config(self):
+        n = self.build(models={"build": "m-build"})
+        self.assertEqual(self.models(n), [("tests", nf.DEFAULTS["model"]), ("build", "m-build")])
+        self.assertEqual(
+            n.results["1"]["setup"], {"tests": nf.DEFAULTS["model"], "build": "m-build"}
+        )
+
+    def test_model_sonnet_label_runs_tests_and_build_on_sonnet(self):
+        n = self.build(labels=["night-flow:tonight", "night-flow:model-sonnet"])
+        self.assertEqual(self.models(n), [("tests", nf.SONNET), ("build", nf.SONNET)])
+        self.assertEqual(n.results["1"]["setup"], {"tests": nf.SONNET, "build": nf.SONNET})
+
+    def test_tests_off_label_skips_the_test_writer(self):
+        n = self.build(labels=["night-flow:tests-off"])
+        self.assertEqual([c.args[3] for c in n.claude.call_args_list], ["build"])
+        self.assertTrue((n.state / "wt" / "1" / ".night-flow" / "no-test-writer.md").exists())
+        self.assertEqual(n.ship.call_args.args[5], [])
+        self.assertIsNone(n.results["1"]["setup"]["tests"])
+
+    def test_labels_change_one_ticket_only(self):
+        n = self.build(labels=["night-flow:model-sonnet", "night-flow:tests-off"])
+        self.assertEqual(n.cfg["models"], {})
+        self.assertIs(n.cfg["testWriter"], True)
+        cfg = nf.ticket_cfg(n.cfg, ["night-flow:model-sonnet"])
+        self.assertEqual(nf.model_for(cfg, "fix"), nf.DEFAULTS["model"])
+        self.assertEqual(nf.model_for(cfg, "review"), nf.DEFAULTS["model"])
+
+    def test_an_unknown_night_flow_label_is_ignored_with_a_log_line(self):
+        n = self.build(labels=["night-flow:tonight", "night-flow:model-sonet", "lane:a", "bug"])
+        self.assertEqual(
+            self.models(n), [("tests", nf.DEFAULTS["model"]), ("build", nf.DEFAULTS["model"])]
+        )
+        self.assertIn("#1 ignoring unknown label(s): night-flow:model-sonet", n.lines)
+        self.assertEqual(
+            nf.unknown_labels(
+                {**nf.DEFAULTS, "label": "nightly"}, ["night-flow:tonight", "nightly"]
+            ),
+            ["night-flow:tonight"],
+        )
+
+    def test_the_report_shows_each_tickets_setup(self):
+        n = self.build(labels=["night-flow:model-sonnet", "night-flow:tests-off"])
+        report = nf.render_report(n.state)
+        self.assertIn(f"[no test writer, build {nf.SONNET}]", report)
+        n = self.build()
+        report = nf.render_report(n.state)
+        self.assertIn(f"[tests {nf.DEFAULTS['model']}, build {nf.DEFAULTS['model']}]", report)
 
     def test_test_writer_must_be_true_or_false(self):
         self.assertIsNotNone(nf.config_error({**nf.DEFAULTS, "testWriter": "no"}))

@@ -11,7 +11,7 @@ It follows the shape of Matt Pocock's [`implement-spec`](https://github.com/matt
 The **Kind** column says what does each step:
 
 - **deterministic**: plain code with fixed rules: the script (`bin/night-flow`), the safety hook, or GitHub (your ruleset and CI). The same input gives the same result; no model is involved.
-- **LLM agent `<role>`**: a language model working alone: a fresh `claude -p` (Claude Code's non-interactive mode) with one skill or prompt, a dollar cap per run (`maxBudgetUsd`) and a fixed answer (`done`, `blocked` or `question`). Its role picks the model: `models.<role>`, else `model`. The script checks what it did before anything ships.
+- **LLM agent `<role>`**: a language model working alone: a fresh `claude -p` (Claude Code's non-interactive mode) with one skill or prompt, a dollar cap per run (`maxBudgetUsd`) and a fixed answer (`done`, `blocked` or `question`). Its role picks the model: `models.<role>`, else `model`; a ticket's own labels can change it for that ticket ([Per-ticket labels](#per-ticket-labels)). The script checks what it did before anything ships.
 - **LLM, with you**: a skill you run in your own Claude session. It uses that session's model; `.night-flow.json` doesn't set it.
 - **you**: a person decides.
 
@@ -19,8 +19,8 @@ The **Kind** column says what does each step:
 
 | Step | What happens | Kind |
 |---|---|---|
-| `/night-flow:prep` | Reads the `ready-for-agent` tickets, checks each one, grills you on what's open, posts your answers and the `## night-flow notes` comment, sets lanes by the files each ticket touches, marks the tickets that must run alone, asks you about tickets that change data outside the repo, suggests the night's `cap`. | LLM, with you |
-| Tonight's set | You OK the set, its size and the cap; only then prep adds the night's `label`, `lane:*` and `night-flow:solo`. | you |
+| `/night-flow:prep` | Reads the `ready-for-agent` tickets, checks each one, grills you on what's open, posts your answers and the `## night-flow notes` comment, sets lanes by the files each ticket touches, marks the tickets that must run alone, asks you about tickets that change data outside the repo, suggests the night's `cap`, proposes each ticket's model and test writer. | LLM, with you |
+| Tonight's set | You OK the set, its size and the cap; only then prep adds the night's `label`, `lane:*` and the [per-ticket labels](#per-ticket-labels). | you |
 | `! night-flow setup` (once) | Writes a `night-flow` launcher to `~/.local/bin` that runs the newest installed version. | deterministic |
 
 ### Start of the night (`night-flow start`)
@@ -44,8 +44,8 @@ The **Kind** column says what does each step:
 | Claim | Assigns the issue to you; a worktree on `ticket/<n>-<slug>` from the night branch. | deterministic |
 | Ticket files | Writes `.night-flow/ticket.md`, `spec.md`, `notes.md` and `tonight.md`, with only comments from people with write access. A ticket whose text changed since the snapshot stops. | deterministic |
 | `setup` | Your command, once in the new worktree. If it fails, the night stops. | deterministic |
-| Acceptance tests | `/night-flow:tests` commits failing tests from the ticket alone. Skipped with `testWriter: false`. | LLM agent `tests` |
-| Code | `/night-flow:ticket` makes the tests pass. With `testWriter: false` it writes the tests first. | LLM agent `build` |
+| Acceptance tests | `/night-flow:tests` commits failing tests from the ticket alone. Skipped with `testWriter: false` or the ticket's `night-flow:tests-off`. | LLM agent `tests` |
+| Code | `/night-flow:ticket` makes the tests pass. With no test writer it writes the tests first. | LLM agent `build` |
 | Check each agent | New commits, no acceptance test changed ([table below](#what-the-script-checks-after-each-agent)). | deterministic |
 | `gates` | Your commands, in the worktree, after the implementer and after each CI fix. | deterministic |
 | Gate fix | A gate failed: up to `maxFixTries` runs for the ticket in all. | LLM agent `fix` |
@@ -178,7 +178,7 @@ In the target repo:
 - Night agents run with the repo's settings only (`claude -p --setting-sources project --strict-mcp-config`, night-flow itself loaded with `--plugin-dir`). Your own skills, hooks and MCP servers don't reach them; they were about 18k tokens on every agent start. What the repo needs goes in the repo itself, committed: hooks in `.claude/settings.json` (`settings.local.json` is skipped too), MCP servers in `.mcp.json`, which the script passes with `--mcp-config` so they load without the usual approval. The script doesn't use `--bare`, because that would also skip night-flow's guard hook.
 - Repo settings: allow auto-merge and rebase merging.
 - A ruleset on `refs/heads/night/**` that requires a PR and your CI checks. `night-flow start` refuses to run without it, because without required checks auto-merge would merge at once.
-- Labels: `ready-for-agent` on written tickets; the evening prep puts the night's `label` and `lane:<name>` on the ones that run tonight, and `night-flow:solo` on the ones that must run alone. Dependencies use GitHub's "blocked by"; tickets of one spec are its sub-issues (or say `## Parent #N`).
+- Labels: `ready-for-agent` on written tickets; the evening prep puts the night's `label` and `lane:<name>` on the ones that run tonight, and the [per-ticket labels](#per-ticket-labels) it agreed with you. Dependencies use GitHub's "blocked by"; tickets of one spec are its sub-issues (or say `## Parent #N`).
 
 On the machine:
 
@@ -224,15 +224,27 @@ State (worktrees, logs, per-run JSON with cost, report) goes to `~/.night-flow/<
 | `label` | `"night-flow:tonight"` | The label that marks tonight's tickets. Prep puts it on them; `night-flow start` creates it if it's missing. |
 | `cap` | `2` | How many tickets run at once; `night-flow start --cap N` overrides it for one night. Tickets in one `lane:*` still run one after another, and a `night-flow:solo` ticket runs alone. 3 is fine on a 16 GB Mac: each agent takes about 200–400 MB. |
 | `model` | `"claude-opus-5-5"` | The model of every agent role not set in `models`. |
-| `models` | `{}` | One model per role: `tests` (test writer), `build` (implementer), `fix` (gate fix, CI fix, rebase and review fix agents), `review` (the end-of-night review). A role not listed uses `model`; an unknown role stops `night-flow start`. Prep and morning run in your own session and use its model. |
+| `models` | `{}` | One model per role: `tests` (test writer), `build` (implementer), `fix` (gate fix, CI fix, rebase and review fix agents), `review` (the end-of-night review). A role not listed uses `model`; an unknown role stops `night-flow start`. A ticket's `night-flow:model-sonnet` overrides `tests` and `build` for that ticket. Prep and morning run in your own session and use its model. |
 | `maxBudgetUsd` | `5` | A dollar cap for **each agent run**, not for a ticket or the night: the script passes it to every `claude -p` as `--max-budget-usd`. A ticket that merges takes 2 runs (1 with `testWriter: false`) plus one per fix try, and the night adds the review and its fix. So 10 tickets with no fix tries can cost up to 20 × $5 = $100; nothing caps the night as a whole. A run that hits the cap stops only its ticket: `TICKET STOPPED: #3 build agent run hit maxBudgetUsd ($5)`, with the usual comment and label; the rest of the night goes on. For the review, the report says the review hit the cap; for the review fix, the fix stops. |
 | `maxFixTries` | `2` | Agent runs per kind of problem on one ticket: the rebase agent per rebase conflict, the fix agent for red CI and, separately, for failed gates (one count for all of the ticket's gate failures). 0 stops the ticket at the first problem. |
 | `gates` | `[]` | Shell commands run in the worktree after the implementer (or the review fix agent) and after each CI fix, before the push. A non-zero exit gets fix tries, then stops the ticket. |
 | `setup` | `""` | One shell command run once in each new worktree (each ticket, and the review fix), for example `npm ci`. If it fails on a ticket, the night stops; on the review fix, only the fix stops. |
-| `testWriter` | `true` | `false` runs without the test writer: the implementer writes the acceptance tests (by the same rules, committed before the code) and then the code. With no separate test writer there are no tests to guard, so the "no acceptance test changed" checks are skipped. The report and `results.json` (`_night.testWriter`) say which mode the night ran in. |
+| `testWriter` | `true` | `false` runs without the test writer: the implementer writes the acceptance tests (by the same rules, committed before the code) and then the code. With no separate test writer there are no tests to guard, so the "no acceptance test changed" checks are skipped. The report and `results.json` (`_night.testWriter`) say which mode the night ran in. A ticket's `night-flow:tests-off` turns it off for that ticket alone; the report shows each ticket's setup. |
 | `deadline` | none | A local time, `"HH:MM"`: no new ticket starts after it. It's the first such time after `night-flow start`, so `"07:00"` started at 22:00 means the next morning. Running tickets finish, the review runs, and the report lists the rest as "Not started: deadline". A usage limit or GitHub rate limit is waited out only if it resets before the deadline; with no deadline, only if it resets within 5 hours. It belongs to the laptop, not the repo, and moves to a per-laptop config when that exists (#13). |
 
 A wrong `cap`, `maxFixTries`, `testWriter`, `deadline` or `models` stops `night-flow start` with one line. Other keys are ignored without a warning, so check the spelling.
+
+### Per-ticket labels
+
+Prep proposes them and adds them on your OK; the script reads them when the ticket starts.
+
+| Label | What it does |
+|---|---|
+| `night-flow:solo` | The ticket starts only when no other ticket runs, and nothing starts beside it until it ends. For tickets that measure timing, use real hardware or real local data, or hold one shared resource (a port, a local database, a service account). |
+| `night-flow:model-sonnet` | `claude-sonnet-5-5` for this ticket's test writer and implementer, whatever `model` and `models` say. Its fix agents and the review keep the night's models. |
+| `night-flow:tests-off` | No separate test writer for this ticket: the implementer writes the acceptance tests, as with `testWriter: false`. |
+
+Any other `night-flow:` label (apart from the night's `label`) is ignored, with a log line. A ticket without these labels runs on `.night-flow.json` as before. On small tickets with exact acceptance criteria, bench round 2 found Sonnet and no separate test writer gave the same quality for much less, so prep proposes them for simple tickets and keeps the defaults for vague or risky ones.
 
 `NIGHT_FLOW_POLL=<seconds>` in the environment (default 10) sets how often the script checks a PR, the deadline and a freed slot.
 
@@ -256,11 +268,12 @@ In a Claude session in the target repo: `/night-flow:prep`. It is the gate: only
 - It marks the tickets that must run alone, whatever files they touch (they measure timing or performance, check real hardware or real local data, or use one shared outside resource such as a port, a local database or a service account), with one line of why each. On your OK they get `night-flow:solo`.
 - It lists the tickets that change data outside the repo, which a night can't easily undo (a local store or database, files in the home folder, a remote service), and asks you about each: run it tonight, or leave it out.
 - It suggests the night's `cap`, with one line of why: how heavy each ticket's checks are, how many lanes can really run side by side, and the machine's memory. You confirm or change it.
-- It proposes tonight's set (you decide its size; it lists what it leaves out and why), and on your OK labels them with the night's `label`, `lane:*` and `night-flow:solo`, then prints the start command with the cap you confirmed, `night-flow start --cap <n>`, with `! night-flow setup` before it if the short command isn't installed yet. After that, nothing needs you until morning.
+- It rates each ticket simple, medium or hard, with one line of why, and proposes its setup: `night-flow:model-sonnet` for simple tickets, `night-flow:tests-off` for small ones with exact acceptance criteria. You confirm or change each row.
+- It proposes tonight's set (you decide its size; it lists what it leaves out and why), and on your OK labels them with the night's `label`, `lane:*` and the per-ticket labels, then prints the start command with the cap you confirmed, `night-flow start --cap <n>`, with `! night-flow setup` before it if the short command isn't installed yet. After that, nothing needs you until morning.
 
 ## Morning
 
-In a Claude session in the target repo: `/night-flow:morning` (or `/night-flow:morning <date>`). It shows the report (merged, stopped, not started, cost per run from `total_cost_usd`) with the night's review of `night-start-<date>..night/<date>`, says what each stopped ticket needs from you, answers questions about the findings, and offers to open the PR `night/<date>` → `main`. You merge it.
+In a Claude session in the target repo: `/night-flow:morning` (or `/night-flow:morning <date>`). It shows the report (merged, stopped, not started, cost per run from `total_cost_usd`, each ticket's setup such as `[tests claude-opus-5-5, build claude-opus-5-5]` or `[no test writer, build claude-sonnet-5-5]`) with the night's review of `night-start-<date>..night/<date>`, says what each stopped ticket needs from you, answers questions about the findings, and offers to open the PR `night/<date>` → `main`. You merge it.
 
 `night-flow report [date]` prints the report alone. `night-flow review [date]` runs the review again, and the fix agent on its findings (or both for the first time, if the night ended before them).
 
