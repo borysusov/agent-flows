@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.4.26
+
+- The script is a package: `bin/night-flow` is a short entry point, and the code is in `bin/nightflow/`, one file per part (settings, GitHub, workspace, queue, ticket record, shipping, agent runs, live view, kinds of stops, report, and the night split by phase), none over 600 lines. No behaviour change (#160).
+
 ## 0.4.25
 
 - A person's change during a night stops only the ticket it touches: a commit on a ticket's branch that night-flow didn't push stops it unmerged, checked before each push and before the merge, and the report names the commit; an issue edited while its ticket ran stops it before the merge. A person's commit on the night branch is allowed, rebased onto, and noted in the report. A PR merged by hand counts as merged (#146). Only a new issue with the night's label stops the night; the report lists the others under "Opened during the night" (#114).

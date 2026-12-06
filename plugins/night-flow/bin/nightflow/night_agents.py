@@ -1,0 +1,104 @@
+"""A night's agent runs: the process, its temp folder, usage-limit waits."""
+
+import datetime
+import os
+import subprocess
+import threading
+
+from .agents import Runner, run_role
+from .core import (
+    POLL,
+    STATUS_SCHEMA,
+    USAGE_MARGIN,
+    Agent,
+    NightStop,
+    Stopped,
+    clock,
+    now,
+    pause,
+    role,
+    who,
+)
+from .kinds import Reason
+from .workspace import RUN_MARK, stop_agent, stop_marked
+
+
+class AgentsMixin:
+    """A night's agent runs: the process, its temp folder, usage-limit waits."""
+
+    def claude(self, n, wt, prompt, kind, schema=STATUS_SCHEMA, cfg=None):
+        """One agent run (see Runner.ask): tests replace this to script the agents."""
+        runner = Runner(self.cfg, self.agent_run, self.wait_for_usage, self.log, self.view.spend)
+        return runner.ask(n, wt, prompt, kind, schema, cfg)
+
+    def role(self, role, n, wt, prompt, **kw):
+        """One agent run for `role`, checked as run_role() says; return Outcome."""
+        return run_role(self.claude, role, n, wt, prompt, guard=self.broken, **kw)
+
+    def wait_for_usage(self, label, at):
+        """A run hit the subscription's usage limit: wait for the reset (no new ticket starts
+        meanwhile), or raise NightStop if it comes too late or its time is unknown."""
+        if at is None:
+            raise NightStop(Reason("usage", "usage limit, reset time unknown"))
+        late = self.too_late(at)
+        if late:
+            raise NightStop(Reason("usage", f"usage limit, resets at {at:%H:%M}{late}"))
+        with self.lock:
+            self.paused_until = max(self.paused_until or at, at)
+        self.note(
+            f"{label}: usage limit, retrying at {at:%H:%M}; no new ticket starts before",
+            warn=True,
+            kind="usage",
+        )
+        with self.view.waiting(f"usage limit, retrying at {at:%H:%M}"):
+            while now() < at + USAGE_MARGIN:
+                if self.stopping:
+                    raise Stopped
+                pause(min(POLL, (at + USAGE_MARGIN - now()).total_seconds()))
+
+    def paused(self):
+        """A usage limit hasn't reset yet."""
+        with self.lock:
+            return self.paused_until is not None and now() < self.paused_until
+
+    def agent_run(self, n, kind, wt, cmd):
+        """Run one claude -p; save its output under runs/."""
+        # the view's history keeps its time; a fix or rebase run says which try, for what
+        trying = getattr(self.view.thread, "trying", None)
+        self.view.thread.trying = None
+        self.view.step(f"{role(n, kind)} agent running" + (f" ({trying})" if trying else ""))
+        tmp = self.tmp(n)
+        tmp.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.datetime.now().strftime("%H%M%S")
+        mark = f"{self.mark(n)}{kind}-{stamp}-{threading.get_ident()}"
+        # its own temp folder, and a mark every process it starts inherits (#109)
+        env = {**os.environ, "TMPDIR": str(tmp), "TMP": str(tmp), "TEMP": str(tmp), RUN_MARK: mark}
+        # its output goes to files, not pipes: a server the run leaves behind would hold a
+        # pipe open, and the wait for the run's end would never end
+        out, err = tmp / f".{kind}-{stamp}.out", tmp / f".{kind}-{stamp}.err"
+        with self.lock, open(out, "w+") as fo, open(err, "w+") as fe:
+            if self.stopping:  # with the check, so Ctrl+C sees every agent that starts
+                raise Stopped
+            # its own process group: Ctrl+C reaches only the script, which stops the whole group
+            p = subprocess.Popen(  # noqa: S603
+                cmd, cwd=wt, stdout=fo, stderr=fe, text=True, start_new_session=True, env=env
+            )
+            self.agents[p.pid] = Agent(n, kind, clock(), p)
+        # Ctrl+C here (the review runs on the main thread) leaves it in self.agents, so
+        # stopped_by_you stops it
+        p.wait()
+        stdout, stderr = (f.read_text(errors="replace") for f in (out, err))
+        for f in (out, err):
+            f.unlink()
+        with self.lock:
+            self.agents.pop(p.pid, None)
+        # what the run left running: anything with its mark, then its process group (#109)
+        left = stop_marked(mark)
+        stop_agent(p)
+        if left:
+            self.note(f"{who(n)} {kind} run left {left} process(es) running: stopped them")
+        if self.stopping:
+            raise Stopped
+        self.view.step(f"checking the {role(n, kind)} agent's work")
+        (self.state / "runs" / f"{n}-{kind}-{stamp}.json").write_text(stdout or stderr)
+        return subprocess.CompletedProcess(cmd, p.returncode, stdout, stderr)
