@@ -116,7 +116,8 @@ def protection_stops(repo, base, github=PLAIN):
         )
     except RuntimeError:
         return []
-    repo_data = ((data or {}).get("data") or {}).get("repository") or {}
+    data = data if isinstance(data, dict) else {}
+    repo_data = (data.get("data") or {}).get("repository") or {}
     rules = (repo_data.get("branchProtectionRules") or {}).get("nodes") or []
     out = []
     for r in rules:
@@ -329,3 +330,65 @@ def warning_lines(base, default, workflows, run_cmd, platform=sys.platform, whic
     if problem:
         out.append(problem)
     return out
+
+
+def night_prs(default, github=PLAIN):
+    """The PRs from night branches into `default`: {branch: [{state, url}]}, one gh call."""
+    prs = github.json(
+        "pr",
+        "list",
+        "--state",
+        "all",
+        "--base",
+        default,
+        "--json",
+        "headRefName,state,url",
+        "--limit",
+        "200",
+    )
+    out = {}
+    for p in prs or []:
+        if p.get("headRefName", "").startswith("night/"):
+            out.setdefault(p["headRefName"], []).append(p)
+    return out
+
+
+def branch_state(branch, default, prs, run_cmd):
+    """Where the night branch `branch` stands against `default`: {merged, pr}. Merged: its
+    PR merged, or the default branch already holds its commits (nothing merged into it, or a
+    merge without a PR). `pr`: its open PR's URL, else its merged one's, else None."""
+    mine = prs.get(branch, [])
+    merged = any(p["state"] == "MERGED" for p in mine)
+    if not merged:
+        try:
+            run_cmd("git", "merge-base", "--is-ancestor", f"origin/{branch}", f"origin/{default}")
+            merged = True
+        except RuntimeError:
+            merged = False
+    url = next((p["url"] for p in mine if p["state"] == "OPEN"), None)
+    url = url or next((p["url"] for p in mine if p["state"] == "MERGED"), None)
+    return {"branch": branch, "default": default, "merged": merged, "pr": url}
+
+
+def branch_line(s):
+    """One line on whether a night branch is on the default branch yet (#120)."""
+    if s["merged"]:
+        return f"{s['branch']} is on {s['default']}" + (f" ({s['pr']})" if s["pr"] else "")
+    return f"{s['branch']} isn't on {s['default']} yet: " + (
+        f"merge its PR {s['pr']}" if s["pr"] else "no PR yet; /night-flow:morning opens one"
+    )
+
+
+def unmerged_nights(default, current, github, run_cmd):
+    """A line for each earlier night branch on GitHub that isn't on `default` yet. Without a
+    readable origin, none: it's a warning, never a reason not to start."""
+    try:
+        heads = run_cmd("git", "ls-remote", "--heads", "origin", "night/*")
+    except RuntimeError:
+        return []
+    names = sorted(set(re.findall(r"refs/heads/(night/\S+)", heads)) - {current})
+    if not names:
+        return []
+    prs = night_prs(default, github)
+    states = (branch_state(b, default, prs, run_cmd) for b in names)
+    return [branch_line(s) for s in states if not s["merged"]]

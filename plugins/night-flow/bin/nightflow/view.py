@@ -563,9 +563,10 @@ def board_rows(b, now, st, width, height=None):
     return [fit(r, width) for r in out]
 
 
-def summary_box(b, report, st, width):
+def summary_box(b, report, st, width, branch=None):
     """The end of the night in a box: merged and stopped, time and cost, each merged PR's URL,
-    each stop with its reason (cut to one line here; in full in the report), the report."""
+    each stop with its reason (cut to one line here; in full in the report), whether the night
+    branch is on the default branch yet (`branch`), the report."""
     counts = collections.Counter(t.state for t in b.tickets)
     left = b.total - counts["merged"] - counts["stopped"]
     done = sorted((t for t in b.tickets if t.state in ("merged", "stopped")), key=lambda t: t.n)
@@ -580,6 +581,7 @@ def summary_box(b, report, st, width):
             if t.state == "stopped"
         ),
         *(st(f"night stopped: {s}", "red") for s in b.stops),
+        *([st(branch, "yellow" if "isn't" in branch else "green")] if branch else []),
         f"report: {report}",
     ]
     title = f" night {b.date} "

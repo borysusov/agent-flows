@@ -2,6 +2,7 @@
 
 from .core import REVIEW_FINDINGS, cut, elapsed
 from .nightfiles import read_night
+from .preflight import branch_line
 from .report_gaps import gap_lines, gaps
 from .settings import setup_text
 from .tickets import BY_YOU
@@ -35,6 +36,8 @@ def render_report(state):
         costs.setdefault(r.key, []).append((r.kind, r.cost))
     date = state.name
     lines = [f"# night-flow report {date}", ""]
+    if night.get("nightBranch"):
+        lines += [branch_line(night["nightBranch"]), ""]
     if "testWriter" in night:
         lines += [
             "Test writer: on by default (each ticket's line shows its own setup)"

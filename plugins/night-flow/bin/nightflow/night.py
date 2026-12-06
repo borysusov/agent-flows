@@ -40,7 +40,16 @@ from .night_end import EndMixin
 from .night_queue import QueueMixin
 from .night_ship import ShipMixin
 from .nightfiles import read_runs
-from .preflight import assigned_elsewhere, no_ci_lines, stop_lines, warning_lines
+from .preflight import (
+    assigned_elsewhere,
+    branch_line,
+    branch_state,
+    night_prs,
+    no_ci_lines,
+    stop_lines,
+    unmerged_nights,
+    warning_lines,
+)
 from .queue import lane
 from .report import render_report
 from .settings import repo_dir, settings_lines, settings_short
@@ -184,8 +193,10 @@ class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):
             stops.append(stop)
         if stops:
             sys.exit("\n".join(f"night-flow: {line}" for line in stops))
-        try_run("git", "fetch", "origin", self.default)
-        for line in warning_lines(self.base, self.default, workflows, run):
+        try_run("git", "fetch", "origin")  # the default branch and the earlier night branches
+        lines = warning_lines(self.base, self.default, workflows, run)
+        lines += unmerged_nights(self.default, self.base, self.github, run)
+        for line in lines:
             self.warn(f"WARNING: {line}", kind="config")
         if no_ci:
             self.no_ci_wait = NO_CI_QUICK
@@ -420,6 +431,19 @@ class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):
             )
         return lines
 
+    def branch_state(self):
+        """Record whether the night branch is on the default branch yet, with its PR (#120):
+        a merged ticket's issue closes, but its code isn't on the default branch until then."""
+        if not self.tickets.numbers("merged"):
+            return
+        default = getattr(self, "default", "main")
+        try:
+            state = branch_state(self.base, default, night_prs(default, self.github), run)
+        except RuntimeError as e:
+            self.log(f"can't tell if {self.base} is on {default}: {e}")
+            return
+        self.record(NIGHT, nightBranch=state)
+
     def finish(self, review=True):
         """The review if any ticket merged, then the report; return the exit code."""
         if review and self.tickets.numbers("merged"):
@@ -429,11 +453,19 @@ class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):
         self.clear_labels()
         self.person_commits()
         self.clear_tmp()
+        self.branch_state()
         report = render_report(self.state)
         (self.state / "report.md").write_text(report)
         if self.view.fancy:  # on a terminal, only the night in a box: the report is in its file
             width = shutil.get_terminal_size().columns - 1
-            box = summary_box(self.board(), self.state / "report.md", self.view.style, width)
+            branch = (self.results.get(NIGHT) or {}).get("nightBranch")
+            box = summary_box(
+                self.board(),
+                self.state / "report.md",
+                self.view.style,
+                width,
+                branch_line(branch) if branch else None,
+            )
             self.view.print("\n" + "\n".join(box) + "\nNext: `/night-flow:morning`")
         else:  # piped or logged: the whole report, as before
             self.view.print("\n" + report)

@@ -27,7 +27,13 @@ from pathlib import Path
 from .core import PLUGIN, QUEUE_LIMIT, REPO_SETTINGS, Stopped, now, run, try_run
 from .github import PLAIN, gh, gh_json, merge_methods, ruleset_checks
 from .night import Night
-from .preflight import assigned_elsewhere, no_ci_lines, stop_lines, warning_lines
+from .preflight import (
+    assigned_elsewhere,
+    no_ci_lines,
+    stop_lines,
+    unmerged_nights,
+    warning_lines,
+)
 from .report import render_report
 from .settings import load_config, repo_dir, set_setting, settings_lines, test_command
 from .workspace import (
@@ -218,8 +224,9 @@ def check():
         tests = ([found[0]], found[1]) if found else ([], None)
     stop, no_ci = no_ci_lines(workflows, cfg, tests)
     stops += [stop] if stop else []
-    try_run("git", "fetch", "origin", default)
+    try_run("git", "fetch", "origin")  # the default branch and the earlier night branches
     warnings = warning_lines(base, default, workflows, run) + ([no_ci] if no_ci else [])
+    warnings += unmerged_nights(default, base, PLAIN, run)
     queue = gh_json(
         "issue",
         "list",
