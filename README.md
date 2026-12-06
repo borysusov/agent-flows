@@ -33,9 +33,9 @@ In the morning, in Claude:
 
 - Each ticket gets its own branch and PR into `night/<date>`.
 - One agent writes failing tests, another makes them pass, a third reviews.
-- The script merges a PR only after CI is green.
+- The script merges a PR only after its checks pass. CI on GitHub is optional: a PR merges when its checks pass, and a PR with no CI runs the repo's tests on this machine instead (the `gates` setting, or the repo's own test command); with nothing to run, it never merges.
 - A ticket that can't be done stops, with the reason on the issue. The rest go on.
 - Nothing touches `main`. You merge the night branch yourself.
 
-Needs `gh` and `claude` signed in, and CI on GitHub.
+Needs `gh` and `claude` signed in.
 Settings and stop rules: [reference](plugins/night-flow/README.md).
