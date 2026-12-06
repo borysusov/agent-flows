@@ -27,6 +27,7 @@ DEFAULTS = {
     "model": "claude-opus-5-5",  # the default for every role not set in "models"
     "models": {},  # per role: tests, build, fix (also the rebase and review-fix agents), review
     "maxBudgetUsd": 5,
+    "maxFixTries": 2,  # agent runs per problem on one ticket: a rebase conflict, red CI, a failed gate
     "requiredChecks": None,
     "gates": [],
     "setup": "",
@@ -110,6 +111,22 @@ def models_error(cfg):
         return f'unknown role in "models": {", ".join(bad)} (roles: {", ".join(ROLES)})'
     empty = sorted(role for role, m in models.items() if not (isinstance(m, str) and m))
     return f'"models" needs a model name for: {", ".join(empty)}' if empty else None
+
+
+def config_error(cfg):
+    """Why the config is wrong, or None."""
+    tries = cfg["maxFixTries"]
+    if type(tries) is not int or tries < 0:  # not isinstance: True is an int too
+        return '"maxFixTries" must be a whole number, 0 or more'
+    return models_error(cfg)
+
+
+def own_change(wt, onto, path):
+    """This branch's change to one file since it left `onto`, without line numbers or context,
+    so a rebase that only moves the change (the night branch edited elsewhere in the file)
+    compares equal."""
+    diff = run("git", "diff", "-U0", f"{onto}...HEAD", "--", path, cwd=wt).splitlines()
+    return [x for x in diff if not x.startswith(("@@", "index "))]
 
 
 def model_for(cfg, kind):
@@ -267,8 +284,9 @@ class Night:
         os.chdir(top)
         path = Path(top) / ".night-flow.json"
         self.cfg = {**DEFAULTS, **(json.loads(path.read_text()) if path.exists() else {})}
-        if models_error(self.cfg):
-            sys.exit(f"night-flow: {path}: {models_error(self.cfg)}")
+        error = config_error(self.cfg)
+        if error:
+            sys.exit(f"night-flow: {path}: {error}")
         if not self.cfg["requiredChecks"]:
             sys.exit(f"night-flow: set requiredChecks in {path}")
         self.repo = gh_json("repo", "view", "--json", "nameWithOwner")["nameWithOwner"]
@@ -587,9 +605,9 @@ class Night:
         touched = self.touched(wt, before, tests)
         if touched:
             return f"the fix agent changed the acceptance tests: {', '.join(touched)}"
-        failed_gate = self.gates(wt)
-        if failed_gate:
-            return failed_gate
+        reason = self.gates_fixed("night", wt, tests)
+        if reason:
+            return reason
         _, reason = self.ship(
             "night",
             wt,
@@ -653,9 +671,9 @@ class Night:
             return self.skip(
                 n, f"the implementer changed the acceptance tests: {', '.join(touched)}"
             )
-        failed_gate = self.gates(wt)
-        if failed_gate:
-            return self.skip(n, failed_gate)
+        reason = self.gates_fixed(n, wt, tests)
+        if reason:
+            return self.skip(n, reason)
         pr, reason = self.ship(
             n,
             wt,
@@ -672,12 +690,14 @@ class Night:
         self.log(f"#{n} merged")
 
     def ship(self, n, wt, branch, title, body, tests, on_pr):
-        """Rebase, push, open a PR into the night branch with auto-merge, and wait for it: one CI fix
-        attempt when red, a rebase on conflict. Return (pr, None) once merged, else (pr, reason)."""
-        pr, fix_tried = None, False
+        """Rebase, push, open a PR into the night branch with auto-merge, and wait for it: up to
+        maxFixTries CI fix runs while red, a rebase on conflict. Return (pr, None) once merged,
+        else (pr, reason)."""
+        pr, fixes, tries = None, 0, self.cfg["maxFixTries"]
         while True:
-            if not self.rebase(n, wt, branch):
-                return pr, f"could not rebase {branch} onto {self.base}"
+            reason = self.rebase(n, wt, branch, tests)
+            if reason:
+                return pr, reason
             run("git", "push", "--force-with-lease", "origin", f"HEAD:refs/heads/{branch}", cwd=wt)
             if pr is None:
                 pr = run(
@@ -701,62 +721,95 @@ class Night:
                 try_run("git", "worktree", "remove", "--force", str(wt))
                 try_run("git", "branch", "-D", branch)
                 return pr, None
-            if (
-                result == "red" and not fix_tried
-            ):  # one agent attempt, then the loop pushes and waits again
-                fix_tried = True
-                reason = self.fix_ci(n, wt, detail, tests)
+            if result == "red":
+                if fixes == tries:
+                    return pr, f"CI still red after {tries} fix tries ({names(detail)}): {pr}"
+                fixes += 1
+                reason = self.fix_ci(n, wt, detail, tests, f"{fixes}/{tries}")
                 if reason:
                     return pr, reason
-                continue
-            if result == "red":
-                return pr, f"CI still red after a fix attempt ({names(detail)}): {pr}"
+                continue  # push the fix and wait again
             if result == "stop":
                 return pr, detail
             self.log(f"#{n} PR conflicts with {self.base}, rebasing")
 
     def gates(self, wt):
-        """Run the config's extra gate commands; return the first failure, or None."""
+        """Run the config's extra gate commands; return (gate, output) of the first failure, or None."""
         for gate in self.cfg["gates"]:
             r = try_run(gate, cwd=wt)
             if r.returncode:
-                return f"gate `{gate}` failed: {(r.stdout + r.stderr)[-800:]}"
+                return gate, r.stdout + r.stderr
         return None
 
-    def fix_ci(self, n, wt, failed, tests):
-        """CI is red after a re-run: let an agent try one fix on this ticket's branch.
+    def gates_fixed(self, n, wt, tests):
+        """Run the gates; while one fails, up to maxFixTries fix-agent runs.
+        Return a reason to stop the ticket, or None once every gate passes."""
+        tries = self.cfg["maxFixTries"]
+        for i in range(tries + 1):
+            failed = self.gates(wt)
+            if not failed:
+                return None
+            gate, output = failed
+            if i == tries:
+                break
+            (wt / ".night-flow" / "gate.log").write_text(output[-20000:])
+            self.log(f"#{n} gate `{gate}` failed, fix try {i + 1}/{tries}")
+            reason = self.fix(
+                n,
+                wt,
+                f"The gate `{gate}`, a check this repo's owner runs before every push, failed on "
+                f"this branch. Its output is in .night-flow/gate.log.",
+                tests,
+                f"gate `{gate}` failed",
+            )
+            if reason:
+                return reason
+        return f"gate `{gate}` failed after {tries} fix tries: {output[-800:]}"
+
+    def fix_ci(self, n, wt, failed, tests, attempt):
+        """CI is red after a re-run: one fix-agent run on this branch, then the gates.
         Return a reason to stop the ticket, or None when there is a fix commit to push."""
         log = "\n".join(
             try_run("gh", "run", "view", run_id, "--log-failed").stdout[-20000:]
             for run_id in run_ids(failed)
         )
         (wt / ".night-flow" / "ci.log").write_text(log)
-        self.log(f"#{n} CI red ({names(failed)}), asking the agent for one fix")
+        self.log(f"#{n} CI red ({names(failed)}), fix try {attempt}")
+        problem = (
+            f"Required CI checks ({names(failed)}) failed on this branch, also after a re-run. "
+            f"The failing logs are in .night-flow/ci.log."
+        )
+        return self.fix(n, wt, problem, tests, f"CI red ({names(failed)})") or self.gates_fixed(
+            n, wt, tests
+        )
+
+    def fix(self, n, wt, problem, tests, what):
+        """One fix-agent run for `problem` on this branch. Return a reason to stop the ticket
+        (the agent is blocked, made no commit, or changed an acceptance test), or None."""
         before = run("git", "rev-parse", "HEAD", cwd=wt)
+        keep = (
+            f"Never change these acceptance tests: {', '.join(tests)}; never" if tests else "Never"
+        )
         out = self.claude(
             n,
             wt,
-            (
-                f"Required CI checks ({names(failed)}) failed on this branch, also after a re-run. The failing "
-                f"logs are in .night-flow/ci.log; what this branch is for is in .night-flow/ (the ticket in "
-                f"ticket.md, or the night review's findings in findings.md; the spec in spec.md and tonight's "
-                f"shared decisions in notes.md, if there are any). "
-                f"Find the cause and fix it "
-                f"on this branch: run the full test suite, then commit. Never change these acceptance tests: "
-                f"{', '.join(tests)}; never skip or weaken any test. Do not push. If the cause is outside this "
-                f"branch's work (another ticket's code, the CI setup, a flaky service) or needs its own ticket, "
-                f"change nothing and return status blocked with the cause."
-            ),
+            f"{problem} What this branch is for is in .night-flow/ (the ticket in ticket.md, or "
+            f"the night review's findings in findings.md; the spec in spec.md and tonight's shared "
+            f"decisions in notes.md, if there are any). Find the cause and fix it on this branch: "
+            f"run the full test suite, then commit. {keep} skip or weaken any test. Do not push. "
+            f"If the cause is outside this branch's work (another ticket's code, the CI setup, a "
+            f"flaky service) or needs its own ticket, change nothing and return status blocked "
+            f"with the cause.",
             "fix",
         )
         if out["status"] != "done":
-            return f"CI red ({names(failed)}); the fix agent says {out['status']}: {out['message']}"
+            return f"{what}; the fix agent says {out['status']}: {out['message']}"
         if run("git", "rev-list", "--count", f"{before}..HEAD", cwd=wt) == "0":
-            return f"CI red ({names(failed)}); the fix agent made no commits"
+            return f"{what}; the fix agent made no commits"
         touched = self.touched(wt, before, tests)
         if touched:
-            return f"the CI fix agent changed the acceptance tests: {', '.join(touched)}"
-        return self.gates(wt)
+            return f"{what}; the fix agent changed the acceptance tests: {', '.join(touched)}"
+        return None
 
     def touched(self, wt, since, files):
         """Which of these files changed in the commits after `since`."""
@@ -809,33 +862,42 @@ class Night:
             raise RuntimeError(f"claude -p failed: {str(data.get('result'))[-500:]}")
         return out
 
-    def rebase(self, n, wt, branch):
+    def rebase(self, n, wt, branch, tests):
+        """Rebase onto the night branch. On a conflict, up to maxFixTries rebase-agent runs, each
+        checked like a fix agent: a changed acceptance test stops at once. Return a reason to
+        stop the ticket, or None once the branch sits on the night branch."""
         run("git", "fetch", "origin", self.base)
         onto = f"origin/{self.base}"
         if try_run("git", "rebase", onto, cwd=wt).returncode == 0:
-            return True
+            return None
         try_run("git", "rebase", "--abort", cwd=wt)
-        self.log(f"#{n} rebase conflict, asking the agent once")
-        out = self.claude(
-            n,
-            wt,
-            (
-                f"Rebase this branch ({branch}) onto {onto}: run `git rebase {onto}`, resolve every conflict "
-                f"keeping the intent of both sides (tonight's shared decisions are in .night-flow/notes.md, if "
-                f"there is one), run the full test suite, and finish the rebase. Do not push. "
-                f"If you cannot resolve it cleanly, run `git rebase --abort` and return status blocked with why."
-            ),
-            "rebase",
-        )
-        in_progress = any(
-            (wt / run("git", "rev-parse", "--git-path", d, cwd=wt)).exists()
-            for d in ("rebase-merge", "rebase-apply")
-        )
-        return (
-            out["status"] == "done"
-            and not in_progress
-            and try_run("git", "merge-base", "--is-ancestor", onto, "HEAD", cwd=wt).returncode == 0
-        )
+        before = {f: own_change(wt, onto, f) for f in tests}
+        tries = self.cfg["maxFixTries"]
+        for i in range(1, tries + 1):
+            self.log(f"#{n} rebase conflict, rebase agent try {i}/{tries}")
+            out = self.claude(
+                n,
+                wt,
+                f"Rebase this branch ({branch}) onto {onto}: run `git rebase {onto}`, resolve every "
+                f"conflict keeping the intent of both sides (tonight's shared decisions are in "
+                f".night-flow/notes.md, if there is one), run the full test suite, and finish the "
+                f"rebase. Do not push. If you cannot resolve it cleanly, run `git rebase --abort` "
+                f"and return status blocked with why.",
+                "rebase",
+            )
+            if any(
+                (wt / run("git", "rev-parse", "--git-path", d, cwd=wt)).exists()
+                for d in ("rebase-merge", "rebase-apply")
+            ):
+                try_run("git", "rebase", "--abort", cwd=wt)  # unfinished: the next try starts clean
+            changed = [f for f in tests if own_change(wt, onto, f) != before[f]]
+            if changed:
+                return f"the rebase agent changed the acceptance tests: {', '.join(changed)}"
+            if out["status"] != "done":
+                return f"rebase conflict; the rebase agent says {out['status']}: {out['message']}"
+            if try_run("git", "merge-base", "--is-ancestor", onto, "HEAD", cwd=wt).returncode == 0:
+                return None
+        return f"could not rebase {branch} onto {self.base} in {tries} tries"
 
     def wait(self, pr):
         """Wait for the PR. Returns (result, detail): ("merged", None), ("conflict", None),

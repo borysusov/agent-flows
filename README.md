@@ -18,7 +18,7 @@ It's a **deterministic orchestrator with agents inside narrow boxes**. Everythin
 | When a ticket or the whole night stops | the script, by fixed rules |
 | Acceptance tests for a ticket | a test-writer agent |
 | The code that makes them pass | a separate implementer agent |
-| One fix attempt on red CI, one rebase-conflict fix | an agent, then the script verifies the result |
+| A few fix tries (`maxFixTries`) on red CI, a failed gate or a rebase conflict | an agent, then the script verifies each try |
 | Review of the whole night | a review agent; you merge the night into `main` |
 
 ### How it's built
