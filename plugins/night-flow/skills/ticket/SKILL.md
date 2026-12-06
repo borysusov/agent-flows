@@ -11,12 +11,13 @@ Build GitHub issue #$ARGUMENTS of the repo in the current directory, working onl
    - Follow `.night-flow/notes.md`, if there is one: prep's decisions that tonight's tickets share.
    - Nothing built earlier tonight has shipped: change tonight's code and file formats in place, with no migration and no support for an in-between format.
 2. Another agent already committed failing acceptance tests for this ticket (`git log`: `test: acceptance tests for #$ARGUMENTS`). Your job is to make them pass. Never change, skip or delete them; the script checks. If one contradicts the ticket or can't pass, stop with `blocked` and say which test and why.
-   - If `.night-flow/no-test-writer.md` exists, no other agent wrote this ticket's tests: write the acceptance tests yourself first. One test per acceptance criterion, checking the behaviour from the outside through the interface the ticket names (at the end-to-end or integration level where the project has one); a variant or a boundary value gets its own test only when the ticket lists it; run the project's own modules for real and mock only what lives outside the project; comments describe only this ticket. Run them and see each fail because the behaviour is missing, not because the test is broken. Commit them alone as `test: acceptance tests for #$ARGUMENTS`, then go on as if another agent wrote them.
+   - A criterion the ticket marks by hand (its text says "by hand" or "manual") is the owner's to check in the morning: it gets no test, and you don't stop on it. List each in `pr.md` under "Check by hand", with what to do.
+   - If `.night-flow/no-test-writer.md` exists, no other agent wrote this ticket's tests. Read it: if it says to write none, write none, build the ticket and go on to step 4. Otherwise write the acceptance tests yourself first. One test per acceptance criterion a test can check, checking the behaviour from the outside through the interface the ticket names (at the end-to-end or integration level where the project has one); a variant or a boundary value gets its own test only when the ticket lists it; run the project's own modules for real and mock only what lives outside the project; comments describe only this ticket. Run them and see each fail because the behaviour is missing, not because the test is broken. Commit them alone as `test: acceptance tests for #$ARGUMENTS`, then go on as if another agent wrote them.
 3. Make the acceptance tests pass one at a time, each with the least code that does it. Add a test only where an acceptance criterion has none.
 4. Run every check the ticket's acceptance criteria and the repo's own rules (`AGENTS.md`, `CLAUDE.md`, its PR template) ask for before a PR: the full test suite, typecheck and lint if the project has them, and any other check they name (an end-to-end run on real data, a performance or bundle-size comparison). A comparison runs against the night branch this branch started from (`origin/night/<date>`, in `git branch -r`). Done when every check passes.
    - A check fails, or a comparison is worse than the repo's own threshold: find the cause, fix it, run the check again. Up to `maxFixTries` fixes per check (in `.night-flow.json`; 2 if it isn't set).
    - Still failing after those: stop with `question`, giving the check, its last result and what you tried.
-   - A check that can't run here (missing hardware, data, a tool): stop with `blocked` and say what's missing.
+   - A check that can't run here (missing hardware, data, a tool): stop with `blocked` and say what's missing. A criterion marked by hand is not such a check (step 2).
 5. Commit to the current branch, message ending with `(#$ARGUMENTS)`. Small commits are fine.
 6. Write the PR body to `.night-flow/pr.md` (git-ignored; the script publishes it and adds the `Closes` line):
    - the repo's own PR rules shape it: its PR template in `.github/`, `AGENTS.md`, `CLAUDE.md`. With none: a short summary of what changed, and the test that covers each acceptance criterion;
@@ -31,7 +32,7 @@ Never:
 - build what other tickets ask for, or edit issues, labels or other tickets.
 
 Stop early, without guessing, and report it:
-- `blocked`: the ticket is impossible, contradicts itself or an existing test, has no checkable acceptance criteria, or needs something you don't have. Say exactly why.
+- `blocked`: the ticket is impossible, contradicts itself or an existing test, has no acceptance criteria, or needs something you don't have. Say exactly why.
 - `question`: the answer to a question would change the code. Ask it in one or two sentences.
 
 Finish with status `done` and a one-line summary of what you built.

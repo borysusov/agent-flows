@@ -893,6 +893,80 @@ class TestWriterSwitch(unittest.TestCase):
         self.assertIsNone(nf.config_error({**nf.DEFAULTS, "testWriter": False}))
 
 
+BY_HAND_TICKET = """# #1 Sum
+
+## What to build
+
+Show the sum.
+
+## Acceptance criteria
+
+- [ ] A manual run on the owner's machine shows the sum
+- [ ] Checked by hand: the sum appears within a second
+"""
+
+
+class NoTests(unittest.TestCase):
+    """#95: a test writer that finds nothing to test answers no-tests, and the builder still
+    runs, but only when the ticket marks every criterion by hand."""
+
+    def build(self, ticket):
+        def agent(num, wt, prompt, kind, **kw):
+            if kind == "tests":
+                (wt / nf.TICKET_FILE).write_text(ticket)
+                return {"status": "no-tests", "message": "every criterion is by hand"}
+            return {"status": "done", "message": "ok"}
+
+        return build(claude=agent)
+
+    def test_all_by_hand_runs_the_builder_without_tests(self):
+        n = self.build(BY_HAND_TICKET)
+        self.assertEqual(
+            agent_runs(n),
+            [
+                ("/night-flow:tests 1", "tests"),
+                ("/night-flow:ticket 1", "build"),
+                ("/night-flow:ticket-review 1", "review"),
+            ],
+        )
+        note = (n.state / "wt" / "1" / nf.NO_TEST_WRITER).read_text()
+        self.assertIn("Write no acceptance tests", note)
+        self.assertEqual(n.ship.call_args.args[5], [])  # no acceptance tests to guard
+        self.assertEqual(n.results["1"]["status"], "merged")
+        self.assertIs(n.results["1"]["noTests"], True)
+        self.assertIn("no automated tests: criteria are by hand", nf.render_report(n.state))
+
+    def test_a_criterion_not_by_hand_stops_the_ticket(self):
+        n = self.build(BY_HAND_TICKET + "- [ ] `sum(1, 2)` returns 3\n")
+        self.assertEqual(agent_runs(n), [("/night-flow:tests 1", "tests")])
+        self.assertEqual(n.results["1"]["status"], "stopped")
+        self.assertIn("not every acceptance criterion is marked by hand", n.results["1"]["reason"])
+
+    def test_no_criteria_at_all_stops_the_ticket(self):
+        n = self.build("# #1 Sum\n\nShow the sum.\n")
+        self.assertEqual(n.results["1"]["status"], "stopped")
+
+    def test_the_test_writer_may_answer_no_tests(self):
+        n = self.build(BY_HAND_TICKET)
+        schema = n.claude.call_args_list[0].kwargs["schema"]
+        self.assertIn("no-tests", schema["properties"]["status"]["enum"])
+        # the builder and the review answer only done, question or blocked
+        self.assertNotIn("no-tests", nf.STATUS_SCHEMA["properties"]["status"]["enum"])
+
+    def test_criteria_from_the_issue_and_comments(self):
+        text = (
+            "# #1 Sum\n\n## Acceptance criteria\n\n- one\n1. two\n\n## Notes\n\n- not one\n"
+            "\n## Comment by owner\n\n- [x] three\n"
+        )
+        self.assertEqual(nf.criteria(text), ["one", "two", "three"])
+
+    def test_by_hand_markers(self):
+        self.assertTrue(nf.all_by_hand(BY_HAND_TICKET))
+        self.assertTrue(nf.all_by_hand("- [ ] Manually check the colour\n"))
+        self.assertFalse(nf.all_by_hand("- [ ] Handles an empty list\n"))
+        self.assertFalse(nf.all_by_hand("no list here"))
+
+
 class TicketLabels(unittest.TestCase):
     """#62: a ticket's labels set its model and test writer, for that ticket only."""
 
@@ -3083,6 +3157,94 @@ class GuardHook(unittest.TestCase):
 
     def test_allowed_exits_0(self):
         self.assertEqual(self.run_hook("git status").returncode, 0)
+
+
+def transcript(*entries):
+    p = Path(tempfile.mkdtemp()) / "t.jsonl"
+    p.write_text("".join(json.dumps(e) + "\n" for e in entries))
+    return str(p)
+
+
+PREP_RUN = {
+    "type": "user",
+    "message": {
+        "role": "user",
+        "content": "<command-message>night-flow:prep</command-message>\n"
+        "<command-name>/night-flow:prep</command-name>",
+    },
+}
+
+
+class PrepPush(unittest.TestCase):
+    """#91: in a prep session the guard blocks any push to the default branch."""
+
+    def test_pushes_to_the_default_branch(self):
+        for cmd in (
+            "git push origin main",
+            "git push origin HEAD:main",
+            "git push -u origin refs/heads/main",
+            "git push",  # on main
+            "git push origin HEAD",
+            "git push origin --all",
+            "git add . && git commit -m x && git push origin feature:main",
+            "git push -o ci.skip origin main",
+        ):
+            self.assertTrue(guard.pushes_to(cmd, "main", "main"), cmd)
+
+    def test_other_pushes(self):
+        for cmd in (
+            "git push origin night-flow-config",
+            "git push -u origin HEAD",  # on a branch of its own
+            "git push",
+            "git log main",
+            "echo git push origin main",
+        ):
+            self.assertFalse(guard.pushes_to(cmd, "main", "night-flow-config"), cmd)
+
+    def test_the_default_branch_may_be_another_name(self):
+        self.assertTrue(guard.pushes_to("git push origin trunk", "trunk", "x"))
+        self.assertFalse(guard.pushes_to("git push origin main", "trunk", "x"))
+
+    def test_only_the_owners_prep_command_counts(self):
+        self.assertTrue(guard.in_prep(transcript(PREP_RUN)))
+        blocks = {**PREP_RUN, "message": {"content": [{"type": "text", "text": guard.PREP_MARK}]}}
+        self.assertTrue(guard.in_prep(transcript(blocks)))
+        quoted = {  # tool output that quotes the command is not the owner running it
+            "type": "user",
+            "message": {"content": [{"type": "tool_result", "content": guard.PREP_MARK}]},
+        }
+        said = {
+            "type": "assistant",
+            "message": {"content": [{"type": "text", "text": guard.PREP_MARK}]},
+        }
+        self.assertFalse(guard.in_prep(transcript(quoted, said, {"type": "user"})))
+        self.assertFalse(guard.in_prep(None))
+        self.assertFalse(guard.in_prep("/no/such/transcript.jsonl"))
+
+    def run_hook(self, command, entries, branch="main"):
+        repo = tempfile.mkdtemp()
+        subprocess.run(["git", "init", "-q", "-b", branch, repo], check=True)
+        data = {
+            "tool_input": {"command": command},
+            "cwd": repo,
+            "transcript_path": transcript(*entries),
+        }
+        return subprocess.run(
+            [sys.executable, str(HERE.parent / "hooks" / "guard.py")],
+            check=False,
+            input=json.dumps(data),
+            capture_output=True,
+            text=True,
+        )
+
+    def test_the_hook_blocks_it_only_in_prep(self):
+        p = self.run_hook("git push origin main", [PREP_RUN])
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("default branch (main)", p.stderr)
+        self.assertEqual(self.run_hook("git push", [PREP_RUN]).returncode, 2)  # on main
+        self.assertEqual(self.run_hook("git push origin prep-config", [PREP_RUN]).returncode, 0)
+        self.assertEqual(self.run_hook("git push", [PREP_RUN], branch="x").returncode, 0)
+        self.assertEqual(self.run_hook("git push origin main", []).returncode, 0)
 
 
 class ConfigKeysInReadme(unittest.TestCase):

@@ -35,7 +35,7 @@ Prep proposes these, and adds them once you agree.
 | `lane:<name>` | Tickets in one lane run one after another |
 | `night-flow:solo` | Runs with nothing beside it. For timing tests or a shared port or database |
 | `night-flow:model-sonnet` | Sonnet for this ticket's test writer and implementer |
-| `night-flow:tests-off` | No separate test writer for this ticket |
+| `night-flow:tests-off` | No separate test writer for this ticket. Prep sets it when every acceptance criterion is by hand |
 
 ## Commands
 
@@ -52,6 +52,7 @@ State, logs and reports go to `~/.night-flow/<owner>-<repo>/<date>/`, never into
 The rest of the night goes on. A stopped ticket gets a comment and the `night-flow-stopped` label, and it stays assigned with its worktree kept. Unassign it to retry it in a later night. A ticket stops when:
 
 - the agent answers `blocked` or asks a question;
+- the test writer answers `no-tests` (nothing to test) but a criterion isn't marked by hand. When each one says "by hand" or "manual", the implementer builds the ticket without tests and the report says so;
 - a check still fails after `maxFixTries`;
 - the ticket review's findings survive one fix try;
 - an agent changed the acceptance tests;
@@ -71,6 +72,8 @@ No new ticket starts and running ones finish. The night stops when:
 ## What agents can't do
 
 Agents can't run `git push`, `gh pr merge`, `gh issue` or `gh api`. They read the ticket from a file the script writes, which only includes comments from people with write access. They start with the repo's own settings, not your personal skills, hooks or MCP servers.
+
+The guard hook blocks `gh pr merge --admin`, `git reset --hard`, merging main into a branch, and force pushes to main or `night/*`, in every session. In a session where you ran `/night-flow:prep`, it also blocks any push to the default branch: prep's repo changes go through a PR.
 
 ## Tests
 
