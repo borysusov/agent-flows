@@ -35,7 +35,7 @@ You rarely need any. Each setting comes from the last place that sets it:
 | `gates` | `[]` | Commands that must pass after the code and after each CI fix. On a PR with no CI, they're its tests |
 | `cap` | `2` | Tickets at once |
 | `model` | `"claude-opus-5-5"` | Model for any role not in `models` |
-| `models` | `{}` | Per role: `tests`, `build`, `fix`, `review` |
+| `models` | `{}` | Per role: `tests`, `build`, `fix` (also rebase), `ticket-review`, `night-review`; `review` sets both reviews |
 | `maxBudgetUsd` | `5` | Cap per agent run. A run that hits it stops its ticket |
 | `maxFixTries` | `2` | Fix runs per kind of problem on a ticket. `0` stops at the first one |
 | `testWriter` | `true` | `false`: the implementer writes the tests too |
@@ -77,10 +77,12 @@ In a terminal, `night-flow start` prints one line (where the log and report are)
 The rest of the night goes on. A stopped ticket gets a comment (its reason, and the question if an agent asked one) and the `night-flow-stopped` label. When the night ends, the script undoes it: it closes its PR, deletes its `ticket/*` branch and worktree, and unassigns it. The next night then redoes it from the start like any other ticket, and the next prep asks the owner any question it stopped on. A ticket stopped by you (Ctrl+C) is kept for `night-flow start --resume`. A ticket stops when:
 
 - the agent answers `blocked` or asks a question;
+- an agent answers `test-wrong`: an acceptance test contradicts the ticket. It names both and changes nothing; the report lists it on its own;
+- the test writer leaves changes it didn't commit, or the ticket review commits (a file its test run rewrote, such as a snapshot, is undone instead);
 - the test writer answers `no-tests` (nothing to test) but a criterion isn't marked by hand. When each one says "by hand" or "manual", the implementer builds the ticket without tests and the report says so;
 - a check still fails after `maxFixTries`;
 - the ticket review's findings survive one fix try;
-- an agent changed or removed a line the test writer wrote. Other lines, in the same test files too, the implementer may change (say the ticket tightens an existing check); the PR and the report list each existing test it changed;
+- an agent changed or removed a line the test writer wrote. A test moved unchanged to another file is fine. Other lines, in the same test files too, the implementer may change (say the ticket tightens an existing check); the PR and the report list each existing test it changed;
 - the issue was edited after the night started;
 - an agent run hit `maxBudgetUsd`;
 - CI takes over an hour, or GitHub refuses to merge a green PR (a rule that asks for a review, say);

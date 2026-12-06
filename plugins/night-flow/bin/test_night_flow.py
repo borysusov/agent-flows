@@ -406,6 +406,8 @@ def fake_git(*cmd, cwd=None):
         Path(cmd[-2]).mkdir(parents=True, exist_ok=True)
     if "--git-path" in cmd:
         return str(GIT_DIR / cmd[-1])
+    if "--name-only" in cmd:  # the files the fix commits changed
+        return "api.js"
     return "1" if "rev-list" in cmd else "abc"
 
 
@@ -469,7 +471,8 @@ class ReviewFix(unittest.TestCase):
     def test_fix_agent_gets_numbered_findings_and_ships_into_the_night_branch(self):
         n = self.night()
         report = self.fix(n)
-        _, _, prompt, kind, schema = n.claude.call_args.args
+        _, _, prompt, kind = n.claude.call_args.args
+        schema = n.claude.call_args.kwargs["schema"]
         self.assertEqual(
             (prompt, kind, schema), ("/night-flow:fix 2026-12-05", "fix", nf.FIX_SCHEMA)
         )
@@ -558,7 +561,7 @@ class ReviewFix(unittest.TestCase):
         ):
             n.fix_review(n.wt, list(self.FINDINGS))
         n.ship.assert_not_called()
-        self.assert_all_left(nf.render_report(n.state), "fixed none")
+        self.assert_all_left(nf.render_report(n.state), "said done but made no commits")
 
     def test_pr_not_merged_leaves_every_finding(self):
         n = self.night()
@@ -578,7 +581,7 @@ class ReviewFix(unittest.TestCase):
         fixed = {"status": "done", "message": "fixed", "left": []}
         n.events = []  # the setup command and the agent runs, in order
 
-        def agent(num, wt, prompt, *a):
+        def agent(num, wt, prompt, *a, **k):
             n.events.append(("agent", prompt, wt))
             failed = wt / nf.SETUP_FAILED  # what the agent reads: the worktree goes at the end
             n.setup_failed = failed.read_text() if failed.exists() else None
@@ -601,7 +604,7 @@ class ReviewFix(unittest.TestCase):
             mock.patch.object(nf, "gh_json", lambda *a, **k: issue),
         ):
             n.review()
-        self.assertEqual(n.claude.call_args_list[0].args[4], nf.REVIEW_SCHEMA)
+        self.assertEqual(n.claude.call_args_list[0].kwargs["schema"], nf.REVIEW_SCHEMA)
         return n
 
     def test_findings_start_one_fix_agent(self):
@@ -884,6 +887,215 @@ class TestGuard(unittest.TestCase):
         self.assertFalse(nf.intact(["a"], [["a", "b"]]))
 
 
+class Roles(unittest.TestCase):
+    """#144: one agent run per role with its checks inside, in a real repo, no night object.
+    The fake agent edits the repo the way the role's agent would."""
+
+    TEST = "test/app.test.js"
+
+    def setUp(self):
+        identity(self)
+        self.wt = Path(tempfile.mkdtemp())
+        git("init", "-q", cwd=self.wt)
+        commit(self.wt, {"app.js": "x = 1\n", "snap.txt": "old\n", self.TEST: OLD_TEST}, "base")
+        start = git("rev-parse", "HEAD", cwd=self.wt)
+        commit(self.wt, {self.TEST: OLD_TEST + "\n" + NEW_TEST}, "test: acceptance tests for #1")
+        self.tests = nf.added_lines(self.wt, start)
+
+    def role(self, role, edit=None, answer=None, **kw):
+        def ask(n, wt, prompt, kind, schema=None, cfg=None):
+            self.assertEqual(kind, role)  # the role names its run file and its model
+            if edit:
+                edit(wt)
+            return answer or {"status": "done", "message": "ok", "findings": []}
+
+        return nf.run_role(ask, role, 1, self.wt, "prompt", tests=self.tests, **kw)
+
+    def commit_files(self, files):
+        return lambda wt: commit(wt, files, "agent")
+
+    def test_a_fix_with_no_commit_stops_unless_it_may_skip(self):
+        problem = self.role("fix", what="CI red (unit)", kind="ci").problem
+        self.assertEqual(problem.kind, "ci")
+        self.assertEqual(str(problem), "CI red (unit); the fix agent said done but made no commits")
+        self.assertIsNone(self.role("fix", may_skip=True).problem)
+
+    def test_a_ticket_review_whose_test_run_rewrites_a_snapshot_passes(self):
+        out = self.role("ticket-review", lambda wt: (wt / "snap.txt").write_text("new\n"))
+        self.assertIsNone(out.problem)
+        self.assertEqual((self.wt / "snap.txt").read_text(), "old\n")  # undone
+
+    def test_a_night_review_that_commits_stops(self):
+        problem = self.role(
+            "night-review", self.commit_files({"app.js": "x = 2\n"}), kind="review"
+        ).problem
+        self.assertEqual(problem.kind, "review")
+        self.assertIn("the night review committed; it may only read the code", str(problem))
+
+    def test_a_test_writer_that_leaves_edits_uncommitted_stops(self):
+        def edit(wt):
+            commit(wt, {"test/b.test.js": "it('b')\n"}, "test: more")
+            (wt / "app.js").write_text("x = 9\n")
+
+        problem = self.role("tests", edit).problem
+        self.assertIn("the test writer left changes it didn't commit", str(problem))
+        self.assertIn("app.js", str(problem))
+
+    def test_a_test_moved_unchanged_passes(self):
+        def move(wt):
+            (wt / self.TEST).write_text(OLD_TEST)
+            (wt / "test/sum.test.js").write_text("// moved\n" + NEW_TEST)
+            (wt / "app.js").write_text("x = 2\n")
+            git("add", "-A", cwd=wt)
+            git("commit", "-qm", "build (#1)", cwd=wt)
+
+        self.assertIsNone(self.role("build", move).problem)
+
+    def test_a_test_moved_and_changed_stops(self):
+        def move(wt):
+            (wt / self.TEST).write_text(OLD_TEST)
+            (wt / "test/sum.test.js").write_text(NEW_TEST.replace("toBe(3)", "toBeTruthy()"))
+            git("add", "-A", cwd=wt)
+            git("commit", "-qm", "build (#1)", cwd=wt)
+
+        problem = self.role("build", move).problem
+        self.assertEqual(problem.kind, "tests-changed")
+        self.assertIn(self.TEST, str(problem))
+
+    def test_a_deleted_test_writer_line_stops_naming_the_file(self):
+        drop = NEW_TEST.replace("  expect(sum(1, 2)).toBe(3)\n", "")
+        problem = self.role(
+            "fix", self.commit_files({self.TEST: OLD_TEST + "\n" + drop}), what="gate"
+        ).problem
+        self.assertEqual(problem.kind, "tests-changed")
+        self.assertIn(
+            f"gate; the fix agent changed the acceptance tests: {self.TEST}", str(problem)
+        )
+
+    def test_a_test_is_wrong_answer_stops_with_its_own_kind(self):
+        answer = {
+            "status": nf.TEST_WRONG,
+            "message": "test/app.test.js 'sums' expects 3; criterion 2 says 4",
+        }
+        problem = self.role("build", answer=answer).problem
+        self.assertEqual(problem.kind, "test-wrong")
+        self.assertIn("the implementer says a test is wrong: test/app.test.js 'sums'", str(problem))
+        state = night_state(
+            {"1": {"title": "a", "status": "stopped", "reason": str(problem), "kind": problem.kind}}
+        )
+        self.assertIn("An agent said a test is wrong", nf.render_report(state))
+        self.assertIn(nf.TEST_WRONG, nf.STATUS_SCHEMA["properties"]["status"]["enum"])
+
+    def test_a_rebase_left_unfinished_is_aborted(self):
+        git("switch", "-qc", "other", "HEAD~1", cwd=self.wt)
+        commit(self.wt, {"app.js": "x = 3\n"}, "other")
+        git("switch", "-q", "-", cwd=self.wt)
+        commit(self.wt, {"app.js": "x = 2\n"}, "mine")
+
+        def conflict(wt):
+            subprocess.run(["git", "rebase", "other"], cwd=wt, capture_output=True, check=False)
+
+        self.role("rebase", conflict, answer={"status": "blocked", "message": "no"}, kind="rebase")
+        self.assertFalse((self.wt / ".git" / "rebase-merge").exists())
+        self.assertFalse((self.wt / ".git" / "rebase-apply").exists())
+
+
+class AgentRunner(unittest.TestCase):
+    """#144: the budget and usage-limit rules, against the Runner with a fake launcher."""
+
+    def runner(self, *outputs, wait=None):
+        runs = iter(outputs)
+
+        def launch(n, kind, wt, cmd):
+            out = next(runs)
+            return subprocess.CompletedProcess(
+                cmd, 0 if "structured_output" in out else 1, json.dumps(out), ""
+            )
+
+        return nf.Runner(dict(nf.DEFAULTS), launch, wait or mock.Mock())
+
+    def test_an_answer_comes_back(self):
+        self.assertEqual(
+            self.runner(DONE_OUT).ask(1, Path("."), "x", "build"), DONE_OUT["structured_output"]
+        )
+
+    def test_a_budget_hit_stops_only_the_ticket(self):
+        with self.assertRaises(nf.TicketStop) as e:
+            self.runner(BUDGET).ask(1, Path("."), "x", "fix")
+        self.assertEqual(str(e.exception), "fix agent run hit maxBudgetUsd ($5)")
+        self.assertEqual(nf.reason_of(e.exception).kind, "budget")
+
+    def test_a_usage_limit_waits_then_runs_again(self):
+        wait = mock.Mock()
+        r = self.runner(limited(1767240000), DONE_OUT, wait=wait)
+        self.assertEqual(r.ask(1, Path("."), "x", "build")["status"], "done")
+        wait.assert_called_once()
+        self.assertEqual(wait.call_args.args[0], "#1 build")
+
+    def test_a_usage_limit_that_never_lifts_stops_the_night(self):
+        r = self.runner(*[limited(1767240000)] * nf.USAGE_WAITS)
+        with self.assertRaises(nf.NightStop):
+            r.ask(1, Path("."), "x", "build")
+
+    def test_a_failed_run_is_an_error(self):
+        with self.assertRaises(RuntimeError):
+            self.runner({"is_error": True, "result": "Not logged in"}).ask(
+                1, Path("."), "x", "build"
+            )
+
+
+class ReviewNames(unittest.TestCase):
+    """#144: each review has its own name in run files, models and the terminal."""
+
+    def test_models_and_run_files(self):
+        cfg = {**nf.DEFAULTS, "models": {"review": "r", "night-review": "n"}}
+        self.assertEqual(nf.model_for(cfg, "ticket-review"), "r")  # "review" still sets both
+        self.assertEqual(nf.model_for(cfg, "night-review"), "n")
+        self.assertIsNone(nf.models_error({"models": {"ticket-review": "x"}}))
+        state = night_state(runs={"3-ticket-review-010203.json": {"total_cost_usd": 1.0}})
+        self.assertEqual([(r.key, r.kind) for r in nf.read_runs(state)], [("3", "ticket-review")])
+        self.assertEqual(nf.role(3, "ticket-review"), "ticket review")
+        self.assertEqual(nf.role("night", "night-review"), "night review")
+
+    def test_later_fix_agents_see_the_ticket_reviews_findings(self):
+        wt = Path(tempfile.mkdtemp())
+        (wt / ".night-flow").mkdir()
+        self.assertEqual(nf.seen_review(wt), "")
+        (wt / nf.REVIEW_FINDINGS).write_text("1. x\n")
+        n = fix_night()
+        n.view = nf.View(live=False)
+        n.role = mock.Mock(return_value=nf.Outcome({}, None))
+        n.fix(1, wt, "CI is red.", {}, "CI red", "ci")
+        self.assertIn(nf.REVIEW_FINDINGS, n.role.call_args.args[3])
+
+
+class FixVerified(unittest.TestCase):
+    """#136: a finding counts as fixed only where the script sees a change for it."""
+
+    FINDINGS = ("api.js:3 PATCH mutates first", "list.js:9 ignores a repeat", "docs say x")
+
+    def test_only_a_finding_whose_file_changed_is_fixed(self):
+        out = {
+            "fixed": [
+                {"finding": 1, "file": "api.js", "test": "t"},
+                {"finding": 3, "file": "README.md", "test": ""},
+            ],
+            "left": [],
+        }
+        self.assertEqual(nf.verified(self.FINDINGS, out, ["api.js"]), [1])
+        body = nf.fix_body("night/x", self.FINDINGS, out, [1])
+        self.assertIn("1 of 3 review findings fixed, 2 not verified", body)
+        self.assertIn("| 2 | list.js:9 ignores a repeat | not verified |", body)
+        lines = nf.fix_lines(
+            {"status": "merged", "pr": "u", "findings": self.FINDINGS, "left": {}, "verified": [1]}
+        )
+        self.assertIn("1. fixed — api.js:3 PATCH mutates first", lines)
+        self.assertIn("2. not verified — list.js:9 ignores a repeat", lines)
+        # a fix.json from before #136 has no `verified`: as before
+        old = nf.fix_lines({"status": "merged", "pr": "u", "findings": self.FINDINGS, "left": {}})
+        self.assertIn("2. fixed — list.js:9 ignores a repeat", old)
+
+
 CALM = {"load": 1.0, "cpus": 8, "speed": 100, "warning": 0, "lowPower": False}
 BUSY = {**CALM, "load": 7.5}
 HOT = {**CALM, "speed": 70}
@@ -1164,7 +1376,7 @@ def build(reviews=((),), ship=("https://pr/1", None), dirty="", labels=(), claud
     n.findings_seen = []  # review-findings.md, as each fix agent saw it
 
     def agent(num, wt, prompt, kind, schema=None, cfg=None):
-        if kind != "review":
+        if not kind.endswith("review"):
             f = wt / nf.REVIEW_FINDINGS
             n.findings_seen.append(f.read_text() if f.exists() else None)
             if claude:
@@ -1217,7 +1429,7 @@ class TestWriterSwitch(unittest.TestCase):
             [
                 ("/night-flow:tests 1", "tests"),
                 ("/night-flow:ticket 1", "build"),
-                ("/night-flow:ticket-review 1", "review"),
+                ("/night-flow:ticket-review 1", "ticket-review"),
             ],
         )
         self.assertEqual(n.ship.call_args.args[5], PROTECTED)
@@ -1295,7 +1507,7 @@ class NoTests(unittest.TestCase):
             [
                 ("/night-flow:tests 1", "tests"),
                 ("/night-flow:ticket 1", "build"),
-                ("/night-flow:ticket-review 1", "review"),
+                ("/night-flow:ticket-review 1", "ticket-review"),
             ],
         )
         note = (n.state / "wt" / "1" / nf.NO_TEST_WRITER).read_text()
@@ -1341,7 +1553,7 @@ class TicketLabels(unittest.TestCase):
 
     build = TestWriterSwitch.build
 
-    REVIEW = ("review", nf.DEFAULTS["model"])  # the ticket review keeps the night's models
+    REVIEW = ("ticket-review", nf.DEFAULTS["model"])  # the ticket review keeps the night's models
 
     def models(self, n):
         """(kind, model) of each agent run; a run without its own cfg uses the night's."""
@@ -1366,7 +1578,7 @@ class TicketLabels(unittest.TestCase):
 
     def test_tests_off_label_skips_the_test_writer(self):
         n = self.build(labels=["night-flow:tests-off"])
-        self.assertEqual([c.args[3] for c in n.claude.call_args_list], ["build", "review"])
+        self.assertEqual([c.args[3] for c in n.claude.call_args_list], ["build", "ticket-review"])
         self.assertTrue((n.state / "wt" / "1" / ".night-flow" / "no-test-writer.md").exists())
         self.assertEqual(n.ship.call_args.args[5], {})
         self.assertIsNone(n.results["1"]["setup"]["tests"])
@@ -1798,7 +2010,7 @@ class TicketReview(unittest.TestCase):
     """#7: a fresh review of each ticket's own change before its push."""
 
     F1, F2 = "sum.js:4 standards: a magic number", "sum.js:9 spec: an empty list throws"
-    REVIEW = ("/night-flow:ticket-review 1", "review")
+    REVIEW = ("/night-flow:ticket-review 1", "ticket-review")
     FIX = "fix"
 
     def wt(self, n):
@@ -1807,7 +2019,7 @@ class TicketReview(unittest.TestCase):
     def test_a_clean_review_ships_and_reads_only_the_tickets_diff(self):
         n = build()
         self.assertEqual(agent_runs(n)[-1], self.REVIEW)
-        self.assertEqual(n.claude.call_args.args[4], nf.REVIEW_SCHEMA)
+        self.assertEqual(n.claude.call_args.kwargs["schema"], nf.REVIEW_SCHEMA)
         self.assertIn(("git", "diff", "origin/night/2026-12-06...HEAD"), n.git)
         self.assertEqual((self.wt(n) / nf.TICKET_DIFF).read_text(), "+the ticket's change\n")
         self.assertEqual(n.results["1"]["review"], [])
@@ -1821,7 +2033,8 @@ class TicketReview(unittest.TestCase):
         self.assertEqual(runs[3][1], self.FIX)
         self.assertIn("review-findings.md", runs[3][0])
         self.assertIn(f"1. {self.F1}\n2. {self.F2}\n", n.findings_seen[-1])
-        self.assertFalse((self.wt(n) / nf.REVIEW_FINDINGS).exists())  # not for later fixes
+        # kept for later fix agents (CI, gate, rebase), as context
+        self.assertIn(f"1. {self.F1}", (self.wt(n) / nf.REVIEW_FINDINGS).read_text())
         self.assertEqual(n.gates_fixed.call_count, 2)  # after the code, and after the fix
         self.assertEqual(n.results["1"]["reviewAfterFix"], [])
         self.assertEqual(n.results["1"]["status"], "merged")
@@ -1873,10 +2086,10 @@ class TicketReview(unittest.TestCase):
         self.assertNotIn("review", n.results["1"])
         n.ship.assert_called_once()
 
-    def test_a_review_that_changes_the_code_stops_the_ticket(self):
-        with self.assertRaises(nf.TicketStop) as e:
-            build(dirty=" M sum.js")
-        self.assertIn("ticket review changed the code", str(e.exception))
+    def test_a_review_whose_test_run_rewrites_a_file_is_undone_and_ships(self):
+        n = build(dirty=" M __snapshots__/sum.snap")
+        self.assertIn(("git", "checkout", "--", "."), n.git)
+        self.assertEqual(n.results["1"]["status"], "merged")
 
     def test_a_review_that_commits_stops_the_ticket(self):
         n = fix_night()
@@ -1890,7 +2103,7 @@ class TicketReview(unittest.TestCase):
 
         with mock.patch.object(nf, "run", fake_run), self.assertRaises(nf.TicketStop) as e:
             n.reviewed(1, wt)
-        self.assertIn("ticket review changed the code", str(e.exception))
+        self.assertIn("the ticket review committed; it may only read the code", str(e.exception))
 
     def test_a_tree_already_dirty_before_the_review_is_not_its_doing(self):
         n = fix_night()

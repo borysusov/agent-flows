@@ -66,10 +66,12 @@ LOCKFILES = (
     ("yarn.lock", "yarn install --frozen-lockfile"),
 )
 MERGE_METHODS = ("rebase", "squash", "merge")  # the first one the repo allows merges night PRs
+# an agent's answer when a test contradicts the ticket: it names both and changes nothing (#144)
+TEST_WRONG = "test-wrong"
 STATUS_SCHEMA = {
     "type": "object",
     "properties": {
-        "status": {"type": "string", "enum": ["done", "question", "blocked"]},
+        "status": {"type": "string", "enum": ["done", "question", "blocked", TEST_WRONG]},
         "message": {"type": "string"},
     },
     "required": ["status", "message"],
@@ -91,7 +93,7 @@ TESTS_SCHEMA = {
     **STATUS_SCHEMA,
     "properties": {
         **STATUS_SCHEMA["properties"],
-        "status": {"type": "string", "enum": ["done", "question", "blocked", NO_TESTS]},
+        "status": {"type": "string", "enum": ["done", "question", "blocked", TEST_WRONG, NO_TESTS]},
     },
 }
 # the review's findings, one self-contained string each; the script numbers them for the fix agent
@@ -363,7 +365,8 @@ def try_run(*cmd, cwd=None):
     return _exec(cmd[0] if shell else cmd, cwd, shell)
 
 
-ROLES = ("tests", "build", "fix", "review")
+# the roles a config's `models` may name; "review" covers both reviews unless one has its own
+ROLES = ("tests", "build", "fix", "review", "ticket-review", "night-review")
 
 
 def now():
@@ -699,16 +702,6 @@ def intact(lines, blocks):
     return True
 
 
-def not_intact(wt, ref, protected):
-    """The files whose protected blocks aren't all intact at commit `ref` (or are gone)."""
-    out = []
-    for name, blocks in protected.items():
-        r = try_run("git", "show", f"{ref}:{name}", cwd=wt)
-        if r.returncode or not intact(r.stdout.splitlines(), [list(b) for b in blocks]):
-            out.append(name)
-    return out
-
-
 def merge_protected(*protected):
     """Several tickets' protected lines as one {file: [block]}."""
     out = {}
@@ -722,6 +715,46 @@ def merge_protected(*protected):
 TEST_PATH = re.compile(
     r"(^|/)(tests?|specs?|__tests__|e2e)/|[._-](test|spec)\.\w+$|(^|/)test_[^/]*$", re.I
 )
+
+
+def missing(wt, ref, protected, elsewhere=()):
+    """The files whose protected blocks aren't all at commit `ref`, unchanged: each block in its
+    own file in order, or (a test moved unchanged, #135) every block found in one of the
+    `elsewhere` files."""
+    texts = {}
+
+    def lines(name):
+        if name not in texts:
+            r = try_run("git", "show", f"{ref}:{name}", cwd=wt)
+            texts[name] = None if r.returncode else r.stdout.splitlines()
+        return texts[name]
+
+    out = []
+    for name, kept in protected.items():
+        blocks = [list(b) for b in kept]
+        own = lines(name)
+        if own is not None and intact(own, blocks):
+            continue
+        if all(any(intact(lines(f) or [], [b]) for f in elsewhere) for b in blocks):
+            continue
+        out.append(name)
+    return out
+
+
+def broken(wt, since, protected):
+    """The one test-guard rule, for every role: the test writer's lines (`protected`, {file:
+    [block]}) that were intact at `since` and aren't at HEAD, as one phrase naming their files,
+    or "". A test moved unchanged to another file is intact; every other line, in those files
+    too, any agent may change (#101, #134, #135)."""
+    if not protected:
+        return ""
+    changed = run("git", "diff", "--name-only", "--no-renames", f"{since}..HEAD", cwd=wt)
+    elsewhere = [f for f in changed.splitlines() if f]
+    was = set(missing(wt, since, protected, elsewhere))
+    files = [f for f in missing(wt, "HEAD", protected, elsewhere) if f not in was]
+    if not files:
+        return ""
+    return f"{', '.join(files)} (lines the test writer wrote were changed or removed)"
 
 
 def protected_md(protected):
@@ -741,9 +774,14 @@ def protected_md(protected):
 
 
 def model_for(cfg, kind):
-    """The model for one agent run: the role's own, else `model`. A rebase agent is a fix agent."""
-    role = "fix" if kind == "rebase" else kind
-    return cfg["models"].get(role, cfg["model"])
+    """The model for one agent run: the role's own, else `model`. A rebase agent is a fix agent;
+    each review has its own name, and "review" still sets both."""
+    models = cfg["models"]
+    if kind == "rebase":
+        kind = "fix"
+    if kind.endswith("review") and kind not in models:
+        kind = "review"
+    return models.get(kind, cfg["model"])
 
 
 def ticket_cfg(cfg, labels):
@@ -1263,9 +1301,11 @@ def who(key):
 
 
 def role(ticket, kind):
-    """An agent's role for the terminal: a ticket's own review is "ticket review", so it
-    never reads like the night's."""
-    return "ticket review" if kind == "review" and isinstance(ticket, int) else kind
+    """An agent's role for the terminal: "ticket review" and "night review" by their own names
+    (a run from an older version says just "review")."""
+    if kind == "review":
+        return "ticket review" if isinstance(ticket, int) else kind
+    return kind.replace("-", " ")
 
 
 def on_tty(out):
@@ -1490,7 +1530,7 @@ ESCAPE = re.compile(r"(\x1b\[[0-9;]*m|\x1b\]8;;[^\x1b]*\x1b\\)")  # a colour, or
 HISTORY = 4  # finished steps a running ticket shows
 TAGS = {MODEL_SONNET: "sonnet", TESTS_OFF: "tests-off", SOLO: "solo"}
 SHORT_STEPS = (  # a step's text -> its short name in the view
-    (re.compile(r"^(ticket )?review agent running$"), "review"),
+    (re.compile(r"^((ticket|night) )?review agent running$"), "review"),
     (re.compile(r"^(\w+) agent running$"), r"\1"),
     (re.compile(r"^(\w+) agent running \((.*)\)$"), r"\1 \2"),
     (re.compile(r"^rebasing onto "), "rebase"),
@@ -2147,6 +2187,147 @@ def final(entry):
     return entry.get("status") in ("merged", "stopped")
 
 
+# -- one agent run per role, with that role's checks inside (#144) -------------
+# The module knows nothing of a night: a caller passes how to ask an agent (`ask`, a
+# Runner's ask in a night) and the test guard; it gets back the answer and the problem.
+
+REVIEWERS = ("ticket-review", "night-review")  # roles that may only read the code
+ROLE_NAMES = {
+    "tests": "test writer",
+    "build": "implementer",
+    "fix": "fix agent",
+    "rebase": "rebase agent",
+    "ticket-review": "ticket review",
+    "night-review": "night review",
+}
+Outcome = collections.namedtuple("Outcome", "answer problem")
+
+
+def head(wt):
+    return run("git", "rev-parse", "HEAD", cwd=wt)
+
+
+def committed(wt, before):
+    """The agent made at least one commit since `before`."""
+    return run("git", "rev-list", "--count", f"{before}..HEAD", cwd=wt) != "0"
+
+
+def run_role(
+    ask,
+    role,
+    n,
+    wt,
+    prompt,
+    *,
+    schema=STATUS_SCHEMA,
+    cfg=None,
+    tests=None,
+    what="",
+    kind="question",
+    may_skip=False,
+    guard=broken,
+):
+    """Run the agent for `role` (tests, build, fix, rebase, ticket-review, night-review) in
+    worktree `wt` and check its work as that role's rules say. Return Outcome(answer, problem):
+    problem is a Reason to stop on, or None. `tests` are the test writer's lines the agent may
+    not change; `what` leads each problem's text; `kind` is the kind of a not-done answer (and,
+    for a fix, of no commit); a fix with `may_skip` may commit nothing. A budget hit, a usage
+    limit, Ctrl+C or a crash still raises from `ask`."""
+    before = head(wt)
+    answer = ask(n, wt, prompt, role, schema=schema, **({"cfg": cfg} if cfg else {}))
+    problem = role_problem(role, wt, before, answer, tests or {}, what, kind, may_skip, guard)
+    return Outcome(answer, problem)
+
+
+def role_problem(role, wt, before, answer, tests, what, kind, may_skip, guard):
+    """Why the agent's work for `role` stops its ticket (or the review), or None."""
+    name = ROLE_NAMES.get(role, f"{role} agent")
+    lead = f"{what}; " if what else ""
+    status, message = answer.get("status"), answer.get("message", "")
+    if role == "rebase":
+        for d in ("rebase-merge", "rebase-apply"):
+            if (wt / run("git", "rev-parse", "--git-path", d, cwd=wt)).exists():
+                try_run("git", "rebase", "--abort", cwd=wt)  # unfinished: the next try starts clean
+                break
+    if role in REVIEWERS:
+        if head(wt) != before:
+            return Reason("review", f"{lead}the {name} committed; it may only read the code")
+        # its test run may rewrite tracked files (a snapshot, a lockfile): undone, not a stop
+        run("git", "checkout", "--", ".", cwd=wt)
+    changed = guard(wt, before, tests)
+    if changed:
+        return Reason("tests-changed", f"{lead}the {name} changed the acceptance tests: {changed}")
+    if status == TEST_WRONG:
+        return Reason("test-wrong", f"{lead}the {name} says a test is wrong: {message}")
+    if status != "done" and not (role == "tests" and status == NO_TESTS):
+        return Reason(kind, f"{lead}the {name} says {status}: {message}")
+    if status == "done" and role in ("tests", "build", "fix") and not committed(wt, before):
+        if role == "fix" and may_skip:
+            return None
+        return Reason(
+            kind if role == "fix" else "no-change",
+            f"{lead}the {name} said done but made no commits",
+        )
+    if role == "tests":
+        left = run("git", "status", "--porcelain", "--untracked-files=no", cwd=wt)
+        if left:
+            return Reason(
+                "no-change",
+                f"{lead}the test writer left changes it didn't commit: {cut(left, 200)}",
+            )
+    return None
+
+
+class Runner:
+    """Runs one `claude -p` for an agent and returns its structured answer. `launch(n, kind, wt,
+    cmd)` starts the process and returns its CompletedProcess (the seam tests replace);
+    `wait_for_usage(label, at)` waits out a usage limit or raises NightStop."""
+
+    def __init__(self, cfg, launch, wait_for_usage, log=None, spend=None):
+        self.cfg, self.launch, self.wait_for_usage = cfg, launch, wait_for_usage
+        self.log = log or (lambda *a, **k: None)
+        self.spend = spend or (lambda *a: None)
+
+    def ask(self, n, wt, prompt, kind, schema=STATUS_SCHEMA, cfg=None):
+        """One agent run, on `cfg` (a ticket's own, else the night's); return its structured
+        answer (status, message, ...). The agent answering blocked or question is the caller's
+        to handle. claude -p itself failing:
+        - maxBudgetUsd hit: TicketStop, only this ticket (or the review, or its fix) stops;
+        - the usage limit: wait for its reset and run it again, or NightStop if that's too late;
+        - anything else (signed out, a crash): RuntimeError, and work() stops the night."""
+        cmd = agent_cmd(cfg or self.cfg, prompt, kind, wt, schema)
+        label = f"{who(n)} {kind}"
+        for _ in range(USAGE_WAITS):
+            r = self.launch(n, kind, wt, cmd)
+            try:
+                data = json.loads(r.stdout)
+            except ValueError:
+                data = None
+            if not isinstance(data, dict):
+                if not USAGE_LIMIT.search(r.stderr):
+                    raise RuntimeError(f"claude -p exit {r.returncode}: {r.stderr.strip()[-500:]}")
+                data = {"result": r.stderr}
+            else:
+                self.log(f"#{n} {kind} run: ${data.get('total_cost_usd', 0):.2f}")
+                self.spend(n, data.get("total_cost_usd"))
+                out = data.get("structured_output")
+                if not (r.returncode or data.get("is_error")) and isinstance(out, dict):
+                    return out
+                if hit_budget(data):
+                    raise TicketStop(
+                        Reason(
+                            "budget",
+                            f"{kind} agent run hit maxBudgetUsd (${self.cfg['maxBudgetUsd']})",
+                        )
+                    )
+                if not hit_usage_limit(data):
+                    raise RuntimeError(f"claude -p failed: {run_text(data).strip()[-500:]}")
+            self.wait_for_usage(label, usage_reset(data, now()))
+        raise NightStop(
+            Reason("usage", f"usage limit: {label} still refused after {USAGE_WAITS} waits")
+        )
+
+
 class Night:
     def __init__(self, repo, date, cfg, sources, methods, continued=None):
         """A night of `repo` from facts start_night() read: no network here. `continued`: the
@@ -2799,11 +2980,16 @@ class Night:
                 note = f"The review read the code without running the tests: {setup_error}\n\n"
             self.log(f"reviewing {self.base} ({len(merged)} merged tickets)")
             try:
-                out = self.claude(
-                    "night", wt, f"/night-flow:review {self.date}", "review", REVIEW_SCHEMA
+                out, problem = self.role(
+                    "night-review",
+                    "night",
+                    wt,
+                    f"/night-flow:review {self.date}",
+                    schema=REVIEW_SCHEMA,
+                    kind="review",
                 )
-                done = out["status"] == "done"
-                text = out["message"] if done else f"Review {out['status']}: {out['message']}"
+                done = problem is None
+                text = out["message"] if done else f"Review stopped: {problem}"
                 (self.state / "review.md").write_text(note + text)
                 if (self.state / "fix.json").exists():
                     (self.state / "fix.json").unlink()  # a re-run's findings replace the last ones
@@ -2851,34 +3037,34 @@ class Night:
     def fix_findings(self, wt, findings, save):
         """Return a reason the fix stopped, or None once its PR merged."""
         branch = f"review-fix/{self.date}-{datetime.datetime.now():%H%M%S}"
-        # the review only reads, but its test run may have rewritten tracked files (a snapshot,
-        # a lockfile): they must not reach the fix's commits
-        run("git", "checkout", "--", ".", cwd=wt)
+        # the night review's role check already undid what its test run rewrote
         run("git", "switch", "-C", branch, cwd=wt)
         (wt / handoff("findings")).write_text(findings_md(self.base, findings))
         tests = merge_protected(*(v.get("protected") for k, v in self.tickets.items()))
         if tests:
             (wt / PROTECTED).write_text(protected_md(tests))
-        before = run("git", "rev-parse", "HEAD", cwd=wt)
+        before = head(wt)
         self.log(f"fixing {len(findings)} review findings on {branch}")
-        out = self.claude("night", wt, f"/night-flow:fix {self.date}", "fix", FIX_SCHEMA)
-        if out["status"] != "done":
-            return f"the fix agent says {out['status']}: {out['message']}"
-        save(left={str(x["finding"]): x["why"] for x in out["left"]})
-        if run("git", "rev-list", "--count", f"{before}..HEAD", cwd=wt) == "0":
-            return f"the fix agent fixed none of the findings: {out['message']}"
-        broken = self.broken(wt, before, tests)
-        if broken:
-            return f"the fix agent changed the acceptance tests: {broken}"
+        out, problem = self.role(
+            "fix", "night", wt, f"/night-flow:fix {self.date}", schema=FIX_SCHEMA, tests=tests
+        )
+        if out.get("status") == "done":
+            save(left={str(x["finding"]): x["why"] for x in out["left"]})
+        if problem:
+            return str(problem)
         reason = self.gates_fixed("night", wt, tests)
         if reason:
             return reason
+        # "fixed" only where the script sees a change for the finding (#136)
+        changed = run("git", "diff", "--name-only", f"{before}..HEAD", cwd=wt).splitlines()
+        checked = verified(findings, out, changed)
+        save(verified=checked)
         _, reason = self.ship(
             "night",
             wt,
             branch,
             f"Fixes from the review of {self.base}",
-            fix_body(self.base, findings, out),
+            fix_body(self.base, findings, out, checked),
             tests,
             lambda pr: save(pr=pr),
         )
@@ -3028,10 +3214,12 @@ class Night:
             return self.stop_night(Reason("setup", f"#{n} {setup_error}"), n)
         if cfg["testWriter"]:
             # 1. a test writer commits failing acceptance tests from the ticket alone (no code yet)
-            start = run("git", "rev-parse", "HEAD", cwd=wt)
-            out = self.claude(
-                n, wt, f"/night-flow:tests {n}", "tests", schema=TESTS_SCHEMA, cfg=cfg
+            start = head(wt)
+            out, problem = self.role(
+                "tests", n, wt, f"/night-flow:tests {n}", schema=TESTS_SCHEMA, cfg=cfg
             )
+            if problem:
+                return self.skip(n, problem)
             if out["status"] == NO_TESTS:
                 # nothing a test can check: the builder still runs, as with tests-off, but only
                 # when the ticket itself marks every criterion by hand; else it's a real blocker
@@ -3051,16 +3239,8 @@ class Night:
                     "criterion is by hand. Write no acceptance tests.\n"
                 )
                 tests = {}
-            elif out["status"] != "done":
-                return self.skip(
-                    n, Reason("question", f"test writer says {out['status']}: {out['message']}")
-                )
             else:
                 files = run("git", "diff", "--name-only", f"{start}..HEAD", cwd=wt).splitlines()
-                if not files:
-                    return self.skip(
-                        n, Reason("no-change", "test writer reported done but committed no tests")
-                    )
                 # its own lines, exactly: the only ones later agents may not change (#101)
                 tests = added_lines(wt, start)
                 # the review fix agent may not touch them either
@@ -3073,18 +3253,10 @@ class Night:
             )
             tests = {}
         # 2. a separate implementer makes them pass, and may not touch the test writer's lines
-        tests_head = run("git", "rev-parse", "HEAD", cwd=wt)
-        out = self.claude(n, wt, f"/night-flow:ticket {n}", "build", cfg=cfg)
-        if out["status"] != "done":
-            return self.skip(n, Reason("question", f"agent says {out['status']}: {out['message']}"))
-        if run("git", "rev-list", "--count", f"{tests_head}..HEAD", cwd=wt) == "0":
-            return self.skip(n, Reason("no-change", "agent reported done but made no commits"))
-        broken = self.broken(wt, tests_head, tests)
-        if broken:
-            return self.skip(
-                n,
-                Reason("tests-changed", f"the implementer changed the acceptance tests: {broken}"),
-            )
+        tests_head = head(wt)
+        out, problem = self.role("build", n, wt, f"/night-flow:ticket {n}", cfg=cfg, tests=tests)
+        if problem:
+            return self.skip(n, problem)
         self.changed_tests(n, wt, tests_head, tests)
         reason = self.gates_fixed(n, wt, tests) or self.ticket_review(n, wt, tests)
         if reason:
@@ -3142,7 +3314,7 @@ class Night:
         if reason:
             return Reason(reason.kind, f"{reason}. The review found: {numbered(findings)}")
         still = self.reviewed(n, wt)
-        (wt / REVIEW_FINDINGS).unlink()  # later fix agents (CI, rebase) work on other problems
+        # kept: a later fix agent (CI, gate, rebase) reads them as context for its own problem
         self.record(n, reviewAfterFix=still)
         if still:
             return Reason(
@@ -3156,23 +3328,17 @@ class Night:
         REVIEW_FINDINGS in the worktree, it checks only whether those still stand."""
         diff = run("git", "diff", f"origin/{self.base}...HEAD", cwd=wt)
         (wt / TICKET_DIFF).write_text(diff + "\n")
-        before = self.tree(wt)
-        out = self.claude(n, wt, f"/night-flow:ticket-review {n}", "review", REVIEW_SCHEMA)
-        if out["status"] != "done":
-            raise TicketStop(
-                Reason("review", f"the ticket review says {out['status']}: {out['message']}")
-            )
-        if self.tree(wt) != before:
-            raise TicketStop(
-                Reason("review", "the ticket review changed the code; it may only read it")
-            )
-        return out["findings"]
-
-    def tree(self, wt):
-        """HEAD and the tracked files' changes: equal before and after an agent that only reads."""
-        return run("git", "rev-parse", "HEAD", cwd=wt), run(
-            "git", "status", "--porcelain", "--untracked-files=no", cwd=wt
+        out, problem = self.role(
+            "ticket-review",
+            n,
+            wt,
+            f"/night-flow:ticket-review {n}",
+            schema=REVIEW_SCHEMA,
+            kind="review",
         )
+        if problem:
+            raise TicketStop(problem)
+        return out["findings"]
 
     def run_setup(self, wt):
         """Run the config's `setup` in a new worktree; return why it failed, or None."""
@@ -3425,7 +3591,6 @@ class Night:
         (the agent is blocked, made no commit unless `may_skip`, or changed an acceptance
         test: "tests-changed", else of the problem's `kind`), or None. The board shows the run
         as "fix <attempt>: <what>"."""
-        before = run("git", "rev-parse", "HEAD", cwd=wt)
         self.view.thread.trying = f"{attempt}: {what}" if attempt else what
         keep = (
             f"Never change the test writer's lines listed in {PROTECTED} "
@@ -3433,7 +3598,8 @@ class Night:
             if tests
             else "Never"
         )
-        out = self.claude(
+        return self.role(
+            "fix",
             n,
             wt,
             f"{problem} What this branch is for is in .night-flow/ (the ticket in "
@@ -3443,31 +3609,16 @@ class Night:
             f"run the full test suite, then commit. {keep} skip or weaken any test. Do not push. "
             f"If the cause is outside this branch's work (another ticket's code, the CI setup, a "
             f"flaky service) or needs its own ticket, change nothing and return status blocked "
-            f"with the cause.",
-            "fix",
-        )
-        if out["status"] != "done":
-            return Reason(kind, f"{what}; the fix agent says {out['status']}: {out['message']}")
-        if not may_skip and run("git", "rev-list", "--count", f"{before}..HEAD", cwd=wt) == "0":
-            return Reason(kind, f"{what}; the fix agent made no commits")
-        broken = self.broken(wt, before, tests)
-        if broken:
-            return Reason(
-                "tests-changed", f"{what}; the fix agent changed the acceptance tests: {broken}"
-            )
-        return None
+            f"with the cause.{seen_review(wt)}",
+            tests=tests,
+            what=what,
+            kind=kind,
+            may_skip=may_skip,
+        ).problem
 
     def broken(self, wt, since, protected):
-        """The test writer's lines (`protected`, {file: [block]}) that were intact at `since`
-        and aren't at HEAD: their files and how, as one phrase, or "". Every other line, in
-        those files too, any agent may change (#101)."""
-        if not protected:
-            return ""
-        was = set(not_intact(wt, since, protected))
-        files = [f for f in not_intact(wt, "HEAD", protected) if f not in was]
-        if not files:
-            return ""
-        return f"{', '.join(files)} (lines the test writer wrote were changed or removed)"
+        """The test guard (see broken() outside the class): one seam tests replace."""
+        return broken(wt, since, protected)
 
     def changed_tests(self, n, wt, since, protected):
         """Existing tests the builder changed since `since` (none of the test writer's lines:
@@ -3525,43 +3676,13 @@ class Night:
             (wt / handoff("notes")).write_text(notes[-1].strip() + "\n")
 
     def claude(self, n, wt, prompt, kind, schema=STATUS_SCHEMA, cfg=None):
-        """One agent run, on `cfg` (a ticket's own, else the night's); return its structured answer
-        (status, message, ...). The agent answering blocked or question is the caller's to handle.
-        claude -p itself failing:
-        - maxBudgetUsd hit: TicketStop, only this ticket (or the review, or its fix) stops;
-        - the usage limit: wait for its reset and run it again, or NightStop if that's too late;
-        - anything else (signed out, a crash): RuntimeError, and work() stops the night."""
-        cmd = agent_cmd(cfg or self.cfg, prompt, kind, wt, schema)
-        label = f"{who(n)} {kind}"
-        for _ in range(USAGE_WAITS):
-            r = self.agent_run(n, kind, wt, cmd)
-            try:
-                data = json.loads(r.stdout)
-            except ValueError:
-                data = None
-            if not isinstance(data, dict):
-                if not USAGE_LIMIT.search(r.stderr):
-                    raise RuntimeError(f"claude -p exit {r.returncode}: {r.stderr.strip()[-500:]}")
-                data = {"result": r.stderr}
-            else:
-                self.log(f"#{n} {kind} run: ${data.get('total_cost_usd', 0):.2f}")
-                self.view.spend(n, data.get("total_cost_usd"))
-                out = data.get("structured_output")
-                if not (r.returncode or data.get("is_error")) and isinstance(out, dict):
-                    return out
-                if hit_budget(data):
-                    raise TicketStop(
-                        Reason(
-                            "budget",
-                            f"{kind} agent run hit maxBudgetUsd (${self.cfg['maxBudgetUsd']})",
-                        )
-                    )
-                if not hit_usage_limit(data):
-                    raise RuntimeError(f"claude -p failed: {run_text(data).strip()[-500:]}")
-            self.wait_for_usage(label, usage_reset(data, now()))
-        raise NightStop(
-            Reason("usage", f"usage limit: {label} still refused after {USAGE_WAITS} waits")
-        )
+        """One agent run (see Runner.ask): tests replace this to script the agents."""
+        runner = Runner(self.cfg, self.agent_run, self.wait_for_usage, self.log, self.view.spend)
+        return runner.ask(n, wt, prompt, kind, schema, cfg)
+
+    def role(self, role, n, wt, prompt, **kw):
+        """One agent run for `role`, checked as run_role() says; return Outcome."""
+        return run_role(self.claude, role, n, wt, prompt, guard=self.broken, **kw)
 
     def wait_for_usage(self, label, at):
         """A run hit the subscription's usage limit: wait for the reset (no new ticket starts
@@ -3641,36 +3762,25 @@ class Night:
         if try_run("git", "rebase", onto, cwd=wt).returncode == 0:
             return None
         try_run("git", "rebase", "--abort", cwd=wt)
-        before = run("git", "rev-parse", "HEAD", cwd=wt)
         tries = self.cfg["maxFixTries"]
         for i in range(1, tries + 1):
             self.note(f"#{n} rebase conflict, rebase agent try {i}/{tries}", kind="rebase")
             self.view.thread.trying = f"{i}/{tries}: conflict with {self.base}"
-            out = self.claude(
+            _, problem = self.role(
+                "rebase",
                 n,
                 wt,
                 f"Rebase this branch ({branch}) onto {onto}: run `git rebase {onto}`, resolve every "
                 f"conflict keeping the intent of both sides (tonight's shared decisions are in "
                 f"{handoff('notes')}, if there is one), run the full test suite, and finish the "
                 f"rebase. Do not push. If you cannot resolve it cleanly, run `git rebase --abort` "
-                f"and return status blocked with why.",
-                "rebase",
+                f"and return status blocked with why.{seen_review(wt)}",
+                tests=tests,
+                what="rebase conflict",
+                kind="rebase",
             )
-            if any(
-                (wt / run("git", "rev-parse", "--git-path", d, cwd=wt)).exists()
-                for d in ("rebase-merge", "rebase-apply")
-            ):
-                try_run("git", "rebase", "--abort", cwd=wt)  # unfinished: the next try starts clean
-            broken = self.broken(wt, before, tests)
-            if broken:
-                return Reason(
-                    "tests-changed", f"the rebase agent changed the acceptance tests: {broken}"
-                )
-            if out["status"] != "done":
-                return Reason(
-                    "rebase",
-                    f"rebase conflict; the rebase agent says {out['status']}: {out['message']}",
-                )
+            if problem:
+                return problem
             if try_run("git", "merge-base", "--is-ancestor", onto, "HEAD", cwd=wt).returncode == 0:
                 return None
         return Reason("rebase", f"could not rebase {branch} onto {self.base} in {tries} tries")
@@ -4075,7 +4185,8 @@ def read_runs(state):
             data = None
         data = data if isinstance(data, dict) else {}
         cost = usd(data.get("total_cost_usd"))
-        key, kind = [*f.stem.split("-"), ""][:2]
+        parts = f.stem.split("-")  # <ticket>-<kind>-<HHMMSS>, a kind may hold a dash
+        key, kind = parts[0], "-".join(parts[1:-1]) if len(parts) > 2 else ([*parts, ""][1])
         out.append(Run(f.name, key, kind, f.stat().st_mtime, cost, data))
     return sorted(out, key=lambda r: r.when)
 
@@ -4316,17 +4427,52 @@ def cell(text, n=120):
     return cut(str(text), n).replace("|", "\\|") or "-"
 
 
-def fix_body(base, findings, out):
+def seen_review(wt):
+    """For a fix or rebase agent's prompt: where the ticket review's findings are, if it ran."""
+    if not (wt / REVIEW_FINDINGS).exists():
+        return ""
+    return (
+        f" The ticket review's findings are in {REVIEW_FINDINGS}, for context: the branch "
+        "already passed a second review of them."
+    )
+
+
+def verified(findings, out, changed):
+    """The findings (numbers) the fix agent said it fixed and the script sees a change for: a
+    file the fix commits changed is the one the agent named for it, or is named in the finding
+    itself (#136). The others are "not verified", never "fixed"."""
+    left = {x["finding"] for x in out.get("left") or []}
+    named = {x["finding"]: x.get("file", "") for x in out.get("fixed") or []}
+    out_ = []
+    for i, f in enumerate(findings, 1):
+        if i in left:
+            continue
+        own = named.get(i, "").split(":")[0].strip()
+        if (own and own in changed) or any(c in f for c in changed):
+            out_.append(i)
+    return out_
+
+
+def fix_state(i, done, checked):
+    """A finding in the PR body and the report: fixed, not verified, or left."""
+    if i not in done:
+        return "left"
+    return "fixed" if checked is None or i in checked else "not verified"
+
+
+def fix_body(base, findings, out, checked=None):
     """The review-fix PR's body, from the fix agent's answer: a summary line, a table of the
     findings, the checks it ran, what it left, the merge danger, and night-flow's note (#108)."""
     fixed = {x["finding"]: x for x in out.get("fixed") or []}
     left = {x["finding"]: x["why"] for x in out.get("left") or []}
-    # as in the report: a finding the agent didn't leave is fixed
+    # as in the report: a finding the agent didn't leave is fixed, if the script sees a change
+    # for it (`checked`), else not verified
     done = [i for i in range(1, len(findings) + 1) if i not in left]
+    unsure = [i for i in done if fix_state(i, done, checked) == "not verified"]
     rows = []
     for i, f in enumerate(findings, 1):
         x = fixed.get(i, {}) if i in done else {}
-        state = "fixed" if i in done else "left"
+        state = fix_state(i, done, checked)
         rows.append(
             f"| {i} | {cell(f)} | {state} | {cell(x.get('file', ''), 60)} | "
             f"{cell(x.get('test', ''), 80)} |"
@@ -4339,8 +4485,9 @@ def fix_body(base, findings, out):
     ]
     parts = [
         "## Summary",
-        f"{len(done)} of {len(findings)} review findings fixed, {len(findings) - len(done)} "
-        f"left. {out.get('message', '').strip()}".strip(),
+        f"{len(done) - len(unsure)} of {len(findings)} review findings fixed, "
+        + (f"{len(unsure)} not verified (no change to a file it names), " if unsure else "")
+        + f"{len(findings) - len(done)} left. {out.get('message', '').strip()}".strip(),
         "## Findings",
         "| # | Finding | Fixed | File | Test that shows the fix |\n|---|---|---|---|---|\n"
         + "\n".join(rows),
@@ -4379,9 +4526,13 @@ def fix_lines(fix):
         + (f" ({fix['pr']})" if fix.get("pr") else ""),
         "",
     ]
+    checked = fix.get("verified")  # none in a fix.json from before #136
     for i, f in enumerate(fix["findings"], 1):
         why = fix["left"].get(str(i))
-        mark = "fixed" if merged and why is None else "left" + (f" ({why})" if why else "")
+        if merged and why is None:
+            mark = "fixed" if checked is None or i in checked else "not verified"
+        else:
+            mark = "left" + (f" ({why})" if why else "")
         lines.append(f"{i}. {mark} — {f}")
     return lines
 

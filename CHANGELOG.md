@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.4.23
+
+- Every agent run goes through one module for its role (tests, build, fix, rebase, ticket review, night review), with that role's checks inside, and the same test-guard rule for all: a test-writer line changed or deleted stops the ticket naming the file, and a test moved unchanged to another file passes. An agent that finds a test contradicts the ticket answers `test-wrong`, names both and changes nothing; the ticket stops with its own report line. A review's test run that rewrites a snapshot or lockfile is undone, and only a review that commits stops. The test writer must leave a clean tree. The ticket review's findings stay for later CI, gate and rebase fixes. The two reviews have their own names in run files and `models` (`ticket-review`, `night-review`; `review` still sets both). The review-fix PR and the report say "fixed" only where the fix changed a file the agent or the finding names, else "not verified" (#144, #136, #134, #135).
+
 ## 0.4.22
 
 - A night's labels don't outlive it: when it ends, the script removes its label, `lane:*` and the `night-flow:` settings from every ticket in its queue (merged, stopped and not run), deletes each such label night-flow made (a `lane:*` only if prep created it) from the repo once no open issue uses it, and the report lists both in one line. The repo's own labels and `night-flow-stopped` stay; after Ctrl+C nothing is removed, so `--resume` still finds them. Prep removes a past night's stop label when it labels a ticket again (#137).
