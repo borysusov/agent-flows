@@ -74,8 +74,11 @@ def plan():
     return t["spec"], t["tickets"]
 
 
-def create(repo):
-    spec, tickets = plan()
+def create(repo, tickets=None, files=None):
+    """A new bench repo with every ticket, or only `tickets` (dicts as in tickets.json, each
+    one's blockers listed before it). `files` ({path: text}) overwrite or add seed files."""
+    spec, every = plan()
+    tickets = every if tickets is None else tickets
     view = ["gh", "repo", "view", repo]
     if subprocess.run(view, capture_output=True, check=False).returncode == 0:  # noqa: S603
         sys.exit(f"{repo} already exists; delete it first or pick another name")
@@ -93,6 +96,9 @@ def create(repo):
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp) / "seed"
         shutil.copytree(SEED, work, ignore=shutil.ignore_patterns("node_modules"))
+        for path, text in (files or {}).items():
+            (work / path).parent.mkdir(parents=True, exist_ok=True)
+            (work / path).write_text(text)
         run("git", "init", "-q", "-b", "main", cwd=work)
         run("git", "add", "-A", cwd=work)
         run("git", "commit", "-q", "-m", "Seed: bookmarks v1 (add, list)", cwd=work, env=COMMIT_ENV)
@@ -200,7 +206,8 @@ def create(repo):
                 else ""
             )
         )
-    verify(repo)
+    verify(repo, tickets)
+    return number
 
 
 def snapshot(repo):
@@ -241,8 +248,8 @@ def snapshot(repo):
     }
 
 
-def verify(repo):
-    _, tickets = plan()
+def verify(repo, tickets=None):
+    tickets = plan()[1] if tickets is None else tickets
     s = snapshot(repo)
     problems = []
     if not (s["settings"]["allow_auto_merge"] and s["settings"]["allow_rebase_merge"]):
