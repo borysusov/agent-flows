@@ -41,7 +41,9 @@ DEFAULTS = {
     "models": {},  # per role: tests, build, fix (also the rebase and review-fix agents), review
     "maxBudgetUsd": 5,
     "maxFixTries": 2,  # agent runs per problem on one ticket: a rebase conflict, red CI, a failed gate
-    "requiredChecks": None,  # None: every check that runs on the PR, and any a ruleset requires
+    "maxTicketFixes": 4,  # fix-agent runs on one ticket in all: CI, gate and rebase fixes together
+    # None: every GitHub Actions check on the PR, and any a ruleset or branch protection requires
+    "requiredChecks": None,
     "gates": [],
     "setup": "",
     "testWriter": True,  # false: no /night-flow:tests; the implementer writes the tests
@@ -417,6 +419,9 @@ def config_error(cfg):
     tries = cfg["maxFixTries"]
     if type(tries) is not int or tries < 0:  # not isinstance: True is an int too
         return '"maxFixTries" must be a whole number, 0 or more'
+    total = cfg["maxTicketFixes"]
+    if type(total) is not int or total < 0:
+        return '"maxTicketFixes" must be a whole number, 0 or more'
     wait = cfg["calmWaitMinutes"]
     if type(wait) not in (int, float) or wait < 0:
         return '"calmWaitMinutes" must be a number of minutes, 0 or more'
@@ -1082,17 +1087,32 @@ def ready(c, running, label):
     return not_ready(c, running, label) is None
 
 
-def pick(candidates, running, cap, label):
-    """Tickets to start now. candidates: issue dicts in queue order; running: {number: slot}.
-    A solo ticket starts only when nothing runs, and nothing starts beside it; the others go
-    ahead of it meanwhile."""
+def fits(n, running, parked, cap):
+    """Ticket `n`, back from waiting on CI, may run agents again: as pick() would start it now.
+    `running`: {number: slot} of every ticket; `parked`: those whose PR waits on CI."""
+    active = {k: v for k, v in running.items() if k not in parked and k != n}
+    if len(active) >= cap:
+        return False
+    if running.get(n) == SOLO:
+        return not active
+    return SOLO not in active.values()
+
+
+def pick(candidates, running, cap, label, held=()):
+    """Tickets to start now. candidates: issue dicts in queue order; running: {number: slot} of
+    the tickets on the machine; held: the lanes of tickets whose PR waits on CI (their slot is
+    free, their lane isn't). A solo ticket starts only when nothing runs, and nothing starts
+    beside it; the others go ahead of it meanwhile."""
     busy, picks = set(running.values()), []
     if SOLO in busy:
         return []
+    busy |= set(held)
     for c in candidates:
         if len(running) + len(picks) >= cap:
             break
         if not ready(c, running, label):
+            continue
+        if lane(c) in held:
             continue
         if slot(c) == SOLO:
             if running or picks:
@@ -1105,10 +1125,10 @@ def pick(candidates, running, cap, label):
     return picks
 
 
-def queue_waits(candidates, running, picks, label):
-    """What each ready ticket that pick() left out waits for: {number: text}. `running` is
-    as pick() got it, before `picks` started."""
-    busy = set(running.values()) | {slot(c) for c in candidates if c["number"] in picks}
+def queue_waits(candidates, running, picks, label, held=()):
+    """What each ready ticket that pick() left out waits for: {number: text}. `running` and
+    `held` are as pick() got them, before `picks` started."""
+    busy = set(running.values()) | set(held) | {slot(c) for c in candidates if c["number"] in picks}
     out = {}
     for c in candidates:
         if c["number"] in picks or not ready(c, running, label):
@@ -1243,7 +1263,8 @@ def ticket_body(n, base, text, left=(), changed=(), timing=""):
 
 def pr_checks(rollup, only=None):
     """The checks in a PR's statusCheckRollup (its head commit's), like `gh pr checks`:
-    [{name, bucket (pass, fail, cancel or pending), link}]. `only`: just these names."""
+    [{name, bucket (pass, fail, cancel or pending), link, actions}]. `only`: just these names.
+    `actions`: a GitHub Actions check run, not an outside app's check or a commit status."""
     out = []
     for c in rollup or []:
         name = c.get("name") or c.get("context")
@@ -1251,7 +1272,7 @@ def pr_checks(rollup, only=None):
             continue
         if c.get("__typename") == "StatusContext":  # a commit status, not an Actions check run
             bucket = {"SUCCESS": "pass", "FAILURE": "fail", "ERROR": "fail"}.get(c.get("state"))
-            link = c.get("targetUrl")
+            link, actions = c.get("targetUrl"), False
         else:
             bucket = c.get("status") == "COMPLETED" and {
                 "SUCCESS": "pass",
@@ -1261,8 +1282,169 @@ def pr_checks(rollup, only=None):
                 "STALE": None,  # superseded, as gh pr checks treats it: pending
             }.get(c.get("conclusion"), "fail")
             link = c.get("detailsUrl")
-        out.append({"name": name, "bucket": bucket or "pending", "link": link or ""})
+            # an app's check (Codecov, Vercel) links to its own site; Actions links to its run
+            actions = bool(c.get("workflowName")) or not link or "/actions/runs/" in link
+        out.append(
+            {"name": name, "bucket": bucket or "pending", "link": link or "", "actions": actions}
+        )
     return out
+
+
+# -- shipping: the CI wait as a decision table, one fix budget, merge methods (#145) --
+
+
+def wait_start(now):
+    """A wait's state before its first look at the PR (see wait_step)."""
+    return {
+        "sha": None,  # the head commit the rest is about
+        "rerun": False,  # its failed checks were re-run once
+        "stale": {},  # re-run check links -> names: their old results don't count
+        "greens": 0,  # polls in a row it was green
+        "merges": 0,  # merge calls on this head commit
+        "refused": None,  # GitHub's last reason for refusing a merge
+        "last": None,  # what the PR looked like, to see a stall
+        "since": now,  # when it last changed
+        "seen": now,  # when this head commit was first seen
+        "deadline": now + CI_TIMEOUT,  # the CI timeout, per wait
+        "outside": [],  # outside checks (not Actions): shown, never waited for (#117)
+        "step": "",  # what the board shows
+    }
+
+
+def wait_step(state, v, now, took, pr, required=(), only=None, no_ci_wait=NO_CI_WAIT):
+    """One look at the PR (`v`, `gh pr view` at `now`, which took `took` seconds), decided with
+    no side effect. Return (state, action), action one of ("done", result, detail), ("rerun",
+    failed checks), ("merge", sha) or ("poll",). Results as Night.wait returns them."""
+    s = dict(state, stale=dict(state["stale"]))
+    if took > SLOW_CALL:  # a rate-limit wait: the PR wasn't watched meanwhile
+        s["last"] = None
+    if v["state"] == "MERGED":
+        return s, ("done", "merged", None)
+    if v["state"] == "CLOSED":
+        return s, ("done", "stop", Reason("closed", f"{pr} was closed without merging"))
+    if v["mergeStateStatus"] == "DIRTY":
+        return s, ("done", "conflict", None)
+    if now >= s["deadline"]:
+        return s, timed_out(pr)
+    if v.get("headRefOid") != s["sha"]:  # a new head commit: its checks start from nothing
+        s.update(sha=v.get("headRefOid"), seen=now, greens=0, merges=0, rerun=False, refused=None)
+    every = [c for c in pr_checks(v.get("statusCheckRollup"), only) if c["link"] not in s["stale"]]
+    # by default only Actions checks (and required ones) gate; explicit names gate whatever they are
+    gate = [c for c in every if only is not None or c["actions"] or c["name"] in required]
+    s["outside"] = [(c["name"], c["bucket"]) for c in every if c not in gate]
+    failed = [c for c in gate if c["bucket"] in ("fail", "cancel")]
+    if failed:
+        if s["rerun"]:
+            return s, ("done", "red", failed)
+        s["rerun"] = True
+        s["stale"].update({c["link"]: c["name"] for c in failed})
+        s["greens"] = 0
+        s["step"] = f"re-running CI on PR {pr_number(pr)}"
+        return s, ("rerun", failed)
+    # a required or re-run check that hasn't shown yet is not green
+    missing = (set(required) | set(s["stale"].values())) - {c["name"] for c in gate}
+    green = bool(gate) and not missing and all(c["bucket"] == "pass" for c in gate)
+    s["greens"] = s["greens"] + 1 if green else 0
+    look = (s["sha"], v["mergeStateStatus"], sorted(tuple(c.values()) for c in gate))
+    if look != s["last"]:
+        s["last"], s["since"] = look, now
+    s["step"] = f"merging PR {pr_number(pr)}" if green else f"waiting for CI on PR {pr_number(pr)}"
+    if s["greens"] >= GREEN_POLLS and s["merges"] < MERGE_TRIES:
+        s["merges"] += 1
+        return s, ("merge", s["sha"])
+    if not gate and not missing and now - s["seen"] >= no_ci_wait:
+        return s, ("done", "no-ci", s["sha"])
+    if green and now - s["since"] >= STALL_LIMIT:
+        refused = s["refused"]
+        return s, (
+            "done",
+            "stop",
+            Reason(
+                "unmerged",
+                f"{pr} not merged: checks green, merge state {v['mergeStateStatus']}, "
+                f"nothing changed for {STALL_LIMIT // 60} min"
+                + (f"; GitHub said: {refused}" if refused else ""),
+            ),
+        )
+    return s, ("poll",)
+
+
+def timed_out(pr):
+    """The CI wait's action once its CI_TIMEOUT is up."""
+    return (
+        "done",
+        "stop",
+        Reason("slow-ci", f"timed out after {CI_TIMEOUT // 60} min waiting for CI on {pr}"),
+    )
+
+
+def merge_result(state, refused, pr):
+    """After a merge call: GitHub's refusal, if any, decides. A head or base that moved under
+    it waits for the next look; any other rule GitHub enforces stops (waiting won't help)."""
+    s = dict(state, refused=refused or state["refused"])
+    if refused and not MOVED.search(refused):
+        return s, (
+            "done",
+            "stop",
+            Reason("unmerged", f"{pr} not merged: GitHub refused the merge: {refused}"),
+        )
+    return s, ("poll",)
+
+
+class FixBudget:
+    """One ticket's fix tries: `per` for each problem (ci, gate, rebase: maxFixTries), and
+    `total` fix-agent runs in all (maxTicketFixes). A clean rebase for a conflict counts against
+    the rebase tries, not the total: no agent ran."""
+
+    def __init__(self, per, total):
+        self.per, self.total = per, total
+        self.used = collections.Counter()
+        self.agents = 0
+
+    def take(self, problem, agent=True):
+        """Use one try for `problem`. Return None, or why not: the limit it hit, for a reason."""
+        if self.used[problem] >= self.per:
+            return f"after {self.per} {'tries' if problem == 'rebase' else 'fix tries'}"
+        if agent and self.agents >= self.total:
+            return f"after the ticket's {self.total} fix runs (maxTicketFixes)"
+        self.used[problem] += 1
+        self.agents += agent
+        return None
+
+    def attempt(self, problem):
+        """The try just taken, for the board: "1/2"."""
+        return f"{self.used[problem]}/{self.per}"
+
+
+class MergeMethods:
+    """The merge methods the repo allows, the first one in use: shared by every ticket, with
+    its own lock, so two tickets refused at once drop a method only once."""
+
+    def __init__(self, methods):
+        self.methods, self.lock = list(methods), threading.Lock()
+
+    def __getitem__(self, i):
+        with self.lock:
+            return self.methods[i]
+
+    def __len__(self):
+        with self.lock:
+            return len(self.methods)
+
+    def __eq__(self, other):
+        with self.lock:
+            return self.methods == list(other)
+
+    __hash__ = None  # compared by its methods, so never a dict key
+
+    def refused(self, method):
+        """GitHub refused `method` here: the method to try now, or None if none is left."""
+        with self.lock:
+            if self.methods[0] == method:
+                if len(self.methods) == 1:
+                    return None
+                self.methods.pop(0)
+            return self.methods[0]
 
 
 def names(checks):
@@ -2336,7 +2518,7 @@ class Night:
         self.base = f"night/{self.date}"
         self.cfg, self.sources = cfg, sources
         # the script merges each PR itself once its checks pass: no auto-merge, no ruleset
-        self.methods = methods
+        self.methods = MergeMethods(methods)
         self.no_ci_wait = NO_CI_WAIT  # preflight shortens it in a repo with no workflow
         self.state = repo_dir(Path.home(), self.repo) / self.date
         (self.state / "runs").mkdir(parents=True, exist_ok=True)
@@ -2352,13 +2534,15 @@ class Night:
             waiting=self.view.waiting,
         )
         self.running = {}  # number -> slot(): its lane, or SOLO
+        self.lanes = {}  # number -> lane(): a parked solo ticket still holds its lane
         self.wake = threading.Event()  # a ticket thread ended: the loop need not sleep out its poll
         self.results = self._load_results()
         pid = night_running(self.results)
         if pid:
             sys.exit(f"night-flow: the night of {self.date} is still running (pid {pid})")
         self.stops = []  # night-level stops: once non-empty, no new tickets start
-        self.gate_fixes = {}  # worktree -> gate-fix runs so far
+        self.budgets = {}  # worktree -> its FixBudget
+        self.parked = set()  # tickets whose PR waits on CI: their machine slot is free (#115)
         self.agents = {}  # pid -> Agent of each running claude -p
         self.stopping = False  # Ctrl+C: no new agent starts
 
@@ -2851,8 +3035,14 @@ class Night:
                 )
                 return []
         with self.lock:
-            # a running solo ticket leaves no free slot, so the queue isn't read for nothing
-            free = len(self.running) < self.cfg["cap"] and SOLO not in self.running.values()
+            active, held = self.on_machine()
+            # a running solo ticket leaves no free slot, so the queue isn't read for nothing;
+            # a ticket back from its CI wait goes before any new one
+            free = (
+                len(active) < self.cfg["cap"]
+                and SOLO not in active.values()
+                and not getattr(self, "wanting", None)
+            )
             idle = not self.running
         if not free or not (woke or idle or self.due(checked, "queue")):
             return []
@@ -2862,11 +3052,13 @@ class Night:
         waiting = {str(c["number"]): not_ready(c, {}, self.cfg["label"]) for c in cands}
         self.record(NIGHT, notReady={k: v for k, v in waiting.items() if v})
         with self.lock:
-            started = pick(cands, self.running, self.cfg["cap"], self.cfg["label"])
-            waits = queue_waits(cands, self.running, started, self.cfg["label"])
+            active, held = self.on_machine()
+            started = pick(cands, active, self.cfg["cap"], self.cfg["label"], held)
+            waits = queue_waits(cands, active, started, self.cfg["label"], held)
             for c in cands:
                 if c["number"] in started:
                     self.running[c["number"]] = slot(c)
+                    self.lanes[c["number"]] = lane(c)
         self.view.queue(waits)
         for c in cands:
             if c["number"] in started:
@@ -2874,6 +3066,15 @@ class Night:
                 self.log(f"start #{c['number']} {c['title']} [{lane(c)}{solo}]")
                 threading.Thread(target=self.work, args=(c,), daemon=True).start()
         return started
+
+    def on_machine(self):
+        """Under the lock: ({number: slot} of the tickets on the machine, the lanes of those
+        whose PR waits on CI)."""
+        parked = getattr(self, "parked", set())
+        if not hasattr(self, "lanes"):
+            self.lanes = {}
+        active = {k: v for k, v in self.running.items() if k not in parked}
+        return active, {self.lanes.get(k, self.running[k]) for k in parked if k in self.running}
 
     def finish(self, review=True):
         """The review if any ticket merged, then the report; return the exit code."""
@@ -3355,7 +3556,7 @@ class Night:
         it once they pass. Up to maxFixTries CI fix runs while red, a rebase on conflict; a PR
         that gets no check at all merges once the gates pass here. Return (pr, None) once
         merged, else (pr, reason)."""
-        pr, fixes, tries = None, 0, self.cfg["maxFixTries"]
+        pr, settle, budget = None, False, self.budget(wt)
         while True:
             reason = self.rebase(n, wt, branch, tests)
             if reason:
@@ -3378,7 +3579,9 @@ class Night:
                 )
                 on_pr(pr)
                 self.log(f"{who(n)} PR {pr}")
-            result, detail = self.wait(pr)
+            with self.parked_while(n):  # the machine is free for another ticket meanwhile
+                result, detail = self.wait(pr, n, settle)
+            settle = False
             if result == "no-ci":
                 result, detail = self.without_ci(n, wt, pr, detail, tests)
                 if result == "fixed":
@@ -3388,18 +3591,66 @@ class Night:
                 try_run("git", "branch", "-D", branch)
                 return pr, None
             if result == "red":
-                if fixes == tries:
-                    return pr, Reason(
-                        "ci", f"CI still red after {tries} fix tries ({names(detail)}): {pr}"
-                    )
-                fixes += 1
-                reason = self.fix_ci(n, wt, detail, tests, f"{fixes}/{tries}")
+                why = budget.take("ci")
+                if why:
+                    return pr, Reason("ci", f"CI still red {why} ({names(detail)}): {pr}")
+                reason = self.fix_ci(n, wt, detail, tests, budget.attempt("ci"))
                 if reason:
                     return pr, reason
                 continue  # push the fix and wait again
             if result == "stop":
                 return pr, detail
+            # each rebase for a conflict is a rebase try, and the next look waits a poll: a
+            # conflict GitHub is slow to clear can't loop
+            why = budget.take("rebase", agent=False)
+            if why:
+                return pr, Reason("rebase", f"{pr} still conflicts with {self.base} {why}")
+            settle = True
             self.note(f"#{n} PR conflicts with {self.base}, rebasing", kind="rebase")
+
+    def budget(self, wt):
+        """The worktree's FixBudget: maxFixTries per problem, maxTicketFixes in all."""
+        if not hasattr(self, "budgets"):
+            self.budgets = {}
+        if wt not in self.budgets:
+            self.budgets[wt] = FixBudget(self.cfg["maxFixTries"], self.cfg["maxTicketFixes"])
+        return self.budgets[wt]
+
+    @contextlib.contextmanager
+    def parked_while(self, n):
+        """While a ticket's PR waits on CI its machine slot is free: the next ticket's agents
+        run (#115). Back, it takes a slot again as the queue would, keeping the solo rule, before
+        its fix or rebase runs; it goes ahead of any ticket not started yet."""
+        if not isinstance(n, int) or not hasattr(self, "parked"):
+            yield
+            return
+        with self.lock:
+            self.parked.add(n)
+        self.wake.set()  # the queue may start a ticket in the freed slot
+        try:
+            yield
+        except BaseException:  # it ends here: no slot to take back
+            with self.lock:
+                self.parked.discard(n)
+            raise
+        self.take_slot(n)
+
+    def take_slot(self, n):
+        """Wait until ticket `n`, parked, fits on the machine again; then it holds its slot."""
+        with self.lock:
+            self.wanting = getattr(self, "wanting", set()) | {n}
+        try:
+            while True:
+                with self.lock:
+                    if fits(n, self.running, self.parked, self.cfg["cap"]):
+                        self.parked.discard(n)
+                        return
+                if self.stopping:
+                    raise Stopped
+                self.wake.wait(1)
+        finally:
+            with self.lock:
+                self.wanting.discard(n)
 
     def local_tests(self, wt):
         """What runs here on a PR with no CI: the `gates`, else the repo's own test command.
@@ -3438,16 +3689,27 @@ class Night:
             return "stop", reason
         if run("git", "rev-parse", "HEAD", cwd=wt) != sha:
             return "fixed", None
-        error = self.merge(pr, sha)
-        if error:
-            return "stop", Reason("unmerged", f"{pr} not merged: GitHub refused the merge: {error}")
-        return "merged", None
+        # the same merge tries and stall window as a PR with CI
+        start, tries = clock(), 0
+        while True:
+            error = self.merge(pr, sha)
+            if not error:
+                return "merged", None
+            tries += 1
+            self.note(f"{pr} merge refused: {error}", warn=True, kind="unmerged")
+            if not MOVED.search(error) or tries >= MERGE_TRIES or clock() - start >= STALL_LIMIT:
+                return "stop", Reason(
+                    "unmerged", f"{pr} not merged: GitHub refused the merge: {error}"
+                )
+            pause(POLL)
 
     def merge(self, pr, sha):
         """Merge the PR, only if its head is still `sha`, by the first method the repo allows
         (rebase, then squash, then a merge commit). Return None, or GitHub's reason it refused."""
+        if not isinstance(self.methods, MergeMethods):
+            self.methods = MergeMethods(self.methods)
+        method = self.methods[0]
         while True:
-            method = self.methods[0]
             try:
                 self.github.gh(
                     "pr", "merge", pr, f"--{method}", "--match-head-commit", sha, retry=False
@@ -3455,12 +3717,12 @@ class Night:
                 return None
             except RuntimeError as e:
                 error = str(e).split(" failed: ", 1)[-1]
-            if not (METHOD_REFUSED.search(error) and len(self.methods) > 1):
+            now_ = self.methods.refused(method) if METHOD_REFUSED.search(error) else None
+            if now_ is None:
                 return error[-300:]
-            self.methods.pop(0)
-            self.log(
-                f"GitHub refused {method} merging here: night PRs merge with {self.methods[0]}"
-            )
+            if now_ != method:
+                self.log(f"GitHub refused {method} merging here: night PRs merge with {now_}")
+            method = now_
 
     def pr_body(self, n, wt, summary, changed=()):
         """The PR body from the agent's pr.md, its images pushed to the assets branch and linked
@@ -3542,20 +3804,18 @@ class Night:
         fix-agent runs, up to maxFixTries in all for this branch (the gates run again after
         each CI fix, from the same budget). Return a reason to stop the ticket, or None once
         every gate passes."""
-        tries = self.cfg["maxFixTries"]
+        budget = self.budget(wt)
         while True:
             failed = self.gates(wt, cmds)
             if not failed:
                 return None
             gate, output = failed
-            used = self.gate_fixes.get(wt, 0)
-            if used == tries:
-                return Reason(
-                    "gate", f"gate `{gate}` failed after {tries} fix tries: {output[-800:]}"
-                )
-            self.gate_fixes[wt] = used + 1
+            why = budget.take("gate")
+            if why:
+                return Reason("gate", f"gate `{gate}` failed {why}: {output[-800:]}")
+            attempt = budget.attempt("gate")
             (wt / handoff("gate-log")).write_text(output[-20000:])
-            self.note(f"#{n} gate `{gate}` failed, fix try {used + 1}/{tries}", kind="gate")
+            self.note(f"#{n} gate `{gate}` failed, fix try {attempt}", kind="gate")
             reason = self.fix(
                 n,
                 wt,
@@ -3564,7 +3824,7 @@ class Night:
                 tests,
                 f"gate `{gate}` failed",
                 "gate",
-                attempt=f"{used + 1}/{tries}",
+                attempt=attempt,
             )
             if reason:
                 return reason
@@ -3753,19 +4013,24 @@ class Night:
         return subprocess.CompletedProcess(cmd, p.returncode, stdout, stderr)
 
     def rebase(self, n, wt, branch, tests):
-        """Rebase onto the night branch. On a conflict, up to maxFixTries rebase-agent runs, each
-        checked like a fix agent: a changed line of the test writer's stops at once. Return a reason to
-        stop the ticket, or None once the branch sits on the night branch."""
+        """Rebase onto the night branch. On a conflict, rebase-agent runs from the ticket's fix
+        budget (maxFixTries rebase tries, maxTicketFixes in all), each checked like a fix agent:
+        a changed line of the test writer's stops at once. Return a reason to stop the ticket,
+        or None once the branch sits on the night branch."""
         self.view.step(f"rebasing onto {self.base}")
         run("git", "fetch", "origin", self.base)
         onto = f"origin/{self.base}"
         if try_run("git", "rebase", onto, cwd=wt).returncode == 0:
             return None
         try_run("git", "rebase", "--abort", cwd=wt)
-        tries = self.cfg["maxFixTries"]
-        for i in range(1, tries + 1):
-            self.note(f"#{n} rebase conflict, rebase agent try {i}/{tries}", kind="rebase")
-            self.view.thread.trying = f"{i}/{tries}: conflict with {self.base}"
+        budget = self.budget(wt)
+        while True:
+            why = budget.take("rebase")
+            if why:
+                return Reason("rebase", f"could not rebase {branch} onto {self.base} {why}")
+            attempt = budget.attempt("rebase")
+            self.note(f"#{n} rebase conflict, rebase agent try {attempt}", kind="rebase")
+            self.view.thread.trying = f"{attempt}: conflict with {self.base}"
             _, problem = self.role(
                 "rebase",
                 n,
@@ -3783,85 +4048,55 @@ class Night:
                 return problem
             if try_run("git", "merge-base", "--is-ancestor", onto, "HEAD", cwd=wt).returncode == 0:
                 return None
-        return Reason("rebase", f"could not rebase {branch} onto {self.base} in {tries} tries")
 
-    def wait(self, pr):
+    def wait(self, pr, n=None, settle=False):
         """Wait for the checks on the PR's head commit, with one GitHub call per poll, and merge
-        it once they pass: every check that ran on it, and each check the config's
-        requiredChecks names (explicit names: only those). Only a head commit seen green on
+        it once they pass; wait_step() decides each look, this performs it. The checks: every
+        GitHub Actions check, each check a ruleset or branch protection requires, and with
+        requiredChecks set in a file only those (#117). Only a head commit seen green on
         GREEN_POLLS polls in a row merges, by its SHA, so a push in between waits again.
+        `settle`: a poll first (after a rebase for a conflict, GitHub may still say dirty).
         Returns (result, detail): ("merged", None), ("conflict", None), ("red", failed checks
         after one re-run), ("no-ci", head SHA) when no check showed on the head commit within
-        no_ci_wait and none is required, or ("stop", reason). A green PR GitHub won't merge
-        stops after STALL_LIMIT (its ticket, not the night)."""
+        no_ci_wait and none is required, or ("stop", reason)."""
         required = self.cfg["requiredChecks"] or []
         # names set in a file narrow the list; from GitHub's rules they only add to it
         only = required if self.sources.get("requiredChecks") in FILE_SOURCES else None
-        rerun, stale, deadline = False, {}, clock() + CI_TIMEOUT  # stale: re-run link -> name
-        sha = last = refused = None
-        since = seen = clock()
-        greens = merges = 0
-        while clock() < deadline:
+        state = wait_start(clock())
+        shown = []
+        if settle:
+            pause(POLL)
+        while True:
             if self.stopping:  # Ctrl+C or a crash: this ticket is already marked stopped
                 raise Stopped
+            if clock() >= state["deadline"]:  # no look once the wait is over
+                return timed_out(pr)[1:]
             asked = clock()
             v = self.github.json(
                 "pr", "view", pr, "--json", "state,mergeStateStatus,headRefOid,statusCheckRollup"
             )
-            if clock() - asked > SLOW_CALL:  # a rate-limit wait: the PR wasn't watched meanwhile
-                last = None
-            if v["state"] == "MERGED":
-                return "merged", None
-            if v["state"] == "CLOSED":
-                return "stop", Reason("closed", f"{pr} was closed without merging")
-            if v["mergeStateStatus"] == "DIRTY":
-                return "conflict", None
-            if v.get("headRefOid") != sha:  # a new head commit: its checks start from nothing
-                sha, seen, greens, merges = v.get("headRefOid"), clock(), 0, 0
-            checks = [
-                c for c in pr_checks(v.get("statusCheckRollup"), only) if c["link"] not in stale
-            ]
-            failed = [c for c in checks if c["bucket"] in ("fail", "cancel")]
-            if failed:
-                if rerun:
-                    return "red", failed
-                for run_id in run_ids(failed):
+            took = clock() - asked
+            state, action = wait_step(state, v, clock(), took, pr, required, only, self.no_ci_wait)
+            if state["outside"] != shown:  # outside checks: on the board and in the report
+                shown = state["outside"]
+                if isinstance(n, int):
+                    self.record(n, outsideChecks=[f"{c} ({b})" for c, b in shown])
+            if action[0] == "done":
+                return action[1], action[2]
+            if action[0] == "rerun":
+                for run_id in run_ids(action[1]):
                     self.github.gh("run", "rerun", run_id, "--failed")
-                stale.update({c["link"]: c["name"] for c in failed})
-                rerun = True
-                self.note(f"{pr} CI red ({names(failed)}), re-running once", kind="ci")
-                checks = [c for c in checks if c not in failed]
-            # a required or re-run check that hasn't shown yet is not green
-            missing = (set(required) | set(stale.values())) - {c["name"] for c in checks}
-            green = bool(checks) and not missing and all(c["bucket"] == "pass" for c in checks)
-            greens = greens + 1 if green and not failed else 0
-            pr_state = (sha, v["mergeStateStatus"], sorted(tuple(c.values()) for c in checks))
-            if pr_state != last:
-                last, since = pr_state, clock()
-            number = pr_number(pr)
-            self.view.step(f"merging PR {number}" if green else f"waiting for CI on PR {number}")
-            if greens >= GREEN_POLLS and merges < MERGE_TRIES:
-                merges += 1
-                refused = self.merge(pr, sha)
+                self.note(f"{pr} CI red ({names(action[1])}), re-running once", kind="ci")
+            elif action[0] == "merge":
+                refused = self.merge(pr, action[1])
                 if refused:
                     self.note(f"{pr} merge refused: {refused}", warn=True, kind="unmerged")
-                    if not MOVED.search(refused):  # a rule GitHub enforces: waiting won't help
-                        return "stop", Reason(
-                            "unmerged", f"{pr} not merged: GitHub refused the merge: {refused}"
-                        )
-            elif not checks and not missing and clock() - seen >= self.no_ci_wait:
-                return "no-ci", sha
-            if green and clock() - since >= STALL_LIMIT:
-                return "stop", Reason(
-                    "unmerged",
-                    f"{pr} not merged: checks green, merge state {v['mergeStateStatus']}, "
-                    f"nothing changed for {STALL_LIMIT // 60} min"
-                    + (f"; GitHub said: {refused}" if refused else ""),
-                )
+                state, action = merge_result(state, refused, pr)
+                if action[0] == "done":
+                    return action[1], action[2]
+            outside = ", ".join(f"{c} {b}" for c, b in shown)
+            self.view.step(state["step"] + (f" (not gating: {outside})" if outside else ""))
             pause(POLL)
-        return "stop", Reason(
-            "slow-ci", f"timed out after {CI_TIMEOUT // 60} min waiting for CI on {pr}"
-        )
 
 
 def no_ci_text(no_ci):
@@ -3915,6 +4150,8 @@ def render_report(state):
                     extra = " — no automated tests: criteria are by hand" + extra
                 if v.get("calm"):
                     extra = f" — {calm_text(v['calm'])}" + extra
+                if v.get("outsideChecks"):
+                    extra += f" — outside checks, not gating: {', '.join(v['outsideChecks'])}"
                 if v.get("changedTests"):
                     extra = f" — changed existing tests: {', '.join(v['changedTests'])}" + extra
                 if "noCi" in v:

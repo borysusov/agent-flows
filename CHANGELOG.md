@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.4.24
+
+- Shipping is a decision table: each look at a PR goes through one pure step (poll, re-run, merge or done), and a thin driver performs it; a new head commit also resets the re-run and GitHub's last refusal. One fix budget per ticket: `maxFixTries` per problem, and a new `maxTicketFixes` (default 4) for all its CI, gate and rebase fixes together. Each rebase for a conflict is a rebase try and the next look waits a poll, so a conflict GitHub is slow to clear can't loop. A PR with no CI gets the same merge retries and stall window. The merge-method fallback has its own lock, so two tickets refused at once drop a method only once (#145). While a PR waits on CI its slot is free for the next ticket; its fix waits for a slot, keeping the solo rule (#115). By default only GitHub Actions checks (and any a ruleset or branch protection requires) gate a merge; other apps' checks show on the board and in the report, and `requiredChecks` set in a file still decides (#117).
+
 ## 0.4.23
 
 - Every agent run goes through one module for its role (tests, build, fix, rebase, ticket review, night review), with that role's checks inside, and the same test-guard rule for all: a test-writer line changed or deleted stops the ticket naming the file, and a test moved unchanged to another file passes. An agent that finds a test contradicts the ticket answers `test-wrong`, names both and changes nothing; the ticket stops with its own report line. A review's test run that rewrites a snapshot or lockfile is undone, and only a review that commits stops. The test writer must leave a clean tree. The ticket review's findings stay for later CI, gate and rebase fixes. The two reviews have their own names in run files and `models` (`ticket-review`, `night-review`; `review` still sets both). The review-fix PR and the report say "fixed" only where the fix changed a file the agent or the finding names, else "not verified" (#144, #136, #134, #135).
