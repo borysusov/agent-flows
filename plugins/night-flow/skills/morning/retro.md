@@ -1,6 +1,6 @@
 # Retro of a night
 
-Every stop, finding and failed run of the night is a **lesson**. Turn each into a proposed change to this repo's agent **environment** (its checks, rules and docs), so tomorrow's agents don't repeat the mistake. You propose; you change nothing, file nothing.
+Every stop, finding and failed run of the night is a **lesson**. Turn each into a proposed change to this repo's agent **environment** (its checks, rules and docs), so tomorrow's agents don't repeat the mistake. You propose; you change nothing, file nothing. Your brief gives the state folder, the night's report, and what the owner found this morning.
 
 1. **Read the lessons**, in the state folder:
    - stops: each stopped ticket's `reason` in `results.json`, and `_night.stops`;
@@ -8,7 +8,7 @@ Every stop, finding and failed run of the night is a **lesson**. Turn each into 
    - the night review: the findings in `review.md`, and in `fix.json` which ones its fix left and why;
    - red gates and CI: the `gate ... failed`, `CI red` and `rebase conflict` lines in `night.log`;
    - runs: in `runs/*.json`, an `is_error`, the `permission_denials`, and a `total_cost_usd` or `num_turns` far above the night's others. A run's transcript is `~/.claude/projects/*/<session_id>.jsonl`, if it is still on this machine: read it only for a run that holds a lesson;
-   - what the owner found or asked about this morning (in your brief).
+   - what the owner found or asked about this morning.
 
    Done when each lesson has its evidence: a ticket number, a `file:line`, a log line or a run file.
 2. **Read the environment** before proposing: AGENTS.md / CLAUDE.md, the coding standards file, the lint and typecheck config, the CI workflows, the package or build scripts, the hooks (`.claude/settings.json`, pre-commit). A check that already exists but is not wired into CI, or is broken, is the finding, not a new check. A repo whose CI runs no lint, typecheck or tests is a finding of its own.
@@ -20,8 +20,10 @@ Every stop, finding and failed run of the night is a **lesson**. Turn each into 
    - **Tool economy**: an expensive run spent on lookups: a script or a cheaper command.
    - **AGENTS.md and no-ops**: steering text that belongs in a check or the standards, or that changes nothing: move or delete it.
 
-   A lesson about night-flow itself (prep, the script, its skills), not this repo, goes in the `## Gaps` section of the report. When the report has that section, skip those lessons; when it doesn't, list them last, apart, one line each.
-4. **Return the proposals**, most severe first, several lessons with one cause as one proposal:
+   A lesson about night-flow itself (prep, the script, its skills) is not this repo's. If the report has a `## Gaps` section, it already lists those: skip them. If it doesn't, list them last, apart, one line each with evidence.
+
+   Done when every lesson has one proposal or one night-flow line.
+4. **Return the proposals**, most severe first, several lessons with one cause as one proposal, a ready ticket title each:
 
    ~~~
    1. <the lesson, one line> — <evidence>
