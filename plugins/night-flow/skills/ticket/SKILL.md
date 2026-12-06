@@ -15,6 +15,7 @@ Build GitHub issue #$ARGUMENTS of the repo in the current directory, working onl
 3. Make the acceptance tests pass one at a time, each with the least code that does it. Add a test only where an acceptance criterion has none.
 4. Run the full test suite (and typecheck/lint if the project has them). All must pass.
 5. Commit to the current branch, message ending with `(#$ARGUMENTS)`. Small commits are fine.
+6. Write the PR body to `.night-flow/pr.md` (git-ignored; the script publishes it), by the repo's own PR rules: its PR template in `.github/`, `AGENTS.md`, `CLAUDE.md`. With none: a short summary of what changed, and the test that covers each acceptance criterion. No `Closes` line: the script adds it. Images those rules ask for (screenshots, charts) go in `.night-flow/evidence/`, linked as `evidence/<file>`; they become public wherever the PR is, so include only what the repo's rules allow.
 
 Never:
 - push, open or merge a PR, or change branches;
