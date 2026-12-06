@@ -2306,6 +2306,41 @@ class Gaps(unittest.TestCase):
             "snapshot.json: 500 tickets", found["Tickets in tonight's queue never started"]
         )
 
+    def test_a_rate_limit_crash_night_waits_review_and_multiline_lines_are_found(self):
+        reason = "#2 error: gh pr view 9 failed: API rate limit exceeded for user"
+        state = night_state(
+            {
+                "_night": {"stops": [reason]},
+                "2": {"title": "b", "status": "stopped", "reason": reason},
+                "3": {"title": "c", "status": "merged", "cost": None},
+            },
+            log=[
+                "22:00:00 night review: usage limit, retrying at 05:00; no new ticket starts before",
+                "22:01:00 gh issue comment 2 failed: HTTP 502",
+                "22:02:00 gh pr view 9 failed (connection reset",
+                "by peer), trying again in 5 s",
+                "22:03:00 NIGHT STOPPED: " + reason,
+            ],
+            runs={"3-build-220000.json": {"total_cost_usd": None}},
+        )
+        (state / "review.md").write_text("Review blocked: no tests ran")
+        report = nf.render_report(state)
+        self.assertIn("(build $0.00)", report)  # a cost that isn't a number counts as 0
+        found = gaps_of(report)
+        github = found["GitHub's rate limit or errors stopped or slowed the night"]
+        self.assertIn("- night: #2 error: gh pr view 9 failed: API rate limit", github)
+        self.assertIn("(night.log 22:03:00)", github)
+        self.assertIn("- gh issue comment 2 failed: HTTP 502 (night.log 22:01:00)", github)
+        self.assertIn("by peer), trying again in 5 s (night.log 22:02:00)", github)
+        self.assertNotIn("An unexpected error stopped the night", found)
+        self.assertIn(
+            "- night review: usage limit", found["A usage limit stopped or paused the night"]
+        )
+        self.assertIn(
+            "- night: Review blocked: no tests ran (review.md)",
+            found["The night's review or its fix didn't finish"],
+        )
+
     def test_not_ready_says_why_a_ticket_cant_start(self):
         label = "night-flow:tonight"
         cases = {

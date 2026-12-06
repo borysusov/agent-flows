@@ -80,7 +80,7 @@ The **Kind** column says what does each step:
 |---|---|---|
 | `night-flow report [date]` | Prints a night's report. | deterministic |
 | `night-flow review [date]` | Runs the review and its fix again, or for the first time. | deterministic; starts the `review` and `fix` agents |
-| `/night-flow:morning [date]` | Shows the report (runs the review if it's missing), says what each stopped ticket needs from you, splits the night's diff into "read these lines" and "routine", answers questions, runs a retro that proposes checks from the night's lessons, offers the PR `night/<date>` → `main`. | LLM, with you |
+| `/night-flow:morning [date]` | Shows the report with its [gaps](#gaps) (runs the review if it's missing), says what each stopped ticket needs from you, splits the night's diff into "read these lines" and "routine", answers questions, runs a retro that proposes checks from the night's lessons, offers the PR `night/<date>` → `main`. | LLM, with you |
 | Retro tickets | You pick which of the retro's proposals become issues; the morning files only those. | you |
 | Merge into `main` | You review and merge the night. | you |
 
@@ -342,7 +342,7 @@ When you're done reviewing, a **retro** reads the night's lessons: each stop's r
 
 ### Gaps
 
-The report ends with `## Gaps`: what the night shows about night-flow itself, so a gap is found the morning after, not by chance. The script finds them in the night's own files (`results.json`, `night.log`, `runs/`, `fix.json`, `snapshot.json`); no agent runs for it. With nothing wrong, the section says `None`.
+The report ends with `## Gaps`: what the night shows about night-flow itself, so a gap is found the morning after, not by chance. The script finds them in the night's own files (`results.json`, `night.log`, `runs/`, `fix.json`, `review.md`, `snapshot.json`); no agent runs for it, so finding a gap, its check and its ticket title cost nothing and read the same every morning. With nothing wrong, the section says `None`.
 
 Each gap is one kind of problem, with:
 
@@ -355,15 +355,17 @@ Nothing is filed: open the tickets you want in agent-flows yourself. The heading
 | Gap | Found from |
 |---|---|
 | A ticket stop | its reason in `results.json`, sorted by the script's own words at its start, never by the agent's message after them: a question or blocker that prep let through, red CI, a gate, a rebase conflict, a green PR that never merged, slow CI, `maxBudgetUsd`, the ticket review, a changed acceptance test, no commits, an edited ticket. "Stopped by you" is no gap. |
-| A night stop | `_night.stops`: an unexpected error, GitHub's rate limit, a usage limit, new issues, a failed `setup`. The ticket it stopped on counts once, under the night. |
+| A night stop | `_night.stops`: an unexpected error (one that names a rate limit counts as GitHub's), GitHub's rate limit, a usage limit, new issues, a failed `setup`. The ticket it stopped on counts once, under the night. |
 | A ticket still `running` | `results.json`, when the night's process (`_night.pid`) no longer runs: the night died without a report of its own. While the night runs, `night-flow report` shows no such gap. |
-| Fix tries and waits | `night.log`: CI red and its re-run or fix tries, gate fix tries, PR conflicts and rebase agent tries, a green PR the script merged itself, GitHub rate-limit waits and retries, usage-limit waits, unknown labels, an `ANTHROPIC_API_KEY` warning, images not published, the review reading only, failing or stopping. |
-| The review fix stopped | `fix.json` |
+| Fix tries and waits | `night.log`: CI red and its re-run or fix tries, gate fix tries, PR conflicts and rebase agent tries, a green PR the script merged itself, GitHub rate-limit waits, retries and failed calls, usage-limit waits (the review's too), unknown labels, an `ANTHROPIC_API_KEY` warning, images not published, the review reading only, failing or stopping. |
+| The review or its fix didn't finish | `review.md` that starts with a status other than done, and `fix.json` |
 | A refused tool | `permission_denials` in a run file |
 | A ticket that never started | `_night.notReady`, why each candidate couldn't start at the last queue read: closed, label gone, a spec, assigned, an old branch, or blocked by an issue outside tonight's queue. One blocked only by tonight's tickets is no gap of its own. A ticket with no reason is a gap unless the night stopped, passed its deadline or died. A snapshot of 500 tickets, the most it reads, is a gap too. |
 | An outlier | a ticket's cost (its runs' `total_cost_usd`) or time (`night.log`, from its start to its merge or stop) over twice the night's median and at least $1 or 15 minutes above it; with 3 tickets or more. |
 
-A gap with more than 10 lines of evidence shows the first 10 and counts the rest.
+A gap with more than 10 lines of evidence shows the first 10 and counts the rest. A log line with more lines after it (a traceback, gh's or a gate's output) is read as one.
+
+Limits: each check is fixed text per kind; the evidence names the real ticket, PR and log line to run it on. Prep labelling too few tickets doesn't show in the night's files; a full snapshot of 500 does. A night from before 0.4.3 has no `_night.pid`, so its tickets left `running` count as unfinished.
 
 ## Known limits
 
