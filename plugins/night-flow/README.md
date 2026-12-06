@@ -72,7 +72,7 @@ The **Kind** column says what does each step:
 | Review | `/night-flow:review` runs the test suite, checks each item of the spec's testing section and each ticket's acceptance criteria for a test, and reads the whole night's diff on two axes, standards and spec. It changes nothing and returns its findings as a list. | LLM agent `review` |
 | Review fix | If there are findings: `/night-flow:fix` fixes what it safely can on `review-fix/<date>-<time>`, runs the full test suite before it answers, and lists what it leaves (also any fix that would change stored data or an API answer the spec didn't ask for). Not run if `setup` failed. | LLM agent `fix` |
 | Ship the fix | The same checks as a ticket, then a PR into the night branch, merged on green CI, with fix tries. | deterministic |
-| Report | `report.md`: merged, stopped (with reasons), not started, cost per run, the review, each finding fixed or left. Printed at the end. | deterministic |
+| Report | `report.md`: merged, stopped (with reasons), not started (with why, when the queue knew), cost per run and time per ticket, the review, each finding fixed or left, and the night's [gaps](#gaps). Printed at the end. | deterministic |
 
 ### In the morning
 
@@ -327,7 +327,7 @@ In a Claude session in the target repo: `/night-flow:prep`. It is the gate: only
 
 ## Morning
 
-In a Claude session in the target repo: `/night-flow:morning` (or `/night-flow:morning <date>`). It shows the report (merged, stopped, not started, cost per run from `total_cost_usd`, each ticket's setup such as `[tests claude-opus-5-5, build claude-opus-5-5]` or `[no test writer, build claude-sonnet-5-5]`) with the night's review of `night-start-<date>..night/<date>`, says what each stopped ticket needs from you, answers questions about the findings, and offers to open the PR `night/<date>` → `main`. You merge it.
+In a Claude session in the target repo: `/night-flow:morning` (or `/night-flow:morning <date>`). It shows the report (merged, stopped, not started, cost per run from `total_cost_usd`, each ticket's setup such as `[tests claude-opus-5-5, build claude-opus-5-5]` or `[no test writer, build claude-sonnet-5-5]`) with the night's review of `night-start-<date>..night/<date>` and its gaps, says what each stopped ticket needs from you, answers questions about the findings, and offers to open the PR `night/<date>` → `main`. You merge it.
 
 Then it splits the night's diff into two buckets, so you read closely only where it matters:
 
@@ -339,6 +339,31 @@ It builds the split from what the night recorded (each ticket's PR and acceptanc
 When you're done reviewing, a **retro** reads the night's lessons: each stop's reason, the ticket reviews' and the night review's findings, red gates and CI, rebase conflicts, and the runs' errors, denied tools and outliers in cost or turns (with a run's transcript, if it holds a lesson). For each, it proposes the change to this repo's agent environment that would have stopped it, preferring a deterministic check (a lint rule, a test, a CI job, a hook) over a rule in the coding standards, and a rule over a line in AGENTS.md. Each proposal has its evidence and a ready ticket title. Nothing is applied: the morning files as issues only the proposals you OK. Lessons about night-flow itself are listed apart, or left out when the report has a `## Gaps` section that already lists them. It follows Matt Pocock's [`retro`](https://github.com/mattpocock/skills/tree/main/skills/engineering/retro) skill and carries what it needs, so the target repo doesn't need that plugin.
 
 `night-flow report [date]` prints the report alone. `night-flow review [date]` runs the review again, and the fix agent on its findings (or both for the first time, if the night ended before them).
+
+### Gaps
+
+The report ends with `## Gaps`: what the night shows about night-flow itself, so a gap is found the morning after, not by chance. The script finds them in the night's own files (`results.json`, `night.log`, `runs/`, `fix.json`, `snapshot.json`); no agent runs for it. With nothing wrong, the section says `None`.
+
+Each gap is one kind of problem, with:
+
+- its evidence: one line per ticket or event, pointing at the `night.log` line (by its time), the run file under `runs/`, the PR or `results.json`;
+- one way to check it on the real case;
+- a proposed ticket title for night-flow.
+
+Nothing is filed: open the tickets you want in agent-flows yourself. The heading is always `## Gaps`; `/night-flow:morning` shows the section with the report, and its retro leaves these lessons to it.
+
+| Gap | Found from |
+|---|---|
+| A ticket stop | its reason in `results.json`, sorted by the script's own words at its start, never by the agent's message after them: a question or blocker that prep let through, red CI, a gate, a rebase conflict, a green PR that never merged, slow CI, `maxBudgetUsd`, the ticket review, a changed acceptance test, no commits, an edited ticket. "Stopped by you" is no gap. |
+| A night stop | `_night.stops`: an unexpected error, GitHub's rate limit, a usage limit, new issues, a failed `setup`. The ticket it stopped on counts once, under the night. |
+| A ticket still `running` | `results.json`, when the night's process (`_night.pid`) no longer runs: the night died without a report of its own. While the night runs, `night-flow report` shows no such gap. |
+| Fix tries and waits | `night.log`: CI red and its re-run or fix tries, gate fix tries, PR conflicts and rebase agent tries, a green PR the script merged itself, GitHub rate-limit waits and retries, usage-limit waits, unknown labels, an `ANTHROPIC_API_KEY` warning, images not published, the review reading only, failing or stopping. |
+| The review fix stopped | `fix.json` |
+| A refused tool | `permission_denials` in a run file |
+| A ticket that never started | `_night.notReady`, why each candidate couldn't start at the last queue read: closed, label gone, a spec, assigned, an old branch, or blocked by an issue outside tonight's queue. One blocked only by tonight's tickets is no gap of its own. A ticket with no reason is a gap unless the night stopped, passed its deadline or died. A snapshot of 500 tickets, the most it reads, is a gap too. |
+| An outlier | a ticket's cost (its runs' `total_cost_usd`) or time (`night.log`, from its start to its merge or stop) over twice the night's median and at least $1 or 15 minutes above it; with 3 tickets or more. |
+
+A gap with more than 10 lines of evidence shows the first 10 and counts the rest.
 
 ## Known limits
 

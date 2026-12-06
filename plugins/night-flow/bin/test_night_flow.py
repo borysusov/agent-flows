@@ -2082,6 +2082,261 @@ class NeverDieSilently(unittest.TestCase):
         )
 
 
+def night_state(results=None, log=(), runs=None, snapshot=None, fix=None):
+    """A night's state folder from fake files, as the report reads them."""
+    state = Path(tempfile.mkdtemp()) / "2026-12-06"
+    (state / "runs").mkdir(parents=True)
+    (state / "results.json").write_text(json.dumps(results or {}))
+    (state / "night.log").write_text("".join(line + "\n" for line in log))
+    tickets = sorted(int(k) for k in results or {} if k != "_night")
+    (state / "snapshot.json").write_text(json.dumps(snapshot or {"tickets": tickets}))
+    for i, (name, data) in enumerate((runs or {}).items()):
+        f = state / "runs" / name
+        f.write_text(json.dumps(data))
+        os.utime(f, (1000 + i, 1000 + i))  # oldest first, in the order given
+    if fix:
+        (state / "fix.json").write_text(json.dumps(fix))
+    return state
+
+
+def gaps_of(report):
+    """The Gaps section: {heading: its text}."""
+    section = report[report.index("## Gaps") :]
+    parts = section.split("\n### ")[1:]
+    return {p.split("\n", 1)[0].split(". ", 1)[1]: p for p in parts}
+
+
+class Gaps(unittest.TestCase):
+    PR = "https://github.com/o/r/pull/"
+
+    def test_a_night_with_nothing_wrong_has_an_empty_gaps_section(self):
+        state = night_state(
+            {"1": {"title": "a", "status": "merged", "pr": self.PR + "5"}},
+            log=["22:00:00 start #1 a [default]", "22:10:00 #1 merged"],
+            runs={"1-build-221000.json": {"total_cost_usd": 0.5}},
+        )
+        report = nf.render_report(state)
+        self.assertTrue(
+            report.endswith(
+                "## Gaps\n\nNone: no stops, red CI, conflicts, waits or outliers tonight."
+            )
+        )
+        self.assertIn("(build $0.50; 10 min)", report)  # cost and time per ticket
+
+    def test_each_gap_has_its_evidence_a_check_and_a_proposed_ticket(self):
+        question = (
+            "agent says question: should a duplicate be rejected? A rebase or no commits would "
+            "not change the kind"
+        )
+        state = night_state(
+            {
+                "_night": {"pid": 0, "notReady": {"4": "blocked by #9", "5": "blocked by #2"}},
+                "1": {"title": "a", "status": "merged", "pr": self.PR + "5"},
+                "2": {"title": "b", "status": "stopped", "reason": question},
+                "3": {
+                    "title": "c",
+                    "status": "stopped",
+                    "pr": self.PR + "7",
+                    "reason": f"{self.PR}7 not merged: checks green, merge state BLOCKED, "
+                    "nothing changed for 12 min",
+                },
+            },
+            log=[
+                "22:00:00 start #1 a [default]",
+                "22:00:00 start #2 b [lane:x]",
+                "22:00:05 #1 ignoring unknown label(s): night-flow:fast",
+                "22:01:00 GitHub rate limit, retrying at 22:30",
+                f"22:02:00 {self.PR}5 CI red (test), re-running once",
+                "22:03:00 #1 CI red (test), fix try 1/2",
+                "22:04:00 #1 PR conflicts with night/2026-12-06, rebasing",
+                "22:04:01 #1 rebase conflict, rebase agent try 1/2",
+                "22:05:00 TICKET STOPPED: #2 " + question,
+                "22:06:00 PR 5 green and clean but not merged after 60 s, merging",
+                "22:07:00 #1 merged",
+                "22:08:00 start #3 c [default]",
+                "22:09:00 #3 build: usage limit, retrying at 05:00; no new ticket starts before",
+                "22:20:00 TICKET STOPPED: #3 " + self.PR + "7 not merged",
+            ],
+            runs={
+                "2-build-220500.json": {
+                    "total_cost_usd": 0.2,
+                    "permission_denials": [{"tool_name": "WebFetch"}],
+                },
+            },
+            snapshot={"tickets": [1, 2, 3, 4, 5]},
+        )
+        report = nf.render_report(state)
+        found = gaps_of(report)
+        self.assertEqual(
+            list(found),
+            [
+                "GitHub's rate limit or errors stopped or slowed the night",
+                "A usage limit stopped or paused the night",
+                "Prep let through a ticket that stopped on a question or a blocker",
+                "CI went red on a PR",
+                "Tickets conflicted on the night branch",
+                "GitHub didn't merge a green PR by itself",
+                "An agent was refused a tool",
+                "A config or label problem",
+                "Tickets in tonight's queue never started",
+            ],
+        )
+        self.assertIn(f"## Gaps\n\n{len(found)} gaps in night-flow itself", report)
+        for text in found.values():
+            self.assertIn("\n- ", text)
+            self.assertIn("\nCheck: ", text)
+            self.assertIn("\nProposed ticket: night-flow", text)
+        prep = found["Prep let through a ticket that stopped on a question or a blocker"]
+        self.assertIn("- #2: agent says question:", prep)
+        self.assertIn("(night.log 22:05:00; runs/2-build-220500.json)", prep)
+        ci = found["CI went red on a PR"]
+        self.assertIn(f"- #1: {self.PR}5 CI red (test), re-running once (night.log 22:02:00)", ci)
+        self.assertIn("- #1 CI red (test), fix try 1/2 (night.log 22:03:00)", ci)
+        unmerged = found["GitHub didn't merge a green PR by itself"]
+        self.assertIn("- #1: PR 5 green and clean", unmerged)
+        self.assertIn(f"- #3: {self.PR}7 not merged", unmerged)
+        self.assertIn(f"night.log 22:20:00; {self.PR}7)", unmerged)
+        self.assertIn(
+            "- #2: WebFetch (runs/2-build-220500.json)", found["An agent was refused a tool"]
+        )
+        never = found["Tickets in tonight's queue never started"]
+        self.assertIn("- #4: blocked by #9 (results.json _night.notReady)", never)
+        self.assertNotIn("#5", never)  # its blocker #2 stopped tonight: that gap covers it
+        self.assertIn("## Not started (2)\n- #4 (blocked by #9), #5 (blocked by #2)", report)
+
+    def test_a_stop_is_sorted_by_the_scripts_words_not_the_agents_message(self):
+        kinds = {
+            "agent says blocked: it made no commits after a rebase": "question",
+            "test writer reported done but committed no tests": "no-change",
+            "#5 error: boom": "crash",
+            "unexpected error: x (traceback in night.log)": "crash",
+            "#5 setup failed: npm ci": "setup",
+            "build agent run hit maxBudgetUsd ($5)": "budget",
+            "rebase conflict; the rebase agent says blocked: x": "rebase",
+            "CI still red after 2 fix tries (test): pr": "ci",
+            "gate `npm run lint` failed after 2 fix tries: x": "gate",
+            "the ticket review's findings still stand after a fix try: 1. x": "review",
+            "timed out after 60 min waiting for CI on pr": "slow-ci",
+            "the issue text changed after the night started; review it again": "edited",
+            "https://x/pull/1 was closed without merging": "stop",
+        }
+        for reason, kind in kinds.items():
+            self.assertEqual(nf.stop_kind(reason), kind, reason)
+
+    def test_stopped_by_you_is_no_gap_and_a_night_stop_counts_once(self):
+        reason = "#2 error: boom"
+        state = night_state(
+            {
+                "_night": {"stops": [reason]},
+                "1": {"title": "a", "status": "stopped", "reason": "stopped by you"},
+                "2": {"title": "b", "status": "stopped", "reason": reason},
+            },
+            log=["22:00:00 NIGHT STOPPED: " + reason],
+        )
+        found = gaps_of(nf.render_report(state))
+        self.assertEqual(list(found), ["An unexpected error stopped the night"])
+        crash = found["An unexpected error stopped the night"]
+        self.assertIn("- night: #2 error: boom (night.log 22:00:00)", crash)
+        self.assertEqual(crash.count("\n- "), 1)
+
+    def test_a_ticket_left_running_by_a_dead_night_is_a_gap_but_not_while_it_runs(self):
+        results = {
+            "_night": {"pid": 0},
+            "1": {"title": "a", "status": "running"},
+            "2": {"title": "b", "status": "merged"},
+        }
+        log = ["22:00:00 start #1 a [default]", "22:01:00 #1 PR x, auto-merge on"]
+        state = night_state(results, log=log, snapshot={"tickets": [1, 2, 3]})
+        found = gaps_of(nf.render_report(state))
+        # #3 never started because the night died, not for a reason of its own
+        self.assertEqual(list(found), ["The night ended with a ticket still running"])
+        self.assertIn(
+            "- #1: still `running` in results.json (night.log ends at 22:01:00: #1 PR x, "
+            "auto-merge on)",
+            found["The night ended with a ticket still running"],
+        )
+        results["_night"]["pid"] = os.getpid()  # `night-flow report` while the night runs
+        state = night_state(results, log=log, snapshot={"tickets": [1, 2]})
+        self.assertIn("## Gaps\n\nNone", nf.render_report(state))
+
+    def test_outliers_in_cost_and_time_with_a_night_past_midnight(self):
+        log = [
+            "23:00:00 start #1 a [default]",
+            "23:10:00 #1 merged",
+            "23:10:00 start #2 b [default]",
+            "23:20:00 #2 merged",
+            "23:20:00 start #3 c [default]",
+            "00:40:00 #3 merged",  # 80 min, past midnight
+        ]
+        runs = {
+            "1-build-231000.json": {"total_cost_usd": 1.0},
+            "2-build-232000.json": {"total_cost_usd": 1.2},
+            "3-build-004000.json": {"total_cost_usd": 3.5},
+            "night-review-005000.json": {"total_cost_usd": 9.0},  # not a ticket
+        }
+        results = {str(k): {"title": "t", "status": "merged"} for k in (1, 2, 3)}
+        report = nf.render_report(night_state(results, log=log, runs=runs))
+        outlier = gaps_of(report)["A ticket cost or took far more than the others"]
+        self.assertIn("- #3: $3.50, the night's median $1.20 (runs/3-*.json)", outlier)
+        self.assertIn("- #3: 1 h 20 min, the night's median 10 min (night.log)", outlier)
+        self.assertNotIn("#1", outlier)
+
+    def test_more_than_ten_lines_of_evidence_are_counted(self):
+        log = [f"22:00:{i:02} GitHub rate limit, retrying at 22:30" for i in range(13)]
+        found = gaps_of(nf.render_report(night_state({}, log=log)))
+        text = found["GitHub's rate limit or errors stopped or slowed the night"]
+        self.assertEqual(text.count("\n- GitHub rate limit"), 10)
+        self.assertIn("\n- and 3 more\n", text)
+
+    def test_the_review_fix_that_stopped_and_a_full_queue_read_are_gaps(self):
+        fix = {
+            "findings": ["x"],
+            "status": "stopped",
+            "reason": "the fix agent fixed none",
+            "left": {},
+        }
+        state = night_state({}, snapshot={"tickets": list(range(1, 501))}, fix=fix)
+        (state / "results.json").write_text(json.dumps({"_night": {"deadlinePassed": "07:00"}}))
+        found = gaps_of(nf.render_report(state))
+        self.assertIn(
+            "- night: review fix stopped: the fix agent fixed none (fix.json)",
+            found["The night's review or its fix didn't finish"],
+        )
+        self.assertIn(
+            "snapshot.json: 500 tickets", found["Tickets in tonight's queue never started"]
+        )
+
+    def test_not_ready_says_why_a_ticket_cant_start(self):
+        label = "night-flow:tonight"
+        cases = {
+            "closed": issue(1, state="CLOSED"),
+            f"no longer labelled {label}": issue(1, label=False),
+            "a spec (the spec label or sub-issues), not a ticket": issue(1, sub_issues=2),
+            "assigned to someone": issue(1, assignees=["x"]),
+            "a ticket/1-* branch exists from an earlier run": issue(1, has_branch=True),
+            "blocked by #7": issue(1, blocked_by=[(7, "OPEN"), (8, "CLOSED")]),
+        }
+        for why, c in cases.items():
+            self.assertEqual(nf.not_ready(c, {}, label), why)
+        self.assertIsNone(nf.not_ready(issue(1), {}, label))
+
+    def test_the_night_records_why_tickets_wait_and_its_pid(self):
+        n = Waiting.night(Waiting(), [1, 2])
+        n.record = nf.Night.record.__get__(n)
+        candidates = n.candidates
+        n.candidates = lambda ts: [
+            issue(2, blocked_by=[(9, "OPEN")]) if c["number"] == 2 else c for c in candidates(ts)
+        ]
+        with (
+            mock.patch.object(nf, "POLL", 0.05),
+            mock.patch.object(nf, "gh_json", lambda *a: []),
+            mock.patch.object(nf, "render_report", lambda state: ""),
+        ):
+            n.run()
+        self.assertEqual(n.results["_night"]["notReady"], {"2": "blocked by #9"})
+        self.assertEqual(n.results["_night"]["pid"], os.getpid())
+
+
 class FewerGitHubCalls(unittest.TestCase):
     def test_new_issues_every_few_minutes_and_the_queue_only_when_a_slot_frees(self):
         n = Waiting.night(Waiting(), [1, 2, 3])
