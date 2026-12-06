@@ -3,10 +3,14 @@
 
   bench/smoke.py <owner>/nf-<name> [--yes] [--keep]
 
-Without --yes it prints what it would create and writes nothing. With --yes it creates a public
-repo with the seed, a cheap `.night-flow.json` and three tickets labelled for tonight, then prints
-the commands that run the night and print its report with this checkout's night-flow, the code
-being released. Run it from the checkout you are releasing.
+Without --yes it prints what it would create and writes nothing. With --yes it creates a plain
+public repo, as a user's would be: the seed, CI and the issues, with GitHub's default settings and
+nothing for night-flow (no `.night-flow.json`, no ruleset, no auto-merge). Then it does the part of
+/night-flow:prep a night needs, without asking anyone: it labels three tickets for tonight and
+writes cheap settings to the repo's file under ~/.night-flow, outside the repo. Last it prints the
+commands that run the night and print its report with this checkout's night-flow, the code being
+released. Nothing else is set up by hand: the night must merge each ticket after green CI on its
+own. Run it from the checkout you are releasing.
 
 The last command, once the report is in the release PR, is `bench/setup.py cleanup`: it archives
 the night state to ~/bench/archive/night-flow-state/, then deletes the repo, its clone and its
@@ -16,8 +20,8 @@ with nf-, the only repos the cleanup deletes.
 What the night goes through, while every ticket gets that far:
 - T2 merges first (test writer, then implementer);
 - T3 edits the same function in another lane, at the same time, so it rebases after T2 merges;
-- a gate in `.night-flow.json` fails on a ticket until CHANGES.md has a line for it. Nothing else
-  asks for that line, so the gate fix agent runs (unless the implementer read the config first).
+- a gate in the settings fails on a ticket until CHANGES.md has a line for it. Nothing in the
+  repo asks for that line (the settings are outside it), so the gate fix agent runs.
   Both tickets end up adding a line at the end of CHANGES.md, so the second one's rebase
   conflicts and the rebase agent runs;
 - each ticket gets its own review (`ticketReview`), and a fix try if it has findings;
@@ -55,19 +59,22 @@ GATE = (
     'grep -q "^- #$n " CHANGES.md || { echo "CHANGES.md needs a line for this ticket: '
     '- #$n <what changed>"; exit 1; };; esac'
 )
-CONFIG = {  # the cheapest settings that still take every path
-    "label": LABEL,
+CONFIG = {  # the cheapest settings that still take every path; the rest night-flow finds itself
     "cap": 2,
     "model": "claude-sonnet-5-5",  # every role: a cheaper model would stop more tickets early
     "maxBudgetUsd": 2,
     "maxFixTries": 1,
-    "requiredChecks": ["test"],
     "gates": [GATE],
-    "setup": "npm ci",
     "testWriter": True,
     "ticketReview": True,
 }
-FILES = {".night-flow.json": json.dumps(CONFIG, indent=2) + "\n", "CHANGES.md": "# Changes\n"}
+FILES = {"CHANGES.md": "# Changes\n"}  # seed files the smoke adds; nothing night-flow specific
+SETTINGS = "config.json"  # night-flow's own file for one repo, in ~/.night-flow/<owner>-<name>/
+
+
+def settings_file(repo):
+    """Where night-flow reads this repo's settings: outside the repo, beside its nights."""
+    return setup.STATE / repo.replace("/", "-") / SETTINGS
 
 
 def tickets():
@@ -81,10 +88,17 @@ def smoke(repo, yes=False, keep=False):
         sys.exit(
             f"{repo}: the cleanup after the night only deletes nf- repos. Name it nf-..., or add --keep."
         )
+    settings = settings_file(repo)
+    if settings.parent.exists():
+        sys.exit(
+            f"{settings.parent} exists: a past night's state. Remove it first: {SETUP} cleanup {repo}"
+        )
     picked = tickets()
-    print(f"{repo}: a new public repo, the bench seed with:")
+    print(f"{repo}: a new plain public repo (GitHub's defaults), the bench seed with:")
     for path, text in FILES.items():
         print(f"  {path}:\n" + "\n".join(f"    {line}" for line in text.splitlines()))
+    print(f"  settings outside the repo, in {settings}:")
+    print("\n".join(f"    {line}" for line in json.dumps(CONFIG, indent=2).splitlines()))
     print("  issues: #1 the spec, then")
     for t in picked:
         labels = ", ".join([LABEL, *TICKETS[t["key"]]["labels"]])
@@ -100,6 +114,9 @@ def smoke(repo, yes=False, keep=False):
         adds = [x for label in [LABEL, *t["labels"]] for x in ("--add-label", label)]
         setup.run("gh", "issue", "edit", str(number[key]), "-R", repo, *adds)
     print(f"labelled {', '.join(f'#{number[k]}' for k in TICKETS)} for tonight")
+    settings.parent.mkdir(parents=True)
+    settings.write_text(json.dumps(CONFIG, indent=2) + "\n")
+    print(f"wrote the night's settings to {settings}")
     print(commands(repo, keep))
 
 

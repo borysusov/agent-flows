@@ -41,14 +41,18 @@ class FakeGh:
     """Stands in for setup.run: one new repo in memory. Applies writes, answers the reads
     `verify` makes, records every call and the seed files at commit time."""
 
-    def __init__(self):
+    def __init__(self, repo=None):
         self.calls, self.issues, self.labels, self.seed = [], {}, set(), {}
+        # the repo GitHub shows: plain by default; a test may set what a past setup left
+        self.repo = {"allow_auto_merge": False, "allow_rebase_merge": True, "visibility": "public"}
+        self.repo.update(repo or {})
 
     def __call__(self, *cmd, cwd=None, **_):
         self.calls.append(cmd)
         if cmd[:2] == ("git", "commit"):
             self.seed = {p: (Path(cwd) / p).read_text() for p in smoke.FILES}
             self.seed["package.json"] = (Path(cwd) / "package.json").exists()
+            self.seed[setup.CONFIG_FILE] = (Path(cwd) / setup.CONFIG_FILE).exists()
         if cmd[0] == "git":
             return "abc1234" if "rev-parse" in cmd else ""
         if cmd[:2] == ("gh", "api"):
@@ -80,15 +84,11 @@ class FakeGh:
     def api(self, cmd):
         path = cmd[2]
         if path.endswith("/rules/branches/night/check"):
-            checks = [{"context": "test"}]
-            return json.dumps(
-                [
-                    {
-                        "type": "required_status_checks",
-                        "parameters": {"required_status_checks": checks},
-                    }
-                ]
-            )
+            checks = [{"context": c} for c in self.repo.get("ruleset", [])]
+            rules = [
+                {"type": "required_status_checks", "parameters": {"required_status_checks": checks}}
+            ]
+            return json.dumps(rules if checks else [])
         if path.endswith("/commits/main"):
             return json.dumps({"sha": "abc1234def"})
         if path.endswith("/dependencies/blocked_by"):
@@ -99,9 +99,17 @@ class FakeGh:
             return json.dumps({"id": 1000 + int(path.rsplit("/", 1)[1])})
         if "-X" not in cmd:  # the repo itself
             return json.dumps(
-                {"allow_auto_merge": True, "allow_rebase_merge": True, "visibility": "public"}
+                {k: v for k, v in self.repo.items() if k.startswith(("allow", "vis"))}
             )
         return ""
+
+    def probe(self, *cmd):
+        """setup.probe: only the committed config file is looked up this way."""
+        self.calls.append(cmd)
+        if cmd[:2] == ("gh", "api") and cmd[2].endswith("/contents/" + setup.CONFIG_FILE):
+            there = self.repo.get("config_file", False)
+            return there, "" if there else "Not Found (HTTP 404)"
+        return True, ""
 
     def writes(self):
         reads = (("gh", "issue", "list"), ("gh", "issue", "view"))
@@ -114,22 +122,45 @@ class FakeGh:
         ]
 
 
-def cli(*argv):
+@contextlib.contextmanager
+def faked(gh, home):
+    """A fake gh with no existing repo, and night-flow's state folder in `home`."""
+    absent = mock.Mock(return_value=mock.Mock(returncode=1))  # `gh repo view`: no such repo
+    with (
+        mock.patch.object(setup, "run", gh),
+        mock.patch.object(setup, "probe", gh.probe),
+        mock.patch.object(setup.subprocess, "run", absent),
+        mock.patch.object(setup, "STATE", home / nf.HOME_DIR),
+    ):
+        yield
+
+
+def cli(*argv, home=None):
     """Run smoke.py's command line with a fake gh and no existing repo; return (fake, stdout)."""
     gh, out = FakeGh(), io.StringIO()
-    absent = mock.Mock(return_value=mock.Mock(returncode=1))  # `gh repo view`: no such repo
-    with mock.patch.object(setup, "run", gh), mock.patch.object(setup.subprocess, "run", absent):  # noqa: SIM117
-        with contextlib.redirect_stdout(out):
-            smoke.main(list(argv))
+    with (
+        tempfile.TemporaryDirectory() as tmp,
+        faked(gh, Path(home or tmp)),
+        contextlib.redirect_stdout(out),
+    ):
+        smoke.main(list(argv))
     return gh, out.getvalue()
 
 
 class Smoke(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        self.settings = self.home / ".night-flow" / "me-nf-smoke" / "config.json"
+
     def test_without_yes_prints_the_plan_and_writes_nothing(self):
-        gh, out = cli("me/nf-smoke")
+        gh, out = cli("me/nf-smoke", home=self.home)
         self.assertEqual(gh.calls, [])
+        self.assertFalse(self.settings.parent.exists())
         for line in (
-            "me/nf-smoke: a new public repo",
+            "me/nf-smoke: a new plain public repo (GitHub's defaults)",
+            f"settings outside the repo, in {self.settings}:",
             '"model": "claude-sonnet-5-5"',
             "T2 API: filter the bookmark list by tag: night-flow:tonight, lane:api",
             "T3 CLI: search bookmarks by text: night-flow:tonight, lane:cli, night-flow:tests-off",
@@ -138,10 +169,10 @@ class Smoke(unittest.TestCase):
         ):
             self.assertIn(line, out)
 
-    def test_with_yes_creates_the_repo_and_labels_tonights_tickets(self):
-        gh, out = cli("me/nf-smoke", "--yes")
+    def test_with_yes_creates_a_plain_repo_and_labels_tonights_tickets(self):
+        gh, out = cli("me/nf-smoke", "--yes", home=self.home)
         self.assertIn(("gh", "repo", "create", "me/nf-smoke"), [c[:4] for c in gh.calls])
-        self.assertEqual(gh.seed[".night-flow.json"], smoke.FILES[".night-flow.json"])
+        self.assertFalse(gh.seed[setup.CONFIG_FILE])  # no committed config
         self.assertEqual(gh.seed["CHANGES.md"], "# Changes\n")
         self.assertTrue(gh.seed["package.json"])  # the rest of the seed is there
         titles = {t["key"]: t["title"] for t in setup.plan()[1]}
@@ -173,6 +204,31 @@ class Smoke(unittest.TestCase):
         )
         self.assertIn("\nOK\n", out)  # verify passed on the three tickets
         self.assertIn("labelled #2, #3, #4 for tonight", out)
+        self.assertIn(f"wrote the night's settings to {self.settings}", out)
+
+    def test_changes_no_repo_setting_and_adds_no_ruleset(self):
+        gh, _ = cli("me/nf-smoke", "--yes", home=self.home)
+        changes = [c for c in gh.calls if c[:2] == ("gh", "api") and "-X" in c]
+        self.assertEqual([c for c in changes if not c[2].endswith("/dependencies/blocked_by")], [])
+        self.assertNotIn("rulesets", " ".join(" ".join(c) for c in gh.calls))
+
+    def test_settings_go_outside_the_repo_where_night_flow_reads_them(self):
+        cli("me/nf-smoke", "--yes", home=self.home)
+        self.assertEqual(self.settings, nf.repo_dir(self.home, "me/nf-smoke") / nf.REPO_SETTINGS)
+        self.assertEqual(json.loads(self.settings.read_text()), smoke.CONFIG)
+        cfg, sources = nf.load_config(self.home / "clone", self.home, None, "me/nf-smoke")
+        self.assertEqual(cfg["model"], "claude-sonnet-5-5")
+        self.assertEqual(sources["model"], "per-repo")
+        self.assertIsNone(cfg["requiredChecks"])  # every check that runs on the PR
+
+    def test_a_past_nights_state_stops_before_any_write(self):
+        self.settings.parent.mkdir(parents=True)
+        for argv in (["me/nf-smoke"], ["me/nf-smoke", "--yes"]):
+            gh = FakeGh()
+            with faked(gh, self.home), self.assertRaises(SystemExit) as e:
+                smoke.main(argv)
+            self.assertIn("cleanup me/nf-smoke", str(e.exception.code))
+            self.assertEqual(gh.calls, [])
 
     def test_prints_this_checkouts_night_flow_and_its_version(self):
         _, out = cli("me/nf-smoke", "--yes")
@@ -207,17 +263,48 @@ class Smoke(unittest.TestCase):
 
     def test_an_existing_repo_stops_before_any_write(self):
         gh, there = FakeGh(), mock.Mock(return_value=mock.Mock(returncode=0))
-        with mock.patch.object(setup, "run", gh), mock.patch.object(setup.subprocess, "run", there):  # noqa: SIM117
+        with faked(gh, self.home), mock.patch.object(setup.subprocess, "run", there):  # noqa: SIM117
             with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as e:
                 smoke.main(["me/nf-smoke", "--yes"])
         self.assertIn("already exists", str(e.exception.code))
         self.assertEqual(gh.writes(), [])
+        self.assertFalse(self.settings.parent.exists())
 
     def test_bad_arguments_print_usage(self):
         for argv in ([], ["nf-smoke"], ["me/a", "me/b"], ["--yes"]):
             with self.assertRaises(SystemExit) as e:
                 cli(*argv)
             self.assertIn("bench/smoke.py <owner>/nf-<name>", str(e.exception.code))
+
+
+class Verify(unittest.TestCase):
+    """`bench/setup.py verify` passes only a plain repo."""
+
+    def verify(self, **repo):
+        gh = FakeGh(repo)
+        for n, title in enumerate([setup.plan()[0]["title"], "T"], 1):
+            gh.issues[n] = {"title": title, "labels": ["ready-for-agent"], "blockedBy": []}
+        out = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp, faked(gh, Path(tmp)):  # noqa: SIM117
+            with contextlib.redirect_stdout(out):
+                setup.verify("me/nf-x", [{"key": "T", "title": "T", "blockedBy": []}])
+        return out.getvalue()
+
+    def test_a_plain_repo_passes(self):
+        out = self.verify()
+        self.assertIn("auto-merge off, checks a ruleset requires on night/**: none", out)
+        self.assertIn(".night-flow.json: none", out)
+        self.assertTrue(out.endswith("OK\n"))
+
+    def test_any_night_flow_setup_fails(self):
+        for repo, says in (
+            ({"allow_auto_merge": True}, "auto-merge is on"),
+            ({"ruleset": ["test"]}, "a ruleset requires ['test'] on night/**"),
+            ({"config_file": True}, ".night-flow.json is committed"),
+        ):
+            with self.assertRaises(SystemExit) as e:
+                self.verify(**repo)
+            self.assertIn(says, str(e.exception.code))
 
 
 class Config(unittest.TestCase):
