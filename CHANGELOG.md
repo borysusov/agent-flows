@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.4.37
+
+- CI counts only workflow files under `.github/workflows/`, in `check`, `start` and prep. GitHub's own workflows (Dependabot updates, Pages, Copilot review) are listed by the API but never run a PR's checks, so a repo with only those and no test command now stops before any agent runs, and gets the short no-CI wait (#180).
+
 ## 0.4.36
 
 - The night's own rebase-merged commits no longer show as a person's: a rebase merge makes the merging user the committer, so commits whose author time and subject match a commit of a merged ticket PR or the review's fix PR count as the night's own. A person's push still shows (#179).

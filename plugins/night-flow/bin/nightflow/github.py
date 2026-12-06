@@ -45,6 +45,16 @@ class GitHub:
 PLAIN = GitHub()  # gh outside a night: a wait is printed, never too late
 
 
+def ci_workflows(repo, github=PLAIN):
+    """How many of the repo's workflows are files under .github/workflows/. The API also lists
+    GitHub's own (Dependabot updates, Pages, Copilot review), which never run a PR's checks, so
+    they don't count as CI (#180)."""
+    listed = github.json("api", f"repos/{repo}/actions/workflows?per_page=100") or {}
+    return sum(
+        w.get("path", "").startswith(".github/workflows/") for w in listed.get("workflows", [])
+    )
+
+
 def ruleset_checks(repo, base, github=PLAIN):
     """The checks the repo's rulesets require on branch `base`. GitHub refuses a merge without
     them, so a night waits for them even before they show on a PR."""

@@ -31,7 +31,7 @@ from .core import (
     run,
     try_run,
 )
-from .github import GitHub, protection_checks
+from .github import GitHub, ci_workflows, protection_checks
 from .issues import body_hash, signed
 from .kinds import GAPS, crash, stop_kind
 from .night_agents import AgentsMixin
@@ -193,9 +193,7 @@ class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):
         stops = stop_lines(
             self.repo, self.base, f"night-start-{self.date}", self.default, self.github, run
         )
-        workflows = self.github.json(
-            "api", f"repos/{self.repo}/actions/workflows", "--jq", ".total_count"
-        )
+        workflows = ci_workflows(self.repo, self.github)
         stop, no_ci = no_ci_lines(workflows, self.cfg, self.local_tests(repo_top()))
         if stop:
             stops.append(stop)

@@ -25,7 +25,7 @@ import sys
 from pathlib import Path
 
 from .core import PLUGIN, QUEUE_LIMIT, REPO_SETTINGS, Stopped, now, run, try_run
-from .github import PLAIN, gh, gh_json, merge_methods, ruleset_checks
+from .github import PLAIN, ci_workflows, gh, gh_json, merge_methods, ruleset_checks
 from .night import Night
 from .preflight import (
     assigned_elsewhere,
@@ -217,7 +217,7 @@ def check():
     base = f"night/{day}"
     cfg, _ = load_config(top, Path.home(), None, repo, ruleset_checks(repo, base))
     stops = stop_lines(repo, base, f"night-start-{day}", default, PLAIN, run)
-    workflows = gh_json("api", f"repos/{repo}/actions/workflows", "--jq", ".total_count")
+    workflows = ci_workflows(repo)
     found = test_command(top)
     if cfg["gates"]:
         tests = (list(cfg["gates"]), "gates")
