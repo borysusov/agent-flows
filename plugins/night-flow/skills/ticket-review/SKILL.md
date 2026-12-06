@@ -21,4 +21,4 @@ Finish with status `done` and:
 - `message`: a `Tests:` line (the command and its result), the acceptance criteria one line each with its test, "by hand" or "no test", each changed file, schema or function with its readers, one line each with covered, not affected or a finding, then the findings per axis, or one line per axis saying there are none.
 - `findings`: the findings, most severe first, one line each that stands on its own: `file:line`, the axis, what is wrong and why it matters. No findings: an empty list.
 
-Return `blocked` only if you can't review at all (the diff is empty, the checkout is broken), and say why.
+Return `blocked` only if you can't review at all (the diff is empty, the checkout is broken), and say why. If an acceptance test contradicts the ticket, return `test-wrong`, naming the test and the ticket criterion: the ticket stops for the owner. Your test run may rewrite tracked files (a snapshot, a lockfile): the script undoes that, but a commit of yours stops the ticket.

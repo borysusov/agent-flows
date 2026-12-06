@@ -20,4 +20,6 @@ A fix agent acts on your findings after you, so report only real problems, each 
 
 Finish with status `done` and:
 - `message`: the review in Markdown: a `Tests:` line (the command and its result, or why it didn't run); the testing items, one line each with its test or "no test"; each changed file, schema or function with its readers, one line each with covered, not affected or a finding; findings per axis, most severe first, each with `file:line`, the ticket number and why it matters; then one line with the worst finding per axis. No findings on an axis: say so in one line.
-- `findings`: the same findings as a list, most severe first, one line each that stands on its own: `file:line`, the axis, the ticket number, what is wrong and why it matters. No findings: an empty list.
+- `findings`: the same findings as a list, most severe first, one line each that stands on its own: `file:line`, the axis, the ticket number, what is wrong and why it matters. No findings: an empty list. An acceptance test that contradicts its ticket (the test is wrong, not the code) is a finding: name the test and the ticket criterion.
+
+Your test run may rewrite tracked files (a snapshot, a lockfile): the script undoes that, but a commit of yours stops the review.
