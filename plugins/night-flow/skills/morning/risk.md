@@ -29,6 +29,16 @@ A hunk is risky if any of these holds. Its reason line names the first that does
 
 In doubt, it is risky: a problem found later in "routine" is the costly miss.
 
+## Check each flag
+
+Before a hunk goes in **read these lines**, check that its reason is real: read the data, test or caller that would make it so, at `origin/night/<date>`. For example:
+
+- **data**: a changed limit, format or rule reaches stored data only if such data exists. Read the files or fixtures it applies to; if none is affected, it is harmless.
+- **tests weakened**: compare the old and new test. A test that checks the same rule through equivalent data, or a renamed one, is not weaker.
+- **public API**: search for what reads it (`git grep`); a name no other program or file reads is not public.
+
+A flag you can show is harmless goes to **routine**, with one line saying what you read and why it is harmless. A flag you can't show is harmless stays risky.
+
 ## Routine
 
 Everything else: renames, formatting, docs, tests added for new code, code the ticket asks for that has tests and touches none of the above.
@@ -44,6 +54,7 @@ Everything else: renames, formatting, docs, tests added for new code, code the t
 
 ## Routine (<m> files)
 - `<file>` #<ticket> — <what changed, a few words>
+- `<file>:<start>-<end>` #<ticket> — checked <category>: <what you read, and why it is harmless>
 ~~~
 
-Risky hunks most severe first. Routine one line per file.
+Risky hunks most severe first. Routine one line per file, plus one line per checked flag.

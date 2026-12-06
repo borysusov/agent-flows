@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.4.14
+
+- Morning checks each risk flag before listing it: it reads the data, test or caller that would make the flag real, and a flag it can show is harmless goes to routine with one line why (#123).
+
 ## 0.4.13
 
 - Four quick fixes: closing an issue after a cut-off night posts its "Merged into" comment at most once; the new-issue check reads the same queue limit as the night's snapshot; `night-flow review` keeps the night's service folder out of git on a clone where `start` never ran; the status file is written whole (a temporary file, then renamed), so a write cut off half-way leaves the previous file readable (#140).
