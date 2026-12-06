@@ -106,18 +106,30 @@ The **Kind** column says what does each step:
 
 The script checks each PR every 10 seconds (`NIGHT_FLOW_POLL=<seconds>` changes it), with one GitHub call each, and looks for new issues every 5 minutes, so a night stays far under GitHub's 5,000 calls an hour.
 
-In the terminal, `night-flow start` first says where the night's log and state are and that Ctrl+C stops the night. Below the log lines it keeps a live view, one line per ticket, redrawn in place every second:
+In the terminal, `night-flow start` first says where the night's log and state are and that Ctrl+C stops the night. Below the log lines it keeps a live view, redrawn in place 4 times a second (#83): a header with the night's progress, then a block per ticket, running ones first, then waiting and queued ones, then done ones:
 
 ```
-now:
-  #3 build agent running (9 min)
-  #4 waiting for CI on PR 12 (2 min)
-  #5 CI green, waiting for GitHub to merge PR 11 (40 s)
-  #6 waiting for a lane (lane:math) (12 min)
-  #7 GitHub rate limit, retrying at 04:10 (3 min)
+night-flow · o/books · night 2026-12-06 · cap 2 · claude-opus-5-5
+███▓▓▓▒▒▒▒▒▒▒░░░░░░░  1/6 merged · 2 running · 1 waiting · 1 stopped · 43m 00s · $4.10
+
+▶ #14 Search  sonnet · tests-off · 10m 20s · $1.20
+    ✓ setup                        41s
+    ✓ tests                        3m 40s
+    ⠋ build                        1m 05s
+▶ #17 Export  PR #41 · 12m 00s
+    ⠋ waiting for GitHub to merge  30s
+
+◷ #15 Dark mode  waiting for a lane (lane:ui)  7m 00s
+· #16 Reading goals
+
+✓ #11 Login page  PR #31  14m 00s · $2.10
+✗ #12 Fix totals  9m 00s · $0.80
+    agent says question: Which currency?
 ```
 
-A running ticket shows its agent (`tests`, `build`, `ticket review`, `fix`, `rebase`), else its step (setup, a gate, the rebase, the push) or its wait, each with how long. A ticket that is ready but not started says what it waits for: a lane, a free slot, or a solo ticket. The night's review and its fix show as `night`; a wait between tickets (a GitHub rate limit, or a usage limit: `queue usage limit: no ticket starts before 05:00`) as `queue`. The view takes at most half the terminal's height (`... and 4 more`). Making the window narrower while it runs can leave a stale copy of it in the scrollback.
+A running ticket shows its labels (`sonnet`, `tests-off`, `solo`), its time and cost so far, its last finished steps with how long each took, and its current step with a spinner and a timer: an agent (`tests`, `build`, `review`, `fix`, `rebase`), `setup`, a gate, `rebase`, `push`, `waiting for CI` or `waiting for GitHub to merge`. A ticket that is ready but not started says what it waits for: a lane, a free slot, or a solo ticket. Merged is a green ✓, stopped a red ✗ with its reason on the next line, waiting yellow, queued dim. The night's review and its fix show under the header as `night`; a wait between tickets (a GitHub rate limit, or a usage limit: `queue usage limit: no ticket starts before 05:00`) as `queue`. When the night ends, a box under the report gives merged and stopped counts, the time, the cost and where the report is.
+
+Each ticket number links to its issue and each PR to itself (OSC 8 links) in terminals known to show them (iTerm2, WezTerm, kitty, VS Code, Ghostty, Windows Terminal, GNOME's); elsewhere a PR shows its URL as text. `NIGHT_FLOW_LINKS=1` or `0` decides instead. `NO_COLOR` turns colours off. The view takes at most two thirds of the terminal's height: past that, the finished steps go first, then the last rows are counted (`… and 4 more rows`). Making the window narrower while it runs can leave a stale copy of it in the scrollback.
 
 When the output is not a terminal (piped to a file), there is no live view: every 4 minutes the same lines come out as plain heartbeat lines, waits on GitHub included: `20:16:02 #4 waiting for CI on PR 12 (6 min)`. `night.log` always gets the plain lines, never the live view. Outside a git repo `night-flow start` prints one line and exits 1.
 

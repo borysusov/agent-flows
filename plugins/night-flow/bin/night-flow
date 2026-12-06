@@ -107,7 +107,7 @@ REVIEW_FINDINGS = ".night-flow/review-findings.md"  # the ticket review's findin
 NOTES_MARKER = "## night-flow notes"  # first line of prep's notes comment on the spec issue
 GIT_LOCK = threading.Lock()  # one git command at a time: worktrees share refs
 HEARTBEAT = 240  # seconds between plain "what each ticket is doing" lines
-VIEW_EVERY = 1  # seconds between redraws of the live view on a terminal
+VIEW_EVERY = 0.25  # seconds between redraws of the live view on a terminal (its spinner)
 QUEUE_LIMIT = 500  # the most tickets the night's snapshot reads
 ISSUE_POLL = 300  # seconds between new-issue checks, and between queue re-reads when no slot freed
 GH_TRIES = 3  # tries of a gh command that fails on a network error or a GitHub 5xx
@@ -753,11 +753,19 @@ class View:
     on a terminal the live view sits below them and is redrawn in place. Piped to a file:
     plain lines only."""
 
-    def __init__(self, live=None):
+    def __init__(self, live=None, style=None):
         self.live = on_tty(sys.stdout) if live is None else live
+        self.fancy = self.live  # a terminal at the start: the summary box at the end
+        self.style = style or term_style(os.environ)
         self.lock = threading.Lock()
         self.steps = {}  # key -> Step
         self.waits = {}  # ticket number -> Step: ready, but not started yet
+        self.history = {}  # key -> [(step text, seconds)]: its finished steps
+        self.tags = {}  # ticket number -> its labels as the view shows them
+        self.started = {}  # key -> clock() its thread started
+        self.took = {}  # key -> seconds its thread ran
+        self.costs = {}  # key -> dollars its agent runs cost
+        self.since = clock()  # the view's start, for the night's time
         self.thread = threading.local()  # .key: whose steps this thread sets
         self.drawn = []  # the live view's lines on the terminal now
 
@@ -767,11 +775,14 @@ class View:
         so does its line."""
         was = self.key()
         self.thread.key = key
+        with self.lock:
+            self.started[key] = clock()
         try:
             yield
         finally:
             with self.lock:
                 self.steps.pop(key, None)
+                self.took[key] = clock() - self.started[key]
             self.thread.key = was
 
     def key(self):
@@ -781,7 +792,10 @@ class View:
         """This thread's ticket now does `text`; the same text again keeps its time."""
         key = self.key()
         with self.lock:
-            if key not in self.steps or self.steps[key].text != text:
+            old = self.steps.get(key)
+            if old is None or old.text != text:
+                if old is not None:
+                    self.history.setdefault(key, []).append((old.text, clock() - old.since))
                 self.steps[key] = Step(text, clock())
 
     def done(self):
@@ -814,9 +828,66 @@ class View:
                 for n, text in waits.items()
             }
 
+    def spend(self, key, dollars):
+        """An agent run of `key` cost `dollars`."""
+        with self.lock:
+            self.costs[key] = self.costs.get(key, 0) + usd(dollars)
+
     def lines(self, agents):
         with self.lock:
             return view_lines(agents, self.steps, self.waits, clock())
+
+    def board(self, head, snap, results, running, agents, stops):
+        """The live view's state: head is (repo, date, cap, model); snap the night's snapshot
+        (or None before it is read); results, running and agents as the Night holds them."""
+        with self.lock:
+            steps, waits = dict(self.steps), dict(self.waits)
+            history = {k: list(v) for k, v in self.history.items()}
+            tags, started, took = dict(self.tags), dict(self.started), dict(self.took)
+            costs = dict(self.costs)
+        for a in sorted(agents, key=lambda a: a.start):
+            steps[a.ticket] = Step(f"{role(a.ticket, a.kind)} agent running", a.start)
+        snap = snap or {}
+        tickets = []
+        for n in snap.get("tickets", []):
+            r = results.get(str(n), {})
+            status = r.get("status")
+            if status in ("merged", "stopped"):
+                state = status
+            elif n in running or n in steps:
+                state = "running"
+            elif n in waits:
+                state = "waiting"
+            elif status == "running":
+                state = "unfinished"  # an earlier start of this night lost it
+            else:
+                state = "queued"
+            tickets.append(
+                Ticket(
+                    n,
+                    r.get("title") or snap.get("titles", {}).get(str(n), ""),
+                    state,
+                    tags=tuple(tags.get(n, ())),
+                    step=steps.get(n),
+                    done=tuple(history.get(n, ())),
+                    wait=waits.get(n),
+                    reason=r.get("reason"),
+                    pr=r.get("pr"),
+                    started=started.get(n),
+                    took=took.get(n),
+                    cost=costs.get(n),
+                )
+            )
+        others = tuple((k, steps[k]) for k in ("night", "queue") if k in steps)
+        return Board(
+            *head,
+            took=clock() - self.since,
+            cost=sum(costs.values()),
+            total=len(tickets),
+            tickets=tuple(tickets),
+            others=others,
+            stops=tuple(stops),
+        )
 
     def print(self, text):
         """A line (or lines) that scroll, above the live view."""
@@ -825,19 +896,14 @@ class View:
             sys.stdout.write(text + "\n")
             self._draw(self.drawn)
 
-    def draw(self, lines):
-        """Redraw the live view in place: these lines under a "now:" line, nothing if none.
-        At most half the terminal's height, so the log lines above stay in sight."""
+    def draw(self, rows):
+        """Redraw the live view in place: these rows (board_rows() keeps them under the
+        terminal's height), nothing if none."""
         if not self.live:
             return
-        size = shutil.get_terminal_size()
-        block = ["now:", *(f"  {x}" for x in lines)] if lines else []
-        rows = max(size.lines // 2, 3)
-        if len(block) > rows:
-            block = [*block[: rows - 1], f"  ... and {len(block) - rows + 1} more"]
         with self.lock:
             self._erase()
-            self._draw(block)
+            self._draw(rows)
 
     def close(self):
         """Clear the live view for good; from now on, plain lines only."""
@@ -855,9 +921,257 @@ class View:
         width = max(shutil.get_terminal_size().columns - 1, 20)
         if self.live:
             for line in lines:
-                sys.stdout.write(line[:width] + "\n")
+                sys.stdout.write(fit(line, width) + "\n")
         self.drawn = lines if self.live else []
         sys.stdout.flush()
+
+
+SGR = {"bold": "1", "dim": "2", "red": "31", "green": "32", "yellow": "33", "cyan": "36"}
+SPIN = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"  # a frame per redraw while a step runs
+# terminals known to show OSC 8 links; elsewhere a PR's URL is printed as text
+LINK_TERMINALS = {"iTerm.app", "WezTerm", "vscode", "ghostty", "Hyper", "Tabby", "rio"}
+ESCAPE = re.compile(r"(\x1b\[[0-9;]*m|\x1b\]8;;[^\x1b]*\x1b\\)")  # a colour, or a link's start/end
+HISTORY = 4  # finished steps a running ticket shows
+TAGS = {MODEL_SONNET: "sonnet", TESTS_OFF: "tests-off", SOLO: "solo"}
+SHORT_STEPS = (  # a step's text -> its short name in the view
+    (re.compile(r"^(ticket )?review agent running$"), "review"),
+    (re.compile(r"^(\w+) agent running$"), r"\1"),
+    (re.compile(r"^rebasing onto "), "rebase"),
+    (re.compile(r"^waiting for CI on PR .*"), "waiting for CI"),
+    (re.compile(r"^CI green, waiting for GitHub to merge.*"), "waiting for GitHub to merge"),
+    (re.compile(r"^setting up its worktree$"), "worktree"),
+    (re.compile(r"^running setup$"), "setup"),
+    (re.compile(r"^running gate `(.*)`$"), r"gate \1"),
+    (re.compile(r"^pushing.*"), "push"),
+)
+# a ticket in the live view; state: running, waiting, queued, merged, stopped or unfinished.
+# step and wait are Steps, done its finished (text, seconds), started a clock(), took seconds
+Ticket = collections.namedtuple(
+    "Ticket",
+    "n title state tags step done wait reason pr started took cost",
+    defaults=((), None, (), None, None, None, None, None, None),
+)
+Board = collections.namedtuple(
+    "Board", "repo date cap model took cost total tickets others stops", defaults=((), ())
+)
+
+
+def usd(x):
+    """A run's cost in dollars; anything that isn't a number counts as 0."""
+    return x if isinstance(x, (int, float)) and not isinstance(x, bool) else 0
+
+
+class Style:
+    """Colours and links for the live view, or plain text."""
+
+    def __init__(self, color=False, links=False):
+        self.color, self.links = color, links
+
+    def __call__(self, text, *names):
+        if not (self.color and names and text):
+            return text
+        return f"\x1b[{';'.join(SGR[x] for x in names)}m{text}\x1b[0m"
+
+    def link(self, text, url, show_url=False):
+        """`text` linking to `url`; with no link support, `text` alone, or the URL if show_url."""
+        if self.links:
+            return f"\x1b]8;;{url}\x1b\\{text}\x1b]8;;\x1b\\"
+        return url if show_url else text
+
+
+def term_style(env):
+    """Colours unless NO_COLOR is set; links where the terminal is known to show them
+    (NIGHT_FLOW_LINKS=1 or 0 decides instead)."""
+    links = env.get("NIGHT_FLOW_LINKS")
+    if links not in ("0", "1"):
+        vte = env.get("VTE_VERSION", "")
+        links = (
+            env.get("TERM_PROGRAM") in LINK_TERMINALS
+            or "KITTY_WINDOW_ID" in env
+            or "WT_SESSION" in env
+            or (vte.isdigit() and int(vte) >= 5000)
+        )
+    return Style(color=not env.get("NO_COLOR"), links=links in (True, "1"))
+
+
+def visible(line):
+    return ESCAPE.sub("", line)
+
+
+def fit(line, width):
+    """`line` cut to `width` visible characters, its colours and links closed."""
+    if len(visible(line)) <= width:
+        return line
+    out, left = [], width - 1
+    for part in ESCAPE.split(line):
+        if ESCAPE.fullmatch(part):
+            out.append(part)
+        elif left > 0:
+            out.append(part[:left])
+            left -= len(part[:left])
+    out.append("…")
+    if "\x1b]8" in line:
+        out.append("\x1b]8;;\x1b\\")
+    if "\x1b[" in line:
+        out.append("\x1b[0m")
+    return "".join(out)
+
+
+def timer(seconds):
+    """A step's time: "12s", "3m 05s", "1h 02m"."""
+    s = int(max(seconds, 0))
+    if s < 60:
+        return f"{s}s"
+    if s < 3600:
+        return f"{s // 60}m {s % 60:02d}s"
+    return f"{s // 3600}h {s % 3600 // 60:02d}m"
+
+
+def short_step(text):
+    for pattern, name in SHORT_STEPS:
+        if pattern.search(text):
+            return pattern.sub(name, text) if "\\" in name else name
+    return text
+
+
+def pr_number(url):
+    return url.rstrip("/").rsplit("/", 1)[-1]
+
+
+BAR = (("merged", "█", "green"), ("stopped", "▓", "red"), ("running", "▒", "cyan"))
+
+
+def progress_bar(counts, total, st, cells=20):
+    """Merged █, stopped ▓, running ▒, the rest ░: each kind its share of `cells`."""
+    out, used = "", 0
+    for state, mark, color in BAR:
+        k = min(round(cells * counts[state] / total), cells - used) if total else 0
+        out += st(mark * k, color)
+        used += k
+    return out + st("░" * (cells - used), "dim")
+
+
+def board_head(b, now, st):
+    counts = collections.Counter(t.state for t in b.tickets)
+    bar = progress_bar(counts, b.total, st)
+    facts = [
+        st(f"{counts['merged']}/{b.total} merged", "green", "bold"),
+        st(f"{counts['running']} running", "cyan"),
+    ]
+    if counts["waiting"]:
+        facts.append(st(f"{counts['waiting']} waiting", "yellow"))
+    if counts["stopped"]:
+        facts.append(st(f"{counts['stopped']} stopped", "red"))
+    facts += [timer(b.took), f"${b.cost:.2f}"]
+    rows = [
+        st("night-flow", "bold")
+        + st(f" · {b.repo} · night {b.date} · cap {b.cap} · {b.model}", "dim"),
+        bar + "  " + " · ".join(facts),
+    ]
+    spin = SPIN[int(now / VIEW_EVERY) % len(SPIN)]
+    for key, step in b.others:
+        rows.append(
+            f"{st(spin, 'cyan')} {st(key, 'bold')}  {step.text}  {st(timer(now - step.since), 'dim')}"
+        )
+    rows += [st(f"✗ night stopped: {s}", "red") for s in b.stops]
+    return rows
+
+
+def ticket_rows(b, t, now, st, history=True):
+    """One ticket's block: a line, and for a running one its steps, for a stopped one why."""
+    num = st.link(f"#{t.n}", f"https://github.com/{b.repo}/issues/{t.n}")
+    pr = st.link(f"PR #{pr_number(t.pr)}", t.pr, show_url=True) if t.pr else ""
+    cost = f"${t.cost:.2f}" if t.cost else ""
+    if t.state == "running":
+        took = timer(now - t.started) if t.started is not None else ""
+        meta = [x for x in (" · ".join(t.tags), pr, took, cost) if x]
+        rows = [
+            f"{st('▶', 'cyan', 'bold')} {num} {st(t.title, 'bold')}"
+            + (f"  {st(' · '.join(meta), 'dim')}" if meta else "")
+        ]
+        if history:
+            done = [d for d in t.done if not d[0].startswith("checking the ")][-HISTORY:]
+            for text, took in done:
+                rows.append(
+                    f"    {st('✓', 'green')} {short_step(text):<28} {st(timer(took), 'dim')}"
+                )
+        if t.step:
+            spin = SPIN[int(now / VIEW_EVERY) % len(SPIN)]
+            rows.append(
+                f"    {st(spin, 'cyan')} {st(f'{short_step(t.step.text):<28}', 'cyan')}"
+                f" {timer(now - t.step.since)}"
+            )
+        return rows
+    if t.state == "waiting":
+        wait = t.wait.text if t.wait else "waiting"
+        since = f"  {st(timer(now - t.wait.since), 'dim')}" if t.wait else ""
+        return [f"{st('◷', 'yellow')} {num} {t.title}  {st(wait, 'yellow')}{since}"]
+    if t.state == "queued":
+        return [st(f"· {num} {t.title}", "dim")]
+    if t.state == "unfinished":
+        return [
+            f"{st('?', 'yellow')} {num} {t.title}  {st('left running by an earlier start', 'yellow')}"
+        ]
+    meta = " · ".join(x for x in (timer(t.took) if t.took is not None else "", cost) if x)
+    if t.state == "merged":
+        return [
+            f"{st('✓', 'green', 'bold')} {num} {t.title}  {pr}"
+            + (f"  {st(meta, 'dim')}" if meta else "")
+        ]
+    reason = " ".join((t.reason or "stopped").split())
+    return [
+        f"{st('✗', 'red', 'bold')} {num} {t.title}" + (f"  {st(meta, 'dim')}" if meta else ""),
+        f"    {st(reason, 'red')}",
+    ]
+
+
+GROUPS = (("running",), ("waiting", "queued", "unfinished"), ("merged", "stopped"))
+
+
+def board_rows(b, now, st, width, height=None):
+    """The live view as rows: the header, then a block per ticket, grouped: running, then
+    waiting and queued, then done. Over `height` rows, the running tickets drop their finished
+    steps, then the rows past it are counted."""
+
+    def rows(history):
+        out = board_head(b, now, st)
+        for states in GROUPS:
+            group = [t for t in b.tickets if t.state in states]
+            done = "merged" in states  # done tickets in number order, merged or not
+            group.sort(key=lambda t: (0 if done else states.index(t.state), t.n))
+            if group:
+                out.append("")
+                for t in group:
+                    out += ticket_rows(b, t, now, st, history)
+        return out
+
+    out = rows(True)
+    if height and len(out) > height:
+        out = rows(False)
+    if height and len(out) > height:
+        out = [*out[: height - 1], st(f"… and {len(out) - height + 1} more rows", "dim")]
+    return [fit(r, width) for r in out]
+
+
+def summary_box(b, report, st, width):
+    """The end of the night in a box: merged and stopped, time and cost, the report."""
+    counts = collections.Counter(t.state for t in b.tickets)
+    left = b.total - counts["merged"] - counts["stopped"]
+    lines = [
+        f"{st('✓', 'green', 'bold')} {counts['merged']} merged   "
+        f"{st('✗', 'red', 'bold')} {counts['stopped']} stopped   {left} not done",
+        f"{timer(b.took)} · ${b.cost:.2f}",
+        *(st(f"night stopped: {s}", "red") for s in b.stops),
+        f"report: {report}",
+    ]
+    title = f" night {b.date} "
+    inner = min(max(len(title) + 2, *(len(visible(x)) for x in lines)), max(width - 4, 20))
+    lines = [fit(x, inner) for x in lines]
+    return [
+        st("╭─" + title + "─" * (inner + 1 - len(title)) + "╮", "dim"),
+        *(st("│ ", "dim") + x + " " * (inner - len(visible(x))) + st(" │", "dim") for x in lines),
+        st("╰" + "─" * (inner + 2) + "╯", "dim"),
+    ]
 
 
 def stop_agent(p):
@@ -916,6 +1230,8 @@ class Night:
         self.deadline = None  # the datetime of cfg["deadline"], once the night starts
         self.paused_until = None  # a usage limit's reset: no new ticket starts before it
         self.view = View()  # what each ticket is doing now, and the terminal
+        for r in read_runs(self.state):  # an earlier start of this night's runs
+            self.view.spend(int(r.key) if r.key.isdigit() else r.key, r.cost)
         GH_WAIT.update(log=self.log, too_late=self.too_late, waiting=self.view.waiting)
         self.running = {}  # number -> slot(): its lane, or SOLO
         self.wake = threading.Event()  # a ticket thread ended: the loop need not sleep out its poll
@@ -1146,12 +1462,32 @@ class Night:
             with self.lock:
                 agents = list(self.agents.values())
             lines = self.view.lines(agents)
-            self.view.draw(lines)
+            if live:
+                self.view.draw(self.screen())
             if not live or clock() - last >= HEARTBEAT:
                 last = clock()
                 for line in lines:
                     self.log(line, terminal=not live)
         self.view.close()
+
+    def board(self):
+        """What the live view shows now."""
+        cfg = getattr(self, "cfg", DEFAULTS)
+        with self.lock:
+            results = {k: dict(v) for k, v in self.results.items()}
+            running, agents = set(self.running), list(self.agents.values())
+            stops = list(self.stops)
+        head = (getattr(self, "repo", ""), getattr(self, "date", ""), cfg["cap"], cfg["model"])
+        snap = getattr(self, "snap", None)
+        return self.view.board(head, snap, results, running, agents, stops)
+
+    def screen(self):
+        """The live view's rows for this terminal: at most two thirds of its height, so a
+        few log lines above stay in sight."""
+        size = shutil.get_terminal_size()
+        return board_rows(
+            self.board(), clock(), self.view.style, size.columns - 1, max(size.lines * 2 // 3, 5)
+        )
 
     def halt(self):
         """Start no new agent and stop the running ones; return them and the tickets in flight."""
@@ -1320,6 +1656,10 @@ class Night:
         report = render_report(self.state)
         (self.state / "report.md").write_text(report)
         self.view.print("\n" + report)
+        if self.view.fancy:  # on a terminal, the night in a box last
+            width = shutil.get_terminal_size().columns - 1
+            box = summary_box(self.board(), self.state / "report.md", self.view.style, width)
+            self.view.print("\n" + "\n".join(box))
         stopped = any(
             v.get("status") == "stopped" for k, v in self.results.items() if k != "_night"
         )
@@ -1493,6 +1833,8 @@ class Night:
         if unknown:
             self.log(f"#{n} ignoring unknown label(s): {', '.join(unknown)}")
         setup = ticket_setup(cfg)
+        with self.view.lock:
+            self.view.tags[n] = [TAGS[x] for x in issue["labels"] if x in TAGS]
         self.log(f"#{n} {setup_text(setup)}")
         self.record(n, title=issue["title"], branch=branch, status="running", setup=setup)
         changed = self.write_ticket(n, wt)
@@ -1852,6 +2194,7 @@ class Night:
                 data = {"result": r.stderr}
             else:
                 self.log(f"#{n} {kind} run: ${data.get('total_cost_usd', 0):.2f}")
+                self.view.spend(n, data.get("total_cost_usd"))
                 out = data.get("structured_output")
                 if not (r.returncode or data.get("is_error")) and isinstance(out, dict):
                     return out
@@ -1888,6 +2231,7 @@ class Night:
 
     def agent_run(self, n, kind, wt, cmd):
         """Run one claude -p; save its output under runs/."""
+        self.view.step(f"{role(n, kind)} agent running")  # the view's history keeps its time
         with self.lock:  # with the check, so Ctrl+C sees every agent that starts
             if self.stopping:
                 raise Stopped
@@ -2268,8 +2612,7 @@ def read_runs(state):
         except ValueError:
             data = None
         data = data if isinstance(data, dict) else {}
-        cost = data.get("total_cost_usd")
-        cost = cost if isinstance(cost, (int, float)) and not isinstance(cost, bool) else 0
+        cost = usd(data.get("total_cost_usd"))
         key, kind = [*f.stem.split("-"), ""][:2]
         out.append(Run(f.name, key, kind, f.stat().st_mtime, cost, data))
     return sorted(out, key=lambda r: r.when)

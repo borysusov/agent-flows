@@ -1854,9 +1854,9 @@ class LiveView(unittest.TestCase):
             v.draw([])
         self.assertEqual(
             out.getvalue(),
-            "now:\n  #1 build agent running (2 min)\n"
-            "\r\x1b[2A\x1b[J21:00:00 #2 merged\nnow:\n  #1 build agent running (2 min)\n"
-            "\r\x1b[2A\x1b[J",
+            "#1 build agent running (2 min)\n"
+            "\r\x1b[1A\x1b[J21:00:00 #2 merged\n#1 build agent running (2 min)\n"
+            "\r\x1b[1A\x1b[J",
         )
 
     def test_a_live_line_is_cut_to_the_terminal_width(self):
@@ -1867,24 +1867,7 @@ class LiveView(unittest.TestCase):
             mock.patch.object(nf.shutil, "get_terminal_size", lambda: size),
         ):
             v.draw(["#1 " + "x" * 60])
-        self.assertEqual(out.getvalue().splitlines(), ["now:", "  #1 " + "x" * 24])
-
-    def test_a_long_view_takes_at_most_half_the_terminal(self):
-        v, out = nf.View(live=True), io.StringIO()
-        size = os.terminal_size((80, 10))
-        with (
-            contextlib.redirect_stdout(out),
-            mock.patch.object(nf.shutil, "get_terminal_size", lambda: size),
-        ):
-            v.draw([f"#{i} waiting for a free slot (1 min)" for i in range(1, 21)])
-        self.assertEqual(
-            out.getvalue().splitlines(),
-            [
-                "now:",
-                *(f"  #{i} waiting for a free slot (1 min)" for i in (1, 2, 3)),
-                "  ... and 17 more",
-            ],
-        )
+        self.assertEqual(out.getvalue().splitlines(), ["#1 " + "x" * 25 + "…"])
 
     def test_once_closed_the_view_is_gone_and_lines_are_plain(self):
         v, out = nf.View(live=True), io.StringIO()
@@ -1894,8 +1877,7 @@ class LiveView(unittest.TestCase):
             v.draw(["#1 build agent running (2 min)"])
             v.print("Stopped by you")
         self.assertEqual(
-            out.getvalue(),
-            "now:\n  #1 build agent running (2 min)\n\r\x1b[2A\x1b[JStopped by you\n",
+            out.getvalue(), "#1 build agent running (2 min)\n\r\x1b[1A\x1b[JStopped by you\n"
         )
 
     def test_piped_output_gets_plain_lines_only(self):
@@ -1909,7 +1891,8 @@ class LiveView(unittest.TestCase):
     def night(self, live):
         n = Terminal.night(Terminal(), ())
         del n.log  # the real one: night.log and the terminal
-        n.view = nf.View(live=live)
+        n.view = nf.View(live=live, style=nf.Style())
+        n.snap = {"tickets": [5], "titles": {"5": "Search"}}
         n.view.thread.key = 5
         n.view.step("waiting for CI on PR 9")
         return n
@@ -1938,11 +1921,244 @@ class LiveView(unittest.TestCase):
 
     def test_on_a_terminal_night_log_keeps_plain_lines_only(self):
         out, log = self.beat(self.night(live=True))
-        self.assertRegex(out, r"now:\n  #5 waiting for CI on PR 9 \(\d+ s\)\n")
+        self.assertIn("▶ #5 Search", out)
+        self.assertRegex(out, r"    [⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] waiting for CI +\d+s\n")
         self.assertTrue(out.endswith("\x1b[J"))  # cleared at the end
         self.assertRegex(log, r"\d\d #5 waiting for CI on PR 9 \(\d+ s\)\n")
         self.assertNotIn("\x1b", log)
-        self.assertNotIn("now:", log)
+        self.assertNotIn("▶", log)
+
+
+PR = "https://github.com/o/books/pull/"
+
+
+def fake_board(others=(), stops=()):
+    """A night with a ticket in each state, listed out of order."""
+    S, T = nf.Step, nf.Ticket
+    tickets = (
+        T(12, "Fix totals", "stopped", took=540, cost=0.8, reason="agent says question:\nWhich?"),
+        T(16, "Reading goals", "queued"),
+        T(
+            14,
+            "Search",
+            "running",
+            tags=("sonnet", "tests-off"),
+            cost=1.2,
+            started=100.0,
+            done=(
+                ("running setup", 41),
+                ("checking the tests agent's work", 2),
+                ("tests agent running", 220),
+            ),
+            step=S("build agent running", 655.0),
+        ),
+        T(11, "Login page", "merged", pr=PR + "31", took=840, cost=2.1),
+        T(15, "Dark mode", "waiting", wait=S("waiting for a lane (lane:ui)", 300.0)),
+        T(
+            17,
+            "Export",
+            "running",
+            pr=PR + "41",
+            started=0.0,
+            step=S("CI green, waiting for GitHub to merge PR 41", 690.0),
+        ),
+    )
+    return nf.Board(
+        "o/books",
+        "2026-12-06",
+        2,
+        "claude-opus-5-5",
+        took=2580,
+        cost=4.1,
+        total=6,
+        tickets=tickets,
+        others=others,
+        stops=stops,
+    )
+
+
+class Board(unittest.TestCase):
+    """#83: the live view as a board, rendered from a fake night with colours off."""
+
+    def test_a_header_then_running_then_waiting_then_done_each_with_its_mark(self):
+        rows = nf.board_rows(fake_board(), 720.0, nf.Style(), 100)
+        self.assertEqual(
+            rows,
+            [
+                "night-flow · o/books · night 2026-12-06 · cap 2 · claude-opus-5-5",
+                "███▓▓▓▒▒▒▒▒▒▒░░░░░░░  1/6 merged · 2 running · 1 waiting · 1 stopped"
+                " · 43m 00s · $4.10",
+                "",
+                "▶ #14 Search  sonnet · tests-off · 10m 20s · $1.20",
+                "    ✓ setup                        41s",
+                "    ✓ tests                        3m 40s",
+                "    ⠋ build                        1m 05s",
+                f"▶ #17 Export  {PR}41 · 12m 00s",
+                "    ⠋ waiting for GitHub to merge  30s",
+                "",
+                "◷ #15 Dark mode  waiting for a lane (lane:ui)  7m 00s",
+                "· #16 Reading goals",
+                "",
+                f"✓ #11 Login page  {PR}31  14m 00s · $2.10",
+                "✗ #12 Fix totals  9m 00s · $0.80",
+                "    agent says question: Which?",
+            ],
+        )
+
+    def test_the_night_review_and_a_night_stop_show_under_the_header(self):
+        b = fake_board(
+            others=(("night", nf.Step("review agent running", 690.0)),),
+            stops=("new issue(s) created during the night: #20",),
+        )
+        rows = nf.board_rows(b, 720.0, nf.Style(), 100)
+        self.assertEqual(
+            rows[2:4],
+            [
+                "⠋ night  review agent running  30s",
+                "✗ night stopped: new issue(s) created during the night: #20",
+            ],
+        )
+
+    def test_the_spinner_turns_with_each_redraw(self):
+        frames = {
+            nf.board_rows(fake_board(), 720.0 + i * nf.VIEW_EVERY, nf.Style(), 100)[6][4]
+            for i in range(len(nf.SPIN))
+        }
+        self.assertEqual(frames, set(nf.SPIN))
+
+    def test_issue_and_pr_numbers_are_links_where_the_terminal_shows_them(self):
+        rows = nf.board_rows(fake_board(), 720.0, nf.Style(links=True), 200)
+        issue = "\x1b]8;;https://github.com/o/books/issues/11\x1b\\#11\x1b]8;;\x1b\\"
+        pr = f"\x1b]8;;{PR}31\x1b\\PR #31\x1b]8;;\x1b\\"
+        self.assertEqual(rows[13], f"✓ {issue} Login page  {pr}  14m 00s · $2.10")
+
+    def test_colours_mark_merged_green_stopped_red_waiting_yellow_queued_dim(self):
+        rows = nf.board_rows(fake_board(), 720.0, nf.Style(color=True), 100)
+        self.assertTrue(rows[13].startswith("\x1b[32;1m✓\x1b[0m #11"))
+        self.assertTrue(rows[14].startswith("\x1b[31;1m✗\x1b[0m #12"))
+        self.assertTrue(rows[10].startswith("\x1b[33m◷\x1b[0m #15"))
+        self.assertEqual(rows[11], "\x1b[2m· #16 Reading goals\x1b[0m")
+
+    def test_no_color_and_link_support_come_from_the_environment(self):
+        style = nf.term_style
+        self.assertEqual((style({}).color, style({"NO_COLOR": "1"}).color), (True, False))
+        self.assertFalse(style({"TERM_PROGRAM": "Apple_Terminal"}).links)  # URLs as text
+        for env in (
+            {"TERM_PROGRAM": "iTerm.app"},
+            {"KITTY_WINDOW_ID": "1"},
+            {"VTE_VERSION": "7200"},
+            {"NIGHT_FLOW_LINKS": "1"},
+        ):
+            self.assertTrue(style(env).links, env)
+        self.assertFalse(style({"TERM_PROGRAM": "iTerm.app", "NIGHT_FLOW_LINKS": "0"}).links)
+
+    def test_a_long_row_is_cut_to_the_width_and_its_colour_and_link_closed(self):
+        st = nf.Style(color=True, links=True)
+        row = st.link(st("#1 " + "x" * 40, "bold"), "https://x/1")
+        cut = nf.fit(row, 10)
+        self.assertEqual(nf.visible(cut), "#1 xxxxxx…")
+        self.assertTrue(cut.endswith("\x1b]8;;\x1b\\\x1b[0m"))
+        self.assertEqual(nf.fit("short", 10), "short")
+
+    def test_on_a_short_terminal_the_steps_go_first_then_rows_are_counted(self):
+        st, b = nf.Style(), fake_board()
+        rows = nf.board_rows(b, 720.0, st, 100, height=15)
+        self.assertEqual(len(rows), 14)  # 16 with the finished steps
+        self.assertNotIn("    ✓ setup                        41s", rows)
+        rows = nf.board_rows(b, 720.0, st, 100, height=8)
+        self.assertEqual((len(rows), rows[-1]), (8, "… and 7 more rows"))
+
+    def test_the_end_of_the_night_box(self):
+        b = fake_board(stops=("deadline",))._replace(
+            tickets=tuple(t for t in fake_board().tickets if t.state in ("merged", "stopped"))
+        )
+        self.assertEqual(
+            nf.summary_box(b, "/state/2026-12-06/report.md", nf.Style(), 100),
+            [
+                "╭─ night 2026-12-06 ────────────────────╮",
+                "│ ✓ 1 merged   ✗ 1 stopped   4 not done │",
+                "│ 43m 00s · $4.10                       │",
+                "│ night stopped: deadline               │",
+                "│ report: /state/2026-12-06/report.md   │",
+                "╰───────────────────────────────────────╯",
+            ],
+        )
+
+    def test_the_view_keeps_each_tickets_steps_times_costs_and_states(self):
+        n = Waiting.night(Waiting(), [1, 2, 3, 4, 5, 6])
+        n.snap = {"tickets": [1, 2, 3, 4, 5, 6], "titles": {str(i): f"t{i}" for i in range(1, 7)}}
+        t = [0.0]
+        with mock.patch.object(nf, "clock", lambda: t[0]):
+            n.view = nf.View(live=False, style=nf.Style())
+            n.results = {
+                "1": {"status": "merged", "title": "One", "pr": PR + "9"},
+                "2": {"status": "stopped", "reason": "red CI"},
+                "6": {"status": "running"},
+            }
+            n.running = {3: "default"}
+            n.agents = {7: nf.Agent(3, "build", 50.0, None)}
+            n.view.queue({4: "waiting for a free slot"})
+            with n.view.owner(3):
+                n.view.step("running setup")
+                t[0] = 40.0
+                n.view.step("tests agent running")
+                n.view.spend(3, 1.5)
+                n.view.spend(3, "n/a")
+                t[0] = 100.0
+                b = n.board()
+        states = {x.n: x.state for x in b.tickets}
+        self.assertEqual(
+            states,
+            {1: "merged", 2: "stopped", 3: "running", 4: "waiting", 5: "queued", 6: "unfinished"},
+        )
+        three = b.tickets[2]
+        self.assertEqual(
+            (three.step, three.done, three.cost, three.started),
+            (nf.Step("build agent running", 50.0), (("running setup", 40.0),), 1.5, 0.0),
+        )
+        self.assertEqual((b.tickets[0].title, b.cost, b.took, b.total), ("One", 1.5, 100.0, 6))
+
+    def test_step_names_in_the_view(self):
+        self.assertEqual(
+            [
+                nf.short_step(x)
+                for x in (
+                    "ticket review agent running",
+                    "review agent running",
+                    "fix agent running",
+                    "rebasing onto night/2026-12-06",
+                    "waiting for CI on PR 9",
+                    "running gate `npm run lint`",
+                    "pushing and opening its PR",
+                    "something else",
+                )
+            ],
+            [
+                "review",
+                "review",
+                "fix",
+                "rebase",
+                "waiting for CI",
+                "gate npm run lint",
+                "push",
+                "something else",
+            ],
+        )
+
+    def test_the_box_ends_the_night_on_a_terminal_only(self):
+        for fancy in (True, False):
+            n = Waiting.night(Waiting(), [])
+            n.view = nf.View(live=False, style=nf.Style())
+            n.view.fancy = fancy
+            n.clear_worktrees = lambda: None
+            out = io.StringIO()
+            with (
+                contextlib.redirect_stdout(out),
+                mock.patch.object(nf, "render_report", lambda state: "# report"),
+            ):
+                n.finish(review=False)
+            self.assertEqual("╰" in out.getvalue(), fancy)
+            self.assertTrue(out.getvalue().startswith("\n# report\n"))
 
 
 FAKE_GH = """
