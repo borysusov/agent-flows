@@ -98,19 +98,16 @@ bench/setup.py compare <owner>/nf-bench-script <owner>/nf-bench-spec-clean
 bench/setup.py compare <owner>/nf-bench-script <owner>/nf-bench-spec-answers-2
 ```
 
-Each repo gets:
+Each repo is plain, as a user's would be, and gets:
 - the same seed commit (same SHA);
-- auto-merge and rebase merging enabled;
-- a ruleset requiring a PR and the `test` check on `night/**`;
+- GitHub's default settings: no ruleset, no auto-merge, no `.night-flow.json`. night-flow needs none of them, and `verify` fails if one is there;
 - the labels;
 - issue #1 (the spec, label `spec`, so night-flow doesn't pick it up);
 - issues #2–#12 with `ready-for-agent` only, native "blocked by" links, and sub-issue links to #1.
 
-`.night-flow.json` is in the seed of every repo, so they stay byte-identical. `implement-spec` ignores it.
-
 ## Run A: night-flow
 
-The user flow above, on `nf-bench-script`, from `main` with the prep gate (PR #10) merged. Same model as B: `claude-opus-5-5`, set in `.night-flow.json`.
+The user flow above, on `nf-bench-script`, from `main` with the prep gate (PR #10) merged. Same model as B: `claude-opus-5-5`.
 
 Every run command below comes from `bench/setup.py prompt <run>`, so no prompt is copied by hand. Print one to read it; wrap it in `eval "$(...)"` to run it.
 
@@ -118,7 +115,11 @@ Every run command below comes from `bench/setup.py prompt <run>`, so no prompt i
 gh repo clone <owner>/nf-bench-script ~/bench/nf-bench-script
 ```
 
-Install the plugin as in step 2 of the user flow.
+Install the plugin as in step 2 of the user flow. Then set the model, in night-flow's settings outside the repo (use `<plugin-dir>/bin/night-flow` until prep installs the short command):
+
+```bash
+cd ~/bench/nf-bench-script && night-flow config set model claude-opus-5-5 && night-flow config set maxBudgetUsd 5
+```
 
 **1. Evening prep**, with the owner at the keyboard. From this repo's root:
 
@@ -220,11 +221,11 @@ Unblind with `key.txt`.
 
 Agent-flows issue #30 has the design and the scoring. Night-flow only: 3 arms (setups) × 3 nights, 9 fresh repos, compared with round 1's results. **Prep runs once**, with the owner, in the first repo. `copy-prep` copies it into the other 8, so every night starts from the same prep.
 
-| Arm | Repos | `.night-flow.json` |
+| Arm | Repos | Settings (`night-flow config set`) |
 |---|---|---|
-| default | `nf-r2-default-1` … `-3` | as shipped |
-| no-tests | `nf-r2-no-tests-1` … `-3` | `testWriter: false` |
-| sonnet | `nf-r2-sonnet-1` … `-3` | `models.tests` and `models.build` on `claude-sonnet-5-5` |
+| default | `nf-r2-default-1` … `-3` | `model claude-opus-5-5` |
+| no-tests | `nf-r2-no-tests-1` … `-3` | as default, plus `testWriter false` |
+| sonnet | `nf-r2-sonnet-1` … `-3` | as default, plus `models '{"tests": "claude-sonnet-5-5", "build": "claude-sonnet-5-5"}'` |
 
 **1. Create the 9 repos**, one by one:
 
@@ -236,7 +237,7 @@ Then `nf-r2-default-2`, `nf-r2-default-3`, `nf-r2-no-tests-1` … `-3`, `nf-r2-s
 
 **2. Prep once**, in `nf-r2-default-1`, with the owner at the keyboard: clone it to `~/bench/nf-r2-default-1`, install the plugin fresh, and run `/night-flow:prep` there as in round 1's Run A. Note your T10 answer.
 
-**3. Copy prep into the other 8**, before any night runs and before any `.night-flow.json` change. For each target, first without `--yes`: it prints every write (labels to create, new tickets with their numbers and labels, sub-issue and blocked-by links, label changes, comments, closes) and where, and writes nothing.
+**3. Copy prep into the other 8**, before any night runs. For each target, first without `--yes`: it prints every write (labels to create, new tickets with their numbers and labels, sub-issue and blocked-by links, label changes, comments, closes) and where, and writes nothing.
 
 ```bash
 bench/setup.py copy-prep <owner>/nf-r2-default-1 <owner>/nf-r2-default-2
@@ -271,7 +272,7 @@ It writes nothing and stops if:
 
 If a new ticket gets another number than in the source, it stops at once. A copy that stops halfway leaves a half-copied target, which `copy-prep` then refuses: make a new repo.
 
-**4. Set each arm's `.night-flow.json`** in its 3 repos, as the table says. `copy-prep` doesn't touch it.
+**4. Set each arm's settings** in its 3 clones, as the table says, with `night-flow config set <key> <value>` from each clone's root. They live in `~/.night-flow/<owner>-<repo>/config.json`, outside the repo, so `copy-prep` and `compare` don't see them.
 
 **5. The nights and the score**: as round 1's Run A step 3 and Score, per issue #30.
 

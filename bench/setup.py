@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Create a bench repo from bench/seed + bench/tickets.json, and compare two of them.
 
-  bench/setup.py create <owner>/<name>     new public repo: seed commit, settings, ruleset, labels, issues
-  bench/setup.py verify <owner>/<name>     check one repo is set up as expected
+  bench/setup.py create <owner>/<name>     new plain public repo: seed commit, labels, issues
+  bench/setup.py verify <owner>/<name>     check one repo is set up as expected, and plain
   bench/setup.py compare <repo-a> <repo-b> check two repos are identical (seed commit, issues, edges)
   bench/setup.py copy-prep <from> <to> [--yes]
                                            print what /night-flow:prep wrote in <from> (comments, new
@@ -11,6 +11,8 @@
   bench/setup.py prompt <run>              print the command for run A, B-clean or B-answers
 
 Tickets get `ready-for-agent` only: lanes and tonight's set are /night-flow:prep's job.
+A repo is plain, like a user's: GitHub's default settings, no ruleset, no auto-merge and no
+`.night-flow.json`. night-flow needs none of them, so a bench repo must not hide a setup gap.
 
 The seed commit has a fixed author and date, so every repo gets the same commit SHA.
 Python 3 and a signed-in `gh`, nothing else.
@@ -34,6 +36,7 @@ LABELS = {
     "ready-for-human": "bfd4f2",
     "wontfix": "ffffff",
 }
+CONFIG_FILE = ".night-flow.json"  # night-flow reads it if a team commits one; bench repos never do
 MODEL = "claude-opus-5-5"
 B_PROMPT = (
     "/mattpocock-skills:implement-spec The spec is issue #1 in this repo's GitHub Issues; "
@@ -66,6 +69,12 @@ def run(*cmd, cwd=None, env=None, input=None):
     if r.returncode:
         sys.exit(f"{' '.join(cmd)} failed: {(r.stderr or r.stdout).strip()}")
     return r.stdout.strip()
+
+
+def probe(*cmd):
+    """Run a command that may fail; return (ok, its stdout and stderr)."""
+    r = subprocess.run(cmd, capture_output=True, text=True, check=False)  # noqa: S603
+    return r.returncode == 0, r.stdout + r.stderr
 
 
 def api(path, *args, input=None):
@@ -103,52 +112,7 @@ def create(repo):
         run("git", "push", "-q", f"https://github.com/{repo}.git", "main", cwd=work)
         print(f"pushed seed {run('git', 'rev-parse', 'HEAD', cwd=work)[:7]}")
 
-    api(
-        f"repos/{repo}",
-        "-X",
-        "PATCH",
-        "-F",
-        "allow_auto_merge=true",
-        "-F",
-        "allow_rebase_merge=true",
-        "-F",
-        "has_issues=true",
-    )
-    api(
-        f"repos/{repo}/rulesets",
-        "-X",
-        "POST",
-        "--input",
-        "-",
-        input=json.dumps(
-            {
-                "name": "night branches need CI",
-                "target": "branch",
-                "enforcement": "active",
-                "conditions": {"ref_name": {"include": ["refs/heads/night/**"], "exclude": []}},
-                "rules": [
-                    {
-                        "type": "pull_request",
-                        "parameters": {
-                            "required_approving_review_count": 0,
-                            "dismiss_stale_reviews_on_push": False,
-                            "require_code_owner_review": False,
-                            "require_last_push_approval": False,
-                            "required_review_thread_resolution": False,
-                        },
-                    },
-                    {
-                        "type": "required_status_checks",
-                        "parameters": {
-                            "strict_required_status_checks_policy": False,
-                            "required_status_checks": [{"context": "test"}],
-                        },
-                    },
-                ],
-            }
-        ),
-    )
-    print("settings: auto-merge + rebase merging on; ruleset night/** requires PR + test")
+    print("settings: GitHub's defaults (no ruleset, no auto-merge, no .night-flow.json)")
 
     for name, color in LABELS.items():
         run("gh", "label", "create", name, "--color", color, "--force", "-R", repo)
@@ -232,6 +196,7 @@ def snapshot(repo):
         i["blockedBy"] = sorted(n["number"] for n in (nodes["blockedBy"] or {}).get("nodes", []))
     info = api(f"repos/{repo}")
     rules = api(f"repos/{repo}/rules/branches/night/check")
+    config_file = probe("gh", "api", f"repos/{repo}/contents/{CONFIG_FILE}")[0]
     return {
         "main": api(f"repos/{repo}/commits/main")["sha"],
         "settings": {k: info[k] for k in ("allow_auto_merge", "allow_rebase_merge", "visibility")},
@@ -241,6 +206,7 @@ def snapshot(repo):
             if r["type"] == "required_status_checks"
             for c in r["parameters"]["required_status_checks"]
         ),
+        "config_file": config_file,
         "issues": sorted(issues, key=lambda i: i["number"]),
     }
 
@@ -249,10 +215,12 @@ def verify(repo):
     _, tickets = plan()
     s = snapshot(repo)
     problems = []
-    if not (s["settings"]["allow_auto_merge"] and s["settings"]["allow_rebase_merge"]):
-        problems.append("auto-merge or rebase merging is off")
-    if s["required_checks"] != ["test"]:
-        problems.append(f"night/** requires {s['required_checks']}, expected ['test']")
+    if s["settings"]["allow_auto_merge"]:
+        problems.append("auto-merge is on; a plain repo keeps GitHub's default (off)")
+    if s["required_checks"]:
+        problems.append(f"a ruleset requires {s['required_checks']} on night/**; expected none")
+    if s["config_file"]:
+        problems.append(f"{CONFIG_FILE} is committed; a plain repo has none")
     if len(s["issues"]) != len(tickets) + 1:
         problems.append(f"{len(s['issues'])} issues, expected {len(tickets) + 1}")
     by_title = {i["title"]: i for i in s["issues"]}
@@ -270,7 +238,10 @@ def verify(repo):
         if i["labels"] != ["ready-for-agent"]:
             problems.append(f"#{i['number']} labels {i['labels']}")
     print(
-        f"{repo}: main {s['main'][:7]}, {len(s['issues'])} issues, required checks {s['required_checks']}"
+        f"{repo}: main {s['main'][:7]}, {len(s['issues'])} issues, "
+        f"auto-merge {'on' if s['settings']['allow_auto_merge'] else 'off'}, "
+        f"checks a ruleset requires on night/**: {s['required_checks'] or 'none'}, "
+        f"{CONFIG_FILE}: {'committed' if s['config_file'] else 'none'}"
     )
     if problems:
         sys.exit("NOT OK:\n- " + "\n- ".join(problems))
@@ -496,7 +467,7 @@ def compare(a, b):
     print(
         f"{a} vs {b}: "
         + (
-            "identical (seed commit, settings, required checks, issues, labels, edges)"
+            "identical (seed commit, settings, required checks, config file, issues, labels, edges)"
             if not diffs
             else f"DIFFERENT in {', '.join(diffs)}"
         )
