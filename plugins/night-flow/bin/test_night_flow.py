@@ -1575,8 +1575,11 @@ class ConfigKeysInReadme(unittest.TestCase):
 
     def test_table_matches_defaults(self):
         text = (HERE.parent / "README.md").read_text()
+        self.assertIn("### Config keys", text, "README lost its Config keys heading")
         table = text.split("### Config keys", 1)[1].split("\n#", 1)[0]
-        rows = {line.split("`")[1] for line in table.splitlines() if line.startswith("| `")}
+        # Body rows only: skip the header and the |---| line under it.
+        body = [line for line in table.splitlines() if line.startswith("|")][2:]
+        rows = {line.split("|")[1].strip().strip("`") for line in body}
         self.assertEqual(rows, set(nf.DEFAULTS), "README Config keys table vs DEFAULTS")
 
 

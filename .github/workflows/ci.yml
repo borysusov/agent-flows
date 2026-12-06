@@ -32,7 +32,7 @@ jobs:
       - name: Check-script tests
         run: python3 -m unittest discover -s .github/scripts
       - name: Bench tests
-        if: hashFiles('bench/test_*.py') != '' # only branches that carry bench/
+        if: hashFiles('bench/test_*.py') != '' # main has an older bench/ than the bench branch
         run: python3 -m unittest discover -s bench
       - name: Summary
         if: always()
