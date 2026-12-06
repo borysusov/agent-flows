@@ -32,6 +32,7 @@ DEFAULTS = {
     "gates": [],
     "setup": "",
     "testWriter": True,  # false: no /night-flow:tests; the implementer writes the tests
+    "deadline": None,  # "07:00": no new ticket starts after this local time
 }
 STATUS_SCHEMA = {
     "type": "object",
@@ -103,6 +104,19 @@ def try_run(*cmd, cwd=None):
 ROLES = ("tests", "build", "fix", "review")
 
 
+def now():
+    """The local time; tests replace it with a fake clock."""
+    return datetime.datetime.now()
+
+
+def deadline_at(hhmm, start):
+    """The first time `hhmm` (local, "07:00") comes after `start`: a night started at 22:00
+    ends the next morning, one started at 01:00 the same morning."""
+    h, m = map(int, hhmm.split(":"))
+    at = start.replace(hour=h, minute=m, second=0, microsecond=0)
+    return at if at > start else at + datetime.timedelta(days=1)
+
+
 def models_error(cfg):
     """Why `models` in the config is wrong, or None. A typo'd role would silently use `model`."""
     models = cfg["models"]
@@ -122,6 +136,11 @@ def config_error(cfg):
         return '"maxFixTries" must be a whole number, 0 or more'
     if not isinstance(cfg["testWriter"], bool):
         return '"testWriter" must be true or false'
+    deadline = cfg["deadline"]
+    if deadline is not None and not (
+        isinstance(deadline, str) and re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", deadline)
+    ):
+        return '"deadline" must be a time like "07:00"'
     return models_error(cfg)
 
 
@@ -480,9 +499,19 @@ class Night:
             f"queue: {snap['tickets']}, cap {self.cfg['cap']}, model {self.cfg['model']}"
             + (f", models {json.dumps(self.cfg['models'])}" if self.cfg["models"] else "")
         )
+        deadline = self.cfg["deadline"] and deadline_at(self.cfg["deadline"], now())
+        if deadline:
+            self.log(f"deadline {deadline:%Y-%m-%d %H:%M}: no new ticket starts after it")
+        late = False
         while True:
             self.wake.clear()  # before reading state, so an end after this point is not missed
-            if not self.stops:
+            if deadline and not late and not self.stops and now() >= deadline:
+                late = True
+                self.record("_night", deadlinePassed=self.cfg["deadline"])
+                self.log(
+                    f"deadline {self.cfg['deadline']} passed: no new tickets, running ones finish"
+                )
+            if not self.stops and not late:
                 new = gh_json(
                     "issue",
                     "list",
@@ -501,7 +530,7 @@ class Night:
                         + ", ".join(f"#{i['number']}" for i in new)
                     )
             started = []
-            if not self.stops:
+            if not self.stops and not late:
                 cands = self.candidates(snap["tickets"])
                 with self.lock:
                     started = pick(cands, self.running, self.cfg["cap"], self.cfg["label"])
@@ -983,7 +1012,8 @@ def render_report(state):
             lines.append("")
     rest = [n for n in snap["tickets"] if str(n) not in results]
     if rest:
-        lines += [f"## Not started ({len(rest)})", "- " + ", ".join(f"#{n}" for n in rest), ""]
+        why = ": deadline" if night.get("deadlinePassed") else ""
+        lines += [f"## Not started{why} ({len(rest)})", "- " + ", ".join(f"#{n}" for n in rest), ""]
     for s in night.get("stops", []):
         lines += [f"Night stopped: {s}", ""]
     total = sum(c for runs in costs.values() for _, c in runs)

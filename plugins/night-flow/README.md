@@ -12,7 +12,7 @@ It follows the shape of Matt Pocock's [`implement-spec`](https://github.com/matt
 2. It snapshots the open issues labelled `night-flow:tonight`, the ones `/night-flow:prep` checked with you this evening. Only those run tonight; a spec (an issue with sub-issues, or labelled `spec`) never runs as a ticket.
 3. A ticket is ready when: it's open, labelled, unassigned, all its "blocked by" issues are closed, and no `ticket/<n>-*` branch exists. Up to `cap` tickets run at once; tickets with the same `lane:*` label run one after another.
 4. For each ticket, in its own worktree: claim it (assign); a test writer (`claude -p "/night-flow:tests <n>"`) commits failing acceptance tests from the ticket alone (unless `testWriter` is `false`, see Setup); a separate implementer (`claude -p "/night-flow:ticket <n>"`) makes them pass, and the ticket stops if it changed those tests; run any extra `gates`; rebase onto the night branch, push, open a PR into `night/<date>`, `gh pr merge --rebase --auto`.
-5. GitHub merges the PR when the required checks pass. The script closes the issue (issues don't auto-close on non-default branches) and picks the next ticket. A freed slot starts the next ready ticket at once, not on the next poll.
+5. GitHub merges the PR when the required checks pass. The script closes the issue (issues don't auto-close on non-default branches) and picks the next ticket. A freed slot starts the next ready ticket at once, not on the next poll. After the `deadline` (if set) no new ticket starts; running ones finish, and the report lists the rest as "Not started: deadline".
 6. When nothing is left, a review agent (`/night-flow:review`) starts as soon as the last ticket finishes. It reviews the whole night branch on two axes, standards and spec, and returns its findings as a list. The review goes into the report, which the script prints.
 7. If the review has findings, one fix agent (`/night-flow:fix`) works on a `review-fix/<date>-<time>` branch from the night branch with the findings numbered, the spec and tonight's tickets. Behaviour stays the same except for a spec bug, which gets a failing test first; it never edits existing tests, and lists back each finding it can't fix safely. The script checks it like a fix agent (no acceptance test of tonight's tickets touched, `gates` pass), then ships it like a ticket: a PR into `night/<date>`, merged only on green CI. The report marks each finding fixed or left, or says why the fix stopped. No findings, no fix agent.
 
@@ -73,9 +73,12 @@ In the target repo:
     "requiredChecks": ["test"],
     "gates": ["npm run perf:check"],
     "setup": "npm ci",
-    "testWriter": true
+    "testWriter": true,
+    "deadline": "07:00"
   }
   ```
+
+  `deadline` (optional, local time `"HH:MM"`) is when the night stops starting new tickets: the first such time after `night-flow start`, so `"07:00"` started at 22:00 means the next morning. Tickets already running finish and merge as usual, then the review runs and the report lists the tickets left as "Not started: deadline". No `deadline`: the night runs until the queue is done. It belongs to the laptop, not the repo, and moves to the per-laptop config when that exists (#13); for now it goes in `.night-flow.json`.
 
   `model` is the default for every agent. `models` sets one per role and is optional: `tests` (test writer), `build` (implementer), `fix` (CI fix, rebase and review fix agents), `review` (the end-of-night review). A role not listed uses `model`; an unknown role name stops `night-flow start`.
 
