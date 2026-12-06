@@ -2,8 +2,6 @@
 Run: python3 -m unittest discover -s bench"""
 
 import contextlib
-import importlib.machinery
-import importlib.util
 import io
 import json
 import subprocess
@@ -18,15 +16,8 @@ sys.path.insert(0, str(HERE))
 import setup  # noqa: E402
 import smoke  # noqa: E402
 
-
-def load(name, path):
-    loader = importlib.machinery.SourceFileLoader(name, str(path))
-    mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
-    loader.exec_module(mod)
-    return mod
-
-
-nf = load("night_flow", smoke.NIGHT_FLOW)
+sys.path.insert(0, str(smoke.NIGHT_FLOW.parent))  # bin/night-flow runs the nightflow package
+import nightflow as nf  # noqa: E402
 
 
 def arg(cmd, flag):
