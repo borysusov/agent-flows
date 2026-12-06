@@ -54,8 +54,6 @@ from .workspace import (
     open_worktree,
     protected_md,
     repo_top,
-    setup_env,
-    worktree_env,
 )
 
 
@@ -224,7 +222,7 @@ class BuildMixin:
         if not self.cfg["setup"]:
             return None
         self.view.step("running setup")
-        r = try_run(self.cfg["setup"], cwd=wt, env=setup_env(wt))
+        r = try_run(self.cfg["setup"], cwd=wt, env=self.env(wt, setup=True))
         if not r.returncode:
             return None
         return Reason("setup", f"setup failed: {r.stdout[-500:]}{r.stderr[-500:]}")
@@ -380,7 +378,7 @@ class BuildMixin:
         end, result = clock() + BASELINE_LIMIT, {"ran": [], "failing": None}
         self.copy_files(wt)
         for cmd in setup + cmds:
-            env = setup_env(wt) if cmd in setup else worktree_env(wt)
+            env = self.env(wt, setup=cmd in setup)
             code, output = timed_run(cmd, wt, max(1, end - clock()), env)
             result["ran"].append(cmd)
             if code is None:

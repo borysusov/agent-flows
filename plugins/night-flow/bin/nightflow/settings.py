@@ -68,6 +68,12 @@ def config_error(cfg):
         return '"copyFiles" must be a list of paths, like [".env"]'
     if any(Path(c).is_absolute() or ".." in Path(c).parts for c in copy):
         return '"copyFiles" paths must be inside the repo, like [".env"], not absolute or with ..'
+    names = cfg["portEnv"]
+    if not (
+        isinstance(names, list)
+        and all(isinstance(x, str) and re.fullmatch(r"[A-Z_][A-Z0-9_]*", x) for x in names)
+    ):
+        return '"portEnv" must be a list of variable names, like ["PORT"]'
     for key in ("setup", "label"):
         if not isinstance(cfg[key], str) or (key == "label" and not cfg[key]):
             return f'"{key}" must be a string'

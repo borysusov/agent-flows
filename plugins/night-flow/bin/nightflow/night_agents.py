@@ -20,7 +20,15 @@ from .core import (
     who,
 )
 from .kinds import Reason
-from .workspace import RUN_MARK, stop_agent, stop_marked, worktree_env
+from .workspace import (
+    PORT_LOCK,
+    RUN_MARK,
+    free_port,
+    setup_env,
+    stop_agent,
+    stop_marked,
+    worktree_env,
+)
 
 
 class AgentsMixin:
@@ -61,6 +69,18 @@ class AgentsMixin:
         with self.lock:
             return self.paused_until is not None and now() < self.paused_until
 
+    def env(self, wt, setup=False):
+        """What a command in the worktree `wt` runs with: its own venv (#116), and its own free
+        port in each `portEnv` variable, the same for every run there (#130)."""
+        with PORT_LOCK:
+            ports = self.__dict__.setdefault("ports", {})
+            taken = self.__dict__.setdefault("ports_taken", set())
+        port = ports.get(str(wt))
+        if port is None:
+            port = ports.setdefault(str(wt), free_port(taken))
+        own = {name: str(port) for name in self.cfg["portEnv"]}
+        return {**(setup_env(wt) if setup else worktree_env(wt)), **own}
+
     def agent_run(self, n, kind, wt, cmd):
         """Run one claude -p; save its output under runs/."""
         # the view's history keeps its time; a fix or rebase run says which try, for what
@@ -74,7 +94,7 @@ class AgentsMixin:
         # its own temp folder, and a mark every process it starts inherits (#109)
         env = {**os.environ, "TMPDIR": str(tmp), "TMP": str(tmp), "TEMP": str(tmp), RUN_MARK: mark}
         # the worktree's own venv, never the owner's (#116)
-        env = {k: v for k, v in {**env, **worktree_env(wt)}.items() if v is not None}
+        env = {k: v for k, v in {**env, **self.env(wt)}.items() if v is not None}
         # its output goes to files, not pipes: a server the run leaves behind would hold a
         # pipe open, and the wait for the run's end would never end
         out, err = tmp / f".{kind}-{stamp}.out", tmp / f".{kind}-{stamp}.err"

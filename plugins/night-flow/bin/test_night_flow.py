@@ -6473,5 +6473,94 @@ class WorktreeFiles(unittest.TestCase):
         )
 
 
+class Ports(unittest.TestCase):
+    """#130: each ticket gets its own free port, in PORT, for every agent run and gate."""
+
+    AGENT = (
+        "import json, os; open('port.txt', 'w').write(os.environ['PORT']); "
+        'print(json.dumps({"structured_output": {"status": "done", "message": "ok"}}))'
+    )
+
+    def setUp(self):
+        self.n = Waiting.night(Waiting(), [])
+        self.n.repo, self.n.date, self.n.base = "o/app", "2026-12-06", "night/2026-12-06"
+        (self.n.state / "runs").mkdir()
+        self.n.log = lambda msg, terminal=True, kind=None: None
+
+    def test_two_tickets_at_once_get_different_ports_and_each_sees_its_own(self):
+        wts = {n: Path(tempfile.mkdtemp()) for n in (1, 2)}
+        threads = []
+        for n, wt in wts.items():
+            self.n.open_tmp(n)
+            t = threading.Thread(
+                target=self.n.agent_run, args=(n, "build", wt, [sys.executable, "-c", self.AGENT])
+            )
+            threads.append(t)
+            t.start()
+        for t in threads:
+            t.join(30)
+        seen = {n: int((wt / "port.txt").read_text()) for n, wt in wts.items()}
+        self.assertNotEqual(seen[1], seen[2])
+        for n, wt in wts.items():
+            (wt / "port.txt").unlink()
+            self.assertIsNone(self.n.gates(wt, ["echo $PORT > port.txt"]))  # a gate: the same
+            self.assertEqual(int((wt / "port.txt").read_text()), seen[n])
+            self.assertEqual(self.n.env(wt)["PORT"], str(seen[n]))
+
+    def test_parallel_tickets_never_get_the_same_port(self):
+        wts = [Path(tempfile.mkdtemp()) for _ in range(12)]
+        ports = {}
+
+        def take(wt):
+            ports[wt] = self.n.env(wt)["PORT"]
+
+        threads = [threading.Thread(target=take, args=(wt,)) for wt in wts]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(10)
+        self.assertEqual(len(set(ports.values())), len(wts))
+        taken = {int(p) for p in ports.values()}
+        again = nf.free_port(set(taken))
+        self.assertNotIn(again, taken)
+
+    def test_a_port_already_given_is_never_given_again(self):
+        given = iter([5000, 5000, 5001])
+
+        class Socket:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def bind(self, addr):
+                self.port = next(given)
+
+            def getsockname(self):
+                return ("127.0.0.1", self.port)
+
+        taken = {5000}
+        with mock.patch.object(nf.workspace.socket, "socket", Socket):
+            self.assertEqual(nf.free_port(taken), 5001)
+        self.assertEqual(taken, {5000, 5001})
+
+    def test_port_env_names_the_variables(self):
+        self.n.cfg["portEnv"] = ["PORT", "E2E_PORT"]
+        env = self.n.env(Path(tempfile.mkdtemp()))
+        self.assertEqual(env["PORT"], env["E2E_PORT"])
+        for bad in ("PORT", ["port"], ["A-B"], [1]):
+            self.assertIn("portEnv", nf.config_error({**nf.DEFAULTS, "portEnv": bad}), bad)
+        self.assertIsNone(nf.config_error({**nf.DEFAULTS, "portEnv": []}))
+
+    def test_prep_checks_the_e2e_config_reads_the_port(self):
+        prep = (HERE.parent / "skills" / "prep" / "SKILL.md").read_text()
+        self.assertIn("If the port is fixed in the config", prep)
+        self.assertIn("propose `cap` 1", prep)
+        self.assertIn("portEnv", prep)
+        ticket = (HERE.parent / "skills" / "ticket" / "SKILL.md").read_text()
+        self.assertIn("listens on `$PORT`", ticket)
+
+
 if __name__ == "__main__":
     unittest.main()
