@@ -55,6 +55,7 @@ HOME_DIR = ".night-flow"  # in the home folder: this laptop's config and each re
 LAPTOP_CONFIG = Path(HOME_DIR) / "config.json"  # this laptop's settings
 LAPTOP_KEYS = ("cap", "model", "models", "maxBudgetUsd", "deadline")  # all it may hold
 REPO_SETTINGS = "config.json"  # in ~/.night-flow/<owner>-<repo>/: one repo's settings, any key
+FILE_SOURCES = ("repo", "per-repo")  # the config files `requiredChecks` may come from
 # `setup` when no file sets it: the first lockfile at the repo's root decides
 LOCKFILES = (
     ("pnpm-lock.yaml", "pnpm install"),
@@ -115,6 +116,7 @@ MERGE_TRIES = 3  # merge calls per head commit GitHub may refuse before the scri
 SLOW_CALL = 60  # seconds: a gh call that took longer waited out a rate limit, unwatched
 NO_CI_WAIT = 5 * 60  # seconds a PR may show no check at all before it counts as having no CI
 NO_CI_QUICK = 60  # the same, in a repo with no GitHub Actions workflow
+NO_TESTS_STOP = "no CI and no test command: won't merge untested"  # #107
 STALL_LIMIT = 12 * 60  # seconds a PR may sit with its checks done and nothing changing
 TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}  # comment authors with write access
 TICKET_FILE = ".night-flow/ticket.md"  # in each worktree, git-ignored via info/exclude
@@ -130,6 +132,8 @@ ASSETS_LOCK = threading.Lock()  # one ticket at a time pushes to the assets bran
 SETUP_FAILED = ".night-flow/setup-failed.md"  # tells /night-flow:review to review by reading
 TICKET_DIFF = ".night-flow/diff.patch"  # the ticket's own change, for /night-flow:ticket-review
 REVIEW_FINDINGS = ".night-flow/review-findings.md"  # the ticket review's findings, for the fix
+PROTECTED = ".night-flow/protected-tests.md"  # the test writer's lines, for the later agents
+CHANGED_TESTS = ".night-flow/changed-tests.md"  # existing tests the builder changed, for review
 NOTES_MARKER = "## night-flow notes"  # first line of prep's notes comment on the spec issue
 GIT_LOCK = threading.Lock()  # one git command at a time: worktrees share refs
 HEARTBEAT = 240  # seconds between plain "what each ticket is doing" lines
@@ -155,6 +159,8 @@ RATE_LIMITED = re.compile(r"rate limit|HTTP 429", re.I)
 METHOD_REFUSED = re.compile(
     r"merge method|merges? (are|is) not allowed|not allowed on this repo", re.I
 )
+# GitHub refusing a merge because a branch moved since the poll: the next poll sees the new state
+MOVED = re.compile(r"(head|base) branch was modified", re.I)
 TRANSIENT = re.compile(
     r"HTTP 5\d\d|timeout|timed out|connection (reset|refused)|could not resolve|no such host"
     r"|unexpected EOF|TLS handshake|network is unreachable|broken pipe",
@@ -305,6 +311,43 @@ def repo_dir(home, repo):
     return home / HOME_DIR / repo.replace("/", "-")
 
 
+# package.json's runner by lockfile, for its `test` script; npm when there's none
+JS_RUNNERS = (
+    ("pnpm-lock.yaml", "pnpm test"),
+    ("yarn.lock", "yarn test"),
+    ("bun.lock", "bun run test"),
+    ("bun.lockb", "bun run test"),
+)
+PY_CONFIGS = ("pyproject.toml", "pytest.ini", "setup.cfg", "setup.py", "tox.ini")
+NPM_PLACEHOLDER = "no test specified"  # `npm init`'s test script, which only fails
+
+
+def test_command(top):
+    """The repo's own test command, found from its files, for a PR with no CI and no `gates`:
+    (command, the file it came from), or None. Never guessed beyond these (#107)."""
+    pkg = top / "package.json"
+    if pkg.is_file():
+        try:
+            scripts = json.loads(pkg.read_text()).get("scripts")
+        except (OSError, ValueError, AttributeError):
+            scripts = None
+        test = scripts.get("test") if isinstance(scripts, dict) else None
+        if isinstance(test, str) and test.strip() and NPM_PLACEHOLDER not in test:
+            cmd = next((c for f, c in JS_RUNNERS if (top / f).is_file()), "npm test")
+            return cmd, "package.json"
+    if (top / "Cargo.toml").is_file():
+        return "cargo test", "Cargo.toml"
+    if (top / "go.mod").is_file():
+        return "go test ./...", "go.mod"
+    py = next((f for f in PY_CONFIGS if (top / f).is_file()), None)
+    if py and any((top / d).is_dir() for d in ("tests", "test")):
+        return "python3 -m pytest", py
+    make = top / "Makefile"
+    if make.is_file() and re.search(r"^test:", make.read_text(errors="ignore"), re.M):
+        return "make test", "Makefile"
+    return None
+
+
 def lockfile_setup(top):
     """`setup` from the first lockfile at the repo's root: (command, lockfile), or None."""
     return next(((cmd, name) for name, cmd in LOCKFILES if (top / name).is_file()), None)
@@ -415,6 +458,22 @@ def ruleset_checks(repo, base):
     )
 
 
+def protection_checks(repo, branch):
+    """The checks classic branch protection (Settings → Branches) requires on `branch`, which
+    must exist. GitHub answers 404 when no rule protects it, 403 to a user who can't read the
+    rules: none known then, and a merge GitHub refuses stops its ticket at once (#106)."""
+    try:
+        data = gh_json("api", f"repos/{repo}/branches/{branch}/protection/required_status_checks")
+    except RuntimeError as e:
+        if re.search(r"HTTP 40[34]|Not Found|Branch not (found|protected)", str(e)):
+            return []
+        raise
+    data = data if isinstance(data, dict) else {}
+    found = set(data.get("contexts") or [])
+    found |= {c["context"] for c in data.get("checks") or [] if c.get("context")}
+    return sorted(found)
+
+
 def merge_methods(info):
     """The merge methods the repo allows (`gh api repos/<repo>`), in night-flow's order."""
     keys = {
@@ -440,12 +499,98 @@ def assets_error(branch):
     return None
 
 
-def own_change(wt, onto, path):
-    """This branch's change to one file since it left `onto`, without line numbers or context,
-    so a rebase that only moves the change (the night branch edited elsewhere in the file)
-    compares equal."""
-    diff = run("git", "diff", "-U0", f"{onto}...HEAD", "--", path, cwd=wt).splitlines()
-    return [x for x in diff if not x.startswith(("@@", "index "))]
+def added_lines(wt, since, until="HEAD"):
+    """The test writer's own lines: what the commits `since..until` added, as {file: [block]},
+    a block being the lines one diff hunk added, in file order. Blank-only blocks are left out:
+    they guard nothing. The script, not an agent, protects exactly these lines (#101)."""
+    out = {}
+    names = run("git", "diff", "--name-only", "--no-renames", f"{since}..{until}", cwd=wt)
+    for name in names.splitlines():
+        diff = try_run(
+            "git",
+            "diff",
+            "-U0",
+            "--no-color",
+            "--no-renames",
+            f"{since}..{until}",
+            "--",
+            name,
+            cwd=wt,
+        ).stdout
+        blocks, block, hunks = [], None, False
+        for line in diff.splitlines():
+            if line.startswith("@@"):
+                hunks, block = True, []
+                blocks.append(block)
+            elif hunks and line.startswith("+"):
+                block.append(line[1:])
+        blocks = [trim(b) for b in blocks if any(x.strip() for x in b)]
+        if blocks:
+            out[name] = blocks
+    return out
+
+
+def trim(block):
+    """A block without its blank first and last lines: a reflow of blank lines changes no test."""
+    while not block[0].strip():
+        block = block[1:]
+    while not block[-1].strip():
+        block = block[:-1]
+    return block
+
+
+def intact(lines, blocks):
+    """Each block is still in `lines`, unchanged and in order: lines added around or between
+    them don't matter."""
+    at = 0
+    for block in blocks:
+        n = len(block)
+        at = next((i for i in range(at, len(lines) - n + 1) if lines[i : i + n] == block), -1)
+        if at < 0:
+            return False
+        at += n
+    return True
+
+
+def not_intact(wt, ref, protected):
+    """The files whose protected blocks aren't all intact at commit `ref` (or are gone)."""
+    out = []
+    for name, blocks in protected.items():
+        r = try_run("git", "show", f"{ref}:{name}", cwd=wt)
+        if r.returncode or not intact(r.stdout.splitlines(), [list(b) for b in blocks]):
+            out.append(name)
+    return out
+
+
+def merge_protected(*protected):
+    """Several tickets' protected lines as one {file: [block]}."""
+    out = {}
+    for p in protected:
+        for name, blocks in (p or {}).items():
+            out.setdefault(name, []).extend(blocks)
+    return out
+
+
+# a file that holds tests, by its path: the report lists edits to such files (#101)
+TEST_PATH = re.compile(
+    r"(^|/)(tests?|specs?|__tests__|e2e)/|[._-](test|spec)\.\w+$|(^|/)test_[^/]*$", re.I
+)
+
+
+def protected_md(protected):
+    """.night-flow/protected-tests.md: the test writer's lines no other agent may change."""
+    lines = [
+        "# The test writer's lines",
+        "",
+        "Another agent wrote these acceptance tests. The script stops the ticket if any of",
+        "these lines is changed or removed. Every other line, in these files too, is yours",
+        "to change where the ticket asks for it.",
+    ]
+    for name, blocks in protected.items():
+        lines += ["", f"## {name}", ""]
+        for block in blocks:
+            lines += ["````", *block, "````"]
+    return "\n".join(lines) + "\n"
 
 
 def model_for(cfg, kind):
@@ -828,10 +973,14 @@ def link_evidence(text, urls):
     return text
 
 
-def ticket_body(n, base, text, left=()):
-    """A ticket PR's body: Closes, the agent's text (pr.md or its done summary), the evidence
-    left out, and the line that night-flow opened it."""
+def ticket_body(n, base, text, left=(), changed=()):
+    """A ticket PR's body: Closes, the agent's text (pr.md or its done summary), the existing
+    tests it changed, the evidence left out, and the line that night-flow opened it."""
     parts = [f"Closes #{n}", text.strip()]
+    if changed:
+        parts.append(
+            f"Changed existing tests: {', '.join(changed)} (none of the test writer's lines)."
+        )
     if left:
         parts.append(f"Not published from `{EVIDENCE}/`: {', '.join(left)}.")
     parts.append(f"Opened by night-flow for {base}.")
@@ -1358,6 +1507,67 @@ def stop_agent(p):
         os.killpg(p.pid, signal.SIGKILL)  # whatever ignored SIGTERM
 
 
+RUN_MARK = "NIGHT_FLOW_RUN"  # in each agent run's environment; every process it starts inherits it
+
+
+def marked(prefix):
+    """The pids of processes whose environment has RUN_MARK set to a value starting with
+    `prefix`: what an agent run started, also in a session of its own. This user's processes
+    only; [] where they can't be read."""
+    want, found = f"{RUN_MARK}={prefix}", []
+    proc = Path("/proc")
+    if proc.is_dir():  # Linux: each process's environment, NUL-separated
+        for d in proc.iterdir():
+            if not d.name.isdigit():
+                continue
+            with contextlib.suppress(OSError):
+                env = (d / "environ").read_bytes().decode(errors="replace").split("\0")
+                if any(e.startswith(want) for e in env):
+                    found.append(int(d.name))
+    else:  # macOS: `ps -E` adds each process's environment after its command
+        try:
+            out = subprocess.run(
+                ["/bin/ps", "-E", "-ww", "-A", "-o", "pid=,command="],
+                capture_output=True,
+                text=True,
+                errors="replace",
+                check=False,
+            ).stdout
+        except OSError:
+            out = ""
+        for line in out.splitlines():
+            pid, _, rest = line.strip().partition(" ")
+            if pid.isdigit() and f" {want}" in rest:
+                found.append(int(pid))
+    return sorted(p for p in found if p != os.getpid())
+
+
+def stop_marked(prefix):
+    """Stop every process marked with `prefix` (TERM, then KILL what is left after 5 s);
+    return how many there were."""
+    pids = marked(prefix)
+    for pid in pids:
+        with contextlib.suppress(OSError):
+            os.kill(pid, signal.SIGTERM)
+    for _ in range(50):
+        if not any(running_pid(p) for p in pids):
+            break
+        time.sleep(0.1)
+    for pid in pids:
+        if running_pid(pid):
+            with contextlib.suppress(OSError):
+                os.kill(pid, signal.SIGKILL)
+    return len(pids)
+
+
+def running_pid(pid):
+    """A process that still runs. A child of this one that ended is reaped first, so a
+    zombie doesn't count."""
+    with contextlib.suppress(ChildProcessError, OSError):
+        os.waitpid(pid, os.WNOHANG)
+    return alive(pid)
+
+
 def repo_top():
     """The root folder of the repo the command runs in."""
     return Path(run("git", "rev-parse", "--show-toplevel"))
@@ -1527,12 +1737,17 @@ class Night:
         workflows = gh_json("api", f"repos/{self.repo}/actions/workflows", "--jq", ".total_count")
         if not workflows and not self.cfg["requiredChecks"]:
             self.no_ci_wait = NO_CI_QUICK
-            gates = (
-                "the gates pass here"
-                if self.cfg["gates"]
-                else "its agents' own checks, no gates set"
+            cmds, source = self.local_tests(repo_top())
+            if not cmds:  # every ticket would stop at its merge: none would land (#107)
+                sys.exit(
+                    "night-flow: no CI in this repo (no GitHub Actions workflow) and no test "
+                    "command found, so no PR would merge: night-flow never merges untested code. "
+                    "Set one with `night-flow config set gates '[\"<test command>\"]'`"
+                )
+            self.log(
+                "no CI in this repo (no GitHub Actions workflow): a PR merges after "
+                f"{', '.join(cmds)} ({source}) passes here"
             )
-            self.log(f"no CI in this repo (no GitHub Actions workflow): a PR merges after {gates}")
         if self.methods[0] != "rebase":
             self.log(f"rebase merging is off in this repo: night PRs merge with {self.methods[0]}")
         gh(
@@ -1555,6 +1770,22 @@ class Night:
             "--description",
             "checked by /night-flow:prep; night-flow builds it tonight",
         )
+
+    def protection(self):
+        """Add the checks classic branch protection requires on the night branch, once it
+        exists, to those a ruleset requires: the night waits for each before it merges (#106).
+        `requiredChecks` from a config file is the owner's list: it stays as it is."""
+        found = protection_checks(self.repo, self.base)
+        if not found or self.sources["requiredChecks"] in FILE_SOURCES:
+            return
+        have = set(self.cfg["requiredChecks"] or [])
+        if set(found) <= have:
+            return
+        self.cfg["requiredChecks"] = sorted(have | set(found))
+        self.sources["requiredChecks"] = (
+            "ruleset, branch protection" if have else "branch protection"
+        )
+        self.log(f"branch protection on {self.base} requires: {', '.join(found)}")
 
     def open_night(self):
         run("git", "fetch", "origin", "--tags")
@@ -1771,6 +2002,8 @@ class Night:
     def run_queue(self):
         self.preflight()
         snap = self.open_night()
+        self.protection()
+        self.clear_tmp()
         self.retry_cut_off()
         # the pid tells a later report whether a ticket still `running` lost its night
         self.record("_night", testWriter=self.cfg["testWriter"], pid=os.getpid())
@@ -1904,6 +2137,7 @@ class Night:
         if review and any(v.get("status") == "merged" for v in self.results.values()):
             self.review()
         self.clear_worktrees()
+        self.clear_tmp()
         report = render_report(self.state)
         (self.state / "report.md").write_text(report)
         self.view.print("\n" + report)
@@ -1935,6 +2169,7 @@ class Night:
     def review(self):
         """Review the whole night branch while the owner sleeps; the report shows it in the morning."""
         with self.view.owner("night"):
+            self.open_tmp("night")
             merged = [k for k, v in self.results.items() if v.get("status") == "merged"]
             self.view.step("setting up the review")
             run("git", "fetch", "origin", "--tags", self.base)
@@ -1980,6 +2215,7 @@ class Night:
                 self.log(f"review failed: {e}")
             finally:
                 try_run("git", "worktree", "remove", "--force", str(wt))
+                self.close_tmp("night")
 
     def fix_review(self, wt, findings, setup_error=None):
         """One agent fixes what it safely can of the review's findings, on a branch from the night
@@ -2017,9 +2253,11 @@ class Night:
         run("git", "checkout", "--", ".", cwd=wt)
         run("git", "switch", "-C", branch, cwd=wt)
         (wt / ".night-flow" / "findings.md").write_text(findings_md(self.base, findings))
-        tests = sorted(
-            {f for k, v in self.results.items() if k != "_night" for f in v.get("tests", [])}
+        tests = merge_protected(
+            *(v.get("protected") for k, v in sorted(self.results.items()) if k != "_night")
         )
+        if tests:
+            (wt / PROTECTED).write_text(protected_md(tests))
         before = run("git", "rev-parse", "HEAD", cwd=wt)
         self.log(f"fixing {len(findings)} review findings on {branch}")
         out = self.claude("night", wt, f"/night-flow:fix {self.date}", "fix", FIX_SCHEMA)
@@ -2028,9 +2266,9 @@ class Night:
         save(left={str(x["finding"]): x["why"] for x in out["left"]})
         if run("git", "rev-list", "--count", f"{before}..HEAD", cwd=wt) == "0":
             return f"the fix agent fixed none of the findings: {out['message']}"
-        touched = self.touched(wt, before, tests)
-        if touched:
-            return f"the fix agent changed the acceptance tests: {', '.join(touched)}"
+        broken = self.broken(wt, before, tests)
+        if broken:
+            return f"the fix agent changed the acceptance tests: {broken}"
         reason = self.gates_fixed("night", wt, tests)
         if reason:
             return reason
@@ -2046,11 +2284,47 @@ class Night:
         )
         return reason
 
+    # -- temp folders and leftover processes (#109) ------------------------------
+    def mark(self, key=""):
+        """The RUN_MARK prefix of this night's agent runs, or of one ticket's (`key`)."""
+        repo, date = getattr(self, "repo", ""), getattr(self, "date", "")
+        night = f"{repo.replace('/', '-')}.{date}."
+        return night + (f"{key}." if key != "" else "")
+
+    def tmp(self, key):
+        """A ticket's own temp folder (or the review's, key "night"): TMPDIR of its agents."""
+        return self.state / "tmp" / str(key)
+
+    def open_tmp(self, key):
+        shutil.rmtree(self.tmp(key), ignore_errors=True)
+        self.tmp(key).mkdir(parents=True)
+
+    def close_tmp(self, key):
+        """The ticket ended (merged, stopped, or an error): stop what its agent runs left
+        running, delete its temp folder, and record both for the report."""
+        left = stop_marked(self.mark(key))
+        folder = self.tmp(key)
+        shutil.rmtree(folder, ignore_errors=True)
+        done = "removed" if not folder.exists() else f"not removed: {folder} is still there"
+        if left:
+            self.log(f"{who(key)} stopped {left} process(es) its agents left running")
+        if isinstance(key, int):
+            self.record(key, tmp=done)
+
+    def clear_tmp(self):
+        """Temp folders and processes an earlier start of this night left (it died, or was
+        cut off): none of its agents runs now, so they all go."""
+        left = stop_marked(self.mark())
+        if left:
+            self.log(f"stopped {left} process(es) an earlier start of this night left running")
+        shutil.rmtree(self.state / "tmp", ignore_errors=True)
+
     # -- one ticket ----------------------------------------------------------
     def work(self, issue):
         n = issue["number"]
         with self.view.owner(n):
             try:
+                self.open_tmp(n)
                 self.build_ticket(issue)
             except Stopped:
                 pass  # Ctrl+C: stopped_by_you reports it
@@ -2064,6 +2338,7 @@ class Night:
                 if not self.stopping:  # after Ctrl+C an error is its echo, not the ticket's
                     self.stop_night(f"#{n} error: {e}", n)
             finally:
+                self.close_tmp(n)
                 with self.lock:
                     self.running.pop(n, None)
                 self.wake.set()
@@ -2115,32 +2390,35 @@ class Night:
                     "The test writer found no criterion a test can check: every acceptance "
                     "criterion is by hand. Write no acceptance tests.\n"
                 )
-                tests = []
+                tests = {}
             elif out["status"] != "done":
                 return self.skip(n, f"test writer says {out['status']}: {out['message']}")
             else:
-                tests = run("git", "diff", "--name-only", f"{start}..HEAD", cwd=wt).splitlines()
-                if not tests:
+                files = run("git", "diff", "--name-only", f"{start}..HEAD", cwd=wt).splitlines()
+                if not files:
                     return self.skip(n, "test writer reported done but committed no tests")
-                self.record(n, tests=tests)  # the review fix agent may not touch them either
+                # its own lines, exactly: the only ones later agents may not change (#101)
+                tests = added_lines(wt, start)
+                # the review fix agent may not touch them either
+                self.record(n, tests=files, protected=tests)
+                (wt / PROTECTED).write_text(protected_md(tests))
         else:
             # the implementer writes the acceptance tests itself, so there are none to guard
             (wt / NO_TEST_WRITER).write_text(
                 "No test writer ran for this ticket: write its acceptance tests yourself first.\n"
             )
-            tests = []
-        # 2. a separate implementer makes them pass, and may not touch the test writer's tests
+            tests = {}
+        # 2. a separate implementer makes them pass, and may not touch the test writer's lines
         tests_head = run("git", "rev-parse", "HEAD", cwd=wt)
         out = self.claude(n, wt, f"/night-flow:ticket {n}", "build", cfg=cfg)
         if out["status"] != "done":
             return self.skip(n, f"agent says {out['status']}: {out['message']}")
         if run("git", "rev-list", "--count", f"{tests_head}..HEAD", cwd=wt) == "0":
             return self.skip(n, "agent reported done but made no commits")
-        touched = self.touched(wt, tests_head, tests)
-        if touched:
-            return self.skip(
-                n, f"the implementer changed the acceptance tests: {', '.join(touched)}"
-            )
+        broken = self.broken(wt, tests_head, tests)
+        if broken:
+            return self.skip(n, f"the implementer changed the acceptance tests: {broken}")
+        self.changed_tests(n, wt, tests_head, tests)
         reason = self.gates_fixed(n, wt, tests) or self.ticket_review(n, wt, tests)
         if reason:
             return self.skip(n, reason)
@@ -2149,7 +2427,7 @@ class Night:
             wt,
             branch,
             f"{issue['title']} (#{n})",
-            self.pr_body(n, wt, out["message"]),
+            self.pr_body(n, wt, out["message"], self.changed_tests(n, wt, tests_head, tests)),
             tests,
             lambda pr: self.record(n, pr=pr),
         )
@@ -2270,16 +2548,29 @@ class Night:
                 return pr, detail
             self.log(f"#{n} PR conflicts with {self.base}, rebasing")
 
+    def local_tests(self, wt):
+        """What runs here on a PR with no CI: the `gates`, else the repo's own test command.
+        Return (commands, where they come from); ([], None) when there's nothing to run."""
+        if self.cfg["gates"]:
+            return list(self.cfg["gates"]), "gates"
+        found = test_command(wt)
+        return ([found[0]], found[1]) if found else ([], None)
+
     def without_ci(self, n, wt, pr, sha, tests):
-        """No check ran on the PR's head commit `sha`: the gates run here instead, with fix
-        tries, then the script merges it. Return ("merged", None), ("fixed", None) when a gate
-        fix left a commit to push, or ("stop", reason)."""
-        self.log(f"{who(n)} no CI checks ran on {pr}: running the gates here instead")
+        """No check ran on the PR's head commit `sha`: the gates, or the repo's own test command,
+        run here instead, with fix tries, then the script merges it. With nothing to run it
+        never merges: untested code never reaches the night branch (#107). Return ("merged",
+        None), ("fixed", None) when a fix left a commit to push, or ("stop", reason)."""
+        cmds, source = self.local_tests(wt)
         if isinstance(n, int):
-            self.record(n, noCi=len(self.cfg["gates"]))
+            self.record(n, noCi={"ran": cmds, "from": source})
+        if not cmds:
+            self.log(f"{who(n)} no CI checks ran on {pr}, and no test command to run here")
+            return "stop", f"{NO_TESTS_STOP}; set `gates` to a test command ({pr})"
+        self.log(f"{who(n)} no CI checks ran on {pr}: running {', '.join(cmds)} here instead")
         if run("git", "rev-parse", "HEAD", cwd=wt) != sha:
             return "stop", f"{pr} not merged: its head {sha[:7]} isn't what night-flow pushed"
-        reason = self.gates_fixed(n, wt, tests)
+        reason = self.gates_fixed(n, wt, tests, cmds)
         if reason:
             return "stop", reason
         if run("git", "rev-parse", "HEAD", cwd=wt) != sha:
@@ -2306,12 +2597,12 @@ class Night:
                 f"GitHub refused {method} merging here: night PRs merge with {self.methods[0]}"
             )
 
-    def pr_body(self, n, wt, summary):
+    def pr_body(self, n, wt, summary, changed=()):
         """The PR body from the agent's pr.md, its images pushed to the assets branch and linked
-        there; without pr.md, from its done summary."""
+        there; without pr.md, from its done summary. `changed`: existing tests it changed."""
         pr = wt / PR_FILE
         if not pr.is_file():
-            return ticket_body(n, self.base, summary)
+            return ticket_body(n, self.base, summary, changed=changed)
         text = pr.read_text()
         if len(text) > MAX_BODY:  # cut before the links grow, so no URL is cut in half
             text = text[:MAX_BODY] + f"\n\n(cut at {MAX_BODY} characters)"
@@ -2323,7 +2614,7 @@ class Night:
             except RuntimeError as e:  # the PR still opens, without its images
                 self.log(f"#{n} images not published: {e}")
                 left = [f"{f.name} (push failed)" for f in images] + left
-        return ticket_body(n, self.base, link_evidence(text, urls), left)
+        return ticket_body(n, self.base, link_evidence(text, urls), left, changed)
 
     def publish(self, n, wt, images):
         """Push the images to the assets branch under <n>/: one commit on top of it, or an
@@ -2370,22 +2661,24 @@ class Night:
             for f in images
         }
 
-    def gates(self, wt):
-        """Run the config's extra gate commands; return (gate, output) of the first failure, or None."""
-        for gate in self.cfg["gates"]:
+    def gates(self, wt, cmds=None):
+        """Run the config's gate commands (or `cmds`); return (gate, output) of the first
+        failure, or None."""
+        for gate in self.cfg["gates"] if cmds is None else cmds:
             self.view.step(f"running gate `{gate}`")
             r = try_run(gate, cwd=wt)
             if r.returncode:
                 return gate, r.stdout + r.stderr
         return None
 
-    def gates_fixed(self, n, wt, tests):
-        """Run the gates; while one fails, fix-agent runs, up to maxFixTries in all for this
-        branch (the gates run again after each CI fix, from the same budget).
-        Return a reason to stop the ticket, or None once every gate passes."""
+    def gates_fixed(self, n, wt, tests, cmds=None):
+        """Run the gates (or `cmds`, the test command of a PR with no CI); while one fails,
+        fix-agent runs, up to maxFixTries in all for this branch (the gates run again after
+        each CI fix, from the same budget). Return a reason to stop the ticket, or None once
+        every gate passes."""
         tries = self.cfg["maxFixTries"]
         while True:
-            failed = self.gates(wt)
+            failed = self.gates(wt, cmds)
             if not failed:
                 return None
             gate, output = failed
@@ -2428,7 +2721,10 @@ class Night:
         test), or None."""
         before = run("git", "rev-parse", "HEAD", cwd=wt)
         keep = (
-            f"Never change these acceptance tests: {', '.join(tests)}; never" if tests else "Never"
+            "Never change the test writer's lines listed in .night-flow/protected-tests.md "
+            f"(in {', '.join(tests)}); never"
+            if tests
+            else "Never"
         )
         out = self.claude(
             n,
@@ -2446,18 +2742,47 @@ class Night:
             return f"{what}; the fix agent says {out['status']}: {out['message']}"
         if not may_skip and run("git", "rev-list", "--count", f"{before}..HEAD", cwd=wt) == "0":
             return f"{what}; the fix agent made no commits"
-        touched = self.touched(wt, before, tests)
-        if touched:
-            return f"{what}; the fix agent changed the acceptance tests: {', '.join(touched)}"
+        broken = self.broken(wt, before, tests)
+        if broken:
+            return f"{what}; the fix agent changed the acceptance tests: {broken}"
         return None
 
-    def touched(self, wt, since, files):
-        """Which of these files changed in the commits after `since`."""
-        if not files:  # no paths would mean every changed file
-            return []
-        return run(
-            "git", "diff", "--name-only", f"{since}..HEAD", "--", *files, cwd=wt
-        ).splitlines()
+    def broken(self, wt, since, protected):
+        """The test writer's lines (`protected`, {file: [block]}) that were intact at `since`
+        and aren't at HEAD: their files and how, as one phrase, or "". Every other line, in
+        those files too, any agent may change (#101)."""
+        if not protected:
+            return ""
+        was = set(not_intact(wt, since, protected))
+        files = [f for f in not_intact(wt, "HEAD", protected) if f not in was]
+        if not files:
+            return ""
+        return f"{', '.join(files)} (lines the test writer wrote were changed or removed)"
+
+    def changed_tests(self, n, wt, since, protected):
+        """Existing tests the builder changed since `since` (none of the test writer's lines:
+        broken() checked): recorded for the report, written for the ticket review, and
+        returned for the PR body. A test file is one the test writer wrote in, or one whose
+        path says so."""
+        rows = run("git", "diff", "--name-status", "--no-renames", f"{since}..HEAD", cwd=wt)
+        files = [
+            name
+            for status, _, name in (r.partition("\t") for r in rows.splitlines())
+            if status in ("M", "D") and (name in protected or TEST_PATH.search(name))
+        ]
+        self.record(n, changedTests=files)
+        note = wt / CHANGED_TESTS
+        if files:
+            note.write_text(
+                "# Existing tests this ticket changed\n\n"
+                "The builder changed these tests that existed before it ran. None of the test "
+                "writer's own lines changed: the script checked. Check that each change is "
+                "what the ticket asks for; a check made weaker than the ticket says is a "
+                "finding.\n\n" + "".join(f"- {f}\n" for f in files)
+            )
+        elif note.exists():
+            note.unlink()
+        return files
 
     def write_ticket(self, n, wt):
         """Write the ticket for the agent into the worktree. Return a reason to stop if the
@@ -2542,34 +2867,45 @@ class Night:
     def agent_run(self, n, kind, wt, cmd):
         """Run one claude -p; save its output under runs/."""
         self.view.step(f"{role(n, kind)} agent running")  # the view's history keeps its time
-        with self.lock:  # with the check, so Ctrl+C sees every agent that starts
-            if self.stopping:
+        tmp = self.tmp(n)
+        tmp.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.datetime.now().strftime("%H%M%S")
+        mark = f"{self.mark(n)}{kind}-{stamp}-{threading.get_ident()}"
+        # its own temp folder, and a mark every process it starts inherits (#109)
+        env = {**os.environ, "TMPDIR": str(tmp), "TMP": str(tmp), "TEMP": str(tmp), RUN_MARK: mark}
+        # its output goes to files, not pipes: a server the run leaves behind would hold a
+        # pipe open, and the wait for the run's end would never end
+        out, err = tmp / f".{kind}-{stamp}.out", tmp / f".{kind}-{stamp}.err"
+        with self.lock, open(out, "w+") as fo, open(err, "w+") as fe:
+            if self.stopping:  # with the check, so Ctrl+C sees every agent that starts
                 raise Stopped
             # its own process group: Ctrl+C reaches only the script, which stops the whole group
             p = subprocess.Popen(  # noqa: S603
-                cmd,
-                cwd=wt,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                start_new_session=True,
+                cmd, cwd=wt, stdout=fo, stderr=fe, text=True, start_new_session=True, env=env
             )
             self.agents[p.pid] = Agent(n, kind, clock(), p)
         # Ctrl+C here (the review runs on the main thread) leaves it in self.agents, so
         # stopped_by_you stops it
-        stdout, stderr = p.communicate()
+        p.wait()
+        stdout, stderr = (f.read_text(errors="replace") for f in (out, err))
+        for f in (out, err):
+            f.unlink()
         with self.lock:
             self.agents.pop(p.pid, None)
+        # what the run left running: anything with its mark, then its process group (#109)
+        left = stop_marked(mark)
+        stop_agent(p)
+        if left:
+            self.log(f"{who(n)} {kind} run left {left} process(es) running: stopped them")
         if self.stopping:
             raise Stopped
         self.view.step(f"checking the {role(n, kind)} agent's work")
-        stamp = datetime.datetime.now().strftime("%H%M%S")
         (self.state / "runs" / f"{n}-{kind}-{stamp}.json").write_text(stdout or stderr)
         return subprocess.CompletedProcess(cmd, p.returncode, stdout, stderr)
 
     def rebase(self, n, wt, branch, tests):
         """Rebase onto the night branch. On a conflict, up to maxFixTries rebase-agent runs, each
-        checked like a fix agent: a changed acceptance test stops at once. Return a reason to
+        checked like a fix agent: a changed line of the test writer's stops at once. Return a reason to
         stop the ticket, or None once the branch sits on the night branch."""
         self.view.step(f"rebasing onto {self.base}")
         run("git", "fetch", "origin", self.base)
@@ -2577,7 +2913,7 @@ class Night:
         if try_run("git", "rebase", onto, cwd=wt).returncode == 0:
             return None
         try_run("git", "rebase", "--abort", cwd=wt)
-        before = {f: own_change(wt, onto, f) for f in tests}
+        before = run("git", "rev-parse", "HEAD", cwd=wt)
         tries = self.cfg["maxFixTries"]
         for i in range(1, tries + 1):
             self.log(f"#{n} rebase conflict, rebase agent try {i}/{tries}")
@@ -2596,9 +2932,9 @@ class Night:
                 for d in ("rebase-merge", "rebase-apply")
             ):
                 try_run("git", "rebase", "--abort", cwd=wt)  # unfinished: the next try starts clean
-            changed = [f for f in tests if own_change(wt, onto, f) != before[f]]
-            if changed:
-                return f"the rebase agent changed the acceptance tests: {', '.join(changed)}"
+            broken = self.broken(wt, before, tests)
+            if broken:
+                return f"the rebase agent changed the acceptance tests: {broken}"
             if out["status"] != "done":
                 return f"rebase conflict; the rebase agent says {out['status']}: {out['message']}"
             if try_run("git", "merge-base", "--is-ancestor", onto, "HEAD", cwd=wt).returncode == 0:
@@ -2615,10 +2951,8 @@ class Night:
         no_ci_wait and none is required, or ("stop", reason). A green PR GitHub won't merge
         stops after STALL_LIMIT (its ticket, not the night)."""
         required = self.cfg["requiredChecks"] or []
-        # names set in a file narrow the list; from a ruleset they only add to it
-        only = (
-            required if self.sources.get("requiredChecks") not in ("default", "ruleset") else None
-        )
+        # names set in a file narrow the list; from GitHub's rules they only add to it
+        only = required if self.sources.get("requiredChecks") in FILE_SOURCES else None
         rerun, stale, deadline = False, {}, clock() + CI_TIMEOUT  # stale: re-run link -> name
         sha = last = refused = None
         since = seen = clock()
@@ -2667,6 +3001,8 @@ class Night:
                 refused = self.merge(pr, sha)
                 if refused:
                     self.log(f"{pr} merge refused: {refused}")
+                    if not MOVED.search(refused):  # a rule GitHub enforces: waiting won't help
+                        return "stop", f"{pr} not merged: GitHub refused the merge: {refused}"
             elif not checks and not missing and clock() - seen >= self.no_ci_wait:
                 return "no-ci", sha
             if green and clock() - since >= STALL_LIMIT:
@@ -2677,6 +3013,18 @@ class Night:
                 )
             pause(POLL)
         return "stop", f"timed out after {CI_TIMEOUT // 60} min waiting for CI on {pr}"
+
+
+def no_ci_text(no_ci):
+    """A ticket whose PR got no CI, for the report: what ran here instead."""
+    if isinstance(no_ci, int):  # a night from before 0.4.10: how many gates ran
+        if no_ci:
+            return f" — no CI checks ran on its PR: {no_ci} gate(s) ran here instead"
+        return " — no CI checks ran on its PR and no gates are set"
+    if not no_ci.get("ran"):
+        return " — no CI checks ran on its PR and no test command was found"
+    ran = ", ".join(f"`{c}`" for c in no_ci["ran"])
+    return f" — no CI checks ran on its PR: {ran} ({no_ci.get('from')}) ran here instead"
 
 
 def render_report(state):
@@ -2703,17 +3051,16 @@ def render_report(state):
                 runs_text = ", ".join(f"{kind} ${c:.2f}" for kind, c in costs.get(k, []))
                 if k in t.took:
                     runs_text += f"; {elapsed(t.took[k])}"
+                if v.get("tmp"):
+                    runs_text += f"; temp folder {v['tmp']}"
                 setup = f" [{setup_text(v['setup'])}]" if "setup" in v else ""
                 extra = f" — {v['reason']}" if status == "stopped" else ""
                 if v.get("noTests"):
                     extra = " — no automated tests: criteria are by hand" + extra
+                if v.get("changedTests"):
+                    extra = f" — changed existing tests: {', '.join(v['changedTests'])}" + extra
                 if "noCi" in v:
-                    extra = (
-                        f" — no CI checks ran on its PR: {v['noCi']} gate(s) ran here instead"
-                        if v["noCi"]
-                        else " — no CI checks ran on its PR and no gates are set: only the "
-                        "agents' own test runs checked it"
-                    ) + extra
+                    extra = no_ci_text(v["noCi"]) + extra
                 lines.append(
                     f"- #{k} {v.get('title', '')} {v.get('pr', '')} ({runs_text}){setup}{extra}"
                 )
@@ -2906,6 +3253,7 @@ STOP_KINDS = (  # a stop reason's kind: the first pattern its start matches (the
     (r"CI (still )?red", "ci"),
     (r"gate `", "gate"),
     (r"\S+ not merged: ", "unmerged"),
+    (r"no CI and no test command", "no-ci"),
     (r"timed out after", "slow-ci"),
     (r"(the )?ticket review", "review"),
     (r"the issue text changed", "edited"),
@@ -3299,6 +3647,14 @@ def config(args):
     base = f"night/{datetime.date.today().isoformat()}"
     cfg, sources = load_config(top, home, None, repo, ruleset_checks(repo, base))
     print("\n".join(settings_lines(cfg, sources, repo)))
+    found = test_command(top)
+    if cfg["gates"]:
+        tests = f"the gates: {', '.join(cfg['gates'])}"
+    elif found:
+        tests = f"{found[0]} (from {found[1]})"
+    else:
+        tests = "nothing found, so such a PR never merges; set `gates`"
+    print(f"a PR with no CI runs here instead: {tests}")
     return 0
 
 
@@ -3317,6 +3673,7 @@ def command(argv):
     if cmd == "review":
         night = Night(latest_night(argv[2] if len(argv) > 2 else None))
         try:
+            night.protection()
             night.review()
         except (KeyboardInterrupt, Stopped):
             return night.stopped_by_you()

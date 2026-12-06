@@ -8,16 +8,16 @@ None beyond the install. `/night-flow:prep` installs the short `night-flow` comm
 
 ## How a PR merges
 
-The script merges each night PR itself. It waits for every check that runs on the PR's head commit, plus any check a ruleset on `night/**` requires, and merges once they have all passed on two polls in a row. The merge names that commit (`gh pr merge --match-head-commit`), so a push in between makes it wait again. It uses rebase merging, or squash, then a merge commit, if the repo doesn't allow rebase, and says which in the log.
+The script merges each night PR itself. It waits for every check that runs on the PR's head commit, plus any check a ruleset or classic branch protection on the night branch requires, and merges once they have all passed on two polls in a row. The merge names that commit (`gh pr merge --match-head-commit`), so a push in between makes it wait again. It uses rebase merging, or squash, then a merge commit, if the repo doesn't allow rebase, and says which in the log. If GitHub refuses the merge (a rule that asks for a review, say), the ticket stops at once with GitHub's reason.
 
-A failing check is re-run once, then gets `maxFixTries` fix runs. A PR that shows no check at all for 5 minutes (1 minute in a repo with no GitHub Actions workflow) counts as having no CI: the `gates` run on this machine instead, and the PR merges if they pass. The report says so for each such ticket. Make sure your CI runs on pull requests into `night/**` if you want it to check the night's PRs.
+A failing check is re-run once, then gets `maxFixTries` fix runs. A PR that shows no check at all for 5 minutes (1 minute in a repo with no GitHub Actions workflow) counts as having no CI: the `gates` run on this machine instead, or with none set, the repo's own test command (`package.json`'s `test` script, `cargo test`, `go test ./...`, `pytest` with a `tests/` folder, `make test`). The PR merges only if that passes; with nothing to run it never merges, and the ticket stops. Nothing merges untested. `night-flow config` says what would run. The report says so for each such ticket. Make sure your CI runs on pull requests into `night/**` if you want it to check the night's PRs.
 
 ## Config
 
 You rarely need any. Each setting comes from the last place that sets it:
 
 1. the default;
-2. what night-flow finds itself: `requiredChecks` from a ruleset on `night/**`, `setup` from the lockfile at the repo's root (`pnpm-lock.yaml`: `pnpm install`, `package-lock.json`: `npm ci`, `yarn.lock`: `yarn install --frozen-lockfile`);
+2. what night-flow finds itself: `requiredChecks` from a ruleset or classic branch protection on the night branch, `setup` from the lockfile at the repo's root (`pnpm-lock.yaml`: `pnpm install`, `package-lock.json`: `npm ci`, `yarn.lock`: `yarn install --frozen-lockfile`);
 3. `.night-flow.json` at the repo's root, if your team commits one. Nothing asks for it;
 4. `~/.night-flow/config.json`, this machine's settings for every repo. It may hold only `cap`, `model`, `models`, `maxBudgetUsd` and `deadline`;
 5. `~/.night-flow/<owner>-<repo>/config.json`, this repo's settings on this machine. Any key. `night-flow config set <key> <value>` writes it (the value as JSON, or a plain string; `null` removes the key);
@@ -29,10 +29,10 @@ You rarely need any. Each setting comes from the last place that sets it:
 
 | Key | Default | What it does |
 |---|---|---|
-| `requiredChecks` | every check on the PR | Checks a PR waits for. Set in a file, only these count. From a ruleset, they count on top of the rest |
+| `requiredChecks` | every check on the PR | Checks a PR waits for. Set in a file, only these count. From a ruleset or branch protection, they count on top of the rest |
 | `label` | `"night-flow:tonight"` | Marks tonight's tickets. Prep adds it |
 | `setup` | `""` | Run once in each new worktree. If it fails on a ticket, the night stops |
-| `gates` | `[]` | Commands that must pass after the code and after each CI fix |
+| `gates` | `[]` | Commands that must pass after the code and after each CI fix. On a PR with no CI, they're its tests |
 | `cap` | `2` | Tickets at once |
 | `model` | `"claude-opus-5-5"` | Model for any role not in `models` |
 | `models` | `{}` | Per role: `tests`, `build`, `fix`, `review` |
@@ -77,11 +77,11 @@ The rest of the night goes on. A stopped ticket gets a comment and the `night-fl
 - the test writer answers `no-tests` (nothing to test) but a criterion isn't marked by hand. When each one says "by hand" or "manual", the implementer builds the ticket without tests and the report says so;
 - a check still fails after `maxFixTries`;
 - the ticket review's findings survive one fix try;
-- an agent changed the acceptance tests;
+- an agent changed or removed a line the test writer wrote. Other lines, in the same test files too, the implementer may change (say the ticket tightens an existing check); the PR and the report list each existing test it changed;
 - the issue was edited after the night started;
 - an agent run hit `maxBudgetUsd`;
-- CI takes over an hour, or GitHub refuses to merge a green PR for 12 minutes (a ruleset that asks for a review, say);
-- a PR with no CI fails a gate after `maxFixTries`.
+- CI takes over an hour, or GitHub refuses to merge a green PR (a rule that asks for a review, say);
+- a PR with no CI fails its gates or test command after `maxFixTries`, or has no test command to run.
 
 ## When the night stops
 
@@ -95,6 +95,8 @@ No new ticket starts and running ones finish. The night stops when:
 ## What agents can't do
 
 Agents can't run `git push`, `gh pr merge`, `gh issue` or `gh api`. They read the ticket from a file the script writes, which only includes comments from people with write access. They start with the repo's own settings, not your personal skills, hooks or MCP servers.
+
+Each ticket's agents get a temp folder of their own (`TMPDIR`), which the script deletes when the ticket ends. After each agent run, the script stops every process that run left running.
 
 The guard hook blocks `gh pr merge --admin`, `git reset --hard`, merging main into a branch, and force pushes to main or `night/*`, in every session. In a session where you ran `/night-flow:prep`, it also blocks any push to the default branch: prep's repo changes go through a PR.
 
