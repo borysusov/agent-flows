@@ -28,8 +28,41 @@ def load(name, path):
     return mod
 
 
-nf = load("night_flow", HERE / "night-flow")
+sys.path.insert(0, str(HERE))
+import nightflow as nf  # noqa: E402
+
 guard = load("guard", HERE.parent / "hooks" / "guard.py")
+MODULES = [nf] + [m for k, m in sorted(sys.modules.items()) if k.startswith("nightflow.")]
+
+
+class patch_all:
+    """mock.patch.object for a name in every nightflow module that holds it: each module that
+    imported the name has its own reference, so the script's one global is now several. Raises
+    if no module has it."""
+
+    def __init__(self, name, new=mock.DEFAULT, **kwargs):
+        original = getattr(nf, name)
+        self.holders = [m for m in MODULES if m.__dict__.get(name, self) is original]
+        self.name, self.new, self.kwargs, self.patchers = name, new, kwargs, []
+
+    def start(self):
+        first = mock.patch.object(self.holders[0], self.name, self.new, **self.kwargs)
+        value = first.start()
+        rest = [mock.patch.object(m, self.name, value) for m in self.holders[1:]]
+        for p in rest:
+            p.start()
+        self.patchers = [first, *rest]
+        return value
+
+    def stop(self):
+        for p in reversed(self.patchers):
+            p.stop()
+
+    def __enter__(self):
+        return self.start()
+
+    def __exit__(self, *exc):
+        self.stop()
 
 
 def bare_night():
@@ -152,9 +185,9 @@ class Pick(unittest.TestCase):
 
         n.build_ticket = build_ticket
         with (
-            mock.patch.object(nf, "POLL", 0.01),
-            mock.patch.object(nf, "gh_json", lambda *a, **k: []),
-            mock.patch.object(nf, "render_report", lambda state: ""),
+            patch_all("POLL", 0.01),
+            patch_all("gh_json", lambda *a, **k: []),
+            patch_all("render_report", lambda state: ""),
         ):
             n.run()
         self.assertEqual(len(seen), 5)
@@ -190,10 +223,10 @@ class Pick(unittest.TestCase):
 
         n.view.queue = queue_then_5_ends
         with (
-            mock.patch.object(nf, "POLL", 0.01),
-            mock.patch.object(nf, "ISSUE_POLL", 0),
-            mock.patch.object(nf, "gh_json", lambda *a, **k: []),
-            mock.patch.object(nf, "render_report", lambda state: ""),
+            patch_all("POLL", 0.01),
+            patch_all("ISSUE_POLL", 0),
+            patch_all("gh_json", lambda *a, **k: []),
+            patch_all("render_report", lambda state: ""),
         ):
             n.run()
         self.assertEqual(n.results.get("3"), {"status": "merged", "tmp": "removed"})
@@ -250,7 +283,7 @@ class SpecAndTonight(unittest.TestCase):
         }
         wt = Path(tempfile.mkdtemp())
         (wt / ".night-flow").mkdir()
-        with mock.patch.object(nf, "gh_json", lambda *a, **k: spec):
+        with patch_all("gh_json", lambda *a, **k: spec):
             bare_night().write_spec(wt, 1)
         self.spec_md = (wt / ".night-flow" / "spec.md").read_text()
         notes = wt / ".night-flow" / "notes.md"
@@ -329,9 +362,26 @@ class AgentCmd(unittest.TestCase):
         self.assertNotIn("--bare", self.cmd())
 
 
+class Package(unittest.TestCase):
+    def test_every_patched_name_is_in_a_module(self):
+        names = set(re.findall(r'patch_all\(\s*"(\w+)"', Path(__file__).read_text()))
+        self.assertGreater(len(names), 20)
+        own = {n for m in MODULES[1:] for n in vars(m)}
+        self.assertEqual(names - own, set())
+
+    def test_patch_all_reaches_every_module_that_imported_the_name(self):
+        holders = [m.__name__ for m in MODULES[1:] if "gh_json" in vars(m)]
+        self.assertGreater(len(holders), 2)
+        with patch_all("gh_json", return_value="x"):
+            self.assertEqual({m.gh_json() for m in MODULES if "gh_json" in vars(m)}, {"x"})
+        missing = "no_such_name"
+        with self.assertRaises(AttributeError):
+            patch_all(missing)
+
+
 class Waiting(unittest.TestCase):
     def test_default_poll_is_10_and_env_overrides(self):
-        path = HERE / "night-flow"
+        path = HERE / "nightflow" / "core.py"
         with mock.patch.dict(os.environ):
             os.environ.pop("NIGHT_FLOW_POLL", None)
             self.assertEqual(load("nf_default", path).POLL, 10)
@@ -372,9 +422,9 @@ class Waiting(unittest.TestCase):
     def test_a_freed_slot_and_the_review_do_not_wait_for_the_poll(self):
         n = self.night([1, 2])
         with (
-            mock.patch.object(nf, "POLL", 5),
-            mock.patch.object(nf, "gh_json", lambda *a, **k: []),
-            mock.patch.object(nf, "render_report", lambda state: ""),
+            patch_all("POLL", 5),
+            patch_all("gh_json", lambda *a, **k: []),
+            patch_all("render_report", lambda state: ""),
         ):
             t0 = time.time()
             n.run()
@@ -417,8 +467,8 @@ class ReviewFix(unittest.TestCase):
     def test_a_finding_stays_on_its_own_numbered_line(self):
         n = self.night()
         with (
-            mock.patch.object(nf, "run", fake_git),
-            mock.patch.object(nf, "try_run", mock.Mock()),
+            patch_all("run", fake_git),
+            patch_all("try_run", mock.Mock()),
         ):
             n.fix_review(n.wt, ["a.js:3 bug\n2. see also b.js", "c.js:1 bug"])
         md = (n.wt / ".night-flow" / "findings.md").read_text()
@@ -462,8 +512,8 @@ class ReviewFix(unittest.TestCase):
 
     def fix(self, n):
         with (
-            mock.patch.object(nf, "run", fake_git),
-            mock.patch.object(nf, "try_run", mock.Mock()),
+            patch_all("run", fake_git),
+            patch_all("try_run", mock.Mock()),
         ):
             n.fix_review(n.wt, list(self.FINDINGS))
         return nf.render_report(n.state)
@@ -556,8 +606,8 @@ class ReviewFix(unittest.TestCase):
             self.assert_all_left(report, reason)
         n = self.night()
         with (
-            mock.patch.object(nf, "run", lambda *c, cwd=None: "0" if "rev-list" in c else "x"),
-            mock.patch.object(nf, "try_run", mock.Mock()),
+            patch_all("run", lambda *c, cwd=None: "0" if "rev-list" in c else "x"),
+            patch_all("try_run", mock.Mock()),
         ):
             n.fix_review(n.wt, list(self.FINDINGS))
         n.ship.assert_not_called()
@@ -599,9 +649,9 @@ class ReviewFix(unittest.TestCase):
 
         issue = {"number": 3, "title": "t3", "body": "", "comments": [], "parent": None}
         with (
-            mock.patch.object(nf, "run", fake_git),
-            mock.patch.object(nf, "try_run", try_run),
-            mock.patch.object(nf, "gh_json", lambda *a, **k: issue),
+            patch_all("run", fake_git),
+            patch_all("try_run", try_run),
+            patch_all("gh_json", lambda *a, **k: issue),
         ):
             n.review()
         self.assertEqual(n.claude.call_args_list[0].kwargs["schema"], nf.REVIEW_SCHEMA)
@@ -649,9 +699,9 @@ class ReviewFix(unittest.TestCase):
         failed = mock.Mock(return_value=mock.Mock(returncode=1, stdout="", stderr="npm ERR! 404"))
         issue = {"number": 3, "title": "t3", "body": "", "comments": [], "parent": None}
         with (
-            mock.patch.object(nf, "run", fake_git),
-            mock.patch.object(nf, "try_run", failed),
-            mock.patch.object(nf, "gh_json", lambda *a, **k: issue),
+            patch_all("run", fake_git),
+            patch_all("try_run", failed),
+            patch_all("gh_json", lambda *a, **k: issue),
         ):
             n.review()
         review = (n.state / "review.md").read_text()
@@ -668,7 +718,7 @@ class ReviewFix(unittest.TestCase):
 
     def test_nothing_protected_is_nothing_broken(self):
         n = bare_night()
-        with mock.patch.object(nf, "try_run", mock.Mock()) as try_run:
+        with patch_all("try_run", mock.Mock()) as try_run:
             self.assertEqual(n.broken(Path("."), "abc", {}), "")
         try_run.assert_not_called()
 
@@ -1112,9 +1162,9 @@ class CalmMachine(unittest.TestCase):
         n.log = lambda msg, terminal=True, kind=None: n.lines.append(msg)
         t = [0.0]
         for p in (
-            mock.patch.object(nf, "machine_reading", mock.Mock(side_effect=list(readings))),
-            mock.patch.object(nf, "clock", lambda: t[0]),
-            mock.patch.object(nf, "pause", lambda s: t.__setitem__(0, t[0] + s)),
+            patch_all("machine_reading", mock.Mock(side_effect=list(readings))),
+            patch_all("clock", lambda: t[0]),
+            patch_all("pause", lambda s: t.__setitem__(0, t[0] + s)),
         ):
             p.start()
             self.addCleanup(p.stop)
@@ -1198,7 +1248,7 @@ class CalmMachine(unittest.TestCase):
         outs = {("pmset", "-g", "therm"): therm, ("pmset", "-g"): " lowpowermode         1\n"}
         with (
             mock.patch.object(nf.sys, "platform", "darwin"),
-            mock.patch.object(nf, "try_run", lambda *c, **k: mock.Mock(stdout=outs[c])),
+            patch_all("try_run", lambda *c, **k: mock.Mock(stdout=outs[c])),
         ):
             r = nf.machine_reading()
         self.assertEqual((r["speed"], r["warning"], r["lowPower"]), (80, 0, True))
@@ -1301,9 +1351,9 @@ class CiAndGateTries(unittest.TestCase):
         n.fix_ci = mock.Mock(return_value=None)
         n.state = Path(tempfile.mkdtemp())  # its wt/: "." below is not in it, so nothing goes
         with (
-            mock.patch.object(nf, "run", lambda *c, cwd=None: "https://pr/1"),
-            mock.patch.object(nf, "gh", lambda *a, **k: "https://pr/1"),
-            mock.patch.object(nf, "try_run", mock.Mock()),
+            patch_all("run", lambda *c, cwd=None: "https://pr/1"),
+            patch_all("gh", lambda *a, **k: "https://pr/1"),
+            patch_all("try_run", mock.Mock()),
         ):
             _, reason = n.ship(
                 1, Path("."), "ticket/1-x", "t", "b", {"t.js": [["x"]]}, lambda pr: None
@@ -1328,7 +1378,7 @@ class CiAndGateTries(unittest.TestCase):
         wt = Path(tempfile.mkdtemp())
         (wt / ".night-flow").mkdir()
         rs = [mock.Mock(returncode=rc, stdout="out", stderr="") for rc in gate_results]
-        with mock.patch.object(nf, "try_run", mock.Mock(side_effect=rs)):
+        with patch_all("try_run", mock.Mock(side_effect=rs)):
             return n, n.gates_fixed(1, wt, {"t.js": [["x"]]})
 
     def test_the_gate_budget_is_per_ticket_not_per_check(self):
@@ -1338,7 +1388,7 @@ class CiAndGateTries(unittest.TestCase):
         wt = Path(tempfile.mkdtemp())
         (wt / ".night-flow").mkdir()
         rs = [mock.Mock(returncode=rc, stdout="out", stderr="") for rc in (1, 0, 1, 1)]
-        with mock.patch.object(nf, "try_run", mock.Mock(side_effect=rs)):
+        with patch_all("try_run", mock.Mock(side_effect=rs)):
             self.assertIsNone(n.gates_fixed(1, wt, {"t.js": [["x"]]}))  # one fix used
             reason = n.gates_fixed(1, wt, {"t.js": [["x"]]})  # after a CI fix: one left
         self.assertEqual(n.fix.call_count, 2)
@@ -1402,10 +1452,10 @@ def build(reviews=((),), ship=("https://pr/1", None), dirty="", labels=(), claud
         return "1" if c[1] == "rev-list" else "abc"
 
     with (
-        mock.patch.object(nf, "run", fake_run),
-        mock.patch.object(nf, "gh", mock.Mock(return_value="")),
-        mock.patch.object(nf, "try_run", mock.Mock()),
-        mock.patch.object(nf, "added_lines", lambda wt, since: dict(PROTECTED)),
+        patch_all("run", fake_run),
+        patch_all("gh", mock.Mock(return_value="")),
+        patch_all("try_run", mock.Mock()),
+        patch_all("added_lines", lambda wt, since: dict(PROTECTED)),
     ):
         n.build_ticket({"number": 1, "title": "Sum", "labels": list(labels)})
     return n
@@ -1463,7 +1513,7 @@ class TestWriterSwitch(unittest.TestCase):
         for on, text in ((True, "Test writer: on by default"), (False, "Test writer: off")):
             n = Waiting.night(Waiting(), [])
             n.cfg["testWriter"] = on
-            with mock.patch.object(nf, "gh_json", lambda *a, **k: []):
+            with patch_all("gh_json", lambda *a, **k: []):
                 n.run()
             results = json.loads((n.state / "results.json").read_text())
             self.assertIs(results["_night"]["testWriter"], on)
@@ -1622,9 +1672,9 @@ class Cap(unittest.TestCase):
 
     def test_start_cap_overrides_the_config_cap_for_this_run(self):
         with (
-            mock.patch.object(nf, "need_repo"),
-            mock.patch.object(nf, "keep_awake"),
-            mock.patch.object(nf, "start_night") as night,
+            patch_all("need_repo"),
+            patch_all("keep_awake"),
+            patch_all("start_night") as night,
         ):
             night.return_value.run.return_value = 0
             nf.main(["night-flow", "start"])
@@ -1771,8 +1821,8 @@ class LaptopConfig(unittest.TestCase):
         logged = []
         n.log = lambda msg, terminal=True, kind=None: logged.append(msg)
         with (
-            mock.patch.object(nf, "gh_json", lambda *a, **k: []),
-            mock.patch.object(nf, "render_report", lambda state: ""),
+            patch_all("gh_json", lambda *a, **k: []),
+            patch_all("render_report", lambda state: ""),
         ):
             n.run()
         settings = nf.settings_lines(n.cfg, n.sources, n.repo)
@@ -1795,10 +1845,10 @@ class LaptopConfig(unittest.TestCase):
         return what it prints."""
         out = io.StringIO()
         with (
-            mock.patch.object(nf, "need_repo"),
-            mock.patch.object(nf, "repo_top", lambda: self.top),
-            mock.patch.object(nf, "repo_name", lambda: "o/app"),
-            mock.patch.object(nf, "ruleset_checks", lambda repo, base: list(rules)),
+            patch_all("need_repo"),
+            patch_all("repo_top", lambda: self.top),
+            patch_all("repo_name", lambda: "o/app"),
+            patch_all("ruleset_checks", lambda repo, base: list(rules)),
             mock.patch.object(nf.Path, "home", lambda: self.home),
             contextlib.redirect_stdout(out),
         ):
@@ -1952,7 +2002,7 @@ class PrBody(unittest.TestCase):
             "![a](evidence/a.png) [log](evidence/run.log)", {"a.png": b"x", "run.log": b"x"}
         )
         (self.wt / ".night-flow" / "evidence" / "big.gif").write_bytes(b"x" * (2**20 + 1))
-        with mock.patch.object(nf, "MAX_IMAGE", 2**20):
+        with patch_all("MAX_IMAGE", 2**20):
             body = self.night().pr_body(7, self.wt, "summary")
         self.assertEqual(self.branch_files("night-flow-assets"), ["7/a.png"])
         self.assertIn("[log](evidence/run.log)", body)
@@ -1963,7 +2013,7 @@ class PrBody(unittest.TestCase):
 
     def test_a_long_pr_md_is_cut_and_no_link_is_cut_in_half(self):
         self.agent_wrote("![a](evidence/a.png) " + "x" * 30, {"a.png": b"x"})
-        with mock.patch.object(nf, "MAX_BODY", 40):
+        with patch_all("MAX_BODY", 40):
             body = self.night().pr_body(7, self.wt, "summary")
         self.assertIn(self.URL.format("night-flow-assets", 7, "a.png") + ")", body)
         self.assertIn("(cut at 40 characters)", body)
@@ -2064,7 +2114,7 @@ class TicketReview(unittest.TestCase):
         wt = Path(tempfile.mkdtemp())
         (wt / ".night-flow").mkdir()
         n.state, n.lock, n.results = wt, threading.Lock(), {}
-        with mock.patch.object(nf, "run", lambda *c, cwd=None: "0" if "rev-list" in c else ""):
+        with patch_all("run", lambda *c, cwd=None: "0" if "rev-list" in c else ""):
             return n, n.ticket_review(1, wt, {"t.js": [["x"]]})
 
     def test_a_fix_agent_may_decline_a_wrong_finding_and_the_second_look_decides(self):
@@ -2101,7 +2151,7 @@ class TicketReview(unittest.TestCase):
         def fake_run(*c, cwd=None):
             return next(heads) if c[1] == "rev-parse" else ""
 
-        with mock.patch.object(nf, "run", fake_run), self.assertRaises(nf.TicketStop) as e:
+        with patch_all("run", fake_run), self.assertRaises(nf.TicketStop) as e:
             n.reviewed(1, wt)
         self.assertIn("the ticket review committed; it may only read the code", str(e.exception))
 
@@ -2114,7 +2164,7 @@ class TicketReview(unittest.TestCase):
         def dirty(*c, cwd=None):  # setup rewrote the lockfile before the review started
             return " M package-lock.json" if c[1] == "status" else "a"
 
-        with mock.patch.object(nf, "run", dirty):
+        with patch_all("run", dirty):
             self.assertEqual(n.reviewed(1, wt), [])
 
     def test_a_blocked_review_stops_the_ticket(self):
@@ -2123,7 +2173,7 @@ class TicketReview(unittest.TestCase):
         wt = Path(tempfile.mkdtemp())
         (wt / ".night-flow").mkdir()
         with (
-            mock.patch.object(nf, "run", lambda *c, cwd=None: "x"),
+            patch_all("run", lambda *c, cwd=None: "x"),
             self.assertRaises(nf.TicketStop) as e,
         ):
             n.reviewed(1, wt)
@@ -2154,9 +2204,9 @@ class Deadline(unittest.TestCase):
 
         n.build_ticket = build_ticket
         with (
-            mock.patch.object(nf, "now", lambda: clock[0]),
-            mock.patch.object(nf, "gh_json", lambda *a, **k: []),
-            mock.patch.object(nf, "POLL", 0.05),
+            patch_all("now", lambda: clock[0]),
+            patch_all("gh_json", lambda *a, **k: []),
+            patch_all("POLL", 0.05),
         ):
             n.run()
         return n
@@ -2256,9 +2306,9 @@ class KeepAwake(unittest.TestCase):
 
     def test_start_keeps_the_mac_awake(self):
         with (
-            mock.patch.object(nf, "need_repo"),
-            mock.patch.object(nf, "keep_awake") as awake,
-            mock.patch.object(nf, "start_night") as night,
+            patch_all("need_repo"),
+            patch_all("keep_awake") as awake,
+            patch_all("start_night") as night,
         ):
             night.return_value.run.return_value = 0
             self.assertEqual(nf.main(["night-flow", "start"]), 0)
@@ -2308,7 +2358,7 @@ class Terminal(unittest.TestCase):
 
     def test_the_first_lines_say_where_the_log_and_state_are_and_how_to_stop(self):
         n = self.night(())
-        with mock.patch.object(nf, "gh_json", lambda *a, **k: []):
+        with patch_all("gh_json", lambda *a, **k: []):
             n.run()
         first = "\n".join(n.lines[:2])
         self.assertIn(str(n.state / "night.log"), first)
@@ -2331,7 +2381,7 @@ class Terminal(unittest.TestCase):
         printed = []
         n.view.print = printed.append
         with (
-            mock.patch.object(nf, "gh_json", lambda *a, **k: []),
+            patch_all("gh_json", lambda *a, **k: []),
             contextlib.redirect_stdout(io.StringIO()),
         ):
             n.run()
@@ -2355,7 +2405,7 @@ class Terminal(unittest.TestCase):
         printed = []
         n.view.print = printed.append
         with (
-            mock.patch.object(nf, "gh_json", lambda *a, **k: []),
+            patch_all("gh_json", lambda *a, **k: []),
             contextlib.redirect_stdout(io.StringIO()),
         ):
             n.run()
@@ -2379,9 +2429,9 @@ class Terminal(unittest.TestCase):
         n = self.night()
         code = "import time; time.sleep(0.5); " + DONE
         with (
-            mock.patch.object(nf, "agent_cmd", agent_that(code)),
-            mock.patch.object(nf, "HEARTBEAT", 0.1),
-            mock.patch.object(nf, "gh_json", lambda *a, **k: []),
+            patch_all("agent_cmd", agent_that(code)),
+            patch_all("HEARTBEAT", 0.1),
+            patch_all("gh_json", lambda *a, **k: []),
         ):
             n.run()
         beats = [x for x in n.lines if x.startswith("#1 build agent running (0 s)")]
@@ -2405,8 +2455,8 @@ class Terminal(unittest.TestCase):
         n.candidates = lambda ts: [issue(1)]
         out, err = io.StringIO(), io.StringIO()
         with (
-            mock.patch.object(nf, "agent_cmd", agent_that("import time; time.sleep(60)")),
-            mock.patch.object(nf, "gh_json", lambda *a, **k: []),
+            patch_all("agent_cmd", agent_that("import time; time.sleep(60)")),
+            patch_all("gh_json", lambda *a, **k: []),
             contextlib.redirect_stdout(out),
             contextlib.redirect_stderr(err),
         ):
@@ -2448,8 +2498,8 @@ class Terminal(unittest.TestCase):
         threading.Thread(target=ctrl_c, daemon=True).start()
         out = io.StringIO()
         with (
-            mock.patch.object(nf, "agent_cmd", agent_that("import time; time.sleep(60)")),
-            mock.patch.object(nf, "gh_json", lambda *a, **k: []),
+            patch_all("agent_cmd", agent_that("import time; time.sleep(60)")),
+            patch_all("gh_json", lambda *a, **k: []),
             contextlib.redirect_stdout(out),
         ):
             self.assertEqual(n.run(), 130)
@@ -2534,7 +2584,7 @@ class LiveView(unittest.TestCase):
 
     def view(self):
         v, t = nf.View(live=False), [100.0]
-        patch = mock.patch.object(nf, "clock", lambda: t[0])
+        patch = patch_all("clock", lambda: t[0])
         patch.start()
         self.addCleanup(patch.stop)
         return v, t
@@ -2579,9 +2629,9 @@ class LiveView(unittest.TestCase):
         reset = int(datetime.datetime(2030, 1, 1, 4, 10).timestamp())
         answers = iter([{"code": 1, "stderr": LIMITED}, {"stdout": "[]"}])
         with (
-            mock.patch.object(nf, "try_run", self.fake_gh(answers, reset)),
-            mock.patch.object(nf, "pause", pause),
-            mock.patch.object(nf, "now", lambda: datetime.datetime(2030, 1, 1, 4, 0)),
+            patch_all("try_run", self.fake_gh(answers, reset)),
+            patch_all("pause", pause),
+            patch_all("now", lambda: datetime.datetime(2030, 1, 1, 4, 0)),
         ):
             nf.gh("pr", "view", "9", github=nf.GitHub(log=lambda m: None, waiting=v.waiting))
         self.assertEqual(seen, ["#3 GitHub rate limit, retrying at 04:10 (10 min)"])
@@ -2623,11 +2673,11 @@ class LiveView(unittest.TestCase):
             seen.extend(n.view.lines([]))
 
         with (
-            mock.patch.object(nf, "gh_json", view),
-            mock.patch.object(nf, "gh", mock.Mock(return_value="")),
-            mock.patch.object(nf, "clock", lambda: t[0]),
-            mock.patch.object(nf, "pause", pause),
-            mock.patch.object(nf, "POLL", 30),
+            patch_all("gh_json", view),
+            patch_all("gh", mock.Mock(return_value="")),
+            patch_all("clock", lambda: t[0]),
+            patch_all("pause", pause),
+            patch_all("POLL", 30),
         ):
             self.assertEqual(n.wait("https://github.com/o/r/pull/9"), ("merged", None))
         self.assertEqual(
@@ -2652,9 +2702,9 @@ class LiveView(unittest.TestCase):
             seen.extend(n.view.lines([]))
 
         with (
-            mock.patch.object(nf, "now", lambda: clock[0]),
-            mock.patch.object(nf, "pause", pause),
-            mock.patch.object(nf, "clock", lambda: 0.0),
+            patch_all("now", lambda: clock[0]),
+            patch_all("pause", pause),
+            patch_all("clock", lambda: 0.0),
         ):
             n.wait_for_usage("#2 build", datetime.datetime(2026, 12, 7, 4, 5))
         self.assertEqual(set(seen), {"#2 usage limit, retrying at 04:05 (0 s)"})
@@ -2716,8 +2766,8 @@ class LiveView(unittest.TestCase):
         done, out, log = threading.Event(), io.StringIO(), n.state / "night.log"
         with (
             contextlib.redirect_stdout(out),
-            mock.patch.object(nf, "HEARTBEAT", 0.05),
-            mock.patch.object(nf, "VIEW_EVERY", 0.01),
+            patch_all("HEARTBEAT", 0.05),
+            patch_all("VIEW_EVERY", 0.01),
         ):
             beat = threading.Thread(target=n.heartbeat, args=(done,))
             beat.start()
@@ -2939,7 +2989,7 @@ class Board(unittest.TestCase):
         n = Waiting.night(Waiting(), [1, 2, 3, 4, 5, 6])
         n.snap = {"tickets": [1, 2, 3, 4, 5, 6], "titles": {str(i): f"t{i}" for i in range(1, 7)}}
         t = [0.0]
-        with mock.patch.object(nf, "clock", lambda: t[0]):
+        with patch_all("clock", lambda: t[0]):
             n.view = nf.View(live=False, style=nf.Style())
             n.results = {
                 "1": {"status": "merged", "title": "One", "pr": PR + "9"},
@@ -3005,7 +3055,7 @@ class Board(unittest.TestCase):
             out = io.StringIO()
             with (
                 contextlib.redirect_stdout(out),
-                mock.patch.object(nf, "render_report", lambda state: "# report"),
+                patch_all("render_report", lambda state: "# report"),
             ):
                 n.finish(review=False)
             # on a terminal only the box and what's next; the report stays in report.md
@@ -3170,8 +3220,8 @@ class FakeGh(unittest.TestCase):
                 os.environ,
                 {"PATH": f"{self.dir}{os.pathsep}{os.environ['PATH']}", "FAKE_GH": str(self.dir)},
             ),
-            mock.patch.object(nf, "pause", pause),
-            mock.patch.object(nf, "now", lambda: self.clock[0]),
+            patch_all("pause", pause),
+            patch_all("now", lambda: self.clock[0]),
             mock.patch.object(nf.PLAIN, "log", self.lines.append),
         ):
             p.start()
@@ -3277,10 +3327,10 @@ class NeverDieSilently(unittest.TestCase):
         gh = mock.Mock(return_value="")
         out, err = io.StringIO(), io.StringIO()
         with (
-            mock.patch.object(nf, "gh_json", lambda *a, **k: []),
-            mock.patch.object(nf, "gh", gh),
-            mock.patch.object(nf, "ISSUE_POLL", 0),
-            mock.patch.object(nf, "POLL", 0.01),
+            patch_all("gh_json", lambda *a, **k: []),
+            patch_all("gh", gh),
+            patch_all("ISSUE_POLL", 0),
+            patch_all("POLL", 0.01),
             contextlib.redirect_stdout(out),
             contextlib.redirect_stderr(err),
         ):
@@ -3315,7 +3365,7 @@ class ClearWorktrees(unittest.TestCase):
         for name in ("1", "2", "3", "review"):
             (n.state / "wt" / name / "node_modules").mkdir(parents=True)
         git = mock.Mock()
-        with mock.patch.object(nf, "try_run", git):
+        with patch_all("try_run", git):
             n.clear_worktrees()
         self.assertEqual([p.name for p in (n.state / "wt").iterdir()], ["2"])
         self.assertIn(
@@ -3329,7 +3379,7 @@ class ClearWorktrees(unittest.TestCase):
         n.state = Path(tempfile.mkdtemp())
         n.results = {"1": {"status": "merged"}}
         (n.state / "wt" / "1").mkdir(parents=True)
-        with mock.patch.object(nf, "try_run", mock.Mock()):
+        with patch_all("try_run", mock.Mock()):
             n.clear_worktrees()
         self.assertFalse((n.state / "wt").exists())
 
@@ -3341,7 +3391,7 @@ class ClearWorktrees(unittest.TestCase):
         n.clean_stopped = lambda: order.append("clean")
         n.clear_worktrees = lambda: order.append("clear")
         n.clear_labels = lambda: order.append("labels")
-        with mock.patch.object(nf, "render_report", lambda state: order.append("report") or ""):
+        with patch_all("render_report", lambda state: order.append("report") or ""):
             n.finish()
         self.assertEqual(order, ["clean", "clear", "labels", "report"])
 
@@ -3472,7 +3522,7 @@ class ClearLabels(unittest.TestCase):
         n.clear_labels = mock.Mock()
         n.view = nf.View(live=False)
         with (
-            mock.patch.object(nf, "render_report", lambda state: ""),
+            patch_all("render_report", lambda state: ""),
             contextlib.redirect_stdout(io.StringIO()),
         ):
             n.finish()
@@ -3509,7 +3559,7 @@ class CleanStopped(unittest.TestCase):
         for k in ("4", "5"):
             (n.state / "wt" / k).mkdir(parents=True)
         git = mock.Mock()
-        with mock.patch.object(nf, "try_run", git):
+        with patch_all("try_run", git):
             n.clean_stopped()
         calls = [c.args for c in n.github.quiet.call_args_list]
         self.assertIn(("pr", "close", "https://pr/9", "--delete-branch"), calls)
@@ -3538,7 +3588,7 @@ class CleanStopped(unittest.TestCase):
     def test_a_ticket_stopped_by_you_is_kept_for_resume(self):
         n = self.night({"4": {"status": "stopped", "reason": nf.BY_YOU, "branch": "ticket/4-a"}})
         (n.state / "wt" / "4").mkdir(parents=True)
-        with mock.patch.object(nf, "try_run", mock.Mock()) as git:
+        with patch_all("try_run", mock.Mock()) as git:
             n.clean_stopped()
         n.github.quiet.assert_not_called()
         git.assert_not_called()
@@ -3546,7 +3596,7 @@ class CleanStopped(unittest.TestCase):
 
     def test_a_cleaned_ticket_is_not_undone_twice(self):
         n = self.night({"4": {"status": "stopped", "reason": "x", "cleaned": True, "branch": "b"}})
-        with mock.patch.object(nf, "try_run", mock.Mock()) as git:
+        with patch_all("try_run", mock.Mock()) as git:
             n.clean_stopped()
         n.github.quiet.assert_not_called()
         git.assert_not_called()
@@ -3561,7 +3611,7 @@ class CleanStopped(unittest.TestCase):
         n.halt = lambda: ([], [5])
         n.view = nf.View(live=False)
         with (
-            mock.patch.object(nf, "try_run", mock.Mock()),
+            patch_all("try_run", mock.Mock()),
             contextlib.redirect_stdout(io.StringIO()),
         ):
             n.stopped_by_you()
@@ -3612,7 +3662,7 @@ def stopped_on(n, reason, title="a"):
     n.lock, n.results, n.stops = threading.Lock(), {"1": {"title": title}}, []
     n.log = nf.Night.log.__get__(n)
     n.view = mock.Mock()
-    with mock.patch.object(nf, "gh_quiet"):
+    with patch_all("gh_quiet"):
         n.skip(1, reason)
     return nf.render_report(n.state)
 
@@ -3653,7 +3703,7 @@ class Kinds(unittest.TestCase):
         n = fix_night()
         n.view, n.sources = mock.Mock(), {}
         closed = {"state": "CLOSED", "mergeStateStatus": "UNKNOWN", "statusCheckRollup": []}
-        with mock.patch.object(nf, "gh_json", lambda *a, **k: closed):
+        with patch_all("gh_json", lambda *a, **k: closed):
             result, reason = n.wait("https://github.com/o/r/pull/7")
         self.assertEqual(result, "stop")
         gaps = gaps_of(stopped_on(n, reason))
@@ -3717,7 +3767,7 @@ class MixedNight(unittest.TestCase):
         self.assertEqual(len(found["tests-changed"]), 1)  # the stop line isn't counted twice
 
     def test_every_kind_the_script_gives_has_a_gap_entry(self):
-        source = (HERE / "night-flow").read_text()
+        source = "".join(p.read_text() for p in (HERE / "nightflow").glob("*.py"))
         given = set(re.findall(r'Reason\(\s*"([\w-]+)"', source))
         given |= set(re.findall(r'kind="([\w-]+)"', source))
         given |= {k for _, k in nf.STOP_KINDS + nf.LOG_KINDS}
@@ -3995,9 +4045,9 @@ class Gaps(unittest.TestCase):
             issue(2, blocked_by=[(9, "OPEN")]) if c["number"] == 2 else c for c in candidates(ts)
         ]
         with (
-            mock.patch.object(nf, "POLL", 0.05),
-            mock.patch.object(nf, "gh_json", lambda *a, **k: []),
-            mock.patch.object(nf, "render_report", lambda state: ""),
+            patch_all("POLL", 0.05),
+            patch_all("gh_json", lambda *a, **k: []),
+            patch_all("render_report", lambda state: ""),
         ):
             n.run()
         self.assertEqual(n.results["_night"]["notReady"], {"2": "blocked by #9"})
@@ -4015,7 +4065,7 @@ class FewerGitHubCalls(unittest.TestCase):
             lists.append(a)
             return []
 
-        with mock.patch.object(nf, "gh_json", gh_json), mock.patch.object(nf, "POLL", 0.01):
+        with patch_all("gh_json", gh_json), patch_all("POLL", 0.01):
             n.run()  # cap 1, each ticket 0.2 s: about 60 polls
         self.assertEqual(len(lists), 1)
         self.assertLessEqual(len(reads), 4)  # the start, and once after each ticket ends
@@ -4029,9 +4079,9 @@ class FewerGitHubCalls(unittest.TestCase):
             return []
 
         with (
-            mock.patch.object(nf, "gh_json", gh_json),
-            mock.patch.object(nf, "POLL", 0.01),
-            mock.patch.object(nf, "QUEUE_LIMIT", 7),
+            patch_all("gh_json", gh_json),
+            patch_all("POLL", 0.01),
+            patch_all("QUEUE_LIMIT", 7),
         ):
             n.run()
         new_issues = [a for a in lists if "--search" in a]
@@ -4053,8 +4103,8 @@ class FewerGitHubCalls(unittest.TestCase):
         ]
         gh_json = mock.Mock(side_effect=views)
         with (
-            mock.patch.object(nf, "gh_json", gh_json),
-            mock.patch.object(nf, "pause", lambda s: None),
+            patch_all("gh_json", gh_json),
+            patch_all("pause", lambda s: None),
         ):
             self.assertEqual(n.wait("https://github.com/o/r/pull/7"), ("merged", None))
         self.assertEqual(gh_json.call_count, 3)
@@ -4135,10 +4185,10 @@ class StuckPr(unittest.TestCase):
 
         gh = mock.Mock(side_effect=merge)
         with (
-            mock.patch.object(nf, "gh_json", view),
-            mock.patch.object(nf, "gh", gh),
-            mock.patch.object(nf, "clock", lambda: t[0]),
-            mock.patch.object(nf, "pause", lambda s: t.__setitem__(0, t[0] + s)),
+            patch_all("gh_json", view),
+            patch_all("gh", gh),
+            patch_all("clock", lambda: t[0]),
+            patch_all("pause", lambda s: t.__setitem__(0, t[0] + s)),
         ):
             result = n.wait(self.PR)
         return result, lines, gh, t[0]
@@ -4196,11 +4246,11 @@ class StuckPr(unittest.TestCase):
             return self.PR
 
         with (
-            mock.patch.object(nf, "run", lambda *c, cwd=None: ""),
-            mock.patch.object(nf, "gh", gh),
-            mock.patch.object(nf, "gh_json", lambda *a, **k: view),
-            mock.patch.object(nf, "clock", lambda: t[0]),
-            mock.patch.object(nf, "pause", lambda s: t.__setitem__(0, t[0] + s)),
+            patch_all("run", lambda *c, cwd=None: ""),
+            patch_all("gh", gh),
+            patch_all("gh_json", lambda *a, **k: view),
+            patch_all("clock", lambda: t[0]),
+            patch_all("pause", lambda s: t.__setitem__(0, t[0] + s)),
         ):
             pr, reason = n.ship(1, Path("."), "ticket/1-x", "t", "b", [], lambda pr: None)
         self.assertEqual(pr, self.PR)
@@ -4213,9 +4263,9 @@ class StuckPr(unittest.TestCase):
         running = dict(GREEN, status="IN_PROGRESS", conclusion="")
         view = {"state": "OPEN", "mergeStateStatus": "BLOCKED", "statusCheckRollup": [running]}
         with (
-            mock.patch.object(nf, "gh_json", lambda *a, **k: view),
-            mock.patch.object(nf, "clock", lambda: t[0]),
-            mock.patch.object(nf, "pause", lambda s: t.__setitem__(0, t[0] + s)),
+            patch_all("gh_json", lambda *a, **k: view),
+            patch_all("clock", lambda: t[0]),
+            patch_all("pause", lambda s: t.__setitem__(0, t[0] + s)),
         ):
             result = n.wait(self.PR)
         self.assertIn("timed out after 60 min", result[1])
@@ -4461,7 +4511,7 @@ class ShipLimits(unittest.TestCase):
         n = self.night()
         n.wait = mock.Mock(return_value=("conflict", None))
         wt = Path(tempfile.mkdtemp())
-        with mock.patch.object(nf, "run", mock.Mock(return_value="")):
+        with patch_all("run", mock.Mock(return_value="")):
             _, reason = n.ship(1, wt, "ticket/1-x", "t", "b", {}, lambda pr: None)
         self.assertEqual(reason.kind, "rebase")
         self.assertIn("still conflicts with night/2026-12-06 after 2 tries", reason)
@@ -4476,13 +4526,13 @@ class ShipLimits(unittest.TestCase):
         n.gates_fixed = mock.Mock(return_value=None)
         n.merge = mock.Mock(side_effect=["Head branch was modified. Try again.", None])
         with (
-            mock.patch.object(nf, "run", mock.Mock(return_value="abc")),
-            mock.patch.object(nf, "pause", lambda s: None),
+            patch_all("run", mock.Mock(return_value="abc")),
+            patch_all("pause", lambda s: None),
         ):
             self.assertEqual(n.without_ci(1, Path("."), "u", "abc", {}), ("merged", None))
         self.assertEqual(n.merge.call_count, 2)
         n.merge = mock.Mock(return_value="Repository rule violations")
-        with mock.patch.object(nf, "run", mock.Mock(return_value="abc")):
+        with patch_all("run", mock.Mock(return_value="abc")):
             result, reason = n.without_ci(1, Path("."), "u", "abc", {})
         self.assertEqual((result, reason.kind), ("stop", "unmerged"))
 
@@ -4617,8 +4667,8 @@ class PersonDuringNight(unittest.TestCase):
         n.sources = {}
         green = look("a", check("test"))
         with (
-            mock.patch.object(nf, "pause", lambda s: None),
-            mock.patch.object(nf, "clock", lambda: 0.0),
+            patch_all("pause", lambda s: None),
+            patch_all("clock", lambda: 0.0),
         ):
             n.github.json.side_effect = [green, green, {"body": "the ticket, edited"}]
             result, reason = n.wait(self.PR, 1, own=["a"])
@@ -4680,7 +4730,7 @@ class GhClock(FakeGh):
         def seconds():  # the fake clock as clock() gives it
             return (self.clock[0] - self.T0).total_seconds()
 
-        p = mock.patch.object(nf, "clock", seconds)
+        p = patch_all("clock", seconds)
         p.start()
         self.addCleanup(p.stop)
         self.n = fix_night()
@@ -4740,7 +4790,7 @@ class MergeAfterGreen(GhClock):
 
     def test_pending_never_merges(self):
         self.answers(*[pr_view("aaa", check("test", "pending"))] * 7)
-        with mock.patch.object(nf, "POLL", 600):
+        with patch_all("POLL", 600):
             result = self.n.wait(self.PR)
         self.assertEqual(result[0], "stop")
         self.assertIn("timed out after 60 min", result[1])
@@ -4804,7 +4854,7 @@ class MergeAfterGreen(GhClock):
 
     def test_no_checks_at_all_never_merges_in_the_wait(self):
         self.answers(*[pr_view("aaa")] * 7)
-        with mock.patch.object(nf, "POLL", 60):
+        with patch_all("POLL", 60):
             self.assertEqual(self.n.wait(self.PR), ("no-ci", "aaa"))
         self.assertEqual(self.merges(), [])
         self.assertGreaterEqual(nf.clock(), nf.NO_CI_WAIT)
@@ -4813,7 +4863,7 @@ class MergeAfterGreen(GhClock):
         self.n.cfg["requiredChecks"] = ["e2e"]
         self.n.sources["requiredChecks"] = "ruleset"
         self.answers(*[pr_view("aaa", check("test", "pass"))] * 7)
-        with mock.patch.object(nf, "POLL", 600):
+        with patch_all("POLL", 600):
             result = self.n.wait(self.PR)
         self.assertIn("timed out", result[1])
         self.assertEqual(self.merges(), [])
@@ -4880,7 +4930,7 @@ class RepoAndHome(GhClock):
         claude.write_text(f"#!{sys.executable}\nprint('{{\"loggedIn\": true}}')\n")
         claude.chmod(0o755)
         for p in (
-            mock.patch.object(nf, "repo_top", lambda: self.top),
+            patch_all("repo_top", lambda: self.top),
             mock.patch.object(nf.os, "chdir", lambda path: None),
             mock.patch.object(nf.Path, "home", lambda: self.home),
         ):
@@ -4923,7 +4973,7 @@ class FreshRepo(RepoAndHome):
         self.assertEqual(n.methods[0], "rebase")
         self.assertEqual(n.no_ci_wait, nf.NO_CI_WAIT)
         n.rebase = mock.Mock(return_value=None)
-        with mock.patch.object(nf, "run", lambda *c, cwd=None: ""):
+        with patch_all("run", lambda *c, cwd=None: ""):
             pr, reason = n.ship(1, self.top, "ticket/1-x", "t", "b", [], lambda pr: None)
         self.assertEqual((pr, reason), (self.PR, None))
         calls = self.calls()
@@ -4951,8 +5001,8 @@ class FreshRepo(RepoAndHome):
         n.rebase = mock.Mock(return_value=None)
         n.record = mock.Mock()
         with (
-            mock.patch.object(nf, "run", lambda *c, cwd=None: "abc" if "rev-parse" in c else ""),
-            mock.patch.object(nf, "POLL", 30),
+            patch_all("run", lambda *c, cwd=None: "abc" if "rev-parse" in c else ""),
+            patch_all("POLL", 30),
         ):
             pr, reason = n.ship(1, self.top, "ticket/1-x", "t", "b", [], lambda pr: None)
         self.assertEqual((pr, reason), (self.PR, None))
@@ -4972,7 +5022,7 @@ class FreshRepo(RepoAndHome):
         n = self.n
         n.cfg["gates"] = ["false"]
         n.cfg["maxFixTries"] = 0
-        with mock.patch.object(nf, "run", lambda *c, cwd=None: "abc"):
+        with patch_all("run", lambda *c, cwd=None: "abc"):
             result = n.without_ci("night", self.top, self.PR, "abc", [])
         self.assertEqual(result[0], "stop")
         self.assertIn("gate `false` failed", result[1])
@@ -5075,9 +5125,9 @@ class NeverUntested(GhClock):
         n = fix_night()
         n.repo = "o/app"
         with (
-            mock.patch.object(nf, "run", lambda *c, cwd=None: '{"loggedIn": true}'),
-            mock.patch.object(nf, "gh_json", lambda *a, **k: 0),
-            mock.patch.object(nf, "repo_top", lambda: self.wt),
+            patch_all("run", lambda *c, cwd=None: '{"loggedIn": true}'),
+            patch_all("gh_json", lambda *a, **k: 0),
+            patch_all("repo_top", lambda: self.wt),
             self.assertRaises(SystemExit) as e,
         ):
             n.preflight()
@@ -5150,7 +5200,7 @@ class Resume(RepoAndHome):
             {"stdout": '{"nameWithOwner": "o/app"}'},  # with the repo's merge settings
             {"stdout": "[]"},  # the ruleset for the night's branch
         )
-        with mock.patch.object(nf, "night_running", lambda results: None):
+        with patch_all("night_running", lambda results: None):
             return nf.start_night(resume=resume)
 
     def test_after_midnight_resume_continues_the_cut_off_night(self):
@@ -5222,8 +5272,8 @@ class Resume(RepoAndHome):
         ps = subprocess.CompletedProcess([], 0, "python3 /x/bin/night-flow start\n", "")
         real = nf.try_run
         with (
-            mock.patch.object(nf, "alive", lambda pid: True),
-            mock.patch.object(nf, "try_run", lambda *a, **k: ps if a[0] == "ps" else real(*a)),
+            patch_all("alive", lambda pid: True),
+            patch_all("try_run", lambda *a, **k: ps if a[0] == "ps" else real(*a)),
             self.assertRaises(SystemExit) as e,
         ):
             nf.start_night(resume=True)
@@ -5233,8 +5283,8 @@ class Resume(RepoAndHome):
         )
         reused = subprocess.CompletedProcess([], 0, "/usr/bin/some-app\n", "")
         with (
-            mock.patch.object(nf, "alive", lambda pid: True),
-            mock.patch.object(nf, "try_run", lambda *a, **k: reused),
+            patch_all("alive", lambda pid: True),
+            patch_all("try_run", lambda *a, **k: reused),
         ):
             self.assertIsNone(nf.night_running({"_night": {"pid": 4242}}))
 
@@ -5269,7 +5319,7 @@ class Resume(RepoAndHome):
         def try_run(*a, **k):  # gh goes to the fake gh; git is only written down
             return real(*a, **k) if a[0] == "gh" else git.append(" ".join(a))
 
-        with mock.patch.object(nf, "try_run", try_run):
+        with patch_all("try_run", try_run):
             n.retry_cut_off()
         self.assertEqual(
             self.calls(),
@@ -5362,9 +5412,9 @@ class BudgetCap(unittest.TestCase):
         n.build_ticket = lambda i: build(i) if i["number"] == 1 else merged_now(n, 2)
         gh = mock.Mock(return_value="")
         with (
-            mock.patch.object(nf, "agent_cmd", agent_printing(BUDGET)),
-            mock.patch.object(nf, "gh_json", lambda *a, **k: []),
-            mock.patch.object(nf, "gh", gh),
+            patch_all("agent_cmd", agent_printing(BUDGET)),
+            patch_all("gh_json", lambda *a, **k: []),
+            patch_all("gh", gh),
         ):
             n.run()
         self.assertEqual(n.results["1"]["status"], "stopped")
@@ -5380,9 +5430,9 @@ class BudgetCap(unittest.TestCase):
         n.claude.side_effect = nf.TicketStop("review agent run hit maxBudgetUsd ($5)")
         issue = {"number": 3, "title": "t3", "body": "", "comments": [], "parent": None}
         with (
-            mock.patch.object(nf, "run", fake_git),
-            mock.patch.object(nf, "try_run", mock.Mock()),
-            mock.patch.object(nf, "gh_json", lambda *a, **k: issue),
+            patch_all("run", fake_git),
+            patch_all("try_run", mock.Mock()),
+            patch_all("gh_json", lambda *a, **k: issue),
         ):
             n.review()
         report = nf.render_report(n.state)
@@ -5398,7 +5448,7 @@ class BudgetCap(unittest.TestCase):
         n = Terminal.night(Terminal())
         signed_out = {"is_error": True, "result": "Not logged in · Please run /login"}
         with (
-            mock.patch.object(nf, "agent_cmd", agent_printing(signed_out)),
+            patch_all("agent_cmd", agent_printing(signed_out)),
             self.assertRaises(RuntimeError) as e,
         ):
             n.claude(1, n.wt, "x", "build")
@@ -5459,8 +5509,8 @@ class UsageLimit(unittest.TestCase):
             self.clock[0] += datetime.timedelta(seconds=seconds)
 
         for p in (
-            mock.patch.object(nf, "now", lambda: self.clock[0]),
-            mock.patch.object(nf, "pause", pause),
+            patch_all("now", lambda: self.clock[0]),
+            patch_all("pause", pause),
         ):
             p.start()
             self.addCleanup(p.stop)
@@ -5469,7 +5519,7 @@ class UsageLimit(unittest.TestCase):
     def test_a_reset_before_the_deadline_waits_and_runs_again(self):
         n = self.night("07:00")
         five = int(datetime.datetime(2026, 12, 7, 5, 0).timestamp())
-        with mock.patch.object(nf, "agent_cmd", agent_printing(limited(five), DONE_OUT)):
+        with patch_all("agent_cmd", agent_printing(limited(five), DONE_OUT)):
             out = n.claude(1, n.wt, "x", "build")
         self.assertEqual(out["status"], "done")
         self.assertIn(
@@ -5483,8 +5533,8 @@ class UsageLimit(unittest.TestCase):
         five = int(datetime.datetime(2026, 12, 7, 5, 0).timestamp())
         n.build_ticket = lambda i: n.claude(1, n.wt, "x", "build")
         with (
-            mock.patch.object(nf, "agent_cmd", agent_printing(limited(five))),
-            mock.patch.object(nf, "gh", mock.Mock(return_value="")),
+            patch_all("agent_cmd", agent_printing(limited(five))),
+            patch_all("gh", mock.Mock(return_value="")),
         ):
             n.work(issue(1))
         reason = "usage limit, resets at 05:00, after the deadline 04:30"
@@ -5497,7 +5547,7 @@ class UsageLimit(unittest.TestCase):
         n = self.night()
         later = int(datetime.datetime(2026, 12, 9, 15, 0).timestamp())
         with (
-            mock.patch.object(nf, "agent_cmd", agent_printing(limited(later))),
+            patch_all("agent_cmd", agent_printing(limited(later))),
             self.assertRaises(nf.NightStop) as e,
         ):
             n.claude(1, n.wt, "x", "build")
@@ -5517,8 +5567,8 @@ class UsageLimit(unittest.TestCase):
 
         n.build_ticket = build_ticket
         with (
-            mock.patch.object(nf, "gh_json", lambda *a, **k: []),
-            mock.patch.object(nf, "POLL", 0.02),
+            patch_all("gh_json", lambda *a, **k: []),
+            patch_all("POLL", 0.02),
         ):
             n.run()
         self.assertGreaterEqual(n.started[2] - n.started[1], 0.35)
@@ -5847,7 +5897,7 @@ class TicketRecordInANight(unittest.TestCase):
         n = self.night()
         n.tickets.stopped_by_you(1)
         gh = mock.Mock(return_value="")
-        with mock.patch.object(nf, "gh", gh):
+        with patch_all("gh", gh):
             n.skip(1, nf.Reason("ci", "CI still red"))  # the ticket's thread ends late
         gh.assert_not_called()  # no comment, no label
         n.ship = mock.Mock(return_value=("https://pr/1", None))  # its PR merged as it stopped
@@ -5863,10 +5913,10 @@ class TicketRecordInANight(unittest.TestCase):
         }
         n.review = n.clear_worktrees = n.clear_tmp = lambda *a: None
         n.view = nf.View(live=False)
-        with mock.patch.object(nf, "render_report", lambda state: ""):
+        with patch_all("render_report", lambda state: ""):
             self.assertEqual(n.finish(), 1)
         n.results = {"1": {"status": "merged"}}
-        with mock.patch.object(nf, "render_report", lambda state: ""):
+        with patch_all("render_report", lambda state: ""):
             self.assertEqual(n.finish(review=False), 0)
 
     def test_a_ticket_is_recorded_before_it_is_assigned(self):
@@ -5886,7 +5936,7 @@ class TicketRecordInANight(unittest.TestCase):
         # a resumed night clears it: unassigned, its record dropped, run again from the start
         n.github = mock.Mock()
         n.warn = lambda *a, **k: None
-        with mock.patch.object(nf, "try_run", mock.Mock()):
+        with patch_all("try_run", mock.Mock()):
             n.retry_cut_off()
         n.github.quiet.assert_any_call("issue", "edit", "7", "--remove-assignee", "@me")
         self.assertNotIn("7", json.loads((n.state / "results.json").read_text()))
@@ -5902,7 +5952,7 @@ class CleanNight(unittest.TestCase):
         (state / "report.md").write_text("# night-flow report")
         (state / "morning-risk.md").write_text("# risk")
         git = mock.Mock()
-        with mock.patch.object(nf, "try_run", git):
+        with patch_all("try_run", git):
             out = nf.clean_night(state)
         self.assertEqual(sorted(f.name for f in state.iterdir()), ["morning-risk.md", "report.md"])
         self.assertIn(
