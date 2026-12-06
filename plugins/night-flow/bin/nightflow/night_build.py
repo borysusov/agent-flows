@@ -49,9 +49,13 @@ from .workspace import (
     added_lines,
     calm_text,
     close_worktree,
+    copy_files,
     head,
     open_worktree,
     protected_md,
+    repo_top,
+    setup_env,
+    worktree_env,
 )
 
 
@@ -214,11 +218,13 @@ class BuildMixin:
         return out["findings"]
 
     def run_setup(self, wt):
-        """Run the config's `setup` in a new worktree; return why it failed, or None."""
+        """Copy `copyFiles` into a new worktree and run the config's `setup` there; return why
+        it failed, or None. A path not copied is a warning."""
+        self.copy_files(wt)
         if not self.cfg["setup"]:
             return None
         self.view.step("running setup")
-        r = try_run(self.cfg["setup"], cwd=wt)
+        r = try_run(self.cfg["setup"], cwd=wt, env=setup_env(wt))
         if not r.returncode:
             return None
         return Reason("setup", f"setup failed: {r.stdout[-500:]}{r.stderr[-500:]}")
@@ -333,6 +339,15 @@ class BuildMixin:
         self.give_baseline(wt)
         return None
 
+    def copy_files(self, wt):
+        """The `copyFiles` from the checkout into the worktree `wt`, once per night warning
+        about each one it can't copy."""
+        warned = self.__dict__.setdefault("copy_warned", set())
+        for line in copy_files(repo_top(), wt, self.cfg["copyFiles"]):
+            if line not in warned:
+                warned.add(line)
+                self.warn(f"WARNING: copyFiles: not copied: {line}", kind="config")
+
     def give_baseline(self, wt):
         """The default branch's failures before tonight, if any, into the worktree `wt`."""
         found = self.state / ALREADY_FAILING
@@ -363,8 +378,10 @@ class BuildMixin:
     def baseline_run(self, wt, cmds):
         setup = [self.cfg["setup"]] if self.cfg["setup"] else []
         end, result = clock() + BASELINE_LIMIT, {"ran": [], "failing": None}
+        self.copy_files(wt)
         for cmd in setup + cmds:
-            code, output = timed_run(cmd, wt, max(1, end - clock()))
+            env = setup_env(wt) if cmd in setup else worktree_env(wt)
+            code, output = timed_run(cmd, wt, max(1, end - clock()), env)
             result["ran"].append(cmd)
             if code is None:
                 self.warn(

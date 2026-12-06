@@ -232,12 +232,15 @@ def awake_problem(platform=sys.platform, which=shutil.which):
     )
 
 
-def timed_run(cmd, cwd, limit):
+def timed_run(cmd, cwd, limit, env=None):
     """Run the shell command `cmd` (a gate or setup from the config) for at most `limit`
-    seconds. Return (returncode, output); returncode None when it was cut off, after the
-    command and every process it started were stopped."""
+    seconds, `env` added to its environment (a None value takes a variable out). Return
+    (returncode, output); returncode None when it was cut off, after the command and every
+    process it started were stopped."""
+    env = {k: v for k, v in {**os.environ, **(env or {})}.items() if v is not None}
     p = subprocess.Popen(  # noqa: S602  a test command from the config runs through the shell
         cmd,
+        env=env,
         shell=True,
         cwd=cwd,
         stdout=subprocess.PIPE,

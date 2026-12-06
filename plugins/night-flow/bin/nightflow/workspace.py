@@ -10,9 +10,57 @@ import sys
 import time
 from pathlib import Path
 
-from .core import NIGHT, elapsed, run, try_run
+from .core import NIGHT, VENV, elapsed, run, try_run
 from .github import gh_json
 from .settings import repo_dir
+
+
+def worktree_env(wt, environ=None):
+    """What a command in the worktree `wt` runs with, on top of the environment: never the
+    owner's active venv, whose packages may import the main checkout's code; once its setup
+    made the worktree's own VENV, that venv first on PATH and the worktree's code on
+    PYTHONPATH (#116). A None value takes a variable out."""
+    environ = os.environ if environ is None else environ
+    owner = environ.get("VIRTUAL_ENV")
+    path = [
+        p
+        for p in environ.get("PATH", "").split(os.pathsep)
+        if p and not (owner and Path(p) == Path(owner) / "bin")
+    ]
+    venv = Path(wt) / VENV
+    if not (venv / "bin" / "python").exists():
+        return {"VIRTUAL_ENV": None, "PATH": os.pathsep.join(path)}
+    # its own code first, also from a test file in a subfolder (src/ for a src layout)
+    code = [str(d) for d in (Path(wt), Path(wt) / "src") if d.is_dir()]
+    return {
+        "VIRTUAL_ENV": str(venv),
+        "PATH": os.pathsep.join([str(venv / "bin"), *path]),
+        "PYTHONPATH": os.pathsep.join(code),
+    }
+
+
+def setup_env(wt):
+    """worktree_env() for `setup`: poetry makes its venv in the worktree, like uv and pip."""
+    return {**worktree_env(wt), "POETRY_VIRTUALENVS_IN_PROJECT": "true"}
+
+
+def copy_files(top, wt, paths):
+    """Copy each of `paths` (the copyFiles setting) from the checkout `top` into the worktree
+    `wt`. A path git doesn't ignore would show as a change the agent left, and could be
+    committed: it isn't copied. Return a line for each path not copied."""
+    left = []
+    for rel in paths:
+        src, dest = Path(top) / rel, Path(wt) / rel
+        if not src.exists():
+            left.append(f"{rel} (not in the checkout)")
+        elif try_run("git", "check-ignore", "-q", rel, cwd=top).returncode:
+            left.append(f"{rel} (git doesn't ignore it)")
+        elif src.is_dir():
+            shutil.copytree(src, dest, symlinks=True, dirs_exist_ok=True)
+        else:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dest)
+    return left
 
 
 def exclude_night_folder():
@@ -20,9 +68,11 @@ def exclude_night_folder():
     repo's info/exclude, on every path that makes a worktree for an agent."""
     exclude = Path(run("git", "rev-parse", "--git-path", "info/exclude"))
     exclude.parent.mkdir(parents=True, exist_ok=True)
-    if ".night-flow/" not in (exclude.read_text() if exclude.exists() else ""):
-        with open(exclude, "a") as f:
-            f.write("\n.night-flow/\n")
+    have = exclude.read_text() if exclude.exists() else ""
+    for folder in (".night-flow/", f"/{VENV}/"):  # a Python worktree's venv, too (#116)
+        if folder not in have.splitlines():
+            with open(exclude, "a") as f:
+                f.write(f"\n{folder}\n")
 
 
 def in_night(wt, root):

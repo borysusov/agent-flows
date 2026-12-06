@@ -17,7 +17,7 @@ CI on GitHub is optional: a PR merges when its checks pass, and a PR with no CI 
 You rarely need any. Each setting comes from the last place that sets it:
 
 1. the default;
-2. what night-flow finds itself: `requiredChecks` from a ruleset or classic branch protection on the night branch, `setup` from the lockfile at the repo's root (`pnpm-lock.yaml`: `pnpm install`, `package-lock.json`: `npm ci`, `yarn.lock`: `yarn install --frozen-lockfile`);
+2. what night-flow finds itself: `requiredChecks` from a ruleset or classic branch protection on the night branch, `setup` from the lockfile at the repo's root (`pnpm-lock.yaml`: `pnpm install`, `package-lock.json`: `npm ci`, `yarn.lock`: `yarn install --frozen-lockfile`, `uv.lock`: `uv sync`, `poetry.lock`: `poetry install`, `requirements*.txt` or `pyproject.toml`: a `.venv` and `pip install`);
 3. `.night-flow.json` at the repo's root, if your team commits one. Nothing asks for it;
 4. `~/.night-flow/config.json`, this machine's settings for every repo. It may hold only `cap`, `model`, `models`, `maxBudgetUsd` and `deadline`;
 5. `~/.night-flow/<owner>-<repo>/config.json`, this repo's settings on this machine. Any key. `night-flow config set <key> <value>` writes it (the value as JSON, or a plain string; `null` removes the key);
@@ -31,7 +31,8 @@ You rarely need any. Each setting comes from the last place that sets it:
 |---|---|---|
 | `requiredChecks` | every GitHub Actions check on the PR | Checks a PR waits for. Set in a file, only these count, from any app. From a ruleset or branch protection, they count on top of the Actions checks. Other apps' checks (Codecov, Vercel) are shown on the board and in the report but don't hold a merge or get a fix run |
 | `label` | `"night-flow:tonight"` | Marks tonight's tickets. Prep adds it |
-| `setup` | `""` | Run once in each new worktree. If it fails on a ticket, the night stops |
+| `setup` | `""` | Run once in each new worktree. Found from a lockfile at the repo's root: pnpm, npm or yarn; `uv.lock` (`uv sync`), `poetry.lock` (`poetry install`), `requirements*.txt` or `pyproject.toml` (a venv and `pip install`). A Python setup makes the worktree its own `.venv`, and the agents, gates and tests run with it, never with your own venv. If it fails on a ticket, the night stops |
+| `copyFiles` | `[]` | Git-ignored files the tests need (`[".env"]`), copied from your checkout into each new worktree. A path git doesn't ignore isn't copied, with a warning |
 | `gates` | `[]` | Commands that must pass after the code and after each CI fix. On a PR with no CI, they're its tests |
 | `cap` | `2` | Tickets at once on the machine. A ticket whose PR waits on CI doesn't count |
 | `model` | `"claude-opus-5-5"` | Model for any role not in `models` |
