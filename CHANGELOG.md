@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.4.17
+
+- `PRINCIPLES.md` holds what every night-flow change keeps: deterministic, zero setup, prep says how to run, a designed UI, no pollution, quality without waste. AGENTS.md points reviews at it (#126).
+
 ## 0.4.16
 
 - Both READMEs say the same about CI: optional; a PR with no CI runs the repo's tests on this machine, and with nothing to run it never merges. Prep checks that the owner's own shell finds the short command and, if `~/.local/bin` isn't on their PATH, gives the line to add and the start command with its full path (#125).
