@@ -387,8 +387,13 @@ class Waiting(unittest.TestCase):
         self.assertEqual(n.running, {})
 
 
+GIT_DIR = Path(tempfile.mkdtemp())  # fake_git's .git: its info/exclude
+
+
 def fake_git(*cmd, cwd=None):
     """`run` for the review-fix tests: one commit since `before`, any other git command is fine."""
+    if "--git-path" in cmd:
+        return str(GIT_DIR / cmd[-1])
     return "1" if "rev-list" in cmd else "abc"
 
 
@@ -611,6 +616,14 @@ class ReviewFix(unittest.TestCase):
         self.assertEqual([e[0] for e in n.events], ["setup", "agent"])  # the review, no fix agent
         n.ship.assert_not_called()
         self.assert_all_left(nf.render_report(n.state), "setup failed")
+
+    def test_review_on_a_fresh_clone_keeps_the_night_folder_out_of_git(self):
+        exclude = GIT_DIR / "info" / "exclude"
+        exclude.parent.mkdir(parents=True, exist_ok=True)
+        exclude.write_text("# git ls-files --others --exclude-from=.git/info/exclude\n")
+        self.review([])
+        self.review([])  # a second review adds no second line
+        self.assertEqual(exclude.read_text().splitlines().count(".night-flow/"), 1)
 
     def test_a_stopped_review_still_says_setup_failed(self):
         n = self.night()
@@ -3405,6 +3418,24 @@ class FewerGitHubCalls(unittest.TestCase):
         self.assertEqual(len(lists), 1)
         self.assertLessEqual(len(reads), 4)  # the start, and once after each ticket ends
 
+    def test_the_new_issue_check_reads_the_snapshot_s_queue_limit(self):
+        n = Waiting.night(Waiting(), [1])
+        lists = []
+
+        def gh_json(*a):
+            lists.append(a)
+            return []
+
+        with (
+            mock.patch.object(nf, "gh_json", gh_json),
+            mock.patch.object(nf, "POLL", 0.01),
+            mock.patch.object(nf, "QUEUE_LIMIT", 7),
+        ):
+            n.run()
+        new_issues = [a for a in lists if "--search" in a]
+        self.assertEqual(len(new_issues), 1)
+        self.assertEqual(new_issues[0][new_issues[0].index("--limit") + 1], "7")
+
     def test_one_call_per_pr_poll(self):
         n = fix_night(requiredChecks=["test"])
         green = {
@@ -4221,6 +4252,22 @@ class Resume(RepoAndHome):
             ],
         )
 
+    def test_a_close_comment_after_a_cut_off_night_is_posted_once(self):
+        pr = self.PR + "5"
+        results = {"_night": {"pid": 1}, "5": {"title": "e", "status": "running", "pr": pr}}
+        n = fix_night()
+        n.state, n.lock, n.results = self.night_folder(results=results), threading.Lock(), results
+        n.log = self.logged.append
+        self.answers(
+            {"stdout": '{"state": "MERGED"}'},
+            {"code": 1, "stderr": "HTTP 502: Bad Gateway"},  # the comment may have gone through
+            {},
+        )
+        n.retry_cut_off()
+        closes = [c for c in self.calls() if c.startswith("issue close")]
+        self.assertEqual(closes, [f"issue close 5 --comment Merged into night/2026-12-06 by {pr}."])
+        self.assertEqual(n.results["5"]["status"], "merged")
+
     def test_a_ticket_run_again_is_timed_from_its_last_start(self):
         log = [
             nf.Line(0, "22:00:00", "start #2 b [default]"),
@@ -4588,6 +4635,28 @@ class ConfigKeysInReadme(unittest.TestCase):
         body = [line for line in table.splitlines() if line.startswith("|")][2:]
         rows = {line.split("|")[1].strip().strip("`") for line in body}
         self.assertEqual(rows, set(nf.DEFAULTS), "README Config keys table vs DEFAULTS")
+
+
+class StatusFile(unittest.TestCase):
+    def test_a_write_cut_off_half_way_leaves_the_previous_file_readable(self):
+        path = Path(tempfile.mkdtemp()) / "results.json"
+        nf.write_json(path, {"1": {"status": "merged"}})
+        real = Path.write_text
+
+        def half(self, text):
+            real(self, text[: len(text) // 2])
+            raise KeyboardInterrupt  # Ctrl+C in the middle of the write
+
+        with mock.patch.object(nf.Path, "write_text", half), self.assertRaises(KeyboardInterrupt):
+            nf.write_json(path, {"1": {"status": "merged"}, "2": {"status": "running"}})
+        self.assertEqual(json.loads(path.read_text()), {"1": {"status": "merged"}})
+
+    def test_the_status_file_is_replaced_whole(self):
+        path = Path(tempfile.mkdtemp()) / "results.json"
+        nf.write_json(path, {"1": {}})
+        nf.write_json(path, {"2": {}})
+        self.assertEqual(json.loads(path.read_text()), {"2": {}})
+        self.assertEqual(sorted(x.name for x in path.parent.iterdir()), ["results.json"])
 
 
 if __name__ == "__main__":

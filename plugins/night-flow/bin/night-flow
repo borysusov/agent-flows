@@ -219,6 +219,24 @@ def _exec(cmd, cwd, shell, env=None):
     return r
 
 
+def write_json(path, data):
+    """Write `data` as JSON all at once: to a temporary file beside `path`, then renamed over it,
+    so a write cut off half-way leaves the previous file whole."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2))
+    os.replace(tmp, path)
+
+
+def exclude_night_folder():
+    """Keep the night's service folder (.night-flow/ in each worktree) out of git, through the
+    repo's info/exclude, on every path that makes a worktree for an agent."""
+    exclude = Path(run("git", "rev-parse", "--git-path", "info/exclude"))
+    exclude.parent.mkdir(parents=True, exist_ok=True)
+    if ".night-flow/" not in (exclude.read_text() if exclude.exists() else ""):
+        with open(exclude, "a") as f:
+            f.write("\n.night-flow/\n")
+
+
 def run(*cmd, cwd=None, env=None):
     """Run a command; return its output text. Throw if it fails. `env` adds to its environment."""
     r = _exec(cmd, cwd, shell=False, env=env)
@@ -1877,7 +1895,7 @@ class Night:
     def record(self, n, **fields):
         with self.lock:
             self.results.setdefault(str(n), {}).update(fields)
-            (self.state / "results.json").write_text(json.dumps(self.results, indent=2))
+            write_json(self.state / "results.json", self.results)
 
     def skip(self, n, reason, comment=None):
         """A problem with one ticket: stop that ticket, the rest of the night goes on.
@@ -1905,7 +1923,7 @@ class Night:
             )
         with self.lock:
             self.results.setdefault("_night", {}).setdefault("stops", []).append(reason)
-            (self.state / "results.json").write_text(json.dumps(self.results, indent=2))
+            write_json(self.state / "results.json", self.results)
         self.log(f"NIGHT STOPPED: {reason}")
 
     def too_late(self, at):
@@ -2001,11 +2019,7 @@ class Night:
                 not self.view.live,
             )
         run("git", "fetch", "origin", "--tags")
-        exclude = Path(run("git", "rev-parse", "--git-path", "info/exclude"))
-        exclude.parent.mkdir(parents=True, exist_ok=True)
-        if ".night-flow/" not in (exclude.read_text() if exclude.exists() else ""):
-            with open(exclude, "a") as f:
-                f.write("\n.night-flow/\n")
+        exclude_night_folder()
         snap = self.state / "snapshot.json"
         if not snap.exists():
             issues = gh_json(
@@ -2253,7 +2267,15 @@ class Night:
             n, pr, branch = int(k), r.get("pr"), r.get("branch")
             state = gh_json("pr", "view", pr, "--json", "state")["state"] if pr else None
             if state == "MERGED":
-                gh_quiet("issue", "close", k, "--comment", f"Merged into {self.base} by {pr}.")
+                # a comment that may have gone through is not sent twice
+                gh_quiet(
+                    "issue",
+                    "close",
+                    k,
+                    "--comment",
+                    f"Merged into {self.base} by {pr}.",
+                    retry=False,
+                )
                 self.record(n, status="merged", reason=None)
                 self.log(f"#{n} merged while the night was cut off")
                 continue
@@ -2269,7 +2291,7 @@ class Night:
             gh_quiet("issue", "edit", k, "--remove-assignee", "@me")
             with self.lock:
                 self.results.pop(k)
-                (self.state / "results.json").write_text(json.dumps(self.results, indent=2))
+                write_json(self.state / "results.json", self.results)
             self.warn(f"#{n} was cut off: running it again from the start")
 
     def due(self, checked, key):
@@ -2295,7 +2317,7 @@ class Night:
                 "--json",
                 "number",
                 "--limit",
-                "500",
+                str(QUEUE_LIMIT),
             )
             if new:
                 self.stop_night(
@@ -2370,6 +2392,7 @@ class Night:
             merged = [k for k, v in self.results.items() if v.get("status") == "merged"]
             self.view.step("setting up the review")
             run("git", "fetch", "origin", "--tags", self.base)
+            exclude_night_folder()  # `review` on a clone where `start` never ran
             wt = self.state / "wt" / "review"
             try_run("git", "worktree", "remove", "--force", str(wt))
             run("git", "worktree", "prune")
