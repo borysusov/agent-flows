@@ -1,8 +1,10 @@
 """Run: python3 -m unittest discover -s plugins/night-flow/bin"""
 
+import contextlib
 import datetime
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
 import subprocess
@@ -718,6 +720,86 @@ class Deadline(unittest.TestCase):
             self.assertIsNotNone(nf.config_error({**nf.DEFAULTS, "deadline": bad}), bad)
         for ok in (None, "07:00", "23:59"):
             self.assertIsNone(nf.config_error({**nf.DEFAULTS, "deadline": ok}), ok)
+
+
+class Launcher(unittest.TestCase):
+    """`night-flow setup` against a fake plugin cache and a fake home, never the real ones."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.home = self.root / "home"
+        self.bin = self.home / ".local" / "bin"
+        self.versions = self.root / "cache" / "agent-flows" / "night-flow"
+
+    def add(self, version):
+        exe = self.versions / version / "bin" / "night-flow"
+        exe.parent.mkdir(parents=True)
+        exe.write_text(f"import sys\nprint('{version}', *sys.argv[1:])\n")
+        return exe.parent.parent
+
+    def setup(self, plugin, path):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = nf.setup(plugin, self.home, path)
+        return code, out.getvalue()
+
+    def launch(self, *args):
+        return subprocess.run(
+            [str(self.bin / "night-flow"), *args], check=True, capture_output=True, text=True
+        ).stdout
+
+    def test_runs_the_newest_version_also_after_an_update(self):
+        for v in ("0.2.0", "0.10.0", "0.9.1"):
+            self.add(v)
+        code, out = self.setup(self.versions / "0.2.0", str(self.bin))
+        self.assertEqual(code, 0)
+        self.assertNotIn("PATH", out)
+        self.assertEqual(self.launch("start"), "0.10.0 start\n")
+        self.add("0.11.0")  # a plugin update; setup does not run again
+        self.assertEqual(self.launch("start"), "0.11.0 start\n")
+
+    def test_says_when_local_bin_is_not_on_path(self):
+        code, out = self.setup(self.add("0.2.0"), "/usr/bin:/bin")
+        self.assertEqual(code, 0)
+        self.assertIn("~/.local/bin is not on your PATH", out)
+
+    def test_a_plugin_outside_the_cache_runs_itself(self):
+        plugin = self.root / "checkout" / "plugins" / "night-flow"
+        (plugin / "bin").mkdir(parents=True)
+        (plugin / "bin" / "night-flow").write_text("print('checkout')\n")
+        self.setup(plugin, str(self.bin))
+        self.assertEqual(self.launch(), "checkout\n")
+
+    def test_never_overwrites_another_night_flow(self):
+        self.bin.mkdir(parents=True)
+        (self.bin / "night-flow").write_text("#!/bin/sh\necho mine\n")
+        self.assertEqual(self.setup(self.add("0.2.0"), str(self.bin))[0], 1)
+        self.assertEqual((self.bin / "night-flow").read_text(), "#!/bin/sh\necho mine\n")
+        # its own launcher it rewrites
+        (self.bin / "night-flow").unlink()
+        self.setup(self.versions / "0.2.0", str(self.bin))
+        self.assertEqual(self.setup(self.versions / "0.2.0", str(self.bin))[0], 0)
+
+
+class KeepAwake(unittest.TestCase):
+    def test_on_a_mac_caffeinate_lives_as_long_as_this_process(self):
+        popen = mock.Mock()
+        nf.keep_awake("darwin", popen)
+        popen.assert_called_once_with(["caffeinate", "-i", "-w", str(os.getpid())])
+
+    def test_elsewhere_nothing(self):
+        popen = mock.Mock()
+        nf.keep_awake("linux", popen)
+        popen.assert_not_called()
+
+    def test_start_keeps_the_mac_awake(self):
+        with (
+            mock.patch.object(nf, "keep_awake") as awake,
+            mock.patch.object(nf, "Night") as night,
+        ):
+            night.return_value.run.return_value = 0
+            self.assertEqual(nf.main(["night-flow", "start"]), 0)
+        awake.assert_called_once_with()
 
 
 class Guard(unittest.TestCase):
