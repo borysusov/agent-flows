@@ -1489,6 +1489,9 @@ class KeepAwake(unittest.TestCase):
         nf.keep_awake("linux", popen)
         popen.assert_not_called()
 
+    def test_a_mac_without_caffeinate_runs_the_night_anyway(self):
+        nf.keep_awake("darwin", mock.Mock(side_effect=FileNotFoundError("caffeinate")))
+
     def test_start_keeps_the_mac_awake(self):
         with (
             mock.patch.object(nf, "need_repo"),
