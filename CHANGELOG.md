@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.4.18
+
+- Every stop and notable event carries its kind from where it happens, and the report's Gaps read the kind instead of guessing from the words: `results.json` keeps a stop's `kind` next to its `reason`, and the night's stops a `kinds` map; a `night.log` line is the time, an optional `[kind]` tag, then the text. A fix or rebase agent that changes the acceptance tests now shows as "tests changed" (it showed as CI, gate or rebase), and a PR closed without merging as "PR closed by a person". The old word tables stay only for older nights, per line and per reason, so a night with mixed versions renders right. The morning retro reads the kinds, with the same fallback. The Gaps text for a test-guard stop names both cases, a wrong guard and a weakened test, and blames neither (#141, #123).
+
 ## 0.4.17
 
 - `PRINCIPLES.md` holds what every night-flow change keeps: deterministic, zero setup, prep says how to run, a designed UI, no pollution, quality without waste. AGENTS.md points reviews at it (#126).

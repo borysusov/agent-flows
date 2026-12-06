@@ -188,6 +188,30 @@ class Stopped(BaseException):
     handlers that stop a ticket or the night on any error don't catch it."""
 
 
+class Reason(str):
+    """A stop's text, word for word what is printed and commented, and its kind: a GAPS key the
+    report files it under, given where the stop happens instead of guessed from its words."""
+
+    def __new__(cls, kind, text):
+        r = super().__new__(cls, text)
+        # a kind with no gap entry is a typo here (a test checks every one): a live night
+        # files it under the catch-all instead of crashing
+        r.kind = kind if kind in GAPS else "stop"
+        return r
+
+
+def reason_of(e):
+    """The Reason a TicketStop or NightStop carries; an older plain text gets its kind from
+    its words."""
+    arg = e.args[0] if e.args else ""
+    return arg if isinstance(arg, Reason) else Reason(stop_kind(str(arg)), str(arg))
+
+
+def crash(text):
+    """An unexpected error's reason: "github" when GitHub's rate limit is in its words."""
+    return Reason("github" if RATE_LIMITED.search(text) else "crash", text)
+
+
 class NightStop(RuntimeError):
     """Stop the night with this plain reason, e.g. a limit that resets after the deadline."""
 
@@ -743,7 +767,9 @@ def gh(*args, retry=True):
             until = now() + datetime.timedelta(seconds=seconds)
             late = GH_WAIT["too_late"](until)
             if late:
-                raise NightStop(f"GitHub rate limit, resets at {until:%H:%M}{late}")
+                raise NightStop(
+                    Reason("github", f"GitHub rate limit, resets at {until:%H:%M}{late}")
+                )
             wait = f"GitHub rate limit, retrying at {until:%H:%M}"
             GH_WAIT["log"](wait)
             with GH_WAIT["waiting"](wait):
@@ -1853,7 +1879,11 @@ class Night:
         self.view = View()  # what each ticket is doing now, and the terminal
         for r in read_runs(self.state):  # an earlier start of this night's runs
             self.view.spend(int(r.key) if r.key.isdigit() else r.key, r.cost)
-        GH_WAIT.update(log=self.log, too_late=self.too_late, waiting=self.view.waiting)
+        GH_WAIT.update(
+            log=lambda msg: self.log(msg, kind="github"),
+            too_late=self.too_late,
+            waiting=self.view.waiting,
+        )
         self.running = {}  # number -> slot(): its lane, or SOLO
         self.wake = threading.Event()  # a ticket thread ended: the loop need not sleep out its poll
         self.results = self._load_results()
@@ -1866,26 +1896,27 @@ class Night:
         self.stopping = False  # Ctrl+C: no new agent starts
 
     # -- bookkeeping ---------------------------------------------------------
-    def log(self, msg, terminal=True):
-        """A timed line to night.log, and to the terminal unless the live view shows it."""
-        line = f"{datetime.datetime.now():%H:%M:%S} {msg}"
+    def log(self, msg, terminal=True, kind=None):
+        """A timed line to night.log, and to the terminal unless the live view shows it. A
+        notable event's `kind` (a GAPS key) goes in night.log after the time, as "[ci]"."""
+        at = f"{datetime.datetime.now():%H:%M:%S}"
         if terminal:
-            self.view.print(line)
+            self.view.print(f"{at} {msg}")
+        if kind not in GAPS:  # a typo (a test checks every kind): untagged, sorted by its words
+            kind = None
+        tag = f"[{kind}] " if kind else ""
         with self.lock, open(self.state / "night.log", "a") as f:
-            f.write(line + "\n")
+            f.write(f"{at} {tag}{msg}\n")
 
-    def note(self, line, warn=False):
+    def note(self, line, warn=False, kind=None):
         """A log line that also shows on the board under this thread's ticket (#103), without
         its leading "#<n> "; `warn` marks it yellow, and keeps it on a merged ticket."""
-        self.log(line)
+        self.log(line, kind=kind)
         self.view.note(self.view.key(), re.sub(r"^#\d+ ", "", line), warn)
 
-    def warn(self, line, terminal=True):
+    def warn(self, line, terminal=True, kind=None):
         """A log line about the whole night that also shows under the board's header."""
-        if terminal:
-            self.log(line)
-        else:
-            self.log(line, terminal)
+        self.log(line, terminal, kind=kind)
         self.view.warn(re.sub(r"^WARNING: ", "", line))
 
     def _load_results(self):
@@ -1899,9 +1930,11 @@ class Night:
 
     def skip(self, n, reason, comment=None):
         """A problem with one ticket: stop that ticket, the rest of the night goes on.
-        Tickets it blocks stay blocked, because it stays open."""
-        self.log(f"TICKET STOPPED: #{n} {reason}")
-        self.record(n, status="stopped", reason=reason)
+        Tickets it blocks stay blocked, because it stays open. `reason` is a Reason: its kind
+        goes to results.json next to the text."""
+        kind = getattr(reason, "kind", None) or stop_kind(reason)
+        self.log(f"TICKET STOPPED: #{n} {reason}", kind=kind)
+        self.record(n, status="stopped", reason=reason, kind=kind)
         gh_quiet(
             "issue",
             "comment",
@@ -1915,6 +1948,7 @@ class Night:
 
     def stop_night(self, reason, n=None):
         """A problem with the whole night (setup, claude -p itself, new issues): start no new tickets."""
+        kind = getattr(reason, "kind", None) or stop_kind(reason)
         with self.lock:
             self.stops.append(reason)
         if n:
@@ -1922,9 +1956,11 @@ class Night:
                 n, reason, f"night-flow stopped the night ({self.base}) on this ticket:\n\n{reason}"
             )
         with self.lock:
-            self.results.setdefault("_night", {}).setdefault("stops", []).append(reason)
+            night = self.results.setdefault("_night", {})
+            night.setdefault("stops", []).append(reason)
+            night.setdefault("kinds", {})[reason] = kind  # stop text -> kind
             write_json(self.state / "results.json", self.results)
-        self.log(f"NIGHT STOPPED: {reason}")
+        self.log(f"NIGHT STOPPED: {reason}", kind=kind)
 
     def too_late(self, at):
         """Why waiting until `at` for a limit to reset would end the night instead (the tail of
@@ -1946,7 +1982,8 @@ class Night:
             )
         if os.environ.get("ANTHROPIC_API_KEY"):
             self.warn(
-                "WARNING: ANTHROPIC_API_KEY is set; claude -p will bill the API, not your subscription"
+                "WARNING: ANTHROPIC_API_KEY is set; claude -p will bill the API, not your subscription",
+                kind="config",
             )
         workflows = gh_json("api", f"repos/{self.repo}/actions/workflows", "--jq", ".total_count")
         if not workflows and not self.cfg["requiredChecks"]:
@@ -2116,7 +2153,7 @@ class Night:
         with self.lock, open(self.state / "night.log", "a") as f:
             f.write("".join(traceback.format_exception(type(e), e, e.__traceback__)))
         # no full path: the reason also goes into comments on the issues
-        reason = f"unexpected error: {str(e)[-300:]} (traceback in night.log)"
+        reason = crash(f"unexpected error: {str(e)[-300:]} (traceback in night.log)")
         self.stop_night(reason)
         for n in flight:
             self.skip(
@@ -2250,7 +2287,7 @@ class Night:
                 try:
                     started = self.start_ready(snap, woke, checked)
                 except NightStop as e:  # GitHub's rate limit resets too late
-                    self.stop_night(str(e))
+                    self.stop_night(reason_of(e))
             if idle and not started and not (may_start and self.paused()):
                 break
             woke = self.wake.wait(POLL)
@@ -2276,7 +2313,7 @@ class Night:
                     f"Merged into {self.base} by {pr}.",
                     retry=False,
                 )
-                self.record(n, status="merged", reason=None)
+                self.record(n, status="merged", reason=None, kind=None)
                 self.log(f"#{n} merged while the night was cut off")
                 continue
             if state == "OPEN":
@@ -2321,8 +2358,11 @@ class Night:
             )
             if new:
                 self.stop_night(
-                    "new issue(s) created during the night, review them first: "
-                    + ", ".join(f"#{i['number']}" for i in new)
+                    Reason(
+                        "new-issues",
+                        "new issue(s) created during the night, review them first: "
+                        + ", ".join(f"#{i['number']}" for i in new),
+                    )
                 )
                 return []
         with self.lock:
@@ -2411,7 +2451,7 @@ class Night:
             setup_error = self.run_setup(wt)
             note = ""
             if setup_error:
-                self.log(f"review: {setup_error}; reviewing by reading only")
+                self.log(f"review: {setup_error}; reviewing by reading only", kind="review-run")
                 (wt / SETUP_FAILED).write_text(setup_error + "\n")
                 note = f"The review read the code without running the tests: {setup_error}\n\n"
             self.log(f"reviewing {self.base} ({len(merged)} merged tickets)")
@@ -2428,11 +2468,11 @@ class Night:
                     self.fix_review(wt, out["findings"], setup_error)
             except (TicketStop, NightStop) as e:  # the cap, or a usage limit past the deadline
                 if isinstance(e, NightStop):
-                    self.stop_night(str(e))
+                    self.stop_night(reason_of(e))
                 (self.state / "review.md").write_text(f"{note}Review stopped: {e}")
-                self.log(f"review stopped: {e}")
+                self.log(f"review stopped: {e}", kind="review-run")
             except RuntimeError as e:  # a failed review must not lose the night's report
-                self.log(f"review failed: {e}")
+                self.log(f"review failed: {e}", kind="review-run")
             finally:
                 try_run("git", "worktree", "remove", "--force", str(wt))
                 self.close_tmp("night")
@@ -2454,7 +2494,7 @@ class Night:
         except TicketStop as e:  # e.g. the fix agent hit maxBudgetUsd: only the fix stops
             reason = str(e)
         except NightStop as e:
-            self.stop_night(str(e))
+            self.stop_night(reason_of(e))
             reason = str(e)
         except Exception as e:  # a failed fix must not lose the night's report
             reason = f"error: {e}"
@@ -2604,13 +2644,13 @@ class Night:
                 pass  # Ctrl+C: stopped_by_you reports it
             except TicketStop as e:  # e.g. an agent run hit maxBudgetUsd
                 if not self.stopping:
-                    self.skip(n, str(e))
+                    self.skip(n, reason_of(e))
             except NightStop as e:  # a plain reason, e.g. a limit that resets after the deadline
                 if not self.stopping:
-                    self.stop_night(str(e), n)
+                    self.stop_night(reason_of(e), n)
             except Exception as e:  # any surprise stops the night, never silently skips
                 if not self.stopping:  # after Ctrl+C an error is its echo, not the ticket's
-                    self.stop_night(f"#{n} error: {e}", n)
+                    self.stop_night(crash(f"#{n} error: {e}"), n)
             finally:
                 sampling.set()
                 self.close_tmp(n)
@@ -2632,7 +2672,9 @@ class Night:
         cfg = ticket_cfg(self.cfg, issue["labels"])
         unknown = unknown_labels(self.cfg, issue["labels"])
         if unknown:
-            self.note(f"#{n} ignoring unknown label(s): {', '.join(unknown)}", warn=True)
+            self.note(
+                f"#{n} ignoring unknown label(s): {', '.join(unknown)}", warn=True, kind="config"
+            )
         setup = ticket_setup(cfg)
         with self.view.lock:
             self.view.tags[n] = [TAGS[x] for x in issue["labels"] if x in TAGS]
@@ -2643,7 +2685,7 @@ class Night:
             return self.skip(n, changed)
         setup_error = self.run_setup(wt)
         if setup_error:
-            return self.stop_night(f"#{n} {setup_error}", n)
+            return self.stop_night(Reason("setup", f"#{n} {setup_error}"), n)
         if cfg["testWriter"]:
             # 1. a test writer commits failing acceptance tests from the ticket alone (no code yet)
             start = run("git", "rev-parse", "HEAD", cwd=wt)
@@ -2656,8 +2698,11 @@ class Night:
                 if not all_by_hand((wt / TICKET_FILE).read_text()):
                     return self.skip(
                         n,
-                        "test writer says blocked: it found nothing to test, but not every "
-                        f"acceptance criterion is marked by hand: {out['message']}",
+                        Reason(
+                            "question",
+                            "test writer says blocked: it found nothing to test, but not every "
+                            f"acceptance criterion is marked by hand: {out['message']}",
+                        ),
                     )
                 self.note(f"#{n} no automated tests: criteria are by hand")
                 self.record(n, noTests=True)
@@ -2667,11 +2712,15 @@ class Night:
                 )
                 tests = {}
             elif out["status"] != "done":
-                return self.skip(n, f"test writer says {out['status']}: {out['message']}")
+                return self.skip(
+                    n, Reason("question", f"test writer says {out['status']}: {out['message']}")
+                )
             else:
                 files = run("git", "diff", "--name-only", f"{start}..HEAD", cwd=wt).splitlines()
                 if not files:
-                    return self.skip(n, "test writer reported done but committed no tests")
+                    return self.skip(
+                        n, Reason("no-change", "test writer reported done but committed no tests")
+                    )
                 # its own lines, exactly: the only ones later agents may not change (#101)
                 tests = added_lines(wt, start)
                 # the review fix agent may not touch them either
@@ -2687,12 +2736,15 @@ class Night:
         tests_head = run("git", "rev-parse", "HEAD", cwd=wt)
         out = self.claude(n, wt, f"/night-flow:ticket {n}", "build", cfg=cfg)
         if out["status"] != "done":
-            return self.skip(n, f"agent says {out['status']}: {out['message']}")
+            return self.skip(n, Reason("question", f"agent says {out['status']}: {out['message']}"))
         if run("git", "rev-list", "--count", f"{tests_head}..HEAD", cwd=wt) == "0":
-            return self.skip(n, "agent reported done but made no commits")
+            return self.skip(n, Reason("no-change", "agent reported done but made no commits"))
         broken = self.broken(wt, tests_head, tests)
         if broken:
-            return self.skip(n, f"the implementer changed the acceptance tests: {broken}")
+            return self.skip(
+                n,
+                Reason("tests-changed", f"the implementer changed the acceptance tests: {broken}"),
+            )
         self.changed_tests(n, wt, tests_head, tests)
         reason = self.gates_fixed(n, wt, tests) or self.ticket_review(n, wt, tests)
         if reason:
@@ -2723,8 +2775,9 @@ class Night:
         if not findings:
             return None
         if self.cfg["maxFixTries"] == 0:
-            return (
-                f"the ticket review found (no fix tries with maxFixTries 0): {numbered(findings)}"
+            return Reason(
+                "review",
+                f"the ticket review found (no fix tries with maxFixTries 0): {numbered(findings)}",
             )
         (wt / REVIEW_FINDINGS).write_text(findings_md(f"#{n}", findings))
         self.note(
@@ -2739,15 +2792,19 @@ class Night:
             "nothing and say why in your message: a second review decides.",
             tests,
             "ticket review findings",
+            "review",
             may_skip=True,
         ) or self.gates_fixed(n, wt, tests)
         if reason:
-            return f"{reason}. The review found: {numbered(findings)}"
+            return Reason(reason.kind, f"{reason}. The review found: {numbered(findings)}")
         still = self.reviewed(n, wt)
         (wt / REVIEW_FINDINGS).unlink()  # later fix agents (CI, rebase) work on other problems
         self.record(n, reviewAfterFix=still)
         if still:
-            return f"the ticket review's findings still stand after a fix try: {numbered(still)}"
+            return Reason(
+                "review",
+                f"the ticket review's findings still stand after a fix try: {numbered(still)}",
+            )
         return None
 
     def reviewed(self, n, wt):
@@ -2758,9 +2815,13 @@ class Night:
         before = self.tree(wt)
         out = self.claude(n, wt, f"/night-flow:ticket-review {n}", "review", REVIEW_SCHEMA)
         if out["status"] != "done":
-            raise TicketStop(f"the ticket review says {out['status']}: {out['message']}")
+            raise TicketStop(
+                Reason("review", f"the ticket review says {out['status']}: {out['message']}")
+            )
         if self.tree(wt) != before:
-            raise TicketStop("the ticket review changed the code; it may only read it")
+            raise TicketStop(
+                Reason("review", "the ticket review changed the code; it may only read it")
+            )
         return out["findings"]
 
     def tree(self, wt):
@@ -2775,7 +2836,9 @@ class Night:
             return None
         self.view.step("running setup")
         r = try_run(self.cfg["setup"], cwd=wt)
-        return f"setup failed: {r.stdout[-500:]}{r.stderr[-500:]}" if r.returncode else None
+        if not r.returncode:
+            return None
+        return Reason("setup", f"setup failed: {r.stdout[-500:]}{r.stderr[-500:]}")
 
     def ship(self, n, wt, branch, title, body, tests, on_pr):
         """Rebase, push, open a PR into the night branch, and wait for its checks; wait() merges
@@ -2816,7 +2879,9 @@ class Night:
                 return pr, None
             if result == "red":
                 if fixes == tries:
-                    return pr, f"CI still red after {tries} fix tries ({names(detail)}): {pr}"
+                    return pr, Reason(
+                        "ci", f"CI still red after {tries} fix tries ({names(detail)}): {pr}"
+                    )
                 fixes += 1
                 reason = self.fix_ci(n, wt, detail, tests, f"{fixes}/{tries}")
                 if reason:
@@ -2824,7 +2889,7 @@ class Night:
                 continue  # push the fix and wait again
             if result == "stop":
                 return pr, detail
-            self.note(f"#{n} PR conflicts with {self.base}, rebasing")
+            self.note(f"#{n} PR conflicts with {self.base}, rebasing", kind="rebase")
 
     def local_tests(self, wt):
         """What runs here on a PR with no CI: the `gates`, else the repo's own test command.
@@ -2844,14 +2909,20 @@ class Night:
             self.record(n, noCi={"ran": cmds, "from": source})
         if not cmds:
             self.note(
-                f"{who(n)} no CI checks ran on {pr}, and no test command to run here", warn=True
+                f"{who(n)} no CI checks ran on {pr}, and no test command to run here",
+                warn=True,
+                kind="no-ci",
             )
-            return "stop", f"{NO_TESTS_STOP}; set `gates` to a test command ({pr})"
+            return "stop", Reason("no-ci", f"{NO_TESTS_STOP}; set `gates` to a test command ({pr})")
         self.note(
-            f"{who(n)} no CI checks ran on {pr}: running {', '.join(cmds)} here instead", warn=True
+            f"{who(n)} no CI checks ran on {pr}: running {', '.join(cmds)} here instead",
+            warn=True,
+            kind="no-ci",
         )
         if run("git", "rev-parse", "HEAD", cwd=wt) != sha:
-            return "stop", f"{pr} not merged: its head {sha[:7]} isn't what night-flow pushed"
+            return "stop", Reason(
+                "unmerged", f"{pr} not merged: its head {sha[:7]} isn't what night-flow pushed"
+            )
         reason = self.gates_fixed(n, wt, tests, cmds)
         if reason:
             return "stop", reason
@@ -2859,7 +2930,7 @@ class Night:
             return "fixed", None
         error = self.merge(pr, sha)
         if error:
-            return "stop", f"{pr} not merged: GitHub refused the merge: {error}"
+            return "stop", Reason("unmerged", f"{pr} not merged: GitHub refused the merge: {error}")
         return "merged", None
 
     def merge(self, pr, sha):
@@ -2895,7 +2966,7 @@ class Night:
             try:
                 urls = self.publish(n, wt, images)
             except RuntimeError as e:  # the PR still opens, without its images
-                self.note(f"#{n} images not published: {e}", warn=True)
+                self.note(f"#{n} images not published: {e}", warn=True, kind="images")
                 left = [f"{f.name} (push failed)" for f in images] + left
         return ticket_body(n, self.base, link_evidence(text, urls), left, changed, timing)
 
@@ -2967,10 +3038,12 @@ class Night:
             gate, output = failed
             used = self.gate_fixes.get(wt, 0)
             if used == tries:
-                return f"gate `{gate}` failed after {tries} fix tries: {output[-800:]}"
+                return Reason(
+                    "gate", f"gate `{gate}` failed after {tries} fix tries: {output[-800:]}"
+                )
             self.gate_fixes[wt] = used + 1
             (wt / ".night-flow" / "gate.log").write_text(output[-20000:])
-            self.note(f"#{n} gate `{gate}` failed, fix try {used + 1}/{tries}")
+            self.note(f"#{n} gate `{gate}` failed, fix try {used + 1}/{tries}", kind="gate")
             reason = self.fix(
                 n,
                 wt,
@@ -2978,6 +3051,7 @@ class Night:
                 f"this branch. Its output is in .night-flow/gate.log.",
                 tests,
                 f"gate `{gate}` failed",
+                "gate",
                 attempt=f"{used + 1}/{tries}",
             )
             if reason:
@@ -2990,19 +3064,20 @@ class Night:
             gh_quiet("run", "view", run_id, "--log-failed")[-20000:] for run_id in run_ids(failed)
         )
         (wt / ".night-flow" / "ci.log").write_text(log)
-        self.note(f"#{n} CI red ({names(failed)}), fix try {attempt}")
+        self.note(f"#{n} CI red ({names(failed)}), fix try {attempt}", kind="ci")
         problem = (
             f"Required CI checks ({names(failed)}) failed on this branch, also after a re-run. "
             f"The failing logs are in .night-flow/ci.log."
         )
         return self.fix(
-            n, wt, problem, tests, f"CI red ({names(failed)})", attempt=attempt
+            n, wt, problem, tests, f"CI red ({names(failed)})", "ci", attempt=attempt
         ) or self.gates_fixed(n, wt, tests)
 
-    def fix(self, n, wt, problem, tests, what, may_skip=False, attempt=""):
+    def fix(self, n, wt, problem, tests, what, kind, may_skip=False, attempt=""):
         """One fix-agent run for `problem` on this branch. Return a reason to stop the ticket
         (the agent is blocked, made no commit unless `may_skip`, or changed an acceptance
-        test), or None. The board shows the run as "fix <attempt>: <what>"."""
+        test: "tests-changed", else of the problem's `kind`), or None. The board shows the run
+        as "fix <attempt>: <what>"."""
         before = run("git", "rev-parse", "HEAD", cwd=wt)
         self.view.thread.trying = f"{attempt}: {what}" if attempt else what
         keep = (
@@ -3024,12 +3099,14 @@ class Night:
             "fix",
         )
         if out["status"] != "done":
-            return f"{what}; the fix agent says {out['status']}: {out['message']}"
+            return Reason(kind, f"{what}; the fix agent says {out['status']}: {out['message']}")
         if not may_skip and run("git", "rev-list", "--count", f"{before}..HEAD", cwd=wt) == "0":
-            return f"{what}; the fix agent made no commits"
+            return Reason(kind, f"{what}; the fix agent made no commits")
         broken = self.broken(wt, before, tests)
         if broken:
-            return f"{what}; the fix agent changed the acceptance tests: {broken}"
+            return Reason(
+                "tests-changed", f"{what}; the fix agent changed the acceptance tests: {broken}"
+            )
         return None
 
     def broken(self, wt, since, protected):
@@ -3079,7 +3156,9 @@ class Night:
         issue = gh_json("issue", "view", str(n), "--json", "number,title,body,comments,parent")
         was = self.snap.get("bodies", {}).get(str(n))
         if was and was != body_hash(issue["body"]):
-            return "the issue text changed after the night started; review it again"
+            return Reason(
+                "edited", "the issue text changed after the night started; review it again"
+            )
         (wt / TICKET_FILE).parent.mkdir(exist_ok=True)
         (wt / TICKET_FILE).write_text(ticket_markdown(issue))
         self.write_spec(wt, parent_number(issue))
@@ -3124,25 +3203,32 @@ class Night:
                     return out
                 if hit_budget(data):
                     raise TicketStop(
-                        f"{kind} agent run hit maxBudgetUsd (${self.cfg['maxBudgetUsd']})"
+                        Reason(
+                            "budget",
+                            f"{kind} agent run hit maxBudgetUsd (${self.cfg['maxBudgetUsd']})",
+                        )
                     )
                 if not hit_usage_limit(data):
                     raise RuntimeError(f"claude -p failed: {run_text(data).strip()[-500:]}")
             self.wait_for_usage(label, usage_reset(data, now()))
-        raise NightStop(f"usage limit: {label} still refused after {USAGE_WAITS} waits")
+        raise NightStop(
+            Reason("usage", f"usage limit: {label} still refused after {USAGE_WAITS} waits")
+        )
 
     def wait_for_usage(self, label, at):
         """A run hit the subscription's usage limit: wait for the reset (no new ticket starts
         meanwhile), or raise NightStop if it comes too late or its time is unknown."""
         if at is None:
-            raise NightStop("usage limit, reset time unknown")
+            raise NightStop(Reason("usage", "usage limit, reset time unknown"))
         late = self.too_late(at)
         if late:
-            raise NightStop(f"usage limit, resets at {at:%H:%M}{late}")
+            raise NightStop(Reason("usage", f"usage limit, resets at {at:%H:%M}{late}"))
         with self.lock:
             self.paused_until = max(self.paused_until or at, at)
         self.note(
-            f"{label}: usage limit, retrying at {at:%H:%M}; no new ticket starts before", warn=True
+            f"{label}: usage limit, retrying at {at:%H:%M}; no new ticket starts before",
+            warn=True,
+            kind="usage",
         )
         with self.view.waiting(f"usage limit, retrying at {at:%H:%M}"):
             while now() < at + USAGE_MARGIN:
@@ -3210,7 +3296,7 @@ class Night:
         before = run("git", "rev-parse", "HEAD", cwd=wt)
         tries = self.cfg["maxFixTries"]
         for i in range(1, tries + 1):
-            self.note(f"#{n} rebase conflict, rebase agent try {i}/{tries}")
+            self.note(f"#{n} rebase conflict, rebase agent try {i}/{tries}", kind="rebase")
             self.view.thread.trying = f"{i}/{tries}: conflict with {self.base}"
             out = self.claude(
                 n,
@@ -3229,12 +3315,17 @@ class Night:
                 try_run("git", "rebase", "--abort", cwd=wt)  # unfinished: the next try starts clean
             broken = self.broken(wt, before, tests)
             if broken:
-                return f"the rebase agent changed the acceptance tests: {broken}"
+                return Reason(
+                    "tests-changed", f"the rebase agent changed the acceptance tests: {broken}"
+                )
             if out["status"] != "done":
-                return f"rebase conflict; the rebase agent says {out['status']}: {out['message']}"
+                return Reason(
+                    "rebase",
+                    f"rebase conflict; the rebase agent says {out['status']}: {out['message']}",
+                )
             if try_run("git", "merge-base", "--is-ancestor", onto, "HEAD", cwd=wt).returncode == 0:
                 return None
-        return f"could not rebase {branch} onto {self.base} in {tries} tries"
+        return Reason("rebase", f"could not rebase {branch} onto {self.base} in {tries} tries")
 
     def wait(self, pr):
         """Wait for the checks on the PR's head commit, with one GitHub call per poll, and merge
@@ -3264,7 +3355,7 @@ class Night:
             if v["state"] == "MERGED":
                 return "merged", None
             if v["state"] == "CLOSED":
-                return "stop", f"{pr} was closed without merging"
+                return "stop", Reason("closed", f"{pr} was closed without merging")
             if v["mergeStateStatus"] == "DIRTY":
                 return "conflict", None
             if v.get("headRefOid") != sha:  # a new head commit: its checks start from nothing
@@ -3280,7 +3371,7 @@ class Night:
                     gh("run", "rerun", run_id, "--failed")
                 stale.update({c["link"]: c["name"] for c in failed})
                 rerun = True
-                self.note(f"{pr} CI red ({names(failed)}), re-running once")
+                self.note(f"{pr} CI red ({names(failed)}), re-running once", kind="ci")
                 checks = [c for c in checks if c not in failed]
             # a required or re-run check that hasn't shown yet is not green
             missing = (set(required) | set(stale.values())) - {c["name"] for c in checks}
@@ -3295,19 +3386,24 @@ class Night:
                 merges += 1
                 refused = self.merge(pr, sha)
                 if refused:
-                    self.note(f"{pr} merge refused: {refused}", warn=True)
+                    self.note(f"{pr} merge refused: {refused}", warn=True, kind="unmerged")
                     if not MOVED.search(refused):  # a rule GitHub enforces: waiting won't help
-                        return "stop", f"{pr} not merged: GitHub refused the merge: {refused}"
+                        return "stop", Reason(
+                            "unmerged", f"{pr} not merged: GitHub refused the merge: {refused}"
+                        )
             elif not checks and not missing and clock() - seen >= self.no_ci_wait:
                 return "no-ci", sha
             if green and clock() - since >= STALL_LIMIT:
-                return "stop", (
+                return "stop", Reason(
+                    "unmerged",
                     f"{pr} not merged: checks green, merge state {v['mergeStateStatus']}, "
                     f"nothing changed for {STALL_LIMIT // 60} min"
-                    + (f"; GitHub said: {refused}" if refused else "")
+                    + (f"; GitHub said: {refused}" if refused else ""),
                 )
             pause(POLL)
-        return "stop", f"timed out after {CI_TIMEOUT // 60} min waiting for CI on {pr}"
+        return "stop", Reason(
+            "slow-ci", f"timed out after {CI_TIMEOUT // 60} min waiting for CI on {pr}"
+        )
 
 
 def no_ci_text(no_ci):
@@ -3484,14 +3580,32 @@ GAPS = {  # kind -> Gap, in the order the report lists them
     ),
     "tests-changed": Gap(
         "An agent changed the acceptance tests",
-        "Diff the test file on the branch: a wrong test points at the test writer, a weakened "
-        "one at the agent.",
+        "Compare the test file on the branch with the test writer's commit. Either the guard was "
+        "wrong (the change kept what the test checks) or a test was weakened: decide which "
+        "before blaming the guard or the agent.",
         "night-flow: agents change the acceptance tests",
+    ),
+    "test-wrong": Gap(
+        "An agent said a test is wrong",
+        "Read the test it names against the ticket criterion it says the test contradicts: a "
+        "wrong test points at the test writer, a right one at the agent.",
+        "night-flow: acceptance tests that contradict their ticket",
     ),
     "no-change": Gap(
         "An agent said done but committed nothing",
         "Read the agent's message in its run file: did it find the work already done, or skip it?",
         "night-flow: agents that say done with nothing committed",
+    ),
+    "closed": Gap(
+        "PR closed by a person",
+        "Open the PR: who closed it, and why? Nothing in night-flow failed if a person meant it.",
+        "night-flow: say why a ticket's PR was closed",
+    ),
+    "changed-by-person": Gap(
+        "A ticket was changed by a person during the night",
+        "Read the commit or edit the stop names: an owner's own step in, or something to keep "
+        "out of the night?",
+        "night-flow: changes a person makes during the night",
     ),
     "edited": Gap(
         "A ticket's text changed after the night started",
@@ -3537,6 +3651,9 @@ GAPS = {  # kind -> Gap, in the order the report lists them
         "night-flow: a ticket stop the report can't sort",
     ),
 }
+# Frozen: STOP_KINDS and LOG_KINDS only sort what nights from before kinds (0.4.18) wrote. A
+# newer night gives each stop its kind in results.json and each event a "[kind]" tag in
+# night.log, decided per reason and per line, so a night with mixed versions renders right.
 STOP_KINDS = (  # a stop reason's kind: the first pattern its start matches (the script's
     # own words; an agent's message after them could match anything)
     (r"unexpected error|error:", "crash"),
@@ -3569,12 +3686,14 @@ LOG_KINDS = (  # night.log lines that show a gap even when the ticket went on
     (r"^#\S+ images not published", "images"),
     (r"^review: .*reading only|^review (failed|stopped): ", "review-run"),
 )
-LOG_LINE = re.compile(r"(\d\d):(\d\d):(\d\d) (.*)")
+LOG_LINE = re.compile(r"(\d\d):(\d\d):(\d\d) (?:\[([a-z-]+)\] )?(.*)")  # time, [kind], text
+STOP_LINES = ("TICKET STOPPED: ", "NIGHT STOPPED: ")  # night.log lines of the stops themselves
 REVIEW_NOT_DONE = re.compile(r"(The review read the code .*?\n\n)?Review \w+: ", re.S)
 Run = collections.namedtuple("Run", "name key kind when cost data")
 # the night's files as the report reads them; `took` is spans() of the log
 Tonight = collections.namedtuple("Tonight", "results night snap runs log took fix review")
-Line = collections.namedtuple("Line", "at time msg")  # seconds from the log's first day, HH:MM:SS
+# seconds from the log's first day, HH:MM:SS, the text, and its kind tag (None: untagged)
+Line = collections.namedtuple("Line", "at time msg kind", defaults=(None,))
 MAX_EVIDENCE = 10  # lines per gap; the rest are counted
 
 
@@ -3628,12 +3747,12 @@ def read_log(state):
             if out:
                 out[-1] = out[-1]._replace(msg=f"{out[-1].msg}\n{text}")
             continue
-        h, mi, s, msg = m.groups()
+        h, mi, s, kind, msg = m.groups()
         t = int(h) * 3600 + int(mi) * 60 + int(s)
         if last is not None and t < last - 12 * 3600:
             day += 86400
         last = t
-        out.append(Line(day + t, f"{h}:{mi}:{s}", msg))
+        out.append(Line(day + t, f"{h}:{mi}:{s}", msg, kind))
     return out
 
 
@@ -3714,9 +3833,10 @@ def stop_gaps(t):
     """The night's stops, each ticket's stop (by you: none), a ticket a dead night left
     `running`, the review and its fix."""
     stops = t.night.get("stops", [])
+    kinds = t.night.get("kinds", {})  # none in a night from before kinds
     for reason in stops:
         at = logged(t.log, f"NIGHT STOPPED: {reason}")
-        yield stop_kind(reason), f"night: {cut(reason)}{where(at)}"
+        yield kinds.get(reason) or stop_kind(reason), f"night: {cut(reason)}{where(at)}"
     dead = not alive(t.night.get("pid"))
     for k, v in sorted(t.results.items(), key=lambda kv: int(kv[0])):
         reason = v.get("reason", "")
@@ -3724,7 +3844,8 @@ def stop_gaps(t):
             runs = [r.name for r in t.runs if r.key == k]
             last = f"runs/{runs[-1]}" if runs else None
             at = logged(t.log, f"TICKET STOPPED: #{k} ")
-            yield stop_kind(reason), f"#{k}: {cut(reason)}{where(at, last, v.get('pr'))}"
+            kind = v.get("kind") or stop_kind(reason)
+            yield kind, f"#{k}: {cut(reason)}{where(at, last, v.get('pr'))}"
         if v.get("status") == "running" and dead:
             end = t.log and f"night.log ends at {t.log[-1].time}: {cut(t.log[-1].msg, 80)}"
             yield "unfinished", f"#{k}: still `running` in results.json{where(end)}"
@@ -3736,12 +3857,17 @@ def stop_gaps(t):
 
 
 def log_gaps(t):
-    """night.log lines of LOG_KINDS, a PR's line under its ticket; agent runs refused a tool."""
+    """night.log's events by their kind tag (an untagged line, from an older night: by
+    LOG_KINDS), a PR's line under its ticket; agent runs refused a tool. A stop's own line is
+    stop_gaps' to show."""
     by_pr = {v["pr"].rsplit("/", 1)[-1]: k for k, v in t.results.items() if v.get("pr")}
     if t.fix and t.fix.get("pr"):
         by_pr[t.fix["pr"].rsplit("/", 1)[-1]] = "night"
     for line in t.log:
-        kind = next((k for p, k in LOG_KINDS if re.search(p, line.msg, re.S)), None)
+        if line.kind:
+            kind = None if line.msg.startswith(STOP_LINES) else line.kind
+        else:
+            kind = next((k for p, k in LOG_KINDS if re.search(p, line.msg, re.S)), None)
         if kind:
             pr = re.search(r"pull/(\d+)|^PR (\d+) ", line.msg)
             ticket = by_pr.get(next(g for g in pr.groups() if g)) if pr else None

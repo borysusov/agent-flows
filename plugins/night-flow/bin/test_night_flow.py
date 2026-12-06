@@ -7,6 +7,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -341,7 +342,7 @@ class Waiting(unittest.TestCase):
             [],
         )
         n.agents, n.stopping, n.deadline, n.paused_until = {}, False, None, None
-        n.log = lambda msg, terminal=True: None
+        n.log = lambda msg, terminal=True, kind=None: None
         n.preflight = lambda: None
         n.retry_cut_off = lambda: None  # Resume tests it, with no real git or GitHub
         n.protection = lambda: None  # BranchProtection tests it
@@ -425,7 +426,7 @@ class ReviewFix(unittest.TestCase):
                 "protected": {"test/api.test.js": [["it('sums')"]]},
             }
         }
-        n.log = lambda msg, terminal=True: None
+        n.log = lambda msg, terminal=True, kind=None: None
         n.wt = n.state / "wt" / "review"
         (n.wt / ".night-flow").mkdir(parents=True)
         n.claude = mock.Mock(
@@ -678,7 +679,7 @@ def fix_night(**cfg):
     n = bare_night()
     n.cfg = {**nf.DEFAULTS, **cfg}
     n.date, n.base = "2026-12-06", "night/2026-12-06"
-    n.log = lambda msg: None
+    n.log = lambda msg, *a, **k: None
     n.gate_fixes, n.stopping = {}, False
     return n
 
@@ -883,7 +884,7 @@ class CalmMachine(unittest.TestCase):
         n = Waiting.night(Waiting(), [])
         n.cfg.update({"calmCheck": True, **cfg})
         n.lines = []
-        n.log = lambda msg, terminal=True: n.lines.append(msg)
+        n.log = lambda msg, terminal=True, kind=None: n.lines.append(msg)
         t = [0.0]
         for p in (
             mock.patch.object(nf, "machine_reading", mock.Mock(side_effect=list(readings))),
@@ -998,7 +999,7 @@ print(json.dumps({"structured_output": {"status": "done", "message": "ok"}}))
         self.n.repo, self.n.date, self.n.base = "o/app", "2026-12-06", "night/2026-12-06"
         (self.n.state / "runs").mkdir()
         self.lines = []
-        self.n.log = lambda msg, terminal=True: self.lines.append(msg)
+        self.n.log = lambda msg, terminal=True, kind=None: self.lines.append(msg)
         self.pids = Path(tempfile.mkdtemp())
         env = mock.patch.dict(os.environ, {"PIDS": str(self.pids)})
         env.start()
@@ -1143,7 +1144,7 @@ def build(reviews=((),), ship=("https://pr/1", None), dirty="", labels=(), claud
     n.state = Path(tempfile.mkdtemp())
     n.lock, n.results, n.stops = threading.Lock(), {}, []
     n.lines = []
-    n.log = n.lines.append
+    n.log = lambda msg, *a, **k: n.lines.append(msg)
     n.write_ticket = lambda num, wt: (wt / ".night-flow").mkdir(parents=True) and None
     answers = iter(reviews)
     n.findings_seen = []  # review-findings.md, as each fix agent saw it
@@ -1539,7 +1540,7 @@ class LaptopConfig(unittest.TestCase):
         n = Waiting.night(Waiting(), [])
         n.cfg, n.sources = self.load(cap=4)
         logged = []
-        n.log = lambda msg, terminal=True: logged.append(msg)
+        n.log = lambda msg, terminal=True, kind=None: logged.append(msg)
         with (
             mock.patch.object(nf, "gh_json", lambda *a: []),
             mock.patch.object(nf, "render_report", lambda state: ""),
@@ -1673,7 +1674,7 @@ class PrBody(unittest.TestCase):
     def night(self, **cfg):
         n = fix_night(**cfg)
         n.repo = "o/r"
-        n.log = self.lines.append
+        n.log = lambda msg, *a, **k: self.lines.append(msg)
         return n
 
     def agent_wrote(self, pr, evidence):
@@ -2064,7 +2065,7 @@ class Terminal(unittest.TestCase):
     def night(self, tickets=(1,)):
         n = Waiting.night(Waiting(), list(tickets))
         n.lines = []
-        n.log = lambda msg, terminal=True: n.lines.append(msg)
+        n.log = lambda msg, terminal=True, kind=None: n.lines.append(msg)
         (n.state / "runs").mkdir()
         n.wt = Path(tempfile.mkdtemp())
 
@@ -2863,7 +2864,7 @@ class EveryStateOnTheBoard(unittest.TestCase):
         n = Waiting.night(Waiting(), [])
         n.snap = {"tickets": [], "titles": {}}
         n.results = {"_night": {"deadlinePassed": "07:00"}}
-        n.log = lambda *a: None
+        n.log = lambda *a, **k: None
         n.warn("WARNING: ANTHROPIC_API_KEY is set; claude -p will bill the API")
         n.warn("continuing the night of 2026-12-06 (2/5 merged)")
         rows = nf.board_rows(n.board(), 0.0, nf.Style(), 100)
@@ -2879,7 +2880,7 @@ class EveryStateOnTheBoard(unittest.TestCase):
     def test_a_note_goes_to_the_ticket_its_thread_works_on(self):
         n = Waiting.night(Waiting(), [3])
         n.snap = {"tickets": [3], "titles": {"3": "t3"}}
-        n.log = lambda *a: None
+        n.log = lambda *a, **k: None
         with n.view.owner(3):
             n.note("#3 gate `lint` failed, fix try 1/2")
             n.view.step("running gate `lint`")
@@ -3135,6 +3136,140 @@ def gaps_of(report):
     section = report[report.index("## Gaps") :]
     parts = section.split("\n### ")[1:]
     return {p.split("\n", 1)[0].split(". ", 1)[1]: p for p in parts}
+
+
+def stopped_on(n, reason, title="a"):
+    """Stop ticket #1 of night `n` with `reason` through the script's own skip(), in a fresh
+    state folder, and return the morning report."""
+    n.state = night_state({"1": {"title": title, "status": "running"}})
+    n.lock, n.results, n.stops = threading.Lock(), {"1": {"title": title}}, []
+    n.log = nf.Night.log.__get__(n)
+    n.view = mock.Mock()
+    with mock.patch.object(nf, "gh_quiet"):
+        n.skip(1, reason)
+    return nf.render_report(n.state)
+
+
+class Kinds(unittest.TestCase):
+    """#141: every stop and notable event carries its kind from where it happens; the report
+    reads it instead of guessing from the words."""
+
+    TEST = RebaseTries.TEST
+
+    def setUp(self):
+        RebaseTries.setUp(self)
+
+    def test_a_fix_agent_that_changes_the_acceptance_tests_is_tests_changed(self):
+        def claude(n, wt, prompt, kind, schema=None):
+            (wt / self.TEST).write_text(TEST_LINES + "weaker\n")
+            git("commit", "-qam", "fix", cwd=wt)
+            return {"status": "done", "message": "ok"}
+
+        n = fix_night()
+        n.claude, n.view = claude, mock.Mock()
+        reason = n.fix(1, self.wt, "CI is red.", {self.TEST: [["new"]]}, "CI red (test)", "ci")
+        self.assertTrue(reason.startswith("CI red (test); the fix agent changed"))  # as before
+        gaps = gaps_of(stopped_on(n, reason))
+        self.assertIn("An agent changed the acceptance tests", gaps)
+        self.assertNotIn("CI went red on a PR", gaps)
+
+    def test_a_rebase_agent_that_changes_the_acceptance_tests_is_tests_changed(self):
+        n = fix_night()
+        n.claude = RebaseTries.agent(self, test_edit=lambda t: t.replace("new\n", "weaker\n"))
+        n.view = mock.Mock()
+        reason = n.rebase(1, self.wt, "ticket/1-x", {self.TEST: [["new"]]})
+        gaps = gaps_of(stopped_on(n, reason))
+        self.assertEqual(list(gaps), ["An agent changed the acceptance tests"])
+        self.assertIn(self.TEST, gaps["An agent changed the acceptance tests"])
+
+    def test_a_pr_closed_without_merging_is_closed_by_a_person(self):
+        n = fix_night()
+        n.view, n.sources = mock.Mock(), {}
+        closed = {"state": "CLOSED", "mergeStateStatus": "UNKNOWN", "statusCheckRollup": []}
+        with mock.patch.object(nf, "gh_json", lambda *a: closed):
+            result, reason = n.wait("https://github.com/o/r/pull/7")
+        self.assertEqual(result, "stop")
+        gaps = gaps_of(stopped_on(n, reason))
+        self.assertEqual(list(gaps), ["PR closed by a person"])
+        self.assertIn("pull/7 was closed without merging", gaps["PR closed by a person"])
+
+    def test_a_stop_and_its_log_line_carry_the_kind(self):
+        n = fix_night()
+        stopped_on(n, nf.Reason("slow-ci", "timed out after 60 min waiting for CI on x"))
+        saved = json.loads((n.state / "results.json").read_text())["1"]
+        self.assertEqual((saved["status"], saved["kind"]), ("stopped", "slow-ci"))
+        line = (n.state / "night.log").read_text()
+        self.assertRegex(line, r"^\d\d:\d\d:\d\d \[slow-ci\] TICKET STOPPED: #1 timed out")
+        self.assertEqual(nf.read_log(n.state)[0].kind, "slow-ci")
+        self.assertTrue(nf.read_log(n.state)[0].msg.startswith("TICKET STOPPED: #1 timed out"))
+
+    def test_a_night_stop_keeps_its_text_and_gains_a_kind(self):
+        n = fix_night()
+        stopped_on(n, nf.Reason("ci", "x"))  # a state folder to stop in
+        n.stop_night(nf.Reason("new-issues", "new issue(s) created during the night: #9"))
+        night = json.loads((n.state / "results.json").read_text())["_night"]
+        self.assertEqual(night["stops"], ["new issue(s) created during the night: #9"])
+        self.assertEqual(
+            night["kinds"], {"new issue(s) created during the night: #9": "new-issues"}
+        )
+
+
+class MixedNight(unittest.TestCase):
+    """#141: a night with tagged lines and kinds, and lines and reasons from before them."""
+
+    def test_tagged_and_untagged_lines_give_one_gap_list(self):
+        state = night_state(
+            {
+                "_night": {
+                    "pid": 0,
+                    "stops": ["a wording the old tables never saw"],
+                    "kinds": {"a wording the old tables never saw": "usage"},
+                },
+                "1": {"title": "a", "status": "stopped", "reason": "CI still red after 2 tries"},
+                "2": {
+                    "title": "b",
+                    "status": "stopped",
+                    "reason": "CI red (test); the fix agent changed the acceptance tests: t.js",
+                    "kind": "tests-changed",
+                },
+            },
+            log=[
+                "22:00:00 #1 CI red (test), fix try 1/2",  # an older night's line
+                "22:01:00 [gate] #2 the gate failed, reworded entirely",
+                "22:02:00 [tests-changed] TICKET STOPPED: #2 CI red (test); the fix agent …",
+                "22:03:00 [config] #2 ignoring unknown label(s): x",
+                "22:04:00 [usage] NIGHT STOPPED: a wording the old tables never saw",
+            ],
+        )
+        found = nf.gaps(nf.read_night(state))
+        self.assertEqual(list(found), ["usage", "ci", "gate", "tests-changed", "config"])
+        self.assertEqual(len(found["ci"]), 2)  # #1's stop by its words, and its old log line
+        self.assertEqual(
+            found["gate"], ["#2 the gate failed, reworded entirely (night.log 22:01:00)"]
+        )
+        self.assertEqual(len(found["tests-changed"]), 1)  # the stop line isn't counted twice
+
+    def test_every_kind_the_script_gives_has_a_gap_entry(self):
+        source = (HERE / "night-flow").read_text()
+        given = set(re.findall(r'Reason\(\s*"([\w-]+)"', source))
+        given |= set(re.findall(r'kind="([\w-]+)"', source))
+        given |= {k for _, k in nf.STOP_KINDS + nf.LOG_KINDS}
+        self.assertGreater(len(given), 20)
+        self.assertEqual(given - set(nf.GAPS), set())
+        for kind in ("closed", "test-wrong", "changed-by-person", "tests-changed"):
+            self.assertIn(kind, nf.GAPS)
+        # at night a typo'd kind never crashes: a stop goes under the catch-all, a line untagged
+        self.assertEqual(nf.Reason("no-such-kind", "x").kind, "stop")
+        n = fix_night()
+        stopped_on(n, nf.Reason("ci", "x"))
+        n.log("an event", kind="no-such-kind")
+        self.assertIsNone(nf.read_log(n.state)[-1].kind)
+
+    def test_a_test_guard_stop_blames_neither_side(self):
+        check = nf.GAPS["tests-changed"].check
+        self.assertIn("test writer's commit", check)
+        self.assertIn("guard was wrong", check)
+        self.assertIn("weakened", check)
 
 
 class Gaps(unittest.TestCase):
@@ -3513,7 +3648,7 @@ class StuckPr(unittest.TestCase):
     def wait(self, refuse="Required approving review"):
         n = fix_night(requiredChecks=["test"])
         lines, t = [], [0.0]
-        n.log = lines.append
+        n.log = lambda msg, *a, **k: lines.append(msg)
         merged = []
 
         def view(*a):
@@ -3667,7 +3802,7 @@ class GhClock(FakeGh):
         self.addCleanup(p.stop)
         self.n = fix_night()
         self.logged = []
-        self.n.log = self.logged.append
+        self.n.log = lambda msg, *a, **k: self.logged.append(msg)
 
     def merges(self):
         return [c for c in self.calls() if c.startswith("pr merge")]
@@ -3898,7 +4033,7 @@ class FreshRepo(RepoAndHome):
             MERGED,
         )
         n = nf.Night(date="2026-12-06")
-        n.log = self.logged.append
+        n.log = lambda msg, *a, **k: self.logged.append(msg)
         n.preflight()
         self.assertIsNone(n.cfg["requiredChecks"])
         self.assertEqual((n.cfg["setup"], n.sources["setup"]), ("npm ci", "package-lock.json"))
@@ -3927,7 +4062,7 @@ class FreshRepo(RepoAndHome):
             {},  # the merge
         )
         n = nf.Night(date="2026-12-06")
-        n.log = self.logged.append
+        n.log = lambda msg, *a, **k: self.logged.append(msg)
         n.cfg["gates"] = ["true"]
         n.preflight()
         self.assertEqual(n.no_ci_wait, nf.NO_CI_QUICK)
@@ -4141,7 +4276,7 @@ class Resume(RepoAndHome):
         n = self.start()
         self.assertEqual((n.date, n.base, n.state), ("2026-12-06", "night/2026-12-06", folder))
         self.assertIn("rules/branches/night/2026-12-06", self.calls()[1])
-        n.log = lambda msg, terminal=True: self.logged.append(msg)
+        n.log = lambda msg, terminal=True, kind=None: self.logged.append(msg)
         n.run_queue = lambda: 0
         n.run()
         self.assertIn("continuing the night of 2026-12-06 (3/6 merged)", self.logged)
@@ -4166,7 +4301,7 @@ class Resume(RepoAndHome):
         folder = self.night_folder(date="2026-12-07", report=True)
         n = self.start()
         self.assertEqual(n.date, "2026-12-07")
-        n.log = lambda msg, terminal=True: None
+        n.log = lambda msg, terminal=True, kind=None: None
         n.run_queue = lambda: 0
         n.run()
         self.assertFalse((folder / "report.md").exists())
@@ -4210,7 +4345,7 @@ class Resume(RepoAndHome):
         }
         n = fix_night()
         n.state, n.lock, n.results = self.night_folder(results=results), threading.Lock(), results
-        n.log = self.logged.append
+        n.log = lambda msg, *a, **k: self.logged.append(msg)
         self.answers(
             {"stdout": '{"state": "OPEN"}'},  # #2's PR
             {},  # gh pr close
@@ -4257,7 +4392,7 @@ class Resume(RepoAndHome):
         results = {"_night": {"pid": 1}, "5": {"title": "e", "status": "running", "pr": pr}}
         n = fix_night()
         n.state, n.lock, n.results = self.night_folder(results=results), threading.Lock(), results
-        n.log = self.logged.append
+        n.log = lambda msg, *a, **k: self.logged.append(msg)
         self.answers(
             {"stdout": '{"state": "MERGED"}'},
             {"code": 1, "stderr": "HTTP 502: Bad Gateway"},  # the comment may have gone through
