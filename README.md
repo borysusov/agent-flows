@@ -16,7 +16,7 @@ It's a **deterministic orchestrator with agents inside narrow boxes**. Everythin
 | Branches, worktrees, rebase, push, PR, merge | the script and GitHub |
 | Whether a ticket's PR may merge | GitHub: a ruleset requires green CI, then auto-merge |
 | When a ticket or the whole night stops | the script, by fixed rules |
-| Acceptance tests for a ticket | a test-writer agent |
+| Acceptance tests for a ticket | a test-writer agent (or the implementer, with `testWriter: false`) |
 | The code that makes them pass | a separate implementer agent |
 | A few fix tries (`maxFixTries`) on red CI, a failed gate or a rebase conflict | an agent, then the script verifies each try |
 | Review of the whole night | a review agent; you merge the night into `main` |

@@ -596,6 +596,58 @@ class CiAndGateTries(unittest.TestCase):
         self.assertIsNone(nf.config_error({**nf.DEFAULTS, "maxFixTries": 0}))
 
 
+class TestWriterSwitch(unittest.TestCase):
+    def build(self, **cfg):
+        n = fix_night(**cfg)
+        n.state = Path(tempfile.mkdtemp())
+        n.lock, n.results = threading.Lock(), {}
+        n.write_ticket = lambda num, wt: (wt / ".night-flow").mkdir(parents=True) and None
+        n.claude = mock.Mock(return_value={"status": "done", "message": "ok"})
+        n.gates_fixed = mock.Mock(return_value=None)
+        n.ship = mock.Mock(return_value=("https://pr/1", None))
+
+        def git(*c, cwd=None):  # the test writer committed one test; no later commit touched it
+            if c[1] == "diff":
+                return "" if "--" in c else "test/a.test.js"
+            return "1" if c[1] == "rev-list" else "abc"
+
+        with mock.patch.object(nf, "run", git), mock.patch.object(nf, "try_run", mock.Mock()):
+            n.build_ticket({"number": 1, "title": "Sum"})
+        return n
+
+    def test_default_runs_the_test_writer_then_the_code_writer(self):
+        n = self.build()
+        self.assertEqual(
+            [c.args[2:4] for c in n.claude.call_args_list],
+            [("/night-flow:tests 1", "tests"), ("/night-flow:ticket 1", "build")],
+        )
+        self.assertEqual(n.ship.call_args.args[5], ["test/a.test.js"])
+        self.assertFalse((n.state / "wt" / "1" / ".night-flow" / "no-test-writer.md").exists())
+
+    def test_off_the_code_writer_writes_the_tests_and_ships_on_ci(self):
+        n = self.build(testWriter=False)
+        self.assertEqual(
+            [c.args[2:4] for c in n.claude.call_args_list], [("/night-flow:ticket 1", "build")]
+        )
+        self.assertTrue((n.state / "wt" / "1" / ".night-flow" / "no-test-writer.md").exists())
+        self.assertEqual(n.ship.call_args.args[5], [])  # no acceptance tests to guard
+        self.assertEqual(n.results["1"]["status"], "merged")
+
+    def test_the_mode_is_in_results_and_report(self):
+        for on, text in ((True, "Test writer: on"), (False, "Test writer: off")):
+            n = Waiting.night(Waiting(), [])
+            n.cfg["testWriter"] = on
+            with mock.patch.object(nf, "gh_json", lambda *a: []):
+                n.run()
+            results = json.loads((n.state / "results.json").read_text())
+            self.assertIs(results["_night"]["testWriter"], on)
+            self.assertIn(text, nf.render_report(n.state))
+
+    def test_test_writer_must_be_true_or_false(self):
+        self.assertIsNotNone(nf.config_error({**nf.DEFAULTS, "testWriter": "no"}))
+        self.assertIsNone(nf.config_error({**nf.DEFAULTS, "testWriter": False}))
+
+
 class Guard(unittest.TestCase):
     blocked = (
         "gh pr merge 5 --rebase --admin",
