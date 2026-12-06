@@ -9,13 +9,9 @@ import shutil
 import signal
 import subprocess
 import sys
-import tempfile
-import time
-from pathlib import Path
 
 from .github import PLAIN
 from .settings import test_command
-from .workspace import close_worktree, copy_files, free_port, open_worktree, setup_env, worktree_env
 
 MIN_GH = (2, 94, 0)  # the issue fields blockedBy, parent, subIssuesSummary in --json came in 2.94.0
 BASELINE_LIMIT = 15 * 60  # the default branch's tests: cut off after this, with a warning
@@ -284,42 +280,17 @@ def baseline_stop_text(default, cmd, setup, output):
     )
 
 
-def baseline_failure(top, default, cfg, cmds, limit=BASELINE_LIMIT):
-    """For `night-flow check`: `setup`, then `cmds`, once on the default branch in a worktree
-    of their own, as a night's start runs them. The stop text of the first that fails, or
-    None (a run cut off at `limit` included)."""
-    root = Path(tempfile.mkdtemp(prefix="night-flow-check-"))
-    wt = root / "baseline"
-    setup = [cfg["setup"]] if cfg["setup"] else []
-    end = time.monotonic() + limit
-    open_worktree(wt, root, "--detach", f"origin/{default}")
-    try:
-        copy_files(top, wt, cfg["copyFiles"])
-        ports = {name: str(free_port(set())) for name in cfg["portEnv"]}
-        for cmd in setup + list(cmds):
-            env = {**(setup_env(wt) if cmd in setup else worktree_env(wt)), **ports}
-            code, output = timed_run(cmd, wt, max(1, end - time.monotonic()), env)
-            if code is None:
-                return None
-            if code:
-                return baseline_stop_text(default, cmd, cmd in setup, output)
-        return None
-    finally:
-        close_worktree(wt, root)
-        shutil.rmtree(root, ignore_errors=True)
-
-
-def baseline_stops(top, default, cfg, workflows):
-    """`night-flow check`'s stop when the tests that decide merges here (the `gates`, or the
-    repo's own test command with no CI) already fail on the default branch (#181)."""
+def baseline_line(top, default, cfg, workflows):
+    """`night-flow check`'s line when the tests run here decide merges (the `gates`, or the
+    repo's own test command with no CI): they run at start, not here, so check stays fast
+    (#112), and a failure there stops the night before any agent (#181). Else None."""
     if not (cfg["gates"] or not (workflows or cfg["requiredChecks"])):
-        return []
-    found = test_command(top)
-    cmds = list(cfg["gates"]) or ([found[0]] if found else [])
-    if not cmds:
-        return []  # no_ci_lines() stops it already
-    stop = baseline_failure(top, default, cfg, cmds)
-    return [stop] if stop else []
+        return None
+    if not (cfg["gates"] or test_command(top)):
+        return None  # no_ci_lines() stops it already
+    return (
+        f"the tests run on {default} at start; if they fail there, the night stops before any agent"
+    )
 
 
 def stop_lines(repo, base, tag, default, github=PLAIN, run_cmd=None):

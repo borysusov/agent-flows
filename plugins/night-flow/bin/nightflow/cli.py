@@ -29,7 +29,7 @@ from .github import PLAIN, ci_workflows, gh, gh_json, merge_methods, ruleset_che
 from .night import Night
 from .preflight import (
     assigned_elsewhere,
-    baseline_stops,
+    baseline_line,
     no_ci_lines,
     stop_lines,
     unmerged_nights,
@@ -227,8 +227,6 @@ def check():
     stop, no_ci = no_ci_lines(workflows, cfg, tests)
     stops += [stop] if stop else []
     try_run("git", "fetch", "origin")  # the default branch and the earlier night branches
-    if not stops:  # as start does: the tests that decide merges, once on the default branch
-        stops += baseline_stops(top, default, cfg, workflows)
     warnings = warning_lines(base, default, workflows, run) + ([no_ci] if no_ci else [])
     warnings += unmerged_nights(default, base, PLAIN, run)
     queue = gh_json(
@@ -249,6 +247,9 @@ def check():
         print(f"STOP: {line}")
     for line in warnings:
         print(f"WARNING: {line}")
+    tests_line = baseline_line(top, default, cfg, workflows)
+    if tests_line:
+        print(tests_line)
     if not stops:
         print(f"ready: a night would start from {default}")
     return 1 if stops else 0

@@ -4,7 +4,7 @@ night-flow versions. Numbers in brackets are issues in this repo.
 
 ## 0.4.39
 
-- When the tests run here decide merges (the `gates`, or the repo's own test command in a repo with no CI), a `setup` or test that already fails on the default branch stops the night before any agent runs, naming the command and its last lines. `night-flow check` runs them too and reports it as a STOP. Before, every ticket ran fully, then a fix run, then stopped at its merge (#181).
+- When the tests run here decide merges (the `gates`, or the repo's own test command in a repo with no CI), a `setup` or test that already fails on the default branch stops the night before any agent runs, naming the command and its last lines. `night-flow check` says so in one line and stays fast: it doesn't run them. Before, every ticket ran fully, then a fix run, then stopped at its merge (#181).
 - A `pyproject.toml` repo's `setup` installs its `dev` extra (`pip install -e '.[dev]'`), or adds `pytest` when pytest runs its tests: `pip install -e .` alone left the test runner out (#181).
 
 ## 0.4.38
