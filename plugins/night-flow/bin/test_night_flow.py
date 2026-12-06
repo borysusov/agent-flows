@@ -432,7 +432,7 @@ class ReviewFix(unittest.TestCase):
 
 def git(*args, cwd):
     return subprocess.run(
-        ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.editor=true", *args],
+        ["git", "-c", "core.editor=true", *args],
         cwd=cwd,
         check=True,
         capture_output=True,
@@ -468,6 +468,16 @@ class RebaseTries(unittest.TestCase):
     TEST = "test/app.test.js"
 
     def setUp(self):
+        # every git call here commits, the fake agent's and the script's too; a CI runner has
+        # no user.name or user.email (macOS git makes one up, so this passes there without)
+        who = {
+            f"GIT_{r}_{k}": v
+            for r in ("AUTHOR", "COMMITTER")
+            for k, v in (("NAME", "t"), ("EMAIL", "t@t"))
+        }
+        env = mock.patch.dict(os.environ, who)
+        env.start()
+        self.addCleanup(env.stop)
         root = Path(tempfile.mkdtemp())
         self.origin, self.wt = root / "origin", root / "wt"
         self.origin.mkdir()
