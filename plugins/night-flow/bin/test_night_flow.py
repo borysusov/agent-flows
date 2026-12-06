@@ -41,11 +41,13 @@ def issue(
     label=True,
     spec=False,
     sub_issues=0,
+    solo=False,
 ):
     labels = (
         (["night-flow:tonight"] if label else [])
         + ([f"lane:{lane}"] if lane else [])
         + (["spec"] if spec else [])
+        + (["night-flow:solo"] if solo else [])
     )
     return {
         "number": n,
@@ -93,6 +95,53 @@ class Pick(unittest.TestCase):
 
     def test_cap_counts_running(self):
         self.assertEqual(self.pick([issue(2, "b")], running={1: "lane:a"}, cap=1), [])
+
+    def test_a_solo_ticket_waits_for_running_tickets_and_others_go_ahead(self):
+        self.assertEqual(self.pick([issue(2, "b", solo=True)], running={1: "lane:a"}), [])
+        cands = [issue(2, "b", solo=True), issue(3, "c")]
+        self.assertEqual(self.pick(cands, running={1: "lane:a"}, cap=3), [3])
+
+    def test_nothing_starts_beside_a_solo_ticket(self):
+        self.assertEqual(self.pick([issue(2, "b")], running={1: nf.SOLO}, cap=3), [])
+        cands = [issue(1, "a", solo=True), issue(2, "b"), issue(3, "c")]
+        self.assertEqual(self.pick(cands, cap=3), [1])
+
+    def test_a_solo_ticket_after_others_in_the_queue_waits_for_them(self):
+        cands = [issue(1, "a"), issue(2, "b", solo=True), issue(3, "c")]
+        self.assertEqual(self.pick(cands), [1, 3])
+
+    def test_a_solo_ticket_is_still_checked_like_any_ticket(self):
+        cands = [issue(1, "a", solo=True, blocked_by=[(9, "OPEN")]), issue(2, "b")]
+        self.assertEqual(self.pick(cands), [2])
+
+    def test_a_night_with_a_solo_ticket(self):
+        """cap 2: the solo ticket runs with nothing beside it, the others two at a time."""
+        n = Waiting.night(Waiting(), [1, 2, 3, 4, 5])
+        n.cfg["cap"] = 2
+        n.candidates = lambda ts: [
+            issue(t, f"l{t}", solo=t == 3)
+            for t in ts
+            if str(t) not in n.results and t not in n.running
+        ]
+        seen = []  # the tickets running each time one starts
+
+        def build_ticket(i):
+            with n.lock:
+                seen.append(sorted(n.running))
+            time.sleep(0.05)
+            n.results[str(i["number"])] = {"status": "merged"}
+
+        n.build_ticket = build_ticket
+        with (
+            mock.patch.object(nf, "POLL", 0.01),
+            mock.patch.object(nf, "gh_json", lambda *a: []),
+            mock.patch.object(nf, "render_report", lambda state: ""),
+        ):
+            n.run()
+        self.assertEqual(len(seen), 5)
+        self.assertIn([3], seen)
+        self.assertTrue(all(3 not in s for s in seen if s != [3]))
+        self.assertIn(2, {len(s) for s in seen})  # the others still ran two at a time
 
 
 class TicketMarkdown(unittest.TestCase):
@@ -677,6 +726,11 @@ class TestWriterSwitch(unittest.TestCase):
             self.assertIs(results["_night"]["testWriter"], on)
             self.assertIn(text, nf.render_report(n.state))
 
+    def test_cap_must_be_a_whole_number_1_or_more(self):
+        for bad in (0, -1, "2", True, 1.5):
+            self.assertIsNotNone(nf.config_error({**nf.DEFAULTS, "cap": bad}), bad)
+        self.assertIsNone(nf.config_error({**nf.DEFAULTS, "cap": 1}))
+
     def test_test_writer_must_be_true_or_false(self):
         self.assertIsNotNone(nf.config_error({**nf.DEFAULTS, "testWriter": "no"}))
         self.assertIsNone(nf.config_error({**nf.DEFAULTS, "testWriter": False}))
@@ -808,6 +862,21 @@ class KeepAwake(unittest.TestCase):
             night.return_value.run.return_value = 0
             self.assertEqual(nf.main(["night-flow", "start"]), 0)
         awake.assert_called_once_with()
+
+    def test_start_cap_overrides_the_config_cap_for_this_run(self):
+        with (
+            mock.patch.object(nf, "need_repo"),
+            mock.patch.object(nf, "keep_awake"),
+            mock.patch.object(nf, "Night") as night,
+        ):
+            night.return_value.run.return_value = 0
+            nf.main(["night-flow", "start"])
+            night.assert_called_with(cap=None)
+            nf.main(["night-flow", "start", "--cap", "3"])
+            night.assert_called_with(cap=3)
+            for bad in (["--cap"], ["--cap", "0"], ["--cap", "x"], ["--cop", "3"]):
+                with self.assertRaises(SystemExit):
+                    nf.main(["night-flow", "start", *bad])
 
 
 def agent_that(code):
