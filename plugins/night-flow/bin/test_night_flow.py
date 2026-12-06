@@ -719,7 +719,7 @@ class TestWriterSwitch(unittest.TestCase):
         self.assertEqual(n.results["1"]["status"], "merged")
 
     def test_the_mode_is_in_results_and_report(self):
-        for on, text in ((True, "Test writer: on"), (False, "Test writer: off")):
+        for on, text in ((True, "Test writer: on by default"), (False, "Test writer: off")):
             n = Waiting.night(Waiting(), [])
             n.cfg["testWriter"] = on
             with mock.patch.object(nf, "gh_json", lambda *a: []):
@@ -728,10 +728,15 @@ class TestWriterSwitch(unittest.TestCase):
             self.assertIs(results["_night"]["testWriter"], on)
             self.assertIn(text, nf.render_report(n.state))
 
-    def test_cap_must_be_a_whole_number_1_or_more(self):
-        for bad in (0, -1, "2", True, 1.5):
-            self.assertIsNotNone(nf.config_error({**nf.DEFAULTS, "cap": bad}), bad)
-        self.assertIsNone(nf.config_error({**nf.DEFAULTS, "cap": 1}))
+    def test_test_writer_must_be_true_or_false(self):
+        self.assertIsNotNone(nf.config_error({**nf.DEFAULTS, "testWriter": "no"}))
+        self.assertIsNone(nf.config_error({**nf.DEFAULTS, "testWriter": False}))
+
+
+class TicketLabels(unittest.TestCase):
+    """#62: a ticket's labels set its model and test writer, for that ticket only."""
+
+    build = TestWriterSwitch.build
 
     def models(self, n):
         """(kind, model) of each agent run."""
@@ -787,9 +792,27 @@ class TestWriterSwitch(unittest.TestCase):
         report = nf.render_report(n.state)
         self.assertIn(f"[tests {nf.DEFAULTS['model']}, build {nf.DEFAULTS['model']}]", report)
 
-    def test_test_writer_must_be_true_or_false(self):
-        self.assertIsNotNone(nf.config_error({**nf.DEFAULTS, "testWriter": "no"}))
-        self.assertIsNone(nf.config_error({**nf.DEFAULTS, "testWriter": False}))
+
+class Cap(unittest.TestCase):
+    def test_cap_must_be_a_whole_number_1_or_more(self):
+        for bad in (0, -1, "2", True, 1.5):
+            self.assertIsNotNone(nf.config_error({**nf.DEFAULTS, "cap": bad}), bad)
+        self.assertIsNone(nf.config_error({**nf.DEFAULTS, "cap": 1}))
+
+    def test_start_cap_overrides_the_config_cap_for_this_run(self):
+        with (
+            mock.patch.object(nf, "need_repo"),
+            mock.patch.object(nf, "keep_awake"),
+            mock.patch.object(nf, "Night") as night,
+        ):
+            night.return_value.run.return_value = 0
+            nf.main(["night-flow", "start"])
+            night.assert_called_with(cap=None)
+            nf.main(["night-flow", "start", "--cap", "3"])
+            night.assert_called_with(cap=3)
+            for bad in (["--cap"], ["--cap", "0"], ["--cap", "x"], ["--cap", "²"], ["--cop", "3"]):
+                with self.assertRaises(SystemExit):
+                    nf.main(["night-flow", "start", *bad])
 
 
 class Deadline(unittest.TestCase):
@@ -918,21 +941,6 @@ class KeepAwake(unittest.TestCase):
             night.return_value.run.return_value = 0
             self.assertEqual(nf.main(["night-flow", "start"]), 0)
         awake.assert_called_once_with()
-
-    def test_start_cap_overrides_the_config_cap_for_this_run(self):
-        with (
-            mock.patch.object(nf, "need_repo"),
-            mock.patch.object(nf, "keep_awake"),
-            mock.patch.object(nf, "Night") as night,
-        ):
-            night.return_value.run.return_value = 0
-            nf.main(["night-flow", "start"])
-            night.assert_called_with(cap=None)
-            nf.main(["night-flow", "start", "--cap", "3"])
-            night.assert_called_with(cap=3)
-            for bad in (["--cap"], ["--cap", "0"], ["--cap", "x"], ["--cop", "3"]):
-                with self.assertRaises(SystemExit):
-                    nf.main(["night-flow", "start", *bad])
 
 
 def agent_that(code):

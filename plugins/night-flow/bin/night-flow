@@ -77,7 +77,7 @@ STOP_LABEL = "night-flow-stopped"  # own label, so it never mixes with a repo's 
 SOLO = "night-flow:solo"  # set by prep: the ticket runs with no other ticket beside it
 MODEL_SONNET = "night-flow:model-sonnet"  # set by prep: SONNET for the ticket's tests and build
 TESTS_OFF = "night-flow:tests-off"  # set by prep: no separate test writer for the ticket
-SONNET = "claude-sonnet-5-5"
+SONNET = "claude-sonnet-5-5"  # the README's label table names it too
 CI_TIMEOUT = 3600  # seconds a PR may wait for checks before its ticket stops
 NUDGE_AFTER = 60  # seconds a green, CLEAN PR may sit unmerged before the script merges it itself
 STALL_LIMIT = 12 * 60  # seconds a PR may sit with its checks done and nothing changing
@@ -253,6 +253,7 @@ def ticket_setup(cfg):
 
 
 def setup_text(setup):
+    """A ticket_setup() for the report, e.g. "no test writer, build claude-sonnet-5-5"."""
     tests = f"tests {setup['tests']}" if setup["tests"] else "no test writer"
     return f"{tests}, build {setup['build']}"
 
@@ -444,7 +445,7 @@ def pick(candidates, running, cap, label):
             or any(b["state"] != "CLOSED" for b in c["blockedBy"])
         ):
             continue
-        if SOLO in c["labels"]:
+        if slot(c) == SOLO:
             if running or picks:
                 continue
             return [c["number"]]
@@ -945,6 +946,7 @@ class Night:
                 )
                 return []
         with self.lock:
+            # a running solo ticket leaves no free slot, so the queue isn't read for nothing
             free = len(self.running) < self.cfg["cap"] and SOLO not in self.running.values()
             idle = not self.running
         if not free or not (woke or idle or self.due(checked, "queue")):
@@ -1530,7 +1532,7 @@ def render_report(state):
     lines = [f"# night-flow report {date}", ""]
     if "testWriter" in night:
         lines += [
-            "Test writer: on"
+            "Test writer: on by default (each ticket's line shows its own setup)"
             if night["testWriter"]
             else "Test writer: off (`testWriter: false`): the implementer wrote the acceptance "
             "tests, and no check kept later agents off them",
@@ -1652,7 +1654,7 @@ def start_cap(args):
     """The N of `night-flow start --cap N`, or None with no flag. Exit on anything else."""
     if not args:
         return None
-    if len(args) == 2 and args[0] == "--cap" and args[1].isdigit() and int(args[1]) >= 1:
+    if len(args) == 2 and args[0] == "--cap" and re.fullmatch(r"[1-9][0-9]*", args[1]):
         return int(args[1])
     sys.exit("night-flow: usage: night-flow start [--cap N], N a whole number, 1 or more")
 
