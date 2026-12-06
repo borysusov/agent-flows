@@ -82,15 +82,17 @@ class AgentsMixin:
             return self.paused_until is not None and now() < self.paused_until
 
     def env(self, wt, setup=False):
-        """What a command in the worktree `wt` runs with: its own venv (#116), and its own free
-        port in each `portEnv` variable, the same for every run there (#130)."""
+        """What a command in the worktree `wt` runs with: its own venv (#116), and a free port
+        of its own in each `portEnv` variable (#130), one per variable (#184), the same for
+        every run there."""
         with PORT_LOCK:
             ports = self.__dict__.setdefault("ports", {})
             taken = self.__dict__.setdefault("ports_taken", set())
-        port = ports.get(str(wt))
-        if port is None:
-            port = ports.setdefault(str(wt), free_port(taken))
-        own = {name: str(port) for name in self.cfg["portEnv"]}
+        mine = ports.setdefault(str(wt), {})
+        for name in self.cfg["portEnv"]:
+            if name not in mine:
+                mine[name] = str(free_port(taken))
+        own = {name: mine[name] for name in self.cfg["portEnv"]}
         return {**(setup_env(wt) if setup else worktree_env(wt)), **own}
 
     def agent_run(self, n, kind, wt, cmd):
