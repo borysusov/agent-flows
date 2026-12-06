@@ -10,7 +10,7 @@ None beyond the install. `/night-flow:prep` installs the short `night-flow` comm
 
 The script merges each night PR itself. It waits for every check that runs on the PR's head commit, plus any check a ruleset or classic branch protection on the night branch requires, and merges once they have all passed on two polls in a row. The merge names that commit (`gh pr merge --match-head-commit`), so a push in between makes it wait again. It uses rebase merging, or squash, then a merge commit, if the repo doesn't allow rebase, and says which in the log. If GitHub refuses the merge (a rule that asks for a review, say), the ticket stops at once with GitHub's reason.
 
-CI on GitHub is optional: a PR merges when its checks pass, and a PR with no CI runs the repo's tests on this machine instead (the `gates` setting, or the repo's own test command); with nothing to run, it never merges. A failing check is re-run once, then gets `maxFixTries` fix runs. A PR that shows no check at all for 5 minutes (1 minute in a repo with no GitHub Actions workflow) counts as having no CI: the `gates` run on this machine instead, or with none set, the repo's own test command (`package.json`'s `test` script, `cargo test`, `go test ./...`, `pytest` with a `tests/` folder, `make test`). The PR merges only if that passes; with nothing to run it never merges, and the ticket stops. Nothing merges untested. `night-flow config` says what would run. The report says so for each such ticket. Make sure your CI runs on pull requests into `night/**` if you want it to check the night's PRs.
+CI on GitHub is optional: a PR merges when its checks pass, and a PR with no CI runs the repo's tests on this machine instead (the `gates` setting, or the repo's own test command); with nothing to run, it never merges. A failing check is re-run once, then gets `maxFixTries` fix runs. While a PR waits on CI its ticket gives up its slot: the next ticket's agents run meanwhile, and the waiting ticket's fix or rebase run waits for a free slot (a solo one for the machine to itself). A PR that shows no check at all for 5 minutes (1 minute in a repo with no GitHub Actions workflow) counts as having no CI: the `gates` run on this machine instead, or with none set, the repo's own test command (`package.json`'s `test` script, `cargo test`, `go test ./...`, `pytest` with a `tests/` folder, `make test`). The PR merges only if that passes; with nothing to run it never merges, and the ticket stops. Nothing merges untested. `night-flow config` says what would run. The report says so for each such ticket. Make sure your CI runs on pull requests into `night/**` if you want it to check the night's PRs.
 
 ## Config
 
@@ -29,15 +29,16 @@ You rarely need any. Each setting comes from the last place that sets it:
 
 | Key | Default | What it does |
 |---|---|---|
-| `requiredChecks` | every check on the PR | Checks a PR waits for. Set in a file, only these count. From a ruleset or branch protection, they count on top of the rest |
+| `requiredChecks` | every GitHub Actions check on the PR | Checks a PR waits for. Set in a file, only these count, from any app. From a ruleset or branch protection, they count on top of the Actions checks. Other apps' checks (Codecov, Vercel) are shown on the board and in the report but don't hold a merge or get a fix run |
 | `label` | `"night-flow:tonight"` | Marks tonight's tickets. Prep adds it |
 | `setup` | `""` | Run once in each new worktree. If it fails on a ticket, the night stops |
 | `gates` | `[]` | Commands that must pass after the code and after each CI fix. On a PR with no CI, they're its tests |
-| `cap` | `2` | Tickets at once |
+| `cap` | `2` | Tickets at once on the machine. A ticket whose PR waits on CI doesn't count |
 | `model` | `"claude-opus-5-5"` | Model for any role not in `models` |
 | `models` | `{}` | Per role: `tests`, `build`, `fix` (also rebase), `ticket-review`, `night-review`; `review` sets both reviews |
 | `maxBudgetUsd` | `5` | Cap per agent run. A run that hits it stops its ticket |
 | `maxFixTries` | `2` | Fix runs per kind of problem on a ticket. `0` stops at the first one |
+| `maxTicketFixes` | `4` | Fix runs in all on a ticket: its CI, gate and rebase fixes together. Each rebase for a conflict also counts as a rebase try |
 | `testWriter` | `true` | `false`: the implementer writes the tests too |
 | `ticketReview` | `true` | `false`: no review of each ticket before its push |
 | `assetsBranch` | `"night-flow-assets"` | Where PR screenshots are pushed |
