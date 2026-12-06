@@ -1065,48 +1065,39 @@ class Night:
         for spec in sorted({parent_number(t) for t in tickets} - {None})[:1]:
             self.write_spec(wt, spec)
         # the review runs the tests, so it needs the project's dependencies
-        setup_failed = None
-        if self.cfg["setup"]:
-            r = try_run(self.cfg["setup"], cwd=wt)
-            if r.returncode:
-                setup_failed = f"setup failed: {r.stdout[-500:]}{r.stderr[-500:]}".strip()
-                self.log(f"review: {setup_failed}; reviewing by reading only")
-                (wt / SETUP_FAILED).write_text(setup_failed + "\n")
+        setup_error = self.run_setup(wt)
+        note = ""
+        if setup_error:
+            self.log(f"review: {setup_error}; reviewing by reading only")
+            (wt / SETUP_FAILED).write_text(setup_error + "\n")
+            note = f"The review read the code without running the tests: {setup_error}\n\n"
         self.log(f"reviewing {self.base} ({len(merged)} merged tickets)")
         try:
             out = self.claude(
                 "night", wt, f"/night-flow:review {self.date}", "review", REVIEW_SCHEMA
             )
-            (self.state / "review.md").write_text(
-                (
-                    f"The review read the code without running the tests: {setup_failed}\n\n"
-                    if setup_failed
-                    else ""
-                )
-                + (
-                    out["message"]
-                    if out["status"] == "done"
-                    else f"Review {out['status']}: {out['message']}"
-                )
-            )
+            done = out["status"] == "done"
+            text = out["message"] if done else f"Review {out['status']}: {out['message']}"
+            (self.state / "review.md").write_text(note + text)
             if (self.state / "fix.json").exists():
                 (self.state / "fix.json").unlink()  # a re-run's findings replace the last ones
-            if out["status"] == "done" and out.get("findings"):
-                self.fix_review(wt, out["findings"], setup_failed)
+            if done and out.get("findings"):
+                self.fix_review(wt, out["findings"], setup_error)
         except (TicketStop, NightStop) as e:  # the cap, or a usage limit past the deadline
             if isinstance(e, NightStop):
                 self.stop_night(str(e))
-            (self.state / "review.md").write_text(f"Review stopped: {e}")
+            (self.state / "review.md").write_text(f"{note}Review stopped: {e}")
             self.log(f"review stopped: {e}")
         except RuntimeError as e:  # a failed review must not lose the night's report
             self.log(f"review failed: {e}")
         finally:
             try_run("git", "worktree", "remove", "--force", str(wt))
 
-    def fix_review(self, wt, findings, setup_failed=None):
+    def fix_review(self, wt, findings, setup_error=None):
         """One agent fixes what it safely can of the review's findings, on a branch from the night
         branch that ships like a ticket. fix.json says which findings were fixed and which are left.
-        The review already ran `setup` in `wt`; if it failed, the fix stops before it starts."""
+        The review already ran `setup` in `wt`; if it failed (`setup_error`), the fix stops
+        before it starts."""
         fix = {"findings": findings, "status": "running", "left": {}}
 
         def save(**fields):
@@ -1115,7 +1106,7 @@ class Night:
 
         save()
         try:
-            reason = setup_failed or self.fix_findings(wt, findings, save)
+            reason = setup_error or self.fix_findings(wt, findings, save)
         except TicketStop as e:  # e.g. the fix agent hit maxBudgetUsd: only the fix stops
             reason = str(e)
         except NightStop as e:
@@ -1133,11 +1124,11 @@ class Night:
     def fix_findings(self, wt, findings, save):
         """Return a reason the fix stopped, or None once its PR merged."""
         branch = f"review-fix/{self.date}-{datetime.datetime.now():%H%M%S}"
+        # the review only reads, but its test run may have rewritten tracked files (a snapshot,
+        # a lockfile): they must not reach the fix's commits
+        run("git", "checkout", "--", ".", cwd=wt)
         run("git", "switch", "-C", branch, cwd=wt)
-        lines = numbered(findings, "\n")
-        (wt / ".night-flow" / "findings.md").write_text(
-            f"# Review findings for {self.base}\n\n{lines}\n"
-        )
+        (wt / ".night-flow" / "findings.md").write_text(findings_md(self.base, findings))
         tests = sorted(
             {f for k, v in self.results.items() if k != "_night" for f in v.get("tests", [])}
         )
@@ -1208,10 +1199,9 @@ class Night:
         changed = self.write_ticket(n, wt)
         if changed:
             return self.skip(n, changed)
-        if self.cfg["setup"]:
-            r = try_run(self.cfg["setup"], cwd=wt)
-            if r.returncode:
-                return self.stop_night(f"#{n} setup failed: {r.stdout[-500:]}{r.stderr[-500:]}", n)
+        setup_error = self.run_setup(wt)
+        if setup_error:
+            return self.stop_night(f"#{n} {setup_error}", n)
         if cfg["testWriter"]:
             # 1. a test writer commits failing acceptance tests from the ticket alone (no code yet)
             start = run("git", "rev-parse", "HEAD", cwd=wt)
@@ -1272,20 +1262,22 @@ class Night:
             return (
                 f"the ticket review found (no fix tries with maxFixTries 0): {numbered(findings)}"
             )
-        lines = numbered(findings, "\n")
-        (wt / REVIEW_FINDINGS).write_text(f"# Review findings for #{n}\n\n{lines}\n")
+        (wt / REVIEW_FINDINGS).write_text(findings_md(f"#{n}", findings))
         self.log(f"#{n} ticket review: {len(findings)} findings, one fix try")
         reason = self.fix(
             n,
             wt,
             "A reviewer read this ticket's change and found the problems numbered in "
-            ".night-flow/review-findings.md. Fix each one that is right.",
+            ".night-flow/review-findings.md. Fix each one that is right. If none is, commit "
+            "nothing and say why in your message: a second review decides.",
             tests,
             "ticket review findings",
+            may_skip=True,
         ) or self.gates_fixed(n, wt, tests)
         if reason:
             return f"{reason}. The review found: {numbered(findings)}"
         still = self.reviewed(n, wt)
+        (wt / REVIEW_FINDINGS).unlink()  # later fix agents (CI, rebase) work on other problems
         self.record(n, reviewAfterFix=still)
         if still:
             return f"the ticket review's findings still stand after a fix try: {numbered(still)}"
@@ -1296,15 +1288,26 @@ class Night:
         REVIEW_FINDINGS in the worktree, it checks only whether those still stand."""
         diff = run("git", "diff", f"origin/{self.base}...HEAD", cwd=wt)
         (wt / TICKET_DIFF).write_text(diff + "\n")
-        before = run("git", "rev-parse", "HEAD", cwd=wt)
+        before = self.tree(wt)
         out = self.claude(n, wt, f"/night-flow:ticket-review {n}", "review", REVIEW_SCHEMA)
         if out["status"] != "done":
             raise TicketStop(f"the ticket review says {out['status']}: {out['message']}")
-        if run("git", "rev-parse", "HEAD", cwd=wt) != before or run(
-            "git", "status", "--porcelain", "--untracked-files=no", cwd=wt
-        ):
+        if self.tree(wt) != before:
             raise TicketStop("the ticket review changed the code; it may only read it")
         return out["findings"]
+
+    def tree(self, wt):
+        """HEAD and the tracked files' changes: equal before and after an agent that only reads."""
+        return run("git", "rev-parse", "HEAD", cwd=wt), run(
+            "git", "status", "--porcelain", "--untracked-files=no", cwd=wt
+        )
+
+    def run_setup(self, wt):
+        """Run the config's `setup` in a new worktree; return why it failed, or None."""
+        if not self.cfg["setup"]:
+            return None
+        r = try_run(self.cfg["setup"], cwd=wt)
+        return f"setup failed: {r.stdout[-500:]}{r.stderr[-500:]}" if r.returncode else None
 
     def ship(self, n, wt, branch, title, body, tests, on_pr):
         """Rebase, push, open a PR into the night branch with auto-merge, and wait for it: up to
@@ -1464,9 +1467,10 @@ class Night:
             n, wt, tests
         )
 
-    def fix(self, n, wt, problem, tests, what):
+    def fix(self, n, wt, problem, tests, what, may_skip=False):
         """One fix-agent run for `problem` on this branch. Return a reason to stop the ticket
-        (the agent is blocked, made no commit, or changed an acceptance test), or None."""
+        (the agent is blocked, made no commit unless `may_skip`, or changed an acceptance
+        test), or None."""
         before = run("git", "rev-parse", "HEAD", cwd=wt)
         keep = (
             f"Never change these acceptance tests: {', '.join(tests)}; never" if tests else "Never"
@@ -1485,7 +1489,7 @@ class Night:
         )
         if out["status"] != "done":
             return f"{what}; the fix agent says {out['status']}: {out['message']}"
-        if run("git", "rev-list", "--count", f"{before}..HEAD", cwd=wt) == "0":
+        if not may_skip and run("git", "rev-list", "--count", f"{before}..HEAD", cwd=wt) == "0":
             return f"{what}; the fix agent made no commits"
         touched = self.touched(wt, before, tests)
         if touched:
@@ -1759,6 +1763,12 @@ def render_report(state):
     if (state / "fix.json").exists():
         lines += ["", *fix_lines(json.loads((state / "fix.json").read_text()))]
     return "\n".join(lines)
+
+
+def findings_md(what, findings):
+    """The numbered findings file a fix agent reads."""
+    lines = numbered(findings, "\n")
+    return f"# Review findings for {what}\n\n{lines}\n"
 
 
 def numbered(findings, sep=" "):

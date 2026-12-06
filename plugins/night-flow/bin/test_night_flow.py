@@ -514,6 +514,22 @@ class ReviewFix(unittest.TestCase):
         n.ship.assert_not_called()
         self.assert_all_left(nf.render_report(n.state), "setup failed")
 
+    def test_a_stopped_review_still_says_setup_failed(self):
+        n = self.night()
+        n.cfg["setup"] = "npm ci"
+        n.claude.side_effect = nf.TicketStop("review agent run hit maxBudgetUsd ($5)")
+        failed = mock.Mock(return_value=mock.Mock(returncode=1, stdout="", stderr="npm ERR! 404"))
+        issue = {"number": 3, "title": "t3", "body": "", "comments": [], "parent": None}
+        with (
+            mock.patch.object(nf, "run", fake_git),
+            mock.patch.object(nf, "try_run", failed),
+            mock.patch.object(nf, "gh_json", lambda *a: issue),
+        ):
+            n.review()
+        review = (n.state / "review.md").read_text()
+        self.assertTrue(review.startswith("The review read the code without running the tests"))
+        self.assertIn("Review stopped: review agent run hit maxBudgetUsd", review)
+
     def test_setup_runs_once_for_the_review_and_its_fix(self):
         n = self.review(list(self.FINDINGS), setup_code=0, fix_review=False)
         self.assertEqual([e[0] for e in n.events], ["setup", "agent", "agent"])
@@ -728,7 +744,7 @@ class CiAndGateTries(unittest.TestCase):
 def build(reviews=((),), ship=("https://pr/1", None), dirty="", labels=(), claude=None, **cfg):
     """build_ticket(#1) with fake agents and git: each ticket review answers the next of
     `reviews` (its findings), every other agent run is `claude` (else a plain done);
-    `dirty` is what `git status` shows after a review."""
+    `dirty` is what `git status` shows once a review ran."""
     n = fix_night(**cfg)
     n.state = Path(tempfile.mkdtemp())
     n.lock, n.results, n.stops = threading.Lock(), {}, []
@@ -736,12 +752,16 @@ def build(reviews=((),), ship=("https://pr/1", None), dirty="", labels=(), claud
     n.log = n.lines.append
     n.write_ticket = lambda num, wt: (wt / ".night-flow").mkdir(parents=True) and None
     answers = iter(reviews)
+    n.findings_seen = []  # review-findings.md, as each fix agent saw it
 
     def agent(num, wt, prompt, kind, schema=None, cfg=None):
         if kind != "review":
+            f = wt / nf.REVIEW_FINDINGS
+            n.findings_seen.append(f.read_text() if f.exists() else None)
             if claude:
                 return claude(num, wt, prompt, kind, schema=schema, cfg=cfg)
             return {"status": "done", "message": "ok"}
+        n.reviewed_once = True
         return {"status": "done", "message": "# Review", "findings": list(next(answers))}
 
     n.claude = mock.Mock(side_effect=agent)
@@ -756,7 +776,7 @@ def build(reviews=((),), ship=("https://pr/1", None), dirty="", labels=(), claud
                 return ""
             return "+the ticket's change" if "..." in c[2] else "test/a.test.js"
         if c[1] == "status":
-            return dirty
+            return dirty if getattr(n, "reviewed_once", False) else ""
         return "1" if c[1] == "rev-list" else "abc"
 
     with (
@@ -1067,8 +1087,8 @@ class TicketReview(unittest.TestCase):
         self.assertEqual(runs[2:], [self.REVIEW, runs[3], self.REVIEW])
         self.assertEqual(runs[3][1], self.FIX)
         self.assertIn("review-findings.md", runs[3][0])
-        findings = (self.wt(n) / nf.REVIEW_FINDINGS).read_text()
-        self.assertIn(f"1. {self.F1}\n2. {self.F2}\n", findings)
+        self.assertIn(f"1. {self.F1}\n2. {self.F2}\n", n.findings_seen[-1])
+        self.assertFalse((self.wt(n) / nf.REVIEW_FINDINGS).exists())  # not for later fixes
         self.assertEqual(n.gates_fixed.call_count, 2)  # after the code, and after the fix
         self.assertEqual(n.results["1"]["reviewAfterFix"], [])
         self.assertEqual(n.results["1"]["status"], "merged")
@@ -1089,18 +1109,30 @@ class TicketReview(unittest.TestCase):
         n.ship.assert_not_called()
         self.assertIn(self.F1, n.results["1"]["reason"])
 
-    def test_a_fix_with_no_commit_stops_and_names_the_findings(self):
+    def review_with_no_fix_commit(self, second_look, fix_status="done"):
+        """ticket_review where the fix agent commits nothing (it thinks a finding is wrong)."""
         n = fix_night()
-        n.claude = mock.Mock(return_value={"status": "done", "message": "it is fine"})
-        n.reviewed = mock.Mock(return_value=[self.F1])
+        n.claude = mock.Mock(return_value={"status": fix_status, "message": "1 is wrong"})
+        n.reviewed = mock.Mock(side_effect=[[self.F1], second_look])
+        n.gates_fixed = mock.Mock(return_value=None)
         wt = Path(tempfile.mkdtemp())
         (wt / ".night-flow").mkdir()
         n.state, n.lock, n.results = wt, threading.Lock(), {}
-        with mock.patch.object(nf, "run", lambda *c, cwd=None: "0" if "rev-list" in c else "x"):
-            reason = n.ticket_review(1, wt, ["t.js"])
-        self.assertIn("the fix agent made no commits", reason)
+        with mock.patch.object(nf, "run", lambda *c, cwd=None: "0" if "rev-list" in c else ""):
+            return n, n.ticket_review(1, wt, ["t.js"])
+
+    def test_a_fix_agent_may_decline_a_wrong_finding_and_the_second_look_decides(self):
+        n, reason = self.review_with_no_fix_commit(second_look=[])
+        self.assertIsNone(reason)
+        self.assertEqual(n.reviewed.call_count, 2)
+        n, reason = self.review_with_no_fix_commit(second_look=[self.F1])
+        self.assertIn(f"still stand after a fix try: 1. {self.F1}", reason)
+
+    def test_a_blocked_fix_agent_stops_and_names_the_findings(self):
+        n, reason = self.review_with_no_fix_commit(second_look=[], fix_status="blocked")
+        self.assertIn("the fix agent says blocked: 1 is wrong", reason)
         self.assertIn(self.F1, reason)
-        n.reviewed.assert_called_once()  # no second look without a fix
+        n.reviewed.assert_called_once()  # no second look
 
     def test_off_no_review(self):
         n = build(ticketReview=False)
@@ -1112,6 +1144,32 @@ class TicketReview(unittest.TestCase):
         with self.assertRaises(nf.TicketStop) as e:
             build(dirty=" M sum.js")
         self.assertIn("ticket review changed the code", str(e.exception))
+
+    def test_a_review_that_commits_stops_the_ticket(self):
+        n = fix_night()
+        n.claude = mock.Mock(return_value={"status": "done", "message": "ok", "findings": []})
+        heads = iter(["a", "b"])  # HEAD before the review, HEAD after it
+        wt = Path(tempfile.mkdtemp())
+        (wt / ".night-flow").mkdir()
+
+        def fake_run(*c, cwd=None):
+            return next(heads) if c[1] == "rev-parse" else ""
+
+        with mock.patch.object(nf, "run", fake_run), self.assertRaises(nf.TicketStop) as e:
+            n.reviewed(1, wt)
+        self.assertIn("ticket review changed the code", str(e.exception))
+
+    def test_a_tree_already_dirty_before_the_review_is_not_its_doing(self):
+        n = fix_night()
+        n.claude = mock.Mock(return_value={"status": "done", "message": "ok", "findings": []})
+        wt = Path(tempfile.mkdtemp())
+        (wt / ".night-flow").mkdir()
+
+        def dirty(*c, cwd=None):  # setup rewrote the lockfile before the review started
+            return " M package-lock.json" if c[1] == "status" else "a"
+
+        with mock.patch.object(nf, "run", dirty):
+            self.assertEqual(n.reviewed(1, wt), [])
 
     def test_a_blocked_review_stops_the_ticket(self):
         n = fix_night()
