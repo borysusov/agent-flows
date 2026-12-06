@@ -15,5 +15,6 @@ The night's **state folder** is `~/.night-flow/<owner>-<repo>/<date>/` (`<owner>
 5. **Risk.** Split the night's diff into **read these lines** and **routine** as [risk.md](risk.md) says. Show it, and save it as `morning-risk.md` in the state folder, so a problem found later can be checked against the bucket it was in. Check each flag before you list it, as risk.md says. Done when every hunk of the diff is in exactly one bucket.
 6. Answer the owner's questions by reading the code at `origin/night/<date>`.
 7. **Retro.** When the owner is done reviewing, run a subagent on [retro.md](retro.md), so the night's logs stay out of this session. Give it that file's path, the state folder, the report as you showed it, and what the owner found or asked this morning. Show its proposals and ask which to file. File only those, as issues in this repo: the lesson and its evidence, the change, and when it is done. Create the first, show its link, then the rest. Lessons about night-flow itself are for night-flow's own repo: show them, file nothing there. Done when the owner has answered for every proposal.
+8. **Clean.** Run `night-flow clean <date>`. The night's folder then keeps only `report.md` and `morning-risk.md`: its worktrees, logs and status files go.
 
 Then offer to open the PR `night/<date>` → `main`. Never merge it: the owner does.

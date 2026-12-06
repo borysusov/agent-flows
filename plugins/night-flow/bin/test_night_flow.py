@@ -40,7 +40,14 @@ def bare_night():
     n.repo, n.methods, n.no_ci_wait = "o/r", list(nf.MERGE_METHODS), nf.NO_CI_WAIT
     n.sources = dict.fromkeys(nf.DEFAULTS, "default")  # where each of n.cfg's settings came from
     n.github = nf.GitHub(log=lambda msg: n.log(msg, kind="github"))  # n.log: each test's own
+    n.lock = threading.Lock()
     return n
+
+
+def merged_now(n, number, **fields):
+    """A fake ticket that starts and merges at once, through the night's ticket record."""
+    n.tickets.start(number, **fields)
+    n.tickets.merged(number)
 
 
 def issue(
@@ -1042,7 +1049,7 @@ print(json.dumps({"structured_output": {"status": "done", "message": "ok"}}))
 
         wt = Path(tempfile.mkdtemp())
         self.n.build_ticket = build_ticket
-        self.n.skip = lambda n, reason, *a: self.n.record(n, status="stopped", reason=reason)
+        self.n.skip = lambda n, reason, *a: self.n.tickets.stopped(n, reason)
         self.n.work(issue(4))
         self.assertEqual(self.n.results["4"]["status"], "stopped")
         self.assertEqual(self.n.results["4"]["tmp"], "removed")
@@ -1409,13 +1416,16 @@ class Cap(unittest.TestCase):
         ):
             night.return_value.run.return_value = 0
             nf.main(["night-flow", "start"])
-            night.assert_called_with(cap=None, new=False)
+            night.assert_called_with(cap=None, resume=False)
             nf.main(["night-flow", "start", "--cap", "3"])
-            night.assert_called_with(cap=3, new=False)
-            nf.main(["night-flow", "start", "--new", "--cap", "2"])
-            night.assert_called_with(cap=2, new=True)
-            nf.main(["night-flow", "start", "--new"])
-            night.assert_called_with(cap=None, new=True)
+            night.assert_called_with(cap=3, resume=False)
+            nf.main(["night-flow", "start", "--resume", "--cap", "2"])
+            night.assert_called_with(cap=2, resume=True)
+            nf.main(["night-flow", "start", "--resume"])
+            night.assert_called_with(cap=None, resume=True)
+            with self.assertRaises(SystemExit) as e:  # every start is a new night now
+                nf.main(["night-flow", "start", "--new"])
+            self.assertIn("--resume", str(e.exception.code))
             for bad in (["--cap"], ["--cap", "0"], ["--cap", "x"], ["--cap", "²"], ["--cop", "3"]):
                 with self.assertRaises(SystemExit):
                     nf.main(["night-flow", "start", *bad])
@@ -1927,7 +1937,7 @@ class Deadline(unittest.TestCase):
 
         def build_ticket(i):  # the ticket takes until past 07:00
             clock[0] = self.at(7, 5)
-            n.record(i["number"], title=f"t{i['number']}", status="merged")
+            merged_now(n, i["number"], title=f"t{i['number']}")
 
         n.build_ticket = build_ticket
         with (
@@ -2078,7 +2088,7 @@ class Terminal(unittest.TestCase):
 
         def build_ticket(i):
             n.claude(i["number"], n.wt, "x", "build")
-            n.record(i["number"], status="merged")
+            merged_now(n, i["number"])
 
         n.build_ticket = build_ticket
         return n
@@ -2197,7 +2207,7 @@ class Terminal(unittest.TestCase):
         self.assertIn("Stopped by you", "\n".join(n.lines))
         text = out.getvalue()
         self.assertIn("#1 Sum", text)
-        self.assertIn("`night-flow start` continues this night, and runs them again", text)
+        self.assertIn("`night-flow start --resume` continues this night, and runs them again", text)
         self.assertNotIn("Traceback", err.getvalue())
         self.assertEqual(n.results["1"]["status"], "stopped")
         self.assertEqual(n.results["1"]["reason"], "stopped by you")
@@ -4259,8 +4269,9 @@ class BranchProtection(GhClock):
 
 
 class Resume(RepoAndHome):
-    """#98: `night-flow start` continues a night that was cut off, after midnight too, and
-    runs the ticket that was in flight again. The fake clock is 04:00 on 2026-12-07."""
+    """#98, #143: `night-flow start --resume` continues a night that was cut off, after midnight
+    too, and runs the ticket that was in flight again; `start` alone always begins a new night.
+    The fake clock is 04:00 on 2026-12-07."""
 
     def night_folder(self, date="2026-12-06", report=False, results=None):
         folder = self.home / ".night-flow" / "o-app" / date
@@ -4273,17 +4284,17 @@ class Resume(RepoAndHome):
             (folder / "report.md").write_text("# night-flow report")
         return folder
 
-    def start(self, new=False):
+    def start(self, resume=False):
         self.answers(
             {"stdout": '{"nameWithOwner": "o/app"}'},  # with the repo's merge settings
             {"stdout": "[]"},  # the ruleset for the night's branch
         )
         with mock.patch.object(nf, "night_running", lambda results: None):
-            return nf.start_night(new=new)
+            return nf.start_night(resume=resume)
 
-    def test_after_midnight_start_continues_the_cut_off_night(self):
+    def test_after_midnight_resume_continues_the_cut_off_night(self):
         folder = self.night_folder()
-        n = self.start()
+        n = self.start(resume=True)
         self.assertEqual((n.date, n.base, n.state), ("2026-12-06", "night/2026-12-06", folder))
         self.assertIn("rules/branches/night/2026-12-06", self.calls()[1])
         n.log = lambda msg, terminal=True, kind=None: self.logged.append(msg)
@@ -4293,24 +4304,52 @@ class Resume(RepoAndHome):
 
     def test_a_finished_night_is_never_continued(self):
         self.night_folder(report=True)
+        with self.assertRaises(SystemExit) as e:
+            self.start(resume=True)
+        self.assertIn("no night was cut off", str(e.exception.code))
         n = self.start()
         self.assertEqual((n.date, n.continued), ("2026-12-07", None))
 
     def test_a_night_that_never_got_its_queue_is_not_continued(self):
         (self.home / ".night-flow" / "o-app" / "2026-12-06" / "runs").mkdir(parents=True)
+        with self.assertRaises(SystemExit):
+            self.start(resume=True)
         self.assertEqual(self.start().date, "2026-12-07")
 
-    def test_new_starts_a_new_night(self):
-        self.night_folder()
-        n = self.start(new=True)
+    def test_start_without_resume_begins_a_new_night_and_names_the_cut_off_one(self):
+        folder = self.night_folder()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            n = self.start()
         self.assertEqual((n.date, n.continued), ("2026-12-07", None))
+        self.assertEqual(
+            out.getvalue(),
+            "night-flow: the night 2026-12-06 was cut off; `night-flow start --resume` "
+            "continues it. Starting a new night, 2026-12-07.\n",
+        )
+        self.assertTrue((folder / "results.json").exists())  # the cut-off night is left as it was
 
-    def test_a_report_from_an_earlier_start_goes_when_the_night_starts_again(self):
-        # the same day: a night that ended early is run again; its old report must not
-        # mark this start finished if it is cut off
-        folder = self.night_folder(date="2026-12-07", report=True)
+    def test_two_starts_on_one_day_get_two_folders(self):
+        first = self.night_folder(date="2026-12-07", report=True)
         n = self.start()
-        self.assertEqual(n.date, "2026-12-07")
+        self.assertEqual((n.date, n.base), ("2026-12-07-2", "night/2026-12-07-2"))
+        self.assertNotEqual(n.state, first)
+        self.assertTrue((first / "report.md").exists())
+        self.assertIn("rules/branches/night/2026-12-07-2", self.calls()[1])
+        for later in ("2026-12-07-2", "2026-12-07-9"):
+            (self.home / ".night-flow" / "o-app" / later / "runs").mkdir(
+                parents=True, exist_ok=True
+            )
+        self.assertEqual(self.start().date, "2026-12-07-10")
+        self.assertEqual(
+            nf.nights(self.home / ".night-flow" / "o-app")[-2:], ["2026-12-07-9", "2026-12-07-10"]
+        )
+
+    def test_a_report_from_an_earlier_start_goes_when_the_night_resumes(self):
+        # a resumed night's old report must not mark this start finished if it is cut off
+        folder = self.night_folder(date="2026-12-07")
+        n = self.start(resume=True)
+        (folder / "report.md").write_text("# from an earlier start")
         n.log = lambda msg, terminal=True, kind=None: None
         n.run_queue = lambda: 0
         n.run()
@@ -4326,7 +4365,7 @@ class Resume(RepoAndHome):
             mock.patch.object(nf, "try_run", lambda *a, **k: ps if a[0] == "ps" else real(*a)),
             self.assertRaises(SystemExit) as e,
         ):
-            nf.start_night()
+            nf.start_night(resume=True)
         self.assertEqual(
             str(e.exception.code),
             "night-flow: the night of 2026-12-06 is still running (pid 4242)",
@@ -4459,7 +4498,7 @@ class BudgetCap(unittest.TestCase):
         n = Terminal.night(Terminal(), tickets=(1, 2))
         n.base = "night/2026-12-07"
         build = n.build_ticket
-        n.build_ticket = lambda i: build(i) if i["number"] == 1 else n.record(2, status="merged")
+        n.build_ticket = lambda i: build(i) if i["number"] == 1 else merged_now(n, 2)
         gh = mock.Mock(return_value="")
         with (
             mock.patch.object(nf, "agent_cmd", agent_printing(BUDGET)),
@@ -4852,6 +4891,170 @@ class Workspace(unittest.TestCase):
         self.assertTrue((linked / "a.txt").exists())
         with self.assertRaises(RuntimeError):
             nf.open_worktree(Path("."), root, "--detach", "main")
+
+
+class TicketRecord(unittest.TestCase):
+    """#143: each ticket's status, its transitions and results.json, in memory or on disk."""
+
+    def test_transitions(self):
+        reason = nf.Reason("ci", "CI still red")
+        # (entry before, transition, its arguments, happened, status after, reason after)
+        table = [
+            (None, "start", (), True, "running", None),
+            ({"status": "running"}, "merged", (), True, "merged", None),
+            ({"status": "running"}, "stopped", (reason,), True, "stopped", "CI still red"),
+            ({"status": "running"}, "stopped_by_you", (), True, "stopped", nf.BY_YOU),
+            (None, "stopped", (reason,), True, "stopped", "CI still red"),
+            # the first final status wins
+            ({"status": "stopped", "reason": nf.BY_YOU}, "merged", (), False, "stopped", nf.BY_YOU),
+            (
+                {"status": "stopped", "reason": nf.BY_YOU},
+                "stopped",
+                (reason,),
+                False,
+                "stopped",
+                nf.BY_YOU,
+            ),
+            ({"status": "merged"}, "stopped", (reason,), False, "merged", None),
+            ({"status": "stopped", "reason": "x"}, "merged", (), False, "stopped", "x"),
+            ({"status": "merged"}, "start", (), False, "merged", None),
+            # a resumed night sees the PR of a ticket Ctrl+C stopped merged
+            ({"status": "stopped", "reason": nf.BY_YOU}, "merged_cut", (), True, "merged", None),
+            ({"status": "stopped", "reason": "x"}, "merged_cut", (), False, "stopped", "x"),
+        ]
+        for before, move, args, happened, status, why in table:
+            with self.subTest(before=before, move=move):
+                t = nf.Tickets({"1": dict(before)} if before else {})
+                if move == "merged_cut":
+                    done = t.merged(1, cut_off=True)
+                else:
+                    done = getattr(t, move)(1, *args)
+                self.assertEqual(done, happened)
+                self.assertEqual((t.get(1)["status"], t.get(1).get("reason")), (status, why))
+        t = nf.Tickets()
+        t.stopped(2, reason)
+        self.assertEqual(t.get(2)["kind"], "ci")
+        t.forget(2)
+        self.assertEqual(t.items(), [])
+
+    def test_note_refuses_the_status_and_queries_skip_the_night(self):
+        t = nf.Tickets()
+        with self.assertRaises(ValueError):
+            t.note(1, status="merged")
+        t.note(1, pr="x")
+        t.note_night(pid=1)
+        t.stop_night("new issues", "new-issues")
+        self.assertEqual(t.items(), [("1", {"pr": "x"})])
+        self.assertEqual(t.night["kinds"], {"new issues": "new-issues"})
+        self.assertTrue(t.any_stop())
+
+    def test_an_old_status_file_reads_as_before(self):
+        path = Path(tempfile.mkdtemp()) / "results.json"
+        old = {  # a night from before kinds: no `kind`, "stopped by you" as plain text
+            "_night": {"pid": 1, "stops": ["usage limit, reset time unknown"]},
+            "3": {"title": "c", "status": "stopped", "reason": "stopped by you"},
+            "4": {"title": "d", "status": "stopped", "reason": "CI still red after 2 fix tries"},
+            "5": {"title": "e", "status": "merged"},
+        }
+        path.write_text(json.dumps(old))
+        t = nf.Tickets.read(path)
+        self.assertEqual([k for k, _ in t.cut_off()], ["3"])
+        self.assertEqual(t.numbers("merged"), ["5"])
+        self.assertTrue(t.any_stop())
+        self.assertTrue(t.merged(3, cut_off=True))
+        self.assertEqual(json.loads(path.read_text())["3"]["status"], "merged")
+        self.assertEqual(json.loads(path.read_text())["4"], old["4"])  # untouched
+
+    def test_a_ticket_a_crash_stopped_stays_stopped(self):
+        crash = nf.crash("#4 error: boom")
+        t = nf.Tickets({"4": {"status": "running"}, "5": {"status": "running"}})
+        t.stopped(4, crash)
+        self.assertEqual([k for k, _ in t.cut_off()], ["5"])
+
+
+class TicketRecordInANight(unittest.TestCase):
+    """#143: the night acts on GitHub only when its ticket's transition happened."""
+
+    def night(self):
+        n = fix_night()
+        n.state = Path(tempfile.mkdtemp())
+        n.results, n.stops = {"1": {"title": "a", "status": "running", "branch": "b"}}, []
+        n.view = mock.Mock()
+        return n
+
+    def test_after_ctrl_c_a_late_stop_or_merge_keeps_stopped_by_you(self):
+        n = self.night()
+        n.tickets.stopped_by_you(1)
+        gh = mock.Mock(return_value="")
+        with mock.patch.object(nf, "gh", gh):
+            n.skip(1, nf.Reason("ci", "CI still red"))  # the ticket's thread ends late
+        gh.assert_not_called()  # no comment, no label
+        n.ship = mock.Mock(return_value=("https://pr/1", None))  # its PR merged as it stopped
+        self.assertFalse(n.tickets.merged(1))
+        saved = json.loads((n.state / "results.json").read_text())["1"]
+        self.assertEqual((saved["status"], saved["reason"]), ("stopped", nf.BY_YOU))
+
+    def test_the_exit_code_counts_a_night_stop_from_an_earlier_start(self):
+        n = self.night()
+        n.results = {
+            "_night": {"stops": ["usage limit, reset time unknown"]},
+            "1": {"status": "merged"},
+        }
+        n.review = n.clear_worktrees = n.clear_tmp = lambda *a: None
+        n.view = nf.View(live=False)
+        with mock.patch.object(nf, "render_report", lambda state: ""):
+            self.assertEqual(n.finish(), 1)
+        n.results = {"1": {"status": "merged"}}
+        with mock.patch.object(nf, "render_report", lambda state: ""):
+            self.assertEqual(n.finish(review=False), 0)
+
+    def test_a_ticket_is_recorded_before_it_is_assigned(self):
+        n = self.night()
+        n.results = {}
+        n.snap = {}
+
+        def assign(*args, **k):  # the process dies as it assigns the ticket
+            raise SystemExit("killed")
+
+        n.github = mock.Mock(gh=assign)
+        with self.assertRaises(SystemExit):
+            n.build_ticket(issue(7))
+        saved = json.loads((n.state / "results.json").read_text())["7"]
+        self.assertEqual(saved["status"], "running")
+        self.assertTrue(saved["branch"].startswith("ticket/7-"))
+        # a resumed night clears it: unassigned, its record dropped, run again from the start
+        n.github = mock.Mock()
+        n.warn = lambda *a, **k: None
+        with mock.patch.object(nf, "try_run", mock.Mock()):
+            n.retry_cut_off()
+        n.github.quiet.assert_any_call("issue", "edit", "7", "--remove-assignee", "@me")
+        self.assertNotIn("7", json.loads((n.state / "results.json").read_text()))
+
+
+class CleanNight(unittest.TestCase):
+    """#143: after the morning, a night's folder keeps only its report."""
+
+    def test_only_the_report_remains(self):
+        state = night_state({"1": {"status": "merged"}}, log=["22:00:00 start #1 a"])
+        (state / "wt" / "2" / "node_modules").mkdir(parents=True)
+        (state / "fix.json").write_text("{}")
+        (state / "report.md").write_text("# night-flow report")
+        (state / "morning-risk.md").write_text("# risk")
+        git = mock.Mock()
+        with mock.patch.object(nf, "try_run", git):
+            out = nf.clean_night(state)
+        self.assertEqual(sorted(f.name for f in state.iterdir()), ["morning-risk.md", "report.md"])
+        self.assertIn(
+            mock.call("git", "worktree", "remove", "--force", str(state / "wt" / "2")),
+            git.call_args_list,
+        )
+        self.assertIn("kept report.md", out)
+
+    def test_a_night_without_a_report_is_left_alone(self):
+        state = night_state({"1": {"status": "running"}})
+        with self.assertRaises(SystemExit):
+            nf.clean_night(state)
+        self.assertTrue((state / "results.json").exists())
 
 
 class StatusFile(unittest.TestCase):

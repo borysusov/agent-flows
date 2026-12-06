@@ -2,14 +2,15 @@
 """night-flow: run a reviewed queue of GitHub issues to merged code on a night branch.
 
   night-flow setup            once, from a Claude session: install the short `night-flow` command
-  night-flow start [--cap N] [--new]
-                              run tonight's queue (from the target repo's checkout), or continue
-                              the latest night that didn't finish; --new starts a new one;
+  night-flow start [--cap N] [--resume]
+                              run tonight's queue as a new night (from the target repo's
+                              checkout); --resume continues the latest night that was cut off;
                               --cap N runs at most N tickets at once, whatever the config says
   night-flow config           print the settings a night would run on, each with its source
   night-flow config set K V   set one for this repo, in ~/.night-flow/<owner>-<repo>/config.json
-  night-flow review [date]    review a night's branch again and fix what it finds (default: the latest night)
-  night-flow report [date]    print a night's report (default: the latest night)
+  night-flow review [night]   review a night's branch again and fix what it finds (default: the latest night)
+  night-flow report [night]   print a night's report (default: the latest night)
+  night-flow clean [night]    after the morning: delete a finished night's files but its report
 
 The script decides (next ticket, how many, rebase, push, merge, stop); a fresh
 `claude -p` per ticket writes the code. See the plugin README.
@@ -1371,7 +1372,7 @@ class View:
         for a in sorted(agents, key=lambda a: a.start):
             steps[a.ticket] = Step(f"{role(a.ticket, a.kind)} agent running", a.start)
         snap = snap or {}
-        night = results.get("_night", {})
+        night = results.get(NIGHT, {})
         tickets = []
         for n in snap.get("tickets", []):
             r = results.get(str(n), {})
@@ -1733,7 +1734,7 @@ def ticket_rows(b, t, now, st, history=True, width=100):
     why = [f"    {st(x, 'red')}" for x in wrap(reason, max(width - 4, 20))]
     nxt = (
         "next: /night-flow:morning"
-        if reason == "stopped by you"
+        if reason == BY_YOU
         else f"kept for the morning (worktree and branch); unassign #{t.n} to retry it"
     )
     return [head, *why, f"    {st(nxt, 'dim')}"]
@@ -1889,15 +1890,29 @@ def repo_name():
 REPO_FIELDS = "nameWithOwner,rebaseMergeAllowed,squashMergeAllowed,mergeCommitAllowed"
 
 
-def start_night(date=None, cap=None, new=False):
+def start_night(date=None, cap=None, resume=False):
     """Read what a night needs from git and GitHub, then build it: the Night itself reads
-    nothing from the network. A night cut off is continued, after midnight too, unless `new`."""
+    nothing from the network. `date`: that night (`review`). Else a fresh night with its own
+    id, or with `resume` the latest night that was cut off, after midnight too."""
     top = repo_top()
     os.chdir(top)
     info = gh_json("repo", "view", "--json", REPO_FIELDS)
     repo = info["nameWithOwner"]
-    continued = None if date or new else unfinished_night(repo_dir(Path.home(), repo))
-    date = date or continued or now().date().isoformat()
+    root = repo_dir(Path.home(), repo)
+    cut = None if date else unfinished_night(root)
+    continued = None
+    if resume:
+        if not cut:
+            sys.exit("night-flow: no night was cut off; `night-flow start` starts a new one")
+        date = continued = cut
+    elif not date:
+        date = new_night_id(root, now().date())
+        if cut:
+            print(
+                f"night-flow: the night {cut} was cut off; `night-flow start --resume` continues "
+                f"it. Starting a new night, {date}.",
+                flush=True,
+            )
     cfg, sources = load_config(top, Path.home(), cap, repo, ruleset_checks(repo, f"night/{date}"))
     return Night(repo, date, cfg, sources, merge_methods(info), continued)
 
@@ -1906,14 +1921,31 @@ def state_root():
     return repo_dir(Path.home(), repo_name())
 
 
-NIGHT_NAME = re.compile(r"\d{4}-\d\d-\d\d")  # a night's folder; the repo's config.json sits beside
+# a night's id and folder: its date, then -2, -3 ... for a later night that day; the repo's
+# config.json sits beside
+NIGHT_NAME = re.compile(r"\d{4}-\d\d-\d\d(-[1-9]\d*)?")
+
+
+def night_order(name):
+    """Sorts night ids by date, then by their number: 2026-12-06-10 after 2026-12-06-9."""
+    day, _, number = name[:10], name[10:11], name[11:]
+    return day, int(number or 1)
+
+
+def new_night_id(root, day):
+    """A fresh night's id: the date, or the date and the next free number that day."""
+    taken = {n for n in nights(root) if n.startswith(day.isoformat())}
+    if day.isoformat() not in taken:
+        return day.isoformat()
+    return f"{day.isoformat()}-{max(night_order(n)[1] for n in taken) + 1}"
 
 
 def nights(root):
     """The nights in a repo's folder under ~/.night-flow, oldest first."""
     if not root.exists():
         return []
-    return sorted(d.name for d in root.iterdir() if d.is_dir() and NIGHT_NAME.fullmatch(d.name))
+    found = [d.name for d in root.iterdir() if d.is_dir() and NIGHT_NAME.fullmatch(d.name)]
+    return sorted(found, key=night_order)
 
 
 def unfinished_night(root):
@@ -1932,11 +1964,31 @@ def unfinished_night(root):
 
 def night_running(results):
     """The pid of a night-flow still running this night (another terminal), or None."""
-    pid = results.get("_night", {}).get("pid")
+    pid = results.get(NIGHT, {}).get("pid")
     if not pid or pid == os.getpid() or not alive(pid):
         return None
     r = try_run("ps", "-p", str(pid), "-o", "command=")
     return pid if "night-flow" in r.stdout else None  # not a reused pid
+
+
+# what a cleaned night keeps: the report and the morning's risk split
+KEPT = ("report.md", "morning-risk.md")
+
+
+def clean_night(state):
+    """After the morning: a night's folder keeps only its report (and the morning's risk split).
+    Its worktrees go through git first (inside its own wt/ only); a stopped ticket's local branch stays."""
+    if not (state / "report.md").exists():
+        sys.exit(f"night-flow: {state} has no report yet; it isn't finished, so nothing is removed")
+    folder = state / "wt"
+    if folder.is_dir():
+        for wt in sorted(folder.iterdir()):
+            close_worktree(wt, folder)
+        try_run("git", "worktree", "prune")
+    for f in state.iterdir():
+        if f.name not in KEPT:
+            shutil.rmtree(f) if f.is_dir() else f.unlink()
+    return f"removed the night's files from {state}; kept {', '.join(k for k in KEPT if (state / k).exists())}"
 
 
 def latest_night(date=None):
@@ -1946,6 +1998,130 @@ def latest_night(date=None):
     if not date or not (root / date).exists():
         sys.exit(f"night-flow: no night found in {root}")
     return date
+
+
+BY_YOU = "stopped by you"  # the reason Ctrl+C gives each ticket in flight
+STATUS_FIELDS = {"status", "reason", "kind"}  # set only by a Tickets transition
+NIGHT = "_night"  # results.json's entry for the night itself, not a ticket
+
+
+class Tickets:
+    """Each ticket's status in one night, and the night's own entry (NIGHT): the dict
+    results.json holds, written whole after every change (`path` None: in memory only), under
+    the night's `lock`. Transitions: start, merged, stopped, stopped_by_you, forget. The first
+    final status wins: a later stop or merge changes nothing and returns False, so the caller
+    comments, labels or closes only when its transition happened. Plain fields go through
+    note(), which refuses the status fields."""
+
+    def __init__(self, data=None, path=None, lock=None):
+        self.data = {} if data is None else data
+        self.path, self.lock = path, lock or threading.Lock()
+
+    @classmethod
+    def read(cls, path, lock=None):
+        """A night's results.json; a night from before kinds or this class reads the same."""
+        return cls(json.loads(path.read_text()) if path.exists() else {}, path, lock)
+
+    def _save(self):
+        if self.path is not None:
+            write_json(self.path, self.data)
+
+    def _move(self, n, allowed, **fields):
+        """Set `fields` on ticket `n` if allowed(its entry), and save; return whether it did."""
+        with self.lock:
+            entry = self.data.get(str(n), {})
+            if not allowed(entry):
+                return False
+            self.data.setdefault(str(n), {}).update(fields)
+            self._save()
+            return True
+
+    # -- transitions
+    def start(self, n, **fields):
+        """A ticket starts: recorded before anything on GitHub, so a crash leaves a trace."""
+        return self._move(
+            n, lambda e: not final(e), status="running", reason=None, kind=None, **fields
+        )
+
+    def merged(self, n, cut_off=False):
+        """Its PR merged. `cut_off`: seen by a resumed night, after Ctrl+C stopped it."""
+        return self._move(
+            n,
+            lambda e: not final(e) or (cut_off and e.get("reason") == BY_YOU),
+            status="merged",
+            reason=None,
+            kind=None,
+        )
+
+    def stopped(self, n, reason, kind=None):
+        """It stops with `reason` (a Reason: its kind goes beside it)."""
+        kind = kind or getattr(reason, "kind", None) or stop_kind(reason)
+        return self._move(n, lambda e: not final(e), status="stopped", reason=reason, kind=kind)
+
+    def stopped_by_you(self, n):
+        return self._move(n, lambda e: not final(e), status="stopped", reason=BY_YOU, kind=None)
+
+    def forget(self, n):
+        """A cut-off ticket goes back to the queue: its entry is dropped."""
+        with self.lock:
+            self.data.pop(str(n), None)
+            self._save()
+
+    # -- plain fields
+    def note(self, n, **fields):
+        """Plain fields of ticket `n` (its PR, tests, review...), never its status."""
+        if STATUS_FIELDS & set(fields):
+            raise ValueError(f"note() can't set {sorted(STATUS_FIELDS & set(fields))}")
+        with self.lock:
+            self.data.setdefault(str(n), {}).update(fields)
+            self._save()
+
+    def note_night(self, **fields):
+        with self.lock:
+            self.data.setdefault(NIGHT, {}).update(fields)
+            self._save()
+
+    def stop_night(self, reason, kind):
+        """A night stop: its text in the list, its kind in the map beside it."""
+        with self.lock:
+            night = self.data.setdefault(NIGHT, {})
+            night.setdefault("stops", []).append(reason)
+            night.setdefault("kinds", {})[reason] = kind
+            self._save()
+
+    # -- queries: the night's own entry is never a ticket
+    @property
+    def night(self):
+        return self.data.get(NIGHT, {})
+
+    def items(self):
+        """(number as text, entry) of each ticket, by number."""
+        return sorted(
+            ((k, v) for k, v in self.data.items() if k != NIGHT), key=lambda kv: int(kv[0])
+        )
+
+    def get(self, n):
+        return self.data.get(str(n), {})
+
+    def numbers(self, status):
+        return [k for k, v in self.items() if v.get("status") == status]
+
+    def cut_off(self):
+        """Tickets an earlier start of this night left in flight: still running, or stopped by
+        Ctrl+C. A stop for any other reason (a crash too) stays, for a person to look at."""
+        return [
+            (k, v)
+            for k, v in self.items()
+            if v.get("status") == "running" or v.get("reason") == BY_YOU
+        ]
+
+    def any_stop(self):
+        """A ticket stopped, or the night did, in this start or an earlier one."""
+        return bool(self.night.get("stops")) or bool(self.numbers("stopped"))
+
+
+def final(entry):
+    return entry.get("status") in ("merged", "stopped")
 
 
 class Night:
@@ -2007,21 +2183,29 @@ class Night:
         self.view.warn(re.sub(r"^WARNING: ", "", line))
 
     def _load_results(self):
-        p = self.state / "results.json"
-        return json.loads(p.read_text()) if p.exists() else {}
+        return Tickets.read(self.state / "results.json").data
+
+    @property
+    def tickets(self):
+        """This night's ticket record: its results, results.json and its lock."""
+        return Tickets(self.results, self.state / "results.json", self.lock)
 
     def record(self, n, **fields):
-        with self.lock:
-            self.results.setdefault(str(n), {}).update(fields)
-            write_json(self.state / "results.json", self.results)
+        """Plain fields of ticket `n`, or of the night (NIGHT); a status goes by a transition."""
+        if n == NIGHT:
+            self.tickets.note_night(**fields)
+        else:
+            self.tickets.note(n, **fields)
 
     def skip(self, n, reason, comment=None):
         """A problem with one ticket: stop that ticket, the rest of the night goes on.
         Tickets it blocks stay blocked, because it stays open. `reason` is a Reason: its kind
         goes to results.json next to the text."""
         kind = getattr(reason, "kind", None) or stop_kind(reason)
+        if not self.tickets.stopped(n, reason, kind):  # stopped by you, or merged, already
+            self.log(f"#{n} would stop now ({cut(reason, 100)}), but it already ended")
+            return
         self.log(f"TICKET STOPPED: #{n} {reason}", kind=kind)
-        self.record(n, status="stopped", reason=reason, kind=kind)
         self.github.quiet(
             "issue",
             "comment",
@@ -2042,11 +2226,7 @@ class Night:
             self.skip(
                 n, reason, f"night-flow stopped the night ({self.base}) on this ticket:\n\n{reason}"
             )
-        with self.lock:
-            night = self.results.setdefault("_night", {})
-            night.setdefault("stops", []).append(reason)
-            night.setdefault("kinds", {})[reason] = kind  # stop text -> kind
-            write_json(self.state / "results.json", self.results)
+        self.tickets.stop_night(reason, kind)
         self.log(f"NIGHT STOPPED: {reason}", kind=kind)
 
     def too_late(self, at):
@@ -2216,9 +2396,7 @@ class Night:
             (self.state / "report.md").unlink()  # from an earlier start: this one isn't done
         if getattr(self, "continued", None):
             snap = json.loads((self.state / "snapshot.json").read_text())
-            merged = sum(
-                v.get("status") == "merged" for k, v in self.results.items() if k != "_night"
-            )
+            merged = len(self.tickets.numbers("merged"))
             self.warn(
                 f"continuing the night of {self.date} ({merged}/{len(snap['tickets'])} merged)"
             )
@@ -2309,7 +2487,7 @@ class Night:
             self.view.close()  # the tickets in flight are stopping: their lines would be stale
             self.log("Stopped by you")
             for n in flight:
-                self.record(n, status="stopped", reason="stopped by you")
+                self.tickets.stopped_by_you(n)
             self.view.print("\n".join(self.stop_lines(flight, agents)))
         finally:
             signal.signal(signal.SIGINT, old)
@@ -2325,7 +2503,7 @@ class Night:
                 pr = r.get("pr")
                 lines.append(f"- #{n} {r.get('title', '')}" + (f" (PR {pr} is open)" if pr else ""))
         lines.append(
-            "Next: `night-flow start` continues this night"
+            "Next: `night-flow start --resume` continues this night"
             + (", and runs them again from the start" if flight else "")
             + "; `night-flow report` shows the night so far."
         )
@@ -2342,7 +2520,7 @@ class Night:
         self.clear_tmp()
         self.retry_cut_off()
         # the pid tells a later report whether a ticket still `running` lost its night
-        self.record("_night", testWriter=self.cfg["testWriter"], pid=os.getpid())
+        self.record(NIGHT, testWriter=self.cfg["testWriter"], pid=os.getpid())
         self.log(
             f"queue: {snap['tickets']}, cap {self.cfg['cap']}, model {self.cfg['model']}"
             + (f", models {json.dumps(self.cfg['models'])}" if self.cfg["models"] else ""),
@@ -2357,7 +2535,7 @@ class Night:
             self.wake.clear()  # before reading state, so an end after this point is not missed
             if self.deadline and not late and not self.stops and now() >= self.deadline:
                 late = True
-                self.record("_night", deadlinePassed=self.cfg["deadline"])
+                self.record(NIGHT, deadlinePassed=self.cfg["deadline"])
                 self.log(
                     f"deadline {self.cfg['deadline']} passed: no new tickets, running ones finish"
                 )
@@ -2386,10 +2564,7 @@ class Night:
         """The tickets an earlier start of this night left in flight (it died, or Ctrl+C) run
         again from the start: their PR closed, branch and worktree removed, unassigned, their
         result dropped so the report counts them once. One whose PR merged meanwhile is merged."""
-        for k, r in sorted(self.results.items()):
-            cut = r.get("status") == "running" or r.get("reason") == "stopped by you"
-            if k == "_night" or not cut:
-                continue
+        for k, r in self.tickets.cut_off():
             n, pr, branch = int(k), r.get("pr"), r.get("branch")
             state = self.github.json("pr", "view", pr, "--json", "state")["state"] if pr else None
             if state == "MERGED":
@@ -2402,7 +2577,7 @@ class Night:
                     f"Merged into {self.base} by {pr}.",
                     retry=False,
                 )
-                self.record(n, status="merged", reason=None, kind=None)
+                self.tickets.merged(n, cut_off=True)
                 self.log(f"#{n} merged while the night was cut off")
                 continue
             if state == "OPEN":
@@ -2413,9 +2588,7 @@ class Night:
             if branch:
                 try_run("git", "branch", "-D", branch)
             self.github.quiet("issue", "edit", k, "--remove-assignee", "@me")
-            with self.lock:
-                self.results.pop(k)
-                write_json(self.state / "results.json", self.results)
+            self.tickets.forget(n)
             self.warn(f"#{n} was cut off: running it again from the start")
 
     def due(self, checked, key):
@@ -2462,7 +2635,7 @@ class Night:
         cands = self.candidates(snap["tickets"])
         # why the others can't start: the report lists a ticket that never did, and why
         waiting = {str(c["number"]): not_ready(c, {}, self.cfg["label"]) for c in cands}
-        self.record("_night", notReady={k: v for k, v in waiting.items() if v})
+        self.record(NIGHT, notReady={k: v for k, v in waiting.items() if v})
         with self.lock:
             started = pick(cands, self.running, self.cfg["cap"], self.cfg["label"])
             waits = queue_waits(cands, self.running, started, self.cfg["label"])
@@ -2479,7 +2652,7 @@ class Night:
 
     def finish(self, review=True):
         """The review if any ticket merged, then the report; return the exit code."""
-        if review and any(v.get("status") == "merged" for v in self.results.values()):
+        if review and self.tickets.numbers("merged"):
             self.review()
         self.clear_worktrees()
         self.clear_tmp()
@@ -2491,10 +2664,8 @@ class Night:
             self.view.print("\n" + "\n".join(box) + "\nNext: `/night-flow:morning`")
         else:  # piped or logged: the whole report, as before
             self.view.print("\n" + report)
-        stopped = any(
-            v.get("status") == "stopped" for k, v in self.results.items() if k != "_night"
-        )
-        return 1 if self.stops or stopped else 0
+        # any stop, this start's or an earlier start's of the same night
+        return 1 if self.stops or self.tickets.any_stop() else 0
 
     def clear_worktrees(self):
         """The night is over: remove every worktree in wt/ but a stopped ticket's (kept for
@@ -2515,7 +2686,7 @@ class Night:
         """Review the whole night branch while the owner sleeps; the report shows it in the morning."""
         with self.view.owner("night"):
             self.open_tmp("night")
-            merged = [k for k, v in self.results.items() if v.get("status") == "merged"]
+            merged = self.tickets.numbers("merged")
             self.view.step("setting up the review")
             run("git", "fetch", "origin", "--tags", self.base)
             exclude_night_folder()  # `review` on a clone where `start` never ran
@@ -2597,9 +2768,7 @@ class Night:
         run("git", "checkout", "--", ".", cwd=wt)
         run("git", "switch", "-C", branch, cwd=wt)
         (wt / handoff("findings")).write_text(findings_md(self.base, findings))
-        tests = merge_protected(
-            *(v.get("protected") for k, v in sorted(self.results.items()) if k != "_night")
-        )
+        tests = merge_protected(*(v.get("protected") for k, v in self.tickets.items()))
         if tests:
             (wt / PROTECTED).write_text(protected_md(tests))
         before = run("git", "rev-parse", "HEAD", cwd=wt)
@@ -2747,21 +2916,22 @@ class Night:
         slug = re.sub(r"[^a-z0-9]+", "-", issue["title"].lower()).strip("-")[:40]
         branch = f"ticket/{n}-{slug}"
         wt = self.state / "wt" / str(n)
+        cfg = ticket_cfg(self.cfg, issue["labels"])
+        setup = ticket_setup(cfg)
+        # recorded before it's assigned: a crash in between leaves a trace a resumed night clears
+        self.tickets.start(n, title=issue["title"], branch=branch, setup=setup)
         self.view.step("setting up its worktree")
         self.github.gh("issue", "edit", str(n), "--add-assignee", "@me")
         run("git", "fetch", "origin", self.base)
         open_worktree(wt, self.state / "wt", "-B", branch, f"origin/{self.base}")
-        cfg = ticket_cfg(self.cfg, issue["labels"])
         unknown = unknown_labels(self.cfg, issue["labels"])
         if unknown:
             self.note(
                 f"#{n} ignoring unknown label(s): {', '.join(unknown)}", warn=True, kind="config"
             )
-        setup = ticket_setup(cfg)
         with self.view.lock:
             self.view.tags[n] = [TAGS[x] for x in issue["labels"] if x in TAGS]
         self.log(f"#{n} {setup_text(setup)}")
-        self.record(n, title=issue["title"], branch=branch, status="running", setup=setup)
         changed = self.write_ticket(n, wt)
         if changed:
             return self.skip(n, changed)
@@ -2842,10 +3012,12 @@ class Night:
         )
         if reason:
             return self.skip(n, reason)
+        if not self.tickets.merged(n):  # Ctrl+C stopped it first: a resumed night closes it
+            self.log(f"#{n} merged into {self.base}, but it stays {BY_YOU}")
+            return
         self.github.gh(
             "issue", "close", str(n), "--comment", f"Merged into {self.base} by {pr}.", retry=False
         )
-        self.record(n, status="merged")
         self.log(f"#{n} merged")
 
     def ticket_review(self, n, wt, tests):
@@ -3813,7 +3985,7 @@ def read_night(state):
     fix = text("fix.json")
     return Tonight(
         results=results,
-        night=results.pop("_night", {}),
+        night=results.pop(NIGHT, {}),
         snap=json.loads(text("snapshot.json") or '{"tickets": []}'),
         runs=read_runs(state),
         log=log,
@@ -3928,7 +4100,7 @@ def stop_gaps(t):
     dead = not alive(t.night.get("pid"))
     for k, v in sorted(t.results.items(), key=lambda kv: int(kv[0])):
         reason = v.get("reason", "")
-        if v.get("status") == "stopped" and reason not in stops and reason != "stopped by you":
+        if v.get("status") == "stopped" and reason not in stops and reason != BY_YOU:
             runs = [r.name for r in t.runs if r.key == k]
             last = f"runs/{runs[-1]}" if runs else None
             at = logged(t.log, f"TICKET STOPPED: #{k} ")
@@ -4173,15 +4345,19 @@ def main(argv):
 
 
 def start_args(args):
-    """`night-flow start [--cap N] [--new]`: (N or None, new). Exit on anything else."""
-    args, new = list(args), "--new" in args
-    if new:
-        args.remove("--new")
+    """`night-flow start [--cap N] [--resume]`: (N or None, resume). Exit on anything else."""
+    args, resume = list(args), "--resume" in args
+    if "--new" in args:  # before 0.4.20 a cut-off night was continued unless --new
+        sys.exit("night-flow: every start is a new night now; `--resume` continues a cut-off one")
+    if resume:
+        args.remove("--resume")
     if not args:
-        return None, new
+        return None, resume
     if len(args) == 2 and args[0] == "--cap" and re.fullmatch(r"[1-9][0-9]*", args[1]):
-        return int(args[1]), new
-    sys.exit("night-flow: usage: night-flow start [--cap N] [--new], N a whole number, 1 or more")
+        return int(args[1]), resume
+    sys.exit(
+        "night-flow: usage: night-flow start [--cap N] [--resume], N a whole number, 1 or more"
+    )
 
 
 def config(args):
@@ -4217,12 +4393,16 @@ def command(argv):
     cmd = argv[1] if len(argv) >= 2 else None
     if cmd == "setup":
         return setup(PLUGIN, Path.home(), os.environ.get("PATH", ""))
-    if cmd in ("start", "review", "report", "config"):
+    if cmd in ("start", "review", "report", "config", "clean"):
         need_repo(cmd)
     if cmd == "start":
-        cap, new = start_args(argv[2:])
+        cap, resume = start_args(argv[2:])
         keep_awake()
-        return start_night(cap=cap, new=new).run()
+        return start_night(cap=cap, resume=resume).run()
+    if cmd == "clean":
+        night = latest_night(argv[2] if len(argv) > 2 else None)
+        print(clean_night(state_root() / night))
+        return 0
     if cmd == "config":
         return config(argv[2:])
     if cmd == "review":
