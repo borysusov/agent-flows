@@ -28,8 +28,8 @@ def not_ready(c, running, label):
         return f"no longer labelled {label}"
     if is_spec(c):
         return "a spec (the spec label or sub-issues), not a ticket"
-    if c["assignees"]:
-        return "assigned to someone"
+    if c["assignees"]:  # someone else's: candidates() drops the signed-in user (#182)
+        return f"assigned to {', '.join(a['login'] for a in c['assignees'])}"
     if c["has_branch"]:
         return f"a ticket/{c['number']}-* branch exists from an earlier run"
     if blockers:

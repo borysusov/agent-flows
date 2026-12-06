@@ -282,8 +282,7 @@ class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):
             for i in issues:
                 i["labels"] = [x["name"] for x in i["labels"]]
             if any(i.get("assignees") for i in issues):
-                me = self.github.gh("api", "user", "--jq", ".login")
-                for line in assigned_elsewhere(issues, me):
+                for line in assigned_elsewhere(issues, self.login()):
                     self.warn(f"WARNING: {line}", kind="config")
             snap.write_text(
                 json.dumps(

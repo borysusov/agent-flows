@@ -110,7 +110,7 @@ def issue(
         "state": state,
         "labels": labels,
         "subIssuesSummary": {"total": sub_issues},
-        "assignees": list(assignees),
+        "assignees": [{"login": a} for a in assignees],
         "has_branch": has_branch,
         "blockedBy": [{"number": b, "state": s} for b, s in blocked_by],
     }
@@ -4056,13 +4056,31 @@ class Gaps(unittest.TestCase):
             "closed": issue(1, state="CLOSED"),
             f"no longer labelled {label}": issue(1, label=False),
             "a spec (the spec label or sub-issues), not a ticket": issue(1, sub_issues=2),
-            "assigned to someone": issue(1, assignees=["x"]),
+            "assigned to x, y": issue(1, assignees=["x", "y"]),
             "a ticket/1-* branch exists from an earlier run": issue(1, has_branch=True),
             "blocked by #7": issue(1, blocked_by=[(7, "OPEN"), (8, "CLOSED")]),
         }
         for why, c in cases.items():
             self.assertEqual(nf.not_ready(c, {}, label), why)
         self.assertIsNone(nf.not_ready(issue(1), {}, label))
+
+    def test_a_ticket_assigned_only_to_the_owner_runs(self):
+        # #182: solo developers assign their own issues; only someone else's assignment waits
+        n = fix_night()
+        n.results, n.running = {}, {}
+        found = {"assignees": ["me"]}
+        n.github = mock.Mock()
+        n.github.gh = mock.Mock(return_value="me")
+        n.github.json = lambda *a: dict(
+            issue(1, **found), labels=[{"name": "night-flow:tonight"}], blockedBy=None
+        )
+        with patch_all("run", lambda *a, **k: ""):
+            (c,) = n.candidates([1])
+            self.assertIsNone(nf.not_ready(c, {}, "night-flow:tonight"))
+            found["assignees"] = ["me", "x"]
+            (c,) = n.candidates([1])
+        n.github.gh.assert_called_once_with("api", "user", "--jq", ".login")  # asked once
+        self.assertEqual(nf.not_ready(c, {}, "night-flow:tonight"), "assigned to x")
 
     def test_the_night_records_why_tickets_wait_and_its_pid(self):
         n = Waiting.night(Waiting(), [1, 2])
@@ -6340,7 +6358,7 @@ class PreFlight(unittest.TestCase):
         ]
         self.assertEqual(
             nf.assigned_elsewhere(issues, "me"),
-            ["#1 is assigned to other: night-flow builds it anyway"],
+            ["#1 won't start: assigned to other"],
         )
 
     def test_check_prints_what_start_would_say_without_starting(self):
@@ -6369,7 +6387,7 @@ class PreFlight(unittest.TestCase):
             ):
                 self.assertEqual(nf.main(["night-flow", "check"]), code)
             lines = out.getvalue().splitlines()
-            self.assertIn("WARNING: #4 is assigned to x: night-flow builds it anyway", lines)
+            self.assertIn("WARNING: #4 won't start: assigned to x", lines)
             if blocked:
                 self.assertTrue(lines[0].startswith('STOP: the ruleset "protect all"'), lines)
             else:
@@ -6430,7 +6448,7 @@ class DefaultBranch(unittest.TestCase):
             }
         )
         n.open_night()
-        self.assertEqual(n.warned, ["WARNING: #1 is assigned to x: night-flow builds it anyway"])
+        self.assertEqual(n.warned, ["WARNING: #1 won't start: assigned to x"])
 
     def test_a_test_failing_on_the_default_branch_reaches_the_agents_as_not_theirs(self):
         n = self.night(gates=["echo 'FAIL test_old_bug'; exit 1"])
