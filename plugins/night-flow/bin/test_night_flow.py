@@ -331,7 +331,7 @@ class Waiting(unittest.TestCase):
 
     def night(self, tickets):
         n = bare_night()
-        n.cfg = {**nf.DEFAULTS, "cap": 1}
+        n.cfg = {**nf.DEFAULTS, "cap": 1, "calmCheck": False}  # CalmMachine tests it
         n.state = Path(tempfile.mkdtemp())
         n.lock, n.wake, n.running, n.results, n.stops = (
             threading.Lock(),
@@ -466,6 +466,47 @@ class ReviewFix(unittest.TestCase):
         self.assertIn("https://pr/9", report)
         self.assertIn(f"1. fixed — {self.FINDINGS[0]}", report)
         self.assertIn(f"2. left (needs the owner) — {self.FINDINGS[1]}", report)
+
+    def test_the_fix_pr_has_a_summary_a_findings_table_evidence_and_danger(self):
+        # 108: the body reads like a ticket PR, rendered by the script from the agent's answer
+        out = {
+            "status": "done",
+            "message": "Tests: 212 passed.",
+            "fixed": [{"finding": 1, "file": "api.js", "test": "test/api.test.js: rejects | bad"}],
+            "left": [{"finding": 2, "why": "needs the owner"}],
+            "checks": [{"command": "pnpm check", "result": "212 passed"}],
+            "danger": "PATCH now validates first: a client that relied on a partial save breaks.",
+        }
+        body = nf.fix_body("night/2026-12-05", list(self.FINDINGS), out)
+        sections = [x for x in body.splitlines() if x.startswith("## ")]
+        self.assertEqual(
+            sections,
+            [
+                "## Summary",
+                "## Findings",
+                "## Evidence",
+                "## Left for the morning",
+                "## Merge danger",
+            ],
+        )
+        self.assertIn("1 of 2 review findings fixed, 1 left. Tests: 212 passed.", body)
+        self.assertIn(
+            f"| 1 | {self.FINDINGS[0]} | fixed | api.js | test/api.test.js: rejects \\| bad |",
+            body,
+        )
+        self.assertIn(f"| 2 | {self.FINDINGS[1]} | left | - | - |", body)
+        self.assertIn("- `pnpm check`: 212 passed", body)
+        self.assertIn(f"- 2. {self.FINDINGS[1]}: needs the owner", body)
+        self.assertIn("a client that relied on a partial save breaks", body)
+        self.assertTrue(
+            body.endswith("Opened by night-flow: fixes for the review of night/2026-12-05.")
+        )
+
+    def test_the_fix_pr_body_is_the_rendered_one(self):
+        n = self.night()
+        self.fix(n)
+        body = n.ship.call_args.args[4]
+        self.assertTrue(body.startswith("## Summary\n\n1 of 2 review findings fixed, 1 left."))
 
     def assert_all_left(self, report, reason):
         self.assertIn(reason, report)
@@ -814,6 +855,115 @@ class TestGuard(unittest.TestCase):
         self.assertTrue(nf.intact(["a", "b"], [["a"], ["b"]]))
         self.assertFalse(nf.intact(["b", "a"], [["a"], ["b"]]))  # out of order
         self.assertFalse(nf.intact(["a"], [["a", "b"]]))
+
+
+CALM = {"load": 1.0, "cpus": 8, "speed": 100, "warning": 0, "lowPower": False}
+BUSY = {**CALM, "load": 7.5}
+HOT = {**CALM, "speed": 70}
+
+
+class CalmMachine(unittest.TestCase):
+    """#102: a solo ticket waits for a calm machine, up to calmWaitMinutes, and its PR and the
+    report say whether its timing ran on one. Fake readings and a fake clock."""
+
+    def night(self, readings, **cfg):
+        n = Waiting.night(Waiting(), [])
+        n.cfg.update({"calmCheck": True, **cfg})
+        n.lines = []
+        n.log = lambda msg, terminal=True: n.lines.append(msg)
+        t = [0.0]
+        for p in (
+            mock.patch.object(nf, "machine_reading", mock.Mock(side_effect=list(readings))),
+            mock.patch.object(nf, "clock", lambda: t[0]),
+            mock.patch.object(nf, "pause", lambda s: t.__setitem__(0, t[0] + s)),
+        ):
+            p.start()
+            self.addCleanup(p.stop)
+        n.t = t
+        return n
+
+    def test_calm_starts_at_once(self):
+        n = self.night([CALM])
+        n.wait_calm(3)
+        self.assertEqual(n.t[0], 0)
+        self.assertEqual(n.results["3"]["calm"], {"waited": 0, "busy": None, "worst": CALM})
+        self.assertEqual(n.lines, [])
+        self.assertIn(
+            "Timing ran on a calm machine (worst load 1.0 on 8 CPUs",
+            nf.calm_text(n.results["3"]["calm"]),
+        )
+
+    def test_busy_then_calm_waits_then_starts(self):
+        n = self.night([BUSY, HOT, CALM])
+        n.wait_calm(3)
+        self.assertEqual(n.t[0], 2 * nf.CALM_POLL)
+        self.assertIsNone(n.results["3"]["calm"]["busy"])
+        self.assertEqual(
+            n.lines,
+            [
+                "#3 waiting for a calm machine before a solo ticket: load 7.5 on 8 CPUs",
+                "#3 the machine is calm after 1 min: starting",
+            ],
+        )
+        self.assertIn("after a 1 min wait", nf.calm_text(n.results["3"]["calm"]))
+
+    def test_busy_to_the_limit_starts_and_marks_it(self):
+        n = self.night([BUSY] * 100, calmWaitMinutes=2)
+        n.wait_calm(3)
+        self.assertEqual(n.t[0], 120)
+        calm = n.results["3"]["calm"]
+        self.assertEqual(calm["busy"], "load 7.5 on 8 CPUs")
+        self.assertIn("still busy after 2 min (load 7.5 on 8 CPUs)", n.lines[-1])
+        text = nf.calm_text(calm)
+        self.assertTrue(text.startswith("Timing measured while busy: load 7.5 on 8 CPUs"))
+        body = nf.ticket_body(3, "night/x", "Adds frames.", timing=text)
+        self.assertIn("Timing measured while busy", body)
+
+    def test_throttling_while_it_runs_is_flagged_with_its_numbers(self):
+        n = self.night([CALM])
+        n.wait_calm(3)
+        n.calm_reading(3, {**HOT, "load": 3.0})
+        n.calm_reading(3, CALM)
+        calm = n.results["3"]["calm"]
+        self.assertEqual(calm["throttled"], "CPU speed limited to 70%")
+        self.assertEqual(calm["worst"]["load"], 3.0)
+        state = night_state(
+            {"3": {"title": "fps", "status": "merged", "pr": "u", "calm": calm}},
+            snapshot={"tickets": [3]},
+        )
+        self.assertIn(
+            "Timing measured while busy: CPU speed limited to 70% (worst load 3.0 on 8 CPUs)",
+            nf.render_report(state),
+        )
+
+    def test_only_solo_tickets_wait_and_the_check_can_be_off(self):
+        for labels, cfg, waits in (
+            (["night-flow:solo"], {}, True),
+            ([], {}, False),
+            (["night-flow:solo"], {"calmCheck": False}, False),
+        ):
+            n = self.night([CALM], **cfg)
+            n.wait_calm = mock.Mock()
+            n.build_ticket = mock.Mock()
+            n.work({"number": 3, "title": "t", "labels": labels})
+            self.assertEqual(n.wait_calm.called, waits, (labels, cfg))
+
+    def test_the_settings_are_checked(self):
+        for bad in (-1, "15", None):
+            self.assertIsNotNone(nf.config_error({**nf.DEFAULTS, "calmWaitMinutes": bad}))
+        self.assertIsNotNone(nf.config_error({**nf.DEFAULTS, "calmCheck": "no"}))
+        self.assertIsNone(nf.config_error({**nf.DEFAULTS, "calmWaitMinutes": 0}))
+
+    def test_readings_on_macos(self):
+        therm = "Note: No thermal warning level has been recorded\nCPU_Speed_Limit = 80\n"
+        outs = {("pmset", "-g", "therm"): therm, ("pmset", "-g"): " lowpowermode         1\n"}
+        with (
+            mock.patch.object(nf.sys, "platform", "darwin"),
+            mock.patch.object(nf, "try_run", lambda *c, **k: mock.Mock(stdout=outs[c])),
+        ):
+            r = nf.machine_reading()
+        self.assertEqual((r["speed"], r["warning"], r["lowPower"]), (80, 0, True))
+        self.assertEqual(nf.throttled(r), "CPU speed limited to 80%, low power mode on")
 
 
 class Cleanup(unittest.TestCase):
@@ -1394,8 +1544,8 @@ class LaptopConfig(unittest.TestCase):
             "set `gates`\n",
         )
         self.assertIn("(laptop)", out)
-        self.assertIn('requiredChecks  ["test"]  (ruleset)', out)
-        self.assertIn('setup           "npm ci"  (package-lock.json)', out)
+        self.assertIn('requiredChecks   ["test"]  (ruleset)', out)
+        self.assertIn('setup            "npm ci"  (package-lock.json)', out)
 
     def config(self, *args, rules=("test",)):
         """`night-flow <args>` on the fake repo and home, GitHub's ruleset requiring `rules`;
@@ -1941,7 +2091,7 @@ class Terminal(unittest.TestCase):
             contextlib.redirect_stdout(io.StringIO()),
         ):
             n.run()
-        before = printed[: next(i for i, x in enumerate(printed) if "night-flow report" in x)]
+        before = printed[: next(i for i, x in enumerate(printed) if "╭" in x)]
         self.assertEqual(
             before,
             [f"log and report: {n.state} · settings: `night-flow config` · Ctrl+C stops the night"],
@@ -2423,6 +2573,7 @@ class Board(unittest.TestCase):
                 f"✓ #11 {PR}31  Login page  14m 00s · $2.10",
                 "✗ #12 Fix totals  9m 00s · $0.80",
                 "    agent says question: Which?",
+                "    kept for the morning (worktree and branch); unassign #12 to retry it",
             ],
         )
 
@@ -2518,10 +2669,10 @@ class Board(unittest.TestCase):
     def test_on_a_short_terminal_the_steps_go_first_then_rows_are_counted(self):
         st, b = nf.Style(), fake_board()
         rows = nf.board_rows(b, 720.0, st, 100, height=15)
-        self.assertEqual(len(rows), 14)  # 16 with the finished steps
+        self.assertEqual(len(rows), 15)  # 17 with the finished steps
         self.assertNotIn("    ✓ setup                        41s", rows)
         rows = nf.board_rows(b, 720.0, st, 100, height=8)
-        self.assertEqual((len(rows), rows[-1]), (8, "… and 7 more rows"))
+        self.assertEqual((len(rows), rows[-1]), (8, "… and 8 more rows"))
 
     def test_the_end_of_the_night_box(self):
         b = fake_board(stops=("deadline",))._replace(
@@ -2530,12 +2681,14 @@ class Board(unittest.TestCase):
         self.assertEqual(
             nf.summary_box(b, "/state/2026-12-06/report.md", nf.Style(), 100),
             [
-                "╭─ night 2026-12-06 ────────────────────╮",
-                "│ ✓ 1 merged   ✗ 1 stopped   4 not done │",
-                "│ 43m 00s · $4.10                       │",
-                "│ night stopped: deadline               │",
-                "│ report: /state/2026-12-06/report.md   │",
-                "╰───────────────────────────────────────╯",
+                "╭─ night 2026-12-06 ─────────────────────╮",
+                "│ ✓ 1 merged   ✗ 1 stopped   4 not done  │",
+                "│ 43m 00s · $4.10                        │",
+                "│ ✓ #11 https://github.com/o/app/pull/31 │",
+                "│ ✗ #12 agent says question: Which?      │",
+                "│ night stopped: deadline                │",
+                "│ report: /state/2026-12-06/report.md    │",
+                "╰────────────────────────────────────────╯",
             ],
         )
 
@@ -2612,8 +2765,126 @@ class Board(unittest.TestCase):
                 mock.patch.object(nf, "render_report", lambda state: "# report"),
             ):
                 n.finish(review=False)
+            # on a terminal only the box and what's next; the report stays in report.md
             self.assertEqual("╰" in out.getvalue(), fancy)
-            self.assertTrue(out.getvalue().startswith("\n# report\n"))
+            self.assertEqual("# report" in out.getvalue(), not fancy)
+            if fancy:
+                self.assertTrue(out.getvalue().endswith("╯\nNext: `/night-flow:morning`\n"))
+            else:
+                self.assertTrue(out.getvalue().startswith("\n# report\n"))
+            self.assertEqual((n.state / "report.md").read_text(), "# report")
+
+
+class EveryStateOnTheBoard(unittest.TestCase):
+    """#103: each fact night.log holds has a readable place on the board. Colours off."""
+
+    LONG = (
+        "the implementer changed the acceptance tests: test/e2e/size.test.js (lines the test "
+        "writer wrote were changed or removed), and the fix agent made no commits after it"
+    )
+
+    def board(self, tickets, width=60, **kw):
+        b = fake_board()._replace(tickets=tickets, **kw)
+        return nf.board_rows(b, 720.0, nf.Style(), width)
+
+    def test_a_stop_reason_is_wrapped_never_cut_and_says_whats_next(self):
+        rows = self.board((nf.Ticket(12, "Size", "stopped", reason=self.LONG),), width=80)
+        block = rows[rows.index("✗ #12 Size") + 1 :]
+        self.assertEqual(" ".join(x.strip() for x in block[:3]), self.LONG)
+        self.assertTrue(all(len(x) <= 80 for x in block))
+        self.assertEqual(
+            block[3], "    kept for the morning (worktree and branch); unassign #12 to retry it"
+        )
+
+    def test_a_reason_longer_than_three_lines_points_to_the_report(self):
+        rows = self.board((nf.Ticket(12, "Size", "stopped", reason="gate output " * 40),))
+        self.assertTrue(rows[-2].endswith("… (full reason in report.md)"), rows)
+        self.assertEqual(len(rows) - rows.index("✗ #12 Size"), 5)
+
+    def test_a_ticket_behind_a_stop_says_it_wont_run_tonight(self):
+        results = {"12": {"status": "stopped"}, "13": {"status": "running"}}
+        self.assertEqual(nf.wont_run("blocked by #12", results), "won't run tonight: #12 stopped")
+        self.assertEqual(nf.wont_run("blocked by #13", results), "blocked by #13")
+        self.assertEqual(
+            nf.wont_run("assigned to someone", results), "won't run tonight: assigned to someone"
+        )
+        self.assertIsNone(nf.wont_run(None, results))
+        t = nf.Ticket(16, "Goals", "queued", why="won't run tonight: #12 stopped")
+        self.assertIn("⊘ #16 Goals  won't run tonight: #12 stopped", self.board((t,)))
+
+    def test_waits_fix_tries_and_notes_under_a_running_ticket(self):
+        step = nf.Step("fix agent running (1/2: CI red (e2e))", 700.0)
+        notes = (
+            ("ticket review: 3 findings, one fix try; worst: sum.js:3 off by one", False),
+            ("CI red (e2e), fix try 1/2", False),
+            ("merge refused: Required approving review", True),
+        )
+        t = nf.Ticket(14, "Search", "running", started=0.0, step=step, notes=notes)
+        rows = self.board((t,))
+        self.assertIn("    ⠋ fix 1/2: CI red (e2e)        20s", rows)
+        self.assertEqual(
+            rows[-2:],
+            ["    · CI red (e2e), fix try 1/2", "    ! merge refused: Required approving review"],
+        )
+        for text in (
+            "waiting for a calm machine: load 7.5 on 8 CPUs",
+            "usage limit, retrying at 05:00",
+            "GitHub rate limit, retrying at 04:10",
+        ):
+            t = nf.Ticket(14, "Search", "running", started=0.0, step=nf.Step(text, 700.0))
+            self.assertIn(text, "\n".join(self.board((t,))))
+
+    def test_a_merged_ticket_keeps_its_warnings(self):
+        t = nf.Ticket(
+            11,
+            "Fps",
+            "merged",
+            pr=PR + "31",
+            notes=(("PR 31 CI red, re-running once", False), ("WARNING: throttled: CPU 70%", True)),
+        )
+        rows = self.board((t,))
+        self.assertEqual(rows[-1], "    ! WARNING: throttled: CPU 70%")
+        self.assertNotIn("re-running once", "\n".join(rows))
+
+    def test_night_warnings_and_the_deadline_under_the_header(self):
+        n = Waiting.night(Waiting(), [])
+        n.snap = {"tickets": [], "titles": {}}
+        n.results = {"_night": {"deadlinePassed": "07:00"}}
+        n.log = lambda *a: None
+        n.warn("WARNING: ANTHROPIC_API_KEY is set; claude -p will bill the API")
+        n.warn("continuing the night of 2026-12-06 (2/5 merged)")
+        rows = nf.board_rows(n.board(), 0.0, nf.Style(), 100)
+        self.assertEqual(
+            rows[2:5],
+            [
+                "! ANTHROPIC_API_KEY is set; claude -p will bill the API",
+                "! continuing the night of 2026-12-06 (2/5 merged)",
+                "! deadline 07:00 passed: no new ticket starts",
+            ],
+        )
+
+    def test_a_note_goes_to_the_ticket_its_thread_works_on(self):
+        n = Waiting.night(Waiting(), [3])
+        n.snap = {"tickets": [3], "titles": {"3": "t3"}}
+        n.log = lambda *a: None
+        with n.view.owner(3):
+            n.note("#3 gate `lint` failed, fix try 1/2")
+            n.view.step("running gate `lint`")
+            n.running = {3: "default"}
+            board = n.board()
+        self.assertEqual(board.tickets[0].notes, (("gate `lint` failed, fix try 1/2", False),))
+
+    def test_a_long_night_stop_wraps_under_the_header(self):
+        rows = self.board(
+            (),
+            stops=(
+                "new issue(s) created during the night, review them first: "
+                + ", ".join(f"#{i}" for i in range(100, 130)),
+            ),
+        )
+        stop = [r for r in rows if r.startswith(("✗ night", "  #"))]
+        self.assertGreater(len(stop), 1)
+        self.assertTrue(all(len(r) <= 60 for r in stop))
 
 
 FAKE_GH = """

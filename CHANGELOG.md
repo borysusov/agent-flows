@@ -2,6 +2,12 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.4.11
+
+- A `night-flow:solo` ticket waits, up to `calmWaitMinutes` (15), for a calm machine: low load and, on a Mac, no thermal throttling or low power mode. It samples the machine while it runs; its PR and the report say whether its timing ran on a calm machine, with the numbers. `calmCheck: false` turns it off (#102).
+- The board shows every state, warning and stop reason: a stop's full reason wrapped to three lines and what happens next, "won't run tonight: #12 stopped" for a ticket behind a stop, each fix try with its count and cause, review findings with the worst one, waits for a calm machine or a limit, and the night's warnings under the header. At the end of a night a terminal shows only the summary box, with each merged PR's URL and each stop's reason, and `Next: /night-flow:morning`; the report stays in `report.md` (#103).
+- The review-fix PR's body has a Summary, a Findings table (fixed or left, the file, the test that shows it), Evidence, Left for the morning and Merge danger, written by the script from the fix agent's answer (#108).
+
 ## 0.4.10
 
 - The test guard protects only the test writer's own lines: the script records the hunks its commit added and stops a ticket only when one of them is changed or removed. The implementer may change other lines, in the same test files too; the PR, the report and the ticket review list each existing test it changed (#101).

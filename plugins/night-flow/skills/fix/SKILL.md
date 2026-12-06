@@ -17,4 +17,11 @@ Temporary files and copies go inside `$TMPDIR` (the script deletes it at the end
 
 Never push, open or merge a PR, or change branches.
 
-Finish with status `done`, a one-line summary (with the test result) as the message, and `left`: every finding you didn't fix, as `{"finding": <number>, "why": "<one line>"}`. If you fixed none, commit nothing and put them all in `left`. Return `blocked` only if you can't work at all (the tests don't run, the checkout is broken), and say why.
+Finish with status `done` and:
+- `message`: a one-line summary;
+- `fixed`: every finding you fixed, as `{"finding": <number>, "file": "<the file you changed>", "test": "<the test that fails without the fix and passes with it, or the check that shows it>"}`;
+- `left`: every finding you didn't fix, as `{"finding": <number>, "why": "<one line>"}`;
+- `checks`: each check you ran on your last commit, as `{"command": "<command>", "result": "<pass counts, e.g. 212 passed>"}`. A run on the owner's real data gives numbers only, never its content;
+- `danger`: what could go wrong once this merges, in one or two lines.
+
+The script writes the PR body from these. If you fixed none, commit nothing and put them all in `left`. Return `blocked` only if you can't work at all (the tests don't run, the checkout is broken), and say why.
