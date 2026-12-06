@@ -453,6 +453,7 @@ def fix_night(**cfg):
     n.cfg = {**nf.DEFAULTS, **cfg}
     n.date, n.base = "2026-12-06", "night/2026-12-06"
     n.log = lambda msg: None
+    n.gate_fixes = {}
     return n
 
 
@@ -578,6 +579,19 @@ class CiAndGateTries(unittest.TestCase):
         with mock.patch.object(nf, "try_run", mock.Mock(side_effect=rs)):
             return n, n.gates_fixed(1, wt, ["t.js"])
 
+    def test_the_gate_budget_is_per_ticket_not_per_check(self):
+        # gates run again after every CI fix: that must not hand out a fresh budget each time
+        n = fix_night(gates=["lint"], maxFixTries=2)
+        n.fix = mock.Mock(return_value=None)
+        wt = Path(tempfile.mkdtemp())
+        (wt / ".night-flow").mkdir()
+        rs = [mock.Mock(returncode=rc, stdout="out", stderr="") for rc in (1, 0, 1, 1)]
+        with mock.patch.object(nf, "try_run", mock.Mock(side_effect=rs)):
+            self.assertIsNone(n.gates_fixed(1, wt, ["t.js"]))  # one fix used
+            reason = n.gates_fixed(1, wt, ["t.js"])  # after a CI fix: one left
+        self.assertEqual(n.fix.call_count, 2)
+        self.assertIn("2 fix tries", reason)
+
     def test_a_failed_gate_gets_max_fix_tries_then_stops(self):
         n, reason = self.gates_fixed([1, 1, 1], maxFixTries=2)
         self.assertEqual(n.fix.call_count, 2)
@@ -606,12 +620,12 @@ class TestWriterSwitch(unittest.TestCase):
         n.gates_fixed = mock.Mock(return_value=None)
         n.ship = mock.Mock(return_value=("https://pr/1", None))
 
-        def git(*c, cwd=None):  # the test writer committed one test; no later commit touched it
+        def fake_run(*c, cwd=None):  # the test writer committed one test; nothing touched it
             if c[1] == "diff":
                 return "" if "--" in c else "test/a.test.js"
             return "1" if c[1] == "rev-list" else "abc"
 
-        with mock.patch.object(nf, "run", git), mock.patch.object(nf, "try_run", mock.Mock()):
+        with mock.patch.object(nf, "run", fake_run), mock.patch.object(nf, "try_run", mock.Mock()):
             n.build_ticket({"number": 1, "title": "Sum"})
         return n
 
