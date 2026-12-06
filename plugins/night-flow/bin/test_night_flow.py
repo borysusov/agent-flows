@@ -245,7 +245,7 @@ class Waiting(unittest.TestCase):
             {},
             [],
         )
-        n.agents, n.stopping = {}, False
+        n.agents, n.stopping, n.deadline = {}, False, None
         n.log = lambda msg: None
         n.preflight = lambda: None
         n.open_night = lambda: {"started": "x", "tickets": tickets}
@@ -568,6 +568,7 @@ class CiAndGateTries(unittest.TestCase):
         n.fix_ci = mock.Mock(return_value=None)
         with (
             mock.patch.object(nf, "run", lambda *c, cwd=None: "https://pr/1"),
+            mock.patch.object(nf, "gh", lambda *a, **k: "https://pr/1"),
             mock.patch.object(nf, "try_run", mock.Mock()),
         ):
             _, reason = n.ship(1, Path("."), "ticket/1-x", "t", "b", ["t.js"], lambda pr: None)
@@ -640,7 +641,11 @@ class TestWriterSwitch(unittest.TestCase):
                 return "" if "--" in c else "test/a.test.js"
             return "1" if c[1] == "rev-list" else "abc"
 
-        with mock.patch.object(nf, "run", fake_run), mock.patch.object(nf, "try_run", mock.Mock()):
+        with (
+            mock.patch.object(nf, "run", fake_run),
+            mock.patch.object(nf, "gh", mock.Mock(return_value="")),
+            mock.patch.object(nf, "try_run", mock.Mock()),
+        ):
             n.build_ticket({"number": 1, "title": "Sum"})
         return n
 
@@ -966,6 +971,247 @@ class Terminal(unittest.TestCase):
         n.stopping = True
         with self.assertRaises(nf.Stopped):
             n.claude(1, n.wt, "x", "build")
+
+
+FAKE_GH = """
+import json, os, sys
+d = os.environ["FAKE_GH"]
+args = sys.argv[1:]
+with open(os.path.join(d, "calls"), "a") as f:
+    f.write(" ".join(args) + "\\n")
+if args[:2] == ["api", "rate_limit"]:
+    sys.stdout.write(open(os.path.join(d, "rate_limit")).read())
+    sys.exit(0)
+with open(os.path.join(d, "queue")) as f:
+    q = json.load(f)
+r = q.pop(0) if q else {}
+with open(os.path.join(d, "queue"), "w") as f:
+    json.dump(q, f)
+sys.stdout.write(r.get("stdout", ""))
+sys.stderr.write(r.get("stderr", ""))
+sys.exit(r.get("code", 0))
+"""
+
+
+class FakeGh(unittest.TestCase):
+    """A fake `gh` on PATH that answers from a queue, and a fake clock that sleeps no time."""
+
+    T0 = datetime.datetime(2026, 12, 7, 4, 0)
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        gh = self.dir / "gh"
+        gh.write_text(f"#!{sys.executable}\n{FAKE_GH}")
+        gh.chmod(0o755)
+        self.clock = [self.T0]
+        self.pauses, self.lines = [], []
+
+        def pause(seconds):
+            self.pauses.append(seconds)
+            self.clock[0] += datetime.timedelta(seconds=seconds)
+
+        for p in (
+            mock.patch.dict(
+                os.environ,
+                {"PATH": f"{self.dir}{os.pathsep}{os.environ['PATH']}", "FAKE_GH": str(self.dir)},
+            ),
+            mock.patch.object(nf, "pause", pause),
+            mock.patch.object(nf, "now", lambda: self.clock[0]),
+            mock.patch.dict(nf.GH_WAIT, log=self.lines.append, too_late=lambda at: None),
+        ):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def answers(self, *answers, reset_in=None):
+        (self.dir / "queue").write_text(json.dumps(list(answers)))
+        reset = (self.T0 + datetime.timedelta(minutes=reset_in or 0)).timestamp()
+        (self.dir / "rate_limit").write_text(
+            json.dumps(
+                {
+                    "resources": {
+                        "core": {"remaining": 4000, "reset": int(reset)},
+                        "graphql": {"remaining": 0 if reset_in else 10, "reset": int(reset)},
+                    }
+                }
+            )
+        )
+
+    def calls(self):
+        return (self.dir / "calls").read_text().splitlines()
+
+
+NO_HOST = "Post https://api.github.com/graphql: dial tcp: lookup api.github.com: no such host"
+LIMITED = "GraphQL: API rate limit already exceeded for user ID 1."
+
+
+class GitHubErrors(FakeGh):
+    def test_a_network_error_that_clears_on_retry(self):
+        self.answers({"code": 1, "stderr": NO_HOST}, {"stdout": '{"state": "OPEN"}'})
+        self.assertEqual(nf.gh_json("pr", "view", "7"), {"state": "OPEN"})
+        self.assertEqual(self.pauses, [nf.GH_BACKOFF])
+        self.assertIn("trying again", self.lines[0])
+
+    def test_a_5xx_gets_three_tries_then_fails(self):
+        self.answers(*[{"code": 1, "stderr": "HTTP 502: Bad Gateway"}] * 3)
+        with self.assertRaises(RuntimeError):
+            nf.gh("issue", "view", "7")
+        self.assertEqual(len(self.calls()), nf.GH_TRIES)
+
+    def test_a_comment_is_never_sent_twice(self):
+        # the first one may have gone through
+        self.answers({"code": 1, "stderr": "HTTP 502: Bad Gateway"}, {})
+        with self.assertRaises(RuntimeError):
+            nf.gh("issue", "comment", "7", "--body", "x", retry=False)
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_a_rate_limit_is_waited_out_with_a_plain_line(self):
+        self.answers({"code": 1, "stderr": LIMITED}, {"stdout": "[]"}, reset_in=10)
+        self.assertEqual(nf.gh_json("issue", "list", "--limit", "5"), [])
+        self.assertEqual(self.lines, ["GitHub rate limit, retrying at 04:10"])
+        self.assertEqual(self.pauses, [605])
+        self.assertIn("api rate_limit", self.calls())
+
+    def test_a_secondary_rate_limit_waits_a_minute(self):
+        self.answers({"code": 1, "stderr": "You have exceeded a secondary rate limit"}, {})
+        nf.gh("pr", "merge", "7", "--rebase", "--auto")
+        self.assertEqual(self.pauses, [nf.SECONDARY_WAIT])
+
+    def test_a_rate_limit_past_the_deadline_stops_the_night(self):
+        self.answers({"code": 1, "stderr": LIMITED}, reset_in=90)
+        night = nf.Night.__new__(nf.Night)
+        night.cfg, night.deadline = {"deadline": "05:00"}, self.T0 + datetime.timedelta(hours=1)
+        nf.GH_WAIT["too_late"] = night.too_late
+        with self.assertRaises(nf.NightStop) as e:
+            nf.gh("issue", "list", "--limit", "5")
+        self.assertEqual(
+            str(e.exception), "GitHub rate limit, resets at 05:30, after the deadline 05:00"
+        )
+        self.assertEqual(self.pauses, [])
+
+    def test_with_no_deadline_a_wait_of_up_to_five_hours_is_fine(self):
+        night = nf.Night.__new__(nf.Night)
+        night.cfg, night.deadline = {}, None
+        self.assertIsNone(night.too_late(self.T0 + datetime.timedelta(hours=5)))
+        self.assertIn("more than 5 h", night.too_late(self.T0 + datetime.timedelta(hours=6)))
+
+
+class NeverDieSilently(unittest.TestCase):
+    def test_an_error_in_the_queue_loop_leaves_a_log_a_report_and_stop_labels(self):
+        n = Waiting.night(Waiting(), [1, 2])
+        del n.log  # the real one: night.log and the terminal
+        n.cfg["cap"] = 2  # both in the default lane: #1 runs, the next queue read fails
+        n.base = "night/2026-12-07"
+        reads = []
+
+        def candidates(ts):
+            reads.append(ts)
+            if len(reads) > 1:
+                raise KeyError("boom")
+            return [issue(1)]
+
+        n.candidates = candidates
+        n.build_ticket = lambda i: threading.Event().wait(2)
+        gh = mock.Mock(return_value="")
+        out, err = io.StringIO(), io.StringIO()
+        with (
+            mock.patch.object(nf, "gh_json", lambda *a: []),
+            mock.patch.object(nf, "gh", gh),
+            mock.patch.object(nf, "ISSUE_POLL", 0),
+            mock.patch.object(nf, "POLL", 0.01),
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(err),
+        ):
+            self.assertEqual(n.run(), 1)
+        log = (n.state / "night.log").read_text()
+        self.assertIn("Traceback", log)
+        self.assertIn("KeyError: 'boom'", log)
+        self.assertNotIn("Traceback", out.getvalue() + err.getvalue())
+        self.assertIn(
+            f"NIGHT STOPPED: unexpected error: 'boom' (traceback in {n.state / 'night.log'})",
+            out.getvalue(),
+        )
+        self.assertIn(
+            "Night stopped: unexpected error: 'boom'", (n.state / "report.md").read_text()
+        )
+        self.assertEqual(n.results["1"]["status"], "stopped")
+        self.assertIn(
+            ("issue", "edit", "1", "--add-label", nf.STOP_LABEL),
+            [c.args for c in gh.call_args_list],
+        )
+
+
+class FewerGitHubCalls(unittest.TestCase):
+    def test_new_issues_every_few_minutes_and_the_queue_only_when_a_slot_frees(self):
+        n = Waiting.night(Waiting(), [1, 2, 3])
+        reads, lists = [], []
+        candidates = n.candidates
+        n.candidates = lambda ts: reads.append(1) or candidates(ts)
+
+        def gh_json(*a):
+            lists.append(a)
+            return []
+
+        with mock.patch.object(nf, "gh_json", gh_json), mock.patch.object(nf, "POLL", 0.01):
+            n.run()  # cap 1, each ticket 0.2 s: about 60 polls
+        self.assertEqual(len(lists), 1)
+        self.assertLessEqual(len(reads), 4)  # the start, and once after each ticket ends
+
+    def test_one_call_per_pr_poll(self):
+        n = fix_night(requiredChecks=["test"])
+        green = {
+            "__typename": "CheckRun",
+            "name": "test",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+        }
+        views = [
+            {"state": "OPEN", "mergeStateStatus": "BLOCKED", "statusCheckRollup": []},
+            {"state": "OPEN", "mergeStateStatus": "BLOCKED", "statusCheckRollup": [green]},
+            {"state": "MERGED", "mergeStateStatus": "UNKNOWN", "statusCheckRollup": [green]},
+        ]
+        gh_json = mock.Mock(side_effect=views)
+        with (
+            mock.patch.object(nf, "gh_json", gh_json),
+            mock.patch.object(nf, "pause", lambda s: None),
+        ):
+            self.assertEqual(n.wait("https://github.com/o/r/pull/7"), ("merged", None))
+        self.assertEqual(gh_json.call_count, 3)
+
+    def test_required_checks_from_the_rollup(self):
+        rollup = [
+            {
+                "__typename": "CheckRun",
+                "name": "test",
+                "status": "COMPLETED",
+                "conclusion": "FAILURE",
+                "detailsUrl": "https://github.com/o/r/actions/runs/5/job/9",
+            },
+            {"__typename": "CheckRun", "name": "lint", "status": "IN_PROGRESS", "conclusion": ""},
+            {
+                "__typename": "StatusContext",
+                "context": "deploy",
+                "state": "PENDING",
+                "targetUrl": "x",
+            },
+            {
+                "__typename": "CheckRun",
+                "name": "optional",
+                "status": "COMPLETED",
+                "conclusion": "FAILURE",
+            },
+        ]
+        self.assertEqual(
+            nf.required_checks(rollup, ["test", "lint", "deploy"]),
+            [
+                {
+                    "name": "test",
+                    "bucket": "fail",
+                    "link": "https://github.com/o/r/actions/runs/5/job/9",
+                },
+                {"name": "lint", "bucket": "pending", "link": ""},
+                {"name": "deploy", "bucket": "pending", "link": "x"},
+            ],
+        )
 
 
 class Guard(unittest.TestCase):

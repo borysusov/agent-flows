@@ -22,6 +22,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 from pathlib import Path
 
 PLUGIN = Path(__file__).resolve().parent.parent
@@ -79,11 +80,27 @@ NO_TEST_WRITER = ".night-flow/no-test-writer.md"  # tells /night-flow:ticket to 
 NOTES_MARKER = "## night-flow notes"  # first line of prep's notes comment on the spec issue
 GIT_LOCK = threading.Lock()  # one git command at a time: worktrees share refs
 HEARTBEAT = 240  # seconds between "agent running" lines, so the terminal never looks stuck
+ISSUE_POLL = 300  # seconds between new-issue checks, and between queue re-reads when no slot freed
+GH_TRIES = 3  # tries of a gh command that fails on a network error or a GitHub 5xx
+GH_BACKOFF = 5  # seconds before the 2nd try, doubled before each later one
+LIMIT_WAITS = 5  # rate-limit waits for one gh command before the night stops
+SECONDARY_WAIT = 60  # seconds to wait out a secondary rate limit, which has no reset time
+MAX_WAIT = datetime.timedelta(hours=5)  # with no `deadline`, the longest wait for a limit to reset
+RATE_LIMITED = re.compile(r"rate limit|HTTP 429", re.I)
+TRANSIENT = re.compile(
+    r"HTTP 5\d\d|timeout|timed out|connection (reset|refused)|could not resolve|no such host"
+    r"|unexpected EOF|TLS handshake|network is unreachable|broken pipe",
+    re.I,
+)
 
 
 class Stopped(BaseException):
     """The owner pressed Ctrl+C: a ticket's thread ends quietly. Not an Exception, so the
     handlers that stop a ticket or the night on any error don't catch it."""
+
+
+class NightStop(RuntimeError):
+    """Stop the night with this plain reason, e.g. a limit that resets after the deadline."""
 
 
 # one running claude -p: `ticket` is its number, or "night" for the review and its fix
@@ -125,6 +142,16 @@ ROLES = ("tests", "build", "fix", "review")
 def now():
     """The local time; tests replace it with a fake clock."""
     return datetime.datetime.now()
+
+
+def clock():
+    """Seconds for measuring waits; tests replace it with a fake clock."""
+    return time.monotonic()
+
+
+def pause(seconds):
+    """Sleep; tests replace it so a wait takes no time."""
+    time.sleep(seconds)
 
 
 def deadline_at(hhmm, start):
@@ -213,8 +240,67 @@ def agent_cmd(cfg, prompt, kind, wt, schema=STATUS_SCHEMA):
     ]
 
 
+# how gh() reports and bounds a rate-limit wait; a Night puts in its own log and deadline
+GH_WAIT = {"log": lambda msg: print(msg, flush=True), "too_late": lambda at: None}
+
+
+def github_reset(err):
+    """When the rate limit named in a gh error resets (local time), or None for a secondary
+    limit, which has none. `gh api rate_limit` does not count against the limit."""
+    try:
+        res = json.loads(try_run("gh", "api", "rate_limit").stdout)["resources"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    spent = {k: v["reset"] for k, v in res.items() if v.get("remaining") == 0}
+    key = "graphql" if "graphql" in err.lower() else "core"
+    reset = spent.get(key) or max(spent.values(), default=None)
+    return datetime.datetime.fromtimestamp(reset) if reset else None
+
+
+def gh(*args, retry=True):
+    """Run gh; return its output. A rate limit is waited out with one log line, for any command:
+    GitHub refused it, so nothing happened. A network error or a GitHub 5xx gets GH_TRIES tries,
+    only with `retry`: a comment or a new PR that may have gone through is not sent twice.
+    Throws like run() otherwise, or NightStop if the limit resets too late."""
+    tries = waits = 0
+    while True:
+        r = try_run("gh", *args)
+        if not r.returncode:
+            return r.stdout.strip()
+        err = (r.stderr or r.stdout).strip()
+        if RATE_LIMITED.search(err) and waits < LIMIT_WAITS:
+            waits += 1
+            at = github_reset(err)
+            seconds = SECONDARY_WAIT if at is None else max((at - now()).total_seconds(), 0) + 5
+            until = now() + datetime.timedelta(seconds=seconds)
+            late = GH_WAIT["too_late"](until)
+            if late:
+                raise NightStop(f"GitHub rate limit, resets at {until:%H:%M}{late}")
+            GH_WAIT["log"](f"GitHub rate limit, retrying at {until:%H:%M}")
+            pause(seconds)
+            continue
+        tries += 1
+        if retry and TRANSIENT.search(err) and tries < GH_TRIES:
+            seconds = GH_BACKOFF * 2 ** (tries - 1)
+            GH_WAIT["log"](
+                f"gh {args[0]} {args[1]} failed ({err[-120:]}), trying again in {seconds} s"
+            )
+            pause(seconds)
+            continue
+        raise RuntimeError(f"gh {' '.join(map(str, args))} failed: {err[-500:]}")
+
+
 def gh_json(*args):
-    return json.loads(run("gh", *args) or "null")
+    return json.loads(gh(*args) or "null")
+
+
+def gh_quiet(*args, retry=True):
+    """gh() that never throws, for a comment or a label on the way out: its output, or ""."""
+    try:
+        return gh(*args, retry=retry)
+    except RuntimeError as e:
+        GH_WAIT["log"](str(e))
+        return ""
 
 
 def lane(issue):
@@ -297,6 +383,29 @@ def tonight_markdown(snap, n):
     return "\n".join(lines) + "\n"
 
 
+def required_checks(rollup, required):
+    """The required checks in a PR's statusCheckRollup, like `gh pr checks --required`:
+    [{name, bucket (pass, fail, cancel or pending), link}]."""
+    out = []
+    for c in rollup or []:
+        name = c.get("name") or c.get("context")
+        if name not in required:
+            continue
+        if c.get("__typename") == "StatusContext":  # a commit status, not an Actions check run
+            bucket = {"SUCCESS": "pass", "FAILURE": "fail", "ERROR": "fail"}.get(c.get("state"))
+            link = c.get("targetUrl")
+        else:
+            bucket = c.get("status") == "COMPLETED" and {
+                "SUCCESS": "pass",
+                "NEUTRAL": "pass",
+                "SKIPPED": "pass",
+                "CANCELLED": "cancel",
+            }.get(c.get("conclusion"), "fail")
+            link = c.get("detailsUrl")
+        out.append({"name": name, "bucket": bucket or "pending", "link": link or ""})
+    return out
+
+
 def names(checks):
     return ", ".join(c["name"] for c in checks)
 
@@ -365,6 +474,8 @@ class Night:
         self.state = state_root() / self.date
         (self.state / "runs").mkdir(parents=True, exist_ok=True)
         self.lock = threading.Lock()
+        self.deadline = None  # the datetime of cfg["deadline"], once the night starts
+        GH_WAIT.update(log=self.log, too_late=self.too_late)
         self.running = {}  # number -> lane
         self.wake = threading.Event()  # a ticket thread ended: the loop need not sleep out its poll
         self.results = self._load_results()
@@ -394,16 +505,16 @@ class Night:
         Tickets it blocks stay blocked, because it stays open."""
         self.log(f"TICKET STOPPED: #{n} {reason}")
         self.record(n, status="stopped", reason=reason)
-        try_run(
-            "gh",
+        gh_quiet(
             "issue",
             "comment",
             str(n),
             "--body",
             comment
             or f"night-flow stopped on this ticket ({self.base}); the rest of the night went on:\n\n{reason}",
+            retry=False,
         )
-        try_run("gh", "issue", "edit", str(n), "--add-label", STOP_LABEL)
+        gh_quiet("issue", "edit", str(n), "--add-label", STOP_LABEL)
 
     def stop_night(self, reason, n=None):
         """A problem with the whole night (setup, claude -p itself, new issues): start no new tickets."""
@@ -417,6 +528,14 @@ class Night:
             self.results.setdefault("_night", {}).setdefault("stops", []).append(reason)
             (self.state / "results.json").write_text(json.dumps(self.results, indent=2))
         self.log(f"NIGHT STOPPED: {reason}")
+
+    def too_late(self, at):
+        """Why waiting until `at` for a limit to reset would end the night instead (the tail of
+        a reason), or None. With no deadline, a wait of up to MAX_WAIT is fine."""
+        if self.deadline:
+            return f", after the deadline {self.cfg['deadline']}" if at > self.deadline else None
+        hours = int(MAX_WAIT.total_seconds() // 3600)
+        return f", more than {hours} h away" if at - now() > MAX_WAIT else None
 
     # -- start ---------------------------------------------------------------
     def preflight(self):
@@ -442,8 +561,7 @@ class Night:
                 f"night-flow: no ruleset requires {sorted(missing)} on {self.base}; "
                 "add one for night/** so auto-merge waits for CI"
             )
-        run(
-            "gh",
+        gh(
             "label",
             "create",
             STOP_LABEL,
@@ -453,8 +571,7 @@ class Night:
             "--description",
             "night-flow stopped on this ticket; see its comment",
         )
-        run(
-            "gh",
+        gh(
             "label",
             "create",
             self.cfg["label"],
@@ -547,8 +664,32 @@ class Night:
             return self.run_queue()
         except (KeyboardInterrupt, Stopped):
             return self.stopped_by_you()
+        except Exception as e:  # any surprise still ends with a log, a report and labels
+            return self.crashed(e)
         finally:
             done.set()
+
+    def crashed(self, e):
+        """An unexpected error in the queue loop: its traceback goes to night.log, not the
+        terminal; the agents stop, the tickets in flight stop with the label, the report says why."""
+        with self.lock:
+            self.stopping = True
+            agents = list(self.agents.values())
+            flight = sorted(self.running)
+        for a in agents:
+            stop_agent(a.process)
+        log = self.state / "night.log"
+        with self.lock, open(log, "a") as f:
+            f.write("".join(traceback.format_exception(type(e), e, e.__traceback__)))
+        reason = f"unexpected error: {str(e)[-300:]} (traceback in {log})"
+        self.stop_night(reason)
+        for n in flight:
+            self.skip(
+                n,
+                reason,
+                f"night-flow stopped the night ({self.base}) while on this ticket:\n\n{reason}",
+            )
+        return self.finish(review=False)
 
     def heartbeat(self, done):
         while not done.wait(HEARTBEAT):
@@ -619,55 +760,83 @@ class Night:
             f"queue: {snap['tickets']}, cap {self.cfg['cap']}, model {self.cfg['model']}"
             + (f", models {json.dumps(self.cfg['models'])}" if self.cfg["models"] else "")
         )
-        deadline = None
         if self.cfg["deadline"]:
-            deadline = deadline_at(self.cfg["deadline"], now())
-            self.log(f"deadline {deadline:%Y-%m-%d %H:%M}: no new ticket starts after it")
-        late = False
+            self.deadline = deadline_at(self.cfg["deadline"], now())
+            self.log(f"deadline {self.deadline:%Y-%m-%d %H:%M}: no new ticket starts after it")
+        late, woke = False, True
+        checked = {}  # clock() of the last new-issue check and queue read: both cost GitHub calls
         while True:
             self.wake.clear()  # before reading state, so an end after this point is not missed
-            if deadline and not late and not self.stops and now() >= deadline:
+            if self.deadline and not late and not self.stops and now() >= self.deadline:
                 late = True
                 self.record("_night", deadlinePassed=self.cfg["deadline"])
                 self.log(
                     f"deadline {self.cfg['deadline']} passed: no new tickets, running ones finish"
                 )
-            if not self.stops and not late:
-                new = gh_json(
-                    "issue",
-                    "list",
-                    "--state",
-                    "all",
-                    "--search",
-                    f"created:>{snap['started']}",
-                    "--json",
-                    "number",
-                    "--limit",
-                    "500",
-                )
-                if new:
-                    self.stop_night(
-                        "new issue(s) created during the night, review them first: "
-                        + ", ".join(f"#{i['number']}" for i in new)
-                    )
             started = []
             if not self.stops and not late:
-                cands = self.candidates(snap["tickets"])
-                with self.lock:
-                    started = pick(cands, self.running, self.cfg["cap"], self.cfg["label"])
-                    for c in cands:
-                        if c["number"] in started:
-                            self.running[c["number"]] = lane(c)
-                for c in cands:
-                    if c["number"] in started:
-                        self.log(f"start #{c['number']} {c['title']} [{lane(c)}]")
-                        threading.Thread(target=self.work, args=(c,), daemon=True).start()
+                try:
+                    started = self.start_ready(snap, woke, checked)
+                except NightStop as e:  # GitHub's rate limit resets too late
+                    self.stop_night(str(e))
             with self.lock:
                 idle = not self.running
             if idle and not started:
                 break
-            self.wake.wait(POLL)
-        if any(v.get("status") == "merged" for v in self.results.values()):
+            woke = self.wake.wait(POLL)
+        return self.finish()
+
+    def due(self, checked, key):
+        """True once every ISSUE_POLL seconds per key, and the first time."""
+        t = clock()
+        if key in checked and t - checked[key] < ISSUE_POLL:
+            return False
+        checked[key] = t
+        return True
+
+    def start_ready(self, snap, woke, checked):
+        """Check for new issues every ISSUE_POLL, then start the ready tickets that fit. The queue
+        is read only with a free slot, and then when a ticket just ended (`woke`), nothing runs,
+        or every ISSUE_POLL (an owner may unblock one by hand). Return the started numbers."""
+        if self.due(checked, "issues"):
+            new = gh_json(
+                "issue",
+                "list",
+                "--state",
+                "all",
+                "--search",
+                f"created:>{snap['started']}",
+                "--json",
+                "number",
+                "--limit",
+                "500",
+            )
+            if new:
+                self.stop_night(
+                    "new issue(s) created during the night, review them first: "
+                    + ", ".join(f"#{i['number']}" for i in new)
+                )
+                return []
+        with self.lock:
+            free, idle = len(self.running) < self.cfg["cap"], not self.running
+        if not free or not (woke or idle or self.due(checked, "queue")):
+            return []
+        checked["queue"] = clock()
+        cands = self.candidates(snap["tickets"])
+        with self.lock:
+            started = pick(cands, self.running, self.cfg["cap"], self.cfg["label"])
+            for c in cands:
+                if c["number"] in started:
+                    self.running[c["number"]] = lane(c)
+        for c in cands:
+            if c["number"] in started:
+                self.log(f"start #{c['number']} {c['title']} [{lane(c)}]")
+                threading.Thread(target=self.work, args=(c,), daemon=True).start()
+        return started
+
+    def finish(self, review=True):
+        """The review if any ticket merged, then the report; return the exit code."""
+        if review and any(v.get("status") == "merged" for v in self.results.values()):
             self.review()
         report = render_report(self.state)
         (self.state / "report.md").write_text(report)
@@ -783,6 +952,9 @@ class Night:
             self.build_ticket(issue)
         except Stopped:
             pass  # Ctrl+C: stopped_by_you reports it
+        except NightStop as e:  # a plain reason, e.g. a limit that resets after the deadline
+            if not self.stopping:
+                self.stop_night(str(e), n)
         except Exception as e:  # any surprise stops the night, never silently skips
             if not self.stopping:  # after Ctrl+C an error is its echo, not the ticket's
                 self.stop_night(f"#{n} error: {e}", n)
@@ -796,7 +968,7 @@ class Night:
         slug = re.sub(r"[^a-z0-9]+", "-", issue["title"].lower()).strip("-")[:40]
         branch = f"ticket/{n}-{slug}"
         wt = self.state / "wt" / str(n)
-        run("gh", "issue", "edit", str(n), "--add-assignee", "@me")
+        gh("issue", "edit", str(n), "--add-assignee", "@me")
         run("git", "fetch", "origin", self.base)
         try_run("git", "worktree", "remove", "--force", str(wt))
         run("git", "worktree", "prune")
@@ -851,7 +1023,7 @@ class Night:
         )
         if reason:
             return self.skip(n, reason)
-        run("gh", "issue", "close", str(n), "--comment", f"Merged into {self.base} by {pr}.")
+        gh("issue", "close", str(n), "--comment", f"Merged into {self.base} by {pr}.", retry=False)
         self.record(n, status="merged")
         self.log(f"#{n} merged")
 
@@ -866,8 +1038,7 @@ class Night:
                 return pr, reason
             run("git", "push", "--force-with-lease", "origin", f"HEAD:refs/heads/{branch}", cwd=wt)
             if pr is None:
-                pr = run(
-                    "gh",
+                pr = gh(
                     "pr",
                     "create",
                     "--base",
@@ -878,8 +1049,9 @@ class Night:
                     title,
                     "--body",
                     body,
+                    retry=False,
                 )
-                run("gh", "pr", "merge", pr, "--rebase", "--auto")
+                gh("pr", "merge", pr, "--rebase", "--auto")
                 on_pr(pr)
                 self.log(f"#{n} PR {pr}, auto-merge on")
             result, detail = self.wait(pr)
@@ -938,8 +1110,7 @@ class Night:
         """CI is red after a re-run: one fix-agent run on this branch, then the gates.
         Return a reason to stop the ticket, or None when there is a fix commit to push."""
         log = "\n".join(
-            try_run("gh", "run", "view", run_id, "--log-failed").stdout[-20000:]
-            for run_id in run_ids(failed)
+            gh_quiet("run", "view", run_id, "--log-failed")[-20000:] for run_id in run_ids(failed)
         )
         (wt / ".night-flow" / "ci.log").write_text(log)
         self.log(f"#{n} CI red ({names(failed)}), fix try {attempt}")
@@ -1089,22 +1260,18 @@ class Night:
         return f"could not rebase {branch} onto {self.base} in {tries} tries"
 
     def wait(self, pr):
-        """Wait for the PR. Returns (result, detail): ("merged", None), ("conflict", None),
-        ("red", failed checks after one re-run), or ("stop", reason)."""
-        rerun, stale, deadline = False, set(), time.time() + CI_TIMEOUT
-        while time.time() < deadline:
-            v = gh_json("pr", "view", pr, "--json", "state,mergeStateStatus")
+        """Wait for the PR, with one GitHub call per poll. Returns (result, detail): ("merged",
+        None), ("conflict", None), ("red", failed checks after one re-run), or ("stop", reason)."""
+        rerun, stale, deadline = False, set(), clock() + CI_TIMEOUT
+        while clock() < deadline:
+            v = gh_json("pr", "view", pr, "--json", "state,mergeStateStatus,statusCheckRollup")
             if v["state"] == "MERGED":
                 return "merged", None
             if v["state"] == "CLOSED":
                 return "stop", f"{pr} was closed without merging"
             if v["mergeStateStatus"] == "DIRTY":
                 return "conflict", None
-            r = try_run("gh", "pr", "checks", pr, "--required", "--json", "name,bucket,link")
-            try:
-                checks = json.loads(r.stdout)
-            except ValueError:
-                checks = []  # no required checks reported yet
+            checks = required_checks(v.get("statusCheckRollup"), self.cfg["requiredChecks"])
             failed = [
                 c for c in checks if c["bucket"] in ("fail", "cancel") and c["link"] not in stale
             ]
@@ -1112,11 +1279,11 @@ class Night:
                 if rerun:
                     return "red", failed
                 for run_id in run_ids(failed):
-                    run("gh", "run", "rerun", run_id, "--failed")
+                    gh("run", "rerun", run_id, "--failed")
                 stale |= {c["link"] for c in failed}
                 rerun = True
                 self.log(f"{pr} CI red ({names(failed)}), re-running once")
-            time.sleep(POLL)
+            pause(POLL)
         return "stop", f"timed out after {CI_TIMEOUT // 60} min waiting for CI on {pr}"
 
 
