@@ -1735,7 +1735,7 @@ def ticket_rows(b, t, now, st, history=True, width=100):
     nxt = (
         "next: /night-flow:morning"
         if reason == BY_YOU
-        else f"kept for the morning (worktree and branch); unassign #{t.n} to retry it"
+        else "the next night redoes it from the start"
     )
     return [head, *why, f"    {st(nxt, 'dim')}"]
 
@@ -2105,6 +2105,10 @@ class Tickets:
 
     def numbers(self, status):
         return [k for k, v in self.items() if v.get("status") == status]
+
+    def stopped_items(self):
+        """(number, entry) of each stopped ticket, oldest number first."""
+        return [(k, r) for k, r in self.items() if r.get("status") == "stopped"]
 
     def cut_off(self):
         """Tickets an earlier start of this night left in flight: still running, or stopped by
@@ -2488,6 +2492,7 @@ class Night:
             self.log("Stopped by you")
             for n in flight:
                 self.tickets.stopped_by_you(n)
+            self.clean_stopped()
             self.view.print("\n".join(self.stop_lines(flight, agents)))
         finally:
             signal.signal(signal.SIGINT, old)
@@ -2565,31 +2570,51 @@ class Night:
         again from the start: their PR closed, branch and worktree removed, unassigned, their
         result dropped so the report counts them once. One whose PR merged meanwhile is merged."""
         for k, r in self.tickets.cut_off():
-            n, pr, branch = int(k), r.get("pr"), r.get("branch")
-            state = self.github.json("pr", "view", pr, "--json", "state")["state"] if pr else None
-            if state == "MERGED":
+            n = int(k)
+            if self.undo(k, r) == "MERGED":
                 # a comment that may have gone through is not sent twice
                 self.github.quiet(
                     "issue",
                     "close",
                     k,
                     "--comment",
-                    f"Merged into {self.base} by {pr}.",
+                    f"Merged into {self.base} by {r['pr']}.",
                     retry=False,
                 )
                 self.tickets.merged(n, cut_off=True)
                 self.log(f"#{n} merged while the night was cut off")
                 continue
-            if state == "OPEN":
-                self.github.quiet("pr", "close", pr, "--delete-branch")
-            elif branch:
-                try_run("git", "push", "origin", "--delete", branch)
-            close_worktree(self.state / "wt" / k, self.state / "wt")
-            if branch:
-                try_run("git", "branch", "-D", branch)
-            self.github.quiet("issue", "edit", k, "--remove-assignee", "@me")
             self.tickets.forget(n)
             self.warn(f"#{n} was cut off: running it again from the start")
+
+    def undo(self, k, r):
+        """Undo a ticket's run so a night can start it afresh: its PR closed, its branch and
+        worktree removed, unassigned. Return "MERGED", and undo nothing, if its PR merged."""
+        pr, branch = r.get("pr"), r.get("branch")
+        state = self.github.json("pr", "view", pr, "--json", "state")["state"] if pr else None
+        if state == "MERGED":
+            return state
+        if state == "OPEN":
+            self.github.quiet("pr", "close", pr, "--delete-branch")
+        elif branch:
+            try_run("git", "push", "origin", "--delete", branch)
+        close_worktree(self.state / "wt" / k, self.state / "wt")
+        if branch:
+            try_run("git", "branch", "-D", branch)
+        self.github.quiet("issue", "edit", k, "--remove-assignee", "@me")
+        return state
+
+    def clean_stopped(self):
+        """The night is over: every ticket it stopped is undone, so the next night redoes it
+        like any other ticket. One stopped by you (Ctrl+C) stays for `start --resume`."""
+        for k, r in self.tickets.stopped_items():
+            if r.get("reason") == BY_YOU or r.get("cleaned"):
+                continue
+            if self.undo(k, r) == "MERGED":
+                self.log(f"#{k} stopped, but its PR merged: left as it is")
+                continue
+            self.tickets.note(int(k), cleaned=True)
+            self.log(f"#{k}: unassigned, its branch and worktree removed; the next night redoes it")
 
     def due(self, checked, key):
         """True once every ISSUE_POLL seconds per key, and the first time."""
@@ -2654,6 +2679,7 @@ class Night:
         """The review if any ticket merged, then the report; return the exit code."""
         if review and self.tickets.numbers("merged"):
             self.review()
+        self.clean_stopped()
         self.clear_worktrees()
         self.clear_tmp()
         report = render_report(self.state)
@@ -2668,19 +2694,19 @@ class Night:
         return 1 if self.stops or self.tickets.any_stop() else 0
 
     def clear_worktrees(self):
-        """The night is over: remove every worktree in wt/ but a stopped ticket's (kept for
-        inspection), so the state folder holds logs and reports, not checkouts and node_modules.
+        """The night is over: remove every worktree in wt/ but a ticket's stopped by you (kept
+        for `start --resume`), so the state folder holds logs and reports, not checkouts and node_modules.
         A merged ticket's branch is on GitHub; removing a worktree keeps its local branch."""
         folder = self.state / "wt"
         if not folder.is_dir():
             return
         for wt in sorted(folder.iterdir()):
-            if self.results.get(wt.name, {}).get("status") == "stopped":
+            if self.results.get(wt.name, {}).get("reason") == BY_YOU:
                 continue
             close_worktree(wt, folder)
         try_run("git", "worktree", "prune")
         with contextlib.suppress(OSError):
-            folder.rmdir()  # only if no stopped ticket's worktree is left
+            folder.rmdir()  # only if no worktree of a ticket stopped by you is left
 
     def review(self):
         """Review the whole night branch while the owner sleeps; the report shows it in the morning."""
@@ -3678,6 +3704,13 @@ def no_ci_text(no_ci):
     return f" — no CI checks ran on its PR: {ran} ({no_ci.get('from')}) ran here instead"
 
 
+def next_step(entry):
+    """What happens to a stopped ticket, after its reason in the report."""
+    if entry.get("reason") == BY_YOU:
+        return "; `night-flow start --resume` runs it again"
+    return "; the next night redoes it" if entry.get("cleaned") else ""
+
+
 def render_report(state):
     t = read_night(state)
     results, night, snap = t.results, t.night, t.snap
@@ -3705,7 +3738,7 @@ def render_report(state):
                 if v.get("tmp"):
                     runs_text += f"; temp folder {v['tmp']}"
                 setup = f" [{setup_text(v['setup'])}]" if "setup" in v else ""
-                extra = f" — {v['reason']}" if status == "stopped" else ""
+                extra = f" — {v['reason']}{next_step(v)}" if status == "stopped" else ""
                 if v.get("noTests"):
                     extra = " — no automated tests: criteria are by hand" + extra
                 if v.get("calm"):

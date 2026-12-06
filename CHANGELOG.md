@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.4.21
+
+- A stopped ticket no longer waits for the owner: when the night ends (Ctrl+C too), the script closes its PR, deletes its `ticket/*` branch and worktree, and unassigns it, so the next night redoes it from the start. The board and the report say so. A ticket stopped by you stays for `start --resume`. Prep reads a stopped ticket's reason and asks the owner the question it stopped on. This replaces `retry` and `ship` commands: the owner doesn't act on a ticket during or after a night (#113).
+
 ## 0.4.20
 
 - A ticket's status has one owner: each status change is a transition on the ticket record (start, merged, stopped, stopped by you), the first final status wins, and the night comments, labels or closes an issue only when its transition happened. So a ticket Ctrl+C stopped stays "stopped by you" when its thread ends late, and a ticket is recorded before it is assigned, so a crash in between leaves nothing a resumed night can't clean up. Each `start` is a new night in its own folder (`-2`, `-3` for later starts that day); a cut-off night is continued only with `start --resume` (`--new` is gone). The exit code counts a night stop from an earlier start of the same night. `night-flow clean` leaves a finished night's folder with only its report and the morning's risk split, and the morning skill runs it last (#143, #113).

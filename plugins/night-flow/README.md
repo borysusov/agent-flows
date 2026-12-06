@@ -74,7 +74,7 @@ In a terminal, `night-flow start` prints one line (where the log and report are)
 
 ## When a ticket stops
 
-The rest of the night goes on. A stopped ticket gets a comment and the `night-flow-stopped` label, and it stays assigned with its worktree kept. Unassign it to retry it in a later night. A ticket stops when:
+The rest of the night goes on. A stopped ticket gets a comment (its reason, and the question if an agent asked one) and the `night-flow-stopped` label. When the night ends, the script undoes it: it closes its PR, deletes its `ticket/*` branch and worktree, and unassigns it. The next night then redoes it from the start like any other ticket, and the next prep asks the owner any question it stopped on. A ticket stopped by you (Ctrl+C) is kept for `night-flow start --resume`. A ticket stops when:
 
 - the agent answers `blocked` or asks a question;
 - the test writer answers `no-tests` (nothing to test) but a criterion isn't marked by hand. When each one says "by hand" or "manual", the implementer builds the ticket without tests and the report says so;
