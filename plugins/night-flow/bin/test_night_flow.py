@@ -4958,7 +4958,7 @@ class FreshRepo(RepoAndHome):
         self.answers(
             {"stdout": json.dumps(repo)},  # gh repo view: the name and the merge methods at once
             {"stdout": "[]"},  # no ruleset on night/**
-            {"stdout": "gh version 2.50.0 (2024-05-29)"},
+            {"stdout": "gh version 2.94.0 (2026-06-10)"},
             {"stdout": "[]"},  # no ruleset blocks the night
             {"stdout": "{}"},  # no classic branch protection
             {"stdout": "1"},  # one GitHub Actions workflow
@@ -4993,7 +4993,7 @@ class FreshRepo(RepoAndHome):
         self.answers(
             {"stdout": '{"nameWithOwner": "o/app", "defaultBranchRef": {"name": "main"}}'},
             {"stdout": "[]"},
-            {"stdout": "gh version 2.50.0 (2024-05-29)"},
+            {"stdout": "gh version 2.94.0 (2026-06-10)"},
             {"stdout": "[]"},
             {"stdout": "{}"},
             {"stdout": "0"},  # no workflow
@@ -6040,7 +6040,7 @@ BLOCKING_RULESET = {
 def signed_in(*cmd, cwd=None, env=None):
     """`run` where claude is signed in and gh is new enough."""
     if cmd[:2] == ("gh", "--version"):
-        return "gh version 2.50.0 (2024-05-29)"
+        return "gh version 2.94.0 (2026-06-10)"
     if cmd[:1] == ("claude",):
         return '{"loggedIn": true}'
     raise RuntimeError(f"{' '.join(cmd)} failed")
@@ -6086,9 +6086,10 @@ class PreFlight(unittest.TestCase):
             return "gh version 2.4.0 (2022-01-01)" if cmd[0] == "gh" else signed_in(*cmd, **k)
 
         (line,) = self.stops(self.night(run=old))
-        self.assertIn("gh 2.4.0 is older than 2.13.0", line)
+        self.assertIn("gh 2.4.0 is older than 2.94.0", line)
         self.assertIn("Update it", line)
-        self.assertIsNone(nf.gh_version_problem("gh version 2.13.0 (2022-06-21)"))
+        self.assertIsNone(nf.gh_version_problem("gh version 2.94.0 (2026-06-10)"))
+        self.assertIn("older", nf.gh_version_problem("gh version 2.93.0 (2026-05-27)"))
 
     def test_a_ruleset_that_blocks_the_night_stops_it(self):
         answers = {"rulesets?": [{"id": 7, "target": "branch", "enforcement": "active"}]}
