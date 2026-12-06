@@ -10,21 +10,28 @@ It's a **deterministic orchestrator with agents inside narrow boxes**. Everythin
 
 ### Who decides what
 
-| | Decided by |
-|---|---|
-| Which ticket runs next ("blocked by" links, `lane:*` labels, a parallel cap) | the script |
-| Branches, worktrees, rebase, push, PR, merge | the script and GitHub |
-| Whether a ticket's PR may merge | GitHub: a ruleset requires green CI, then auto-merge |
-| When a ticket or the whole night stops | the script, by fixed rules |
-| Acceptance tests for a ticket | a test-writer agent (or the implementer, with `testWriter: false`) |
-| The code that makes them pass | a separate implementer agent |
-| A few fix tries (`maxFixTries`) on red CI, a failed gate or a rebase conflict | an agent, then the script verifies each try |
-| Review of the whole night | a review agent; you merge the night into `main` |
+**Deterministic** means plain code with fixed rules (the script, a hook, GitHub): same input, same result, no model. An **LLM agent** is a fresh `claude -p` run of a model; its role (`tests`, `build`, `fix`, `review`) picks the model in `.night-flow.json`.
+
+| | Decided by | Kind |
+|---|---|---|
+| Tonight's set, lanes and shared decisions | `/night-flow:prep` in your own Claude session, with you; nothing is labelled without your OK | LLM, with you |
+| Which ticket runs next ("blocked by" links, `lane:*` labels, a parallel `cap`, a `deadline`) | the script | deterministic |
+| Branches, worktrees, rebase, push, PR | the script | deterministic |
+| Whether a ticket's PR may merge | GitHub: a ruleset requires green CI, then auto-merge | deterministic |
+| When a ticket or the whole night stops | the script, by fixed rules | deterministic |
+| Acceptance tests for a ticket | a test-writer agent (or the implementer, with `testWriter: false`) | LLM agent `tests` |
+| The code that makes them pass | a separate implementer agent | LLM agent `build` |
+| A few fix tries (`maxFixTries`) on red CI, a failed gate or a rebase conflict | a fix agent, then the script checks each try | LLM agent `fix` |
+| Review of the whole night | a review agent; it changes nothing | LLM agent `review` |
+| Fixes for the review's findings | a review fix agent, shipped like a ticket on green CI | LLM agent `fix` |
+| The morning report and the PR into `main` | `/night-flow:morning` in your session; you merge | LLM, with you |
+
+Every step, and every key in `.night-flow.json`: [plugins/night-flow](plugins/night-flow/#every-step-and-who-does-it).
 
 ### How it's built
 
-- **The loop** is one Python script with no dependencies. Every 30 seconds it re-reads the queue from GitHub, picks the tickets that are ready, and starts each one in its own thread and its own git worktree. State, logs and per-run cost go to `~/.night-flow/`, never into the repo.
-- **Each agent is a fresh `claude -p`** with a structured answer (`done` / `blocked` / `question`), a dollar budget, and forbidden commands (`git push`, `gh pr merge`, reading issues straight from GitHub). The script reads the answer and decides the next step.
+- **The loop** is one Python script with no dependencies. Every 10 seconds, and at once when a ticket ends, it re-reads the queue from GitHub, picks the tickets that are ready, and starts each one in its own thread and its own git worktree. State, logs and per-run cost go to `~/.night-flow/`, never into the repo.
+- **Each agent is a fresh `claude -p`** with a structured answer (`done` / `blocked` / `question`), a dollar cap for that run (`maxBudgetUsd`, so not for the night), and forbidden commands (`git push`, `gh pr merge`, reading issues straight from GitHub). The script reads the answer and decides the next step.
 - **Tests come before code from a different agent.** The test writer commits failing acceptance tests from the ticket alone. The implementer must make them pass, and the ticket stops if it changed them.
 - **Failures are contained.** A problem with one ticket stops only that ticket, and the tickets it blocks wait. Problems with the whole night (a new unreviewed issue, `claude -p` itself failing) stop new starts.
 - **Prompt injection is kept out.** Agents see only comments from people with write access, and a ticket whose text changed after the night started doesn't run.

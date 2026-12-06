@@ -6,6 +6,85 @@ A Claude Code plugin plus a small script that works through a queue of reviewed 
 
 It follows the shape of Matt Pocock's [`implement-spec`](https://github.com/mattpocock/skills/tree/main/skills/engineering/implement-spec) skill (task graph by "blocked by", fresh agent per ticket, own worktree, integration branch, review at the end). The difference: a script, not a model, decides which ticket is next, how many run at once, when to rebase, when to merge and when to stop.
 
+## Every step, and who does it
+
+The **Kind** column says what does each step:
+
+- **deterministic**: plain code with fixed rules: the script (`bin/night-flow`), the safety hook, or GitHub (your ruleset and CI). The same input gives the same result; no model is involved.
+- **LLM agent `<role>`**: a language model working alone: a fresh `claude -p` (Claude Code's non-interactive mode) with one skill or prompt, a dollar cap per run (`maxBudgetUsd`) and a fixed answer (`done`, `blocked` or `question`). Its role picks the model: `models.<role>`, else `model`. The script checks what it did before anything ships.
+- **LLM, with you**: a skill you run in your own Claude session. It uses that session's model; `.night-flow.json` doesn't set it.
+- **you**: a person decides.
+
+### In the evening
+
+| Step | What happens | Kind |
+|---|---|---|
+| `/night-flow:prep` | Reads the `ready-for-agent` tickets, checks each one, grills you on what's open, posts your answers and the `## night-flow notes` comment, sets lanes by the files each ticket touches. | LLM, with you |
+| Tonight's set | You OK the set and its size; only then prep adds `night-flow:tonight` and `lane:*`. | you |
+| `! night-flow setup` (once) | Writes a `night-flow` launcher to `~/.local/bin` that runs the newest installed version. | deterministic |
+
+### Start of the night (`night-flow start`)
+
+| Step | What happens | Kind |
+|---|---|---|
+| Check the setup | `.night-flow.json` is valid and has `requiredChecks`; the repo allows auto-merge and rebase merging; `claude` is signed in; a ruleset on `night/<date>` requires every name in `requiredChecks`. Any failure: one line, exit. Warns if `ANTHROPIC_API_KEY` is set. | deterministic |
+| Labels | Creates (or updates) `night-flow-stopped` and the night's `label`. | deterministic |
+| Keep awake | On a Mac, `caffeinate -i` for as long as `night-flow start` runs. | deterministic |
+| Night branch | `night/<date>` and the tag `night-start-<date>` at `origin/main`; an existing night branch is reused. | deterministic |
+| Snapshot | The open issues with the night's `label`, saved once per date; each one's text is hashed, so a later edit is caught. | deterministic |
+| Next ticket | Re-reads the queue every 10 seconds, and at once when a slot frees. Ready: open, labelled, not a spec, unassigned, every "blocked by" closed, no `ticket/<n>-*` branch. Up to `cap` at once, one at a time per `lane:*`. | deterministic |
+| New issues | Any issue created after the snapshot stops the night. | deterministic |
+| `deadline` | After it, no new ticket starts; running ones finish. | deterministic |
+| Heartbeat | Every 4 minutes, one line per running agent. | deterministic |
+
+### Each ticket
+
+| Step | What happens | Kind |
+|---|---|---|
+| Claim | Assigns the issue to you; a worktree on `ticket/<n>-<slug>` from the night branch. | deterministic |
+| Ticket files | Writes `.night-flow/ticket.md`, `spec.md`, `notes.md` and `tonight.md`, with only comments from people with write access. A ticket whose text changed since the snapshot stops. | deterministic |
+| `setup` | Your command, once in the new worktree. If it fails, the night stops. | deterministic |
+| Acceptance tests | `/night-flow:tests` commits failing tests from the ticket alone. Skipped with `testWriter: false`. | LLM agent `tests` |
+| Code | `/night-flow:ticket` makes the tests pass. With `testWriter: false` it writes the tests first. | LLM agent `build` |
+| Check each agent | New commits, no acceptance test changed ([table below](#what-the-script-checks-after-each-agent)). | deterministic |
+| `gates` | Your commands, in the worktree, after the implementer and after each CI fix. | deterministic |
+| Gate fix | A gate failed: up to `maxFixTries` runs for the ticket in all. | LLM agent `fix` |
+| Rebase | `git rebase` onto the night branch. | deterministic |
+| Rebase conflict | Resolves it: up to `maxFixTries` runs per conflict. | LLM agent `fix` |
+| Push and PR | Pushes `ticket/<n>-*`, opens a PR into `night/<date>`, turns on auto-merge (`--rebase`). | deterministic |
+| CI | Your required checks run on the PR. A red one is re-run once. | deterministic (GitHub, then the script) |
+| CI fix | Still red after the re-run: up to `maxFixTries` runs, then the gates again. | LLM agent `fix` |
+| Merge | The ruleset waits for green required checks; auto-merge merges. | deterministic (GitHub) |
+| Wait | Checks the PR every 10 seconds. A conflict with the night branch: rebase again. Closed without merging, or CI over an hour: the ticket stops. | deterministic |
+| Close | Closes the issue with a comment (issues don't auto-close on a non-default branch). | deterministic |
+| Stop | A stopped ticket gets a comment with the reason and `night-flow-stopped`; it stays assigned and its worktree stays. | deterministic |
+
+### End of the night
+
+| Step | What happens | Kind |
+|---|---|---|
+| Review | If any ticket merged: `/night-flow:review` reads the whole night's diff on two axes, standards and spec. It changes nothing and returns its findings as a list. | LLM agent `review` |
+| Review fix | If there are findings: `/night-flow:fix` fixes what it safely can on `review-fix/<date>-<time>` and lists what it leaves. | LLM agent `fix` |
+| Ship the fix | The same checks as a ticket, then a PR into the night branch, merged on green CI, with fix tries. | deterministic |
+| Report | `report.md`: merged, stopped (with reasons), not started, cost per run, the review, each finding fixed or left. Printed at the end. | deterministic |
+
+### In the morning
+
+| Step | What happens | Kind |
+|---|---|---|
+| `night-flow report [date]` | Prints a night's report. | deterministic |
+| `night-flow review [date]` | Runs the review and its fix again, or for the first time. | deterministic; starts the `review` and `fix` agents |
+| `/night-flow:morning [date]` | Shows the report (runs the review if it's missing), says what each stopped ticket needs from you, answers questions, offers the PR `night/<date>` → `main`. | LLM, with you |
+| Merge into `main` | You review and merge the night. | you |
+
+### Always
+
+| Step | What happens | Kind |
+|---|---|---|
+| Agent limits | Every `claude -p` runs without `git push`, `gh pr merge`, `gh issue` and `gh api`, with the repo's settings only and a `maxBudgetUsd` cap. | deterministic |
+| Safety hook | Blocks `gh pr merge --admin`, merging `main` into a branch, `git reset --hard` and some force pushes, in every session with the plugin, the night's agents too. | deterministic |
+| Ctrl+C | Stops every agent, marks the tickets in flight `stopped`, prints how to retry them. | deterministic |
+
 ## How a night runs
 
 1. `night-flow start` creates `night/<date>` from `main` and tags it `night-start-<date>`.
@@ -52,6 +131,7 @@ A problem with one ticket stops only that ticket (`TICKET STOPPED: …`); the re
 - the agent says the ticket is impossible (`blocked`) or has a question whose answer changes the code (`question`);
 - a check in the table above fails, once its fix tries are used up;
 - the issue text changed after the night started;
+- its PR was closed without merging;
 - CI takes over an hour.
 
 A problem with the whole night launches no new tickets (running ones finish) and prints `NIGHT STOPPED: …`:
@@ -66,7 +146,7 @@ A stopped ticket gets a comment with the reason and the `night-flow-stopped` lab
 
 In the target repo:
 
-- `.night-flow.json` at the root (only `requiredChecks` is required):
+- `.night-flow.json` at the root (only `requiredChecks` is required; every key is in [Config keys](#config-keys)):
 
   ```json
   {
@@ -82,24 +162,6 @@ In the target repo:
     "testWriter": true,
     "deadline": "07:00"
   }
-  ```
-
-  `deadline` (optional, local time `"HH:MM"`) is when the night stops starting new tickets: the first such time after `night-flow start`, so `"07:00"` started at 22:00 means the next morning. Tickets already running finish and merge as usual, then the review runs and the report lists the tickets left as "Not started: deadline". No `deadline`: the night runs until the queue is done. It belongs to the laptop, not the repo, and moves to the per-laptop config when that exists (#13); for now it goes in `.night-flow.json`.
-
-  `model` is the default for every agent. `models` sets one per role and is optional: `tests` (test writer), `build` (implementer), `fix` (CI fix, rebase and review fix agents), `review` (the end-of-night review). A role not listed uses `model`; an unknown role name stops `night-flow start`.
-
-  `maxFixTries` (default 2) is how many runs an agent gets on one ticket for each kind of problem: the rebase agent per rebase conflict, the fix agent for red CI and, separately, for failed gates. 0 stops the ticket at the first one.
-
-  `testWriter: false` runs without the test writer (default `true`). The implementer then writes the acceptance tests itself (by the same rules, committed before the code) and the code, and the ticket still merges only on green CI. With no separate test writer there are no tests to guard, so the "no acceptance test changed" checks (after the implementer, rebase, fix and review fix agents) are skipped. The report and `results.json` (`_night.testWriter`) say which mode the night ran in.
-
-  `cap` is how many tickets run at once. 3 is fine on a 16 GB Mac: each agent takes about 200–400 MB.
-
-  `gates` run in the ticket's worktree before push; `setup` runs once in each new worktree. Project rules stay in the repo's `AGENTS.md` / `CLAUDE.md`.
-
-  Each gate is a shell command. A non-zero exit gets fix tries (`maxFixTries`), then stops the ticket. A grep gate turns a rule into a check. This one fails on a `vi.mock` of the project's own modules (a relative or `@/` path) in any test file of the repo, so one already on `main` stops every ticket:
-
-  ```json
-  "gates": ["! git grep -nE 'vi\\.mock\\(.(\\.|@/)' -- '*.test.*' '*.spec.*'"]
   ```
 - Night agents run with the repo's settings only (`claude -p --setting-sources project --strict-mcp-config`, night-flow itself loaded with `--plugin-dir`). Your own skills, hooks and MCP servers don't reach them; they were about 18k tokens on every agent start. What the repo needs goes in the repo itself, committed: hooks in `.claude/settings.json` (`settings.local.json` is skipped too), MCP servers in `.mcp.json`, which the script passes with `--mcp-config` so they load without the usual approval. The script doesn't use `--bare`, because that would also skip night-flow's guard hook.
 - Repo settings: allow auto-merge and rebase merging.
@@ -137,6 +199,36 @@ night-flow start
 ```
 
 State (worktrees, logs, per-run JSON with cost, report) goes to `~/.night-flow/<owner>-<repo>/<date>/`, never into the repo.
+
+### Config keys
+
+`.night-flow.json` at the root of the target repo. Only `requiredChecks` is required.
+
+| Key | Default | What it does |
+|---|---|---|
+| `requiredChecks` | none (required) | The CI check names a ruleset on `night/**` must require. `night-flow start` refuses to run if one is missing. Which checks a PR waits for is GitHub's call: the script waits on the PR's required checks. |
+| `label` | `"night-flow:tonight"` | The label that marks tonight's tickets. Prep puts it on them; `night-flow start` creates it if it's missing. |
+| `cap` | `2` | How many tickets run at once. Tickets in one `lane:*` still run one after another. 3 is fine on a 16 GB Mac: each agent takes about 200–400 MB. |
+| `model` | `"claude-opus-5-5"` | The model of every agent role not set in `models`. |
+| `models` | `{}` | One model per role: `tests` (test writer), `build` (implementer), `fix` (gate fix, CI fix, rebase and review fix agents), `review` (the end-of-night review). A role not listed uses `model`; an unknown role stops `night-flow start`. Prep and morning run in your own session and use its model. |
+| `maxBudgetUsd` | `5` | A dollar cap for **each agent run**, not for a ticket or the night: the script passes it to every `claude -p` as `--max-budget-usd`. A ticket that merges takes 2 runs (1 with `testWriter: false`) plus one per fix try, and the night adds the review and its fix. So 10 tickets with no fix tries can cost up to 20 × $5 = $100; nothing caps the night as a whole. A run that hits the cap ends without an answer, which the script treats like any `claude -p` failure ([the night stops](#when-a-ticket-stops-when-the-night-stops)). |
+| `maxFixTries` | `2` | Agent runs per kind of problem on one ticket: the rebase agent per rebase conflict, the fix agent for red CI and, separately, for failed gates (one count for all of the ticket's gate failures). 0 stops the ticket at the first problem. |
+| `gates` | `[]` | Shell commands run in the worktree after the implementer (or the review fix agent) and after each CI fix, before the push. A non-zero exit gets fix tries, then stops the ticket. |
+| `setup` | `""` | One shell command run once in each new worktree (each ticket, and the review fix), for example `npm ci`. If it fails on a ticket, the night stops; on the review fix, only the fix stops. |
+| `testWriter` | `true` | `false` runs without the test writer: the implementer writes the acceptance tests (by the same rules, committed before the code) and then the code. With no separate test writer there are no tests to guard, so the "no acceptance test changed" checks are skipped. The report and `results.json` (`_night.testWriter`) say which mode the night ran in. |
+| `deadline` | none | A local time, `"HH:MM"`: no new ticket starts after it. It's the first such time after `night-flow start`, so `"07:00"` started at 22:00 means the next morning. Running tickets finish, the review runs, and the report lists the rest as "Not started: deadline". It belongs to the laptop, not the repo, and moves to a per-laptop config when that exists (#13). |
+
+A wrong `maxFixTries`, `testWriter`, `deadline` or `models` stops `night-flow start` with one line. Other keys are ignored without a warning, so check the spelling.
+
+`NIGHT_FLOW_POLL=<seconds>` in the environment (default 10) sets how often the script re-reads the queue and checks a PR.
+
+A grep gate turns a rule into a check. This one fails on a `vi.mock` of the project's own modules (a relative or `@/` path) in any test file of the repo, so one already on `main` stops every ticket:
+
+```json
+"gates": ["! git grep -nE 'vi\\.mock\\(.(\\.|@/)' -- '*.test.*' '*.spec.*'"]
+```
+
+Project rules stay in the repo's `AGENTS.md` / `CLAUDE.md`.
 
 ## Evening
 
