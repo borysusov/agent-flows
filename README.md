@@ -1,47 +1,18 @@
 # agent-flows
 
-Reusable [Claude Code](https://github.com/anthropics/claude-code) workflows, built as an agent lab: each workflow is a plugin you can install, with notes on how it behaved on real runs.
+Claude Code plugins for coding agents that run while you're away. There is one so far: night-flow.
 
 ## night-flow
 
-Works through a reviewed queue of GitHub issues unattended, for example overnight, and leaves one night branch for a human to review in the morning.
+night-flow works through a queue of GitHub issues overnight. Each issue becomes a PR into one night branch. In the morning you review that branch and merge it into `main`.
 
-It's a **deterministic orchestrator with agents inside narrow boxes**. Everything that must hold at 3am with nobody watching is plain code that can't forget a rule. Claude only writes code, one ticket at a time, and the script checks what comes back.
+It's for a developer or small team that writes issues as small, testable tickets and has CI on GitHub.
 
-### Who decides what
+A Python script runs the night. It picks the next ticket, creates branches, rebases, opens PRs and decides when to stop. Claude only writes tests, code, fixes and reviews, in a fresh `claude -p` for each step. GitHub merges each PR once your required checks pass.
 
-**Deterministic** means plain code with fixed rules (the script, a hook, GitHub): same input, same result, no model. An **LLM agent** is a fresh `claude -p` run of a model; its role (`tests`, `build`, `fix`, `review`) picks the model in `.night-flow.json`.
+Experimental. Tried on small sandbox repos.
 
-| | Decided by | Kind |
-|---|---|---|
-| Tonight's set, lanes and shared decisions | `/night-flow:prep` in your own Claude session, with you; nothing is labelled without your OK | LLM, with you |
-| Which ticket runs next ("blocked by" links, `lane:*` labels, a parallel `cap`, a `deadline`) | the script | deterministic |
-| Branches, worktrees, rebase, push, PR | the script | deterministic |
-| Whether a ticket's PR may merge | GitHub: a ruleset requires green CI, then auto-merge | deterministic |
-| When a ticket or the whole night stops | the script, by fixed rules | deterministic |
-| Acceptance tests for a ticket | a test-writer agent (or the implementer, with `testWriter: false`) | LLM agent `tests` |
-| The code that makes them pass | a separate implementer agent | LLM agent `build` |
-| A few fix tries (`maxFixTries`) on red CI, a failed gate or a rebase conflict | a fix agent, then the script checks each try | LLM agent `fix` |
-| Review of the whole night | a review agent; it changes nothing | LLM agent `review` |
-| Fixes for the review's findings | a review fix agent, shipped like a ticket on green CI | LLM agent `fix` |
-| The morning report and the PR into `main` | `/night-flow:morning` in your session; you merge | LLM, with you |
-
-Every step, and every key in `.night-flow.json`: [plugins/night-flow](plugins/night-flow/#every-step-and-who-does-it).
-
-### How it's built
-
-- **The loop** is one Python script with no dependencies. Every 10 seconds, and at once when a ticket ends, it re-reads the queue from GitHub, picks the tickets that are ready, and starts each one in its own thread and its own git worktree. State, logs and per-run cost go to `~/.night-flow/`, never into the repo.
-- **Each agent is a fresh `claude -p`** with a structured answer (`done` / `blocked` / `question`), a dollar cap for that run (`maxBudgetUsd`, so not for the night), and forbidden commands (`git push`, `gh pr merge`, reading issues straight from GitHub). The script reads the answer and decides the next step.
-- **Tests come before code from a different agent.** The test writer commits failing acceptance tests from the ticket alone. The implementer must make them pass, and the ticket stops if it changed them.
-- **Failures are contained.** A problem with one ticket stops only that ticket, and the tickets it blocks wait. Problems with the whole night (a new unreviewed issue, `claude -p` itself failing) stop new starts.
-- **Prompt injection is kept out.** Agents see only comments from people with write access, and a ticket whose text changed after the night started doesn't run.
-- **A safety hook** blocks merging `main` into a branch, `git reset --hard`, `--admin` merges and force pushes to protected branches, in every session with the plugin.
-
-An evening skill (`/night-flow:prep`) is the gate: it reads the spec and tickets, grills you on what's open, checks each ticket (atomic, testable, no one-way doors, shared code first) and labels tonight's set and lanes; the night builds only those. A morning skill (`/night-flow:morning`) shows the report and the review.
-
-Setup, how a night runs, when it stops, and known limits: [plugins/night-flow](plugins/night-flow/). Experimental.
-
-## Install
+### Install
 
 ```bash
 claude plugin marketplace add borysusov/agent-flows
@@ -51,7 +22,54 @@ claude plugin marketplace add borysusov/agent-flows
 claude plugin install night-flow@agent-flows
 ```
 
+Once, inside a Claude session, install the `night-flow` command to `~/.local/bin`:
+
+```bash
+! night-flow setup
+```
+
+### Set up a repo
+
+1. Add `.night-flow.json` at the root. Only `requiredChecks` is required:
+
+   ```json
+   { "requiredChecks": ["test"], "setup": "npm ci" }
+   ```
+
+2. In the repo settings, allow auto-merge and rebase merging.
+3. Add a ruleset on `night/**` that requires a PR and the checks in `requiredChecks`. `night-flow start` won't run without it.
+4. Label written tickets `ready-for-agent`. Use GitHub's "blocked by" to set the order.
+
+### Evening, night, morning
+
+1. Evening: in Claude, in the repo, run `/night-flow:prep`. It checks each ticket, asks you about anything unclear, and labels tonight's set once you agree. It ends by printing the start command.
+2. Night: in a terminal at the repo root, run `night-flow start` and leave it. For each ticket, one agent writes failing tests and another writes the code. A third reviews it, then the script opens a PR into `night/<date>`. A ticket that fails stops on its own, with the reason posted on the issue.
+3. Morning: in Claude, run `/night-flow:morning`. It shows the report and the night's review, points to the lines worth reading closely, and offers a PR from the night branch into `main`. You merge it.
+
+### Settings you'll change
+
+| Key | Default | What it does |
+|---|---|---|
+| `requiredChecks` | required | CI check names the `night/**` ruleset requires |
+| `setup` | `""` | Command run in each new worktree, e.g. `npm ci` |
+| `gates` | `[]` | Extra commands that must pass before a push |
+| `cap` | `2` | Tickets at once. 3 is fine on a 16 GB Mac |
+| `model`, `models` | `claude-opus-5-5` | Model for every agent, or per role: `tests`, `build`, `fix`, `review` |
+| `maxBudgetUsd` | `5` | Dollar cap per agent run, not per night |
+| `deadline` | none | e.g. `"07:00"`: no new ticket starts after it |
+
+`cap`, `model`, `models`, `maxBudgetUsd` and `deadline` can also go in `~/.night-flow/config.json` for one machine. `night-flow config` prints each setting and where it came from. All keys and rules: [plugins/night-flow](plugins/night-flow/).
+
+### Requirements and limits
+
+- `gh` and `claude` must be signed in. For a full night, run `claude setup-token` and export `CLAUDE_CODE_OAUTH_TOKEN`, because an interactive login can expire.
+- If `ANTHROPIC_API_KEY` is set, the runs bill the API instead of your subscription.
+- Python 3.9 or later, no packages.
+- It runs on your machine. On a Mac it keeps the machine awake with `caffeinate`. Elsewhere, keep it awake yourself. If the machine sleeps, the night stops.
+- Nothing caps a whole night's cost. Ten tickets take 30 or more runs, each up to `maxBudgetUsd`.
+- Each PR's CI runs against the night branch as it was at push time. Add `night/**` to your CI's push trigger to test the merged result.
+- The plugin adds a hook to all your Claude sessions. It blocks `git reset --hard`, `gh pr merge --admin`, merging `main` into a branch, and force pushes to `main` or `night/*`.
+
 ## Next
 
-- A bench that runs night-flow and an LLM-coordinated workflow (Matt Pocock's `implement-spec`) on the same tickets in two identical repos, scored by hidden acceptance tests. In progress.
-- More ideas are open [issues](https://github.com/borysusov/agent-flows/issues).
+A bench that runs night-flow and Matt Pocock's `implement-spec` on the same tickets, scored by hidden tests, is in [bench/](bench/). Other ideas are in [issues](https://github.com/borysusov/agent-flows/issues). Changes per version: [CHANGELOG.md](CHANGELOG.md).
