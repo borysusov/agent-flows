@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """night-flow: run a reviewed queue of GitHub issues to merged code on a night branch.
 
+  night-flow setup          once, from a Claude session: install the short `night-flow` command
   night-flow start          run tonight's queue (from the target repo's checkout)
   night-flow review [date]  review a night's branch again and fix what it finds (default: the latest night)
   night-flow report [date]  print a night's report (default: the latest night)
@@ -1048,8 +1049,65 @@ def fix_lines(fix):
     return lines
 
 
+VERSION = r"\d+(\.\d+)*"  # a version folder in the plugin cache, e.g. 0.2.0
+LAUNCHER_MARK = "# written by `night-flow setup`"
+LAUNCHER = """
+import os
+import re
+import sys
+from pathlib import Path
+
+if VERSIONED:  # the newest version folder in the plugin cache, so a plugin update needs no setup
+    found = [
+        p
+        for p in Path(TARGET).iterdir()
+        if re.fullmatch(VERSION, p.name) and (p / "bin" / "night-flow").is_file()
+    ]
+    if not found:
+        sys.exit(f"night-flow: no version in {TARGET}; claude plugin install night-flow@agent-flows")
+    plugin = max(found, key=lambda p: [int(x) for x in p.name.split(".")])
+else:  # a plugin outside the cache, e.g. a checkout of agent-flows
+    plugin = Path(TARGET)
+exe = str(plugin / "bin" / "night-flow")
+os.execv(sys.executable, [sys.executable, exe, *sys.argv[1:]])
+"""
+
+
+def setup(plugin, home, path):
+    """Write the `night-flow` launcher to ~/.local/bin; return the exit code. `plugin` is this
+    plugin's folder, `path` the PATH to check."""
+    dest = home / ".local" / "bin" / "night-flow"
+    if dest.exists() and LAUNCHER_MARK not in dest.read_text(errors="ignore"):
+        print(f"night-flow: {dest} is not night-flow's launcher; move it, then run setup again")
+        return 1
+    versioned = re.fullmatch(VERSION, plugin.name) is not None
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(
+        f"#!/usr/bin/env python3\n{LAUNCHER_MARK}: runs the newest installed night-flow\n"
+        f"TARGET = {str(plugin.parent if versioned else plugin)!r}\n"
+        f"VERSIONED = {versioned}\nVERSION = {VERSION!r}\n{LAUNCHER}"
+    )
+    dest.chmod(0o755)
+    print(f"Installed {dest}. Start a night with `night-flow start` from the root of the repo.")
+    if str(dest.parent) not in path.split(os.pathsep):
+        print(
+            "~/.local/bin is not on your PATH. Add this line to ~/.zshrc, then open a new "
+            'terminal:\n  export PATH="$HOME/.local/bin:$PATH"'
+        )
+    return 0
+
+
+def keep_awake(platform=sys.platform, popen=subprocess.Popen):
+    """On a Mac, keep it from idle sleep for as long as this process runs."""
+    if platform == "darwin":
+        popen(["caffeinate", "-i", "-w", str(os.getpid())])
+
+
 def main(argv):
+    if len(argv) >= 2 and argv[1] == "setup":
+        return setup(PLUGIN, Path.home(), os.environ.get("PATH", ""))
     if len(argv) >= 2 and argv[1] == "start":
+        keep_awake()
         return Night().run()
     if len(argv) >= 2 and argv[1] == "review":
         night = Night(latest_night(argv[2] if len(argv) > 2 else None))
