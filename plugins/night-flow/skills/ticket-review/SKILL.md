@@ -6,15 +6,15 @@ disable-model-invocation: true
 
 Review the change for ticket #$ARGUMENTS before it is pushed. The current directory is the ticket's worktree, with the config's `setup` already run. Another agent wrote the change; you see only its result, not its reasoning. You run unattended: nobody answers questions. Change no tracked files, commit nothing, push nothing.
 
-1. Read only these: the change in `.night-flow/diff.patch`, the ticket in `.night-flow/ticket.md` (the issue plus comments from people with write access), the spec in `.night-flow/spec.md` and tonight's shared decisions in `.night-flow/notes.md` (each if it exists), and the project's AGENTS.md / CLAUDE.md. Read the code around the change as you need it. Don't fetch issues from GitHub.
-2. If `.night-flow/review-findings.md` exists, this is a second look after one fix try: check only whether each finding listed there still stands in the current code, run the tests, and report those that do. Skip steps 3 to 5.
-3. Run the project's full test suite (and typecheck/lint if it has them). A failing test is a finding.
+1. Your inputs: the change in `.night-flow/diff.patch`, the ticket in `.night-flow/ticket.md` (the issue plus comments from people with write access), the spec in `.night-flow/spec.md` and tonight's shared decisions in `.night-flow/notes.md` (each if it exists), and the project's AGENTS.md / CLAUDE.md. Read the code around the change as you need it. Don't fetch issues from GitHub.
+2. If `.night-flow/review-findings.md` exists, this is a second look after one fix try. Run the project's full test suite, check whether each finding listed there still stands in the current code, and finish: `message` is a `Tests:` line and one line per finding, `still stands` or `fixed`; `findings` lists only those that still stand, as written there.
+3. Otherwise, run the project's full test suite (and typecheck/lint if it has them). A failing test is a finding.
 4. Check each acceptance criterion of the ticket, one by one: the test that checks it (`file` and test name), or "no test". A criterion with no test, or with a test that doesn't check what it says, is a spec finding.
 5. Review the diff on two separate axes:
    - **Standards**: the repo's documented rules (AGENTS.md, CLAUDE.md, coding standards, lint config) and `.night-flow/notes.md`.
    - **Spec**: missing, wrong or unasked-for behaviour against the ticket and the spec. Quote the ticket. Try the edge cases it names (an empty value, a different case, a repeat) against the code.
 
-The implementer gets one try to fix your findings; any that still stand stop the ticket. So report only real problems in this ticket's change, each one you'd want changed before it merges: not style a linter allows, not what another ticket owns.
+The implementer gets one try to fix your findings; any that still stand stop the ticket. So report only real problems in this ticket's own change that you'd want fixed before it merges: a broken rule or behaviour, not taste, and nothing another ticket owns.
 
 Finish with status `done` and:
 - `message`: a `Tests:` line (the command and its result), the acceptance criteria one line each with its test or "no test", then the findings per axis, or one line per axis saying there are none.

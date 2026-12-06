@@ -133,7 +133,7 @@ After an agent answers `done`, the script checks:
 | Test writer (`/night-flow:tests`) | after `setup`, in the ticket's new worktree; not with `testWriter: false` | commits that change at least one file. Those files become the ticket's acceptance tests. |
 | Implementer (`/night-flow:ticket`) | after the test writer; with `testWriter: false` it writes the acceptance tests first | at least one new commit; no acceptance test changed; every `gates` command passes (a failing one goes to the fix agent). Then the ticket review, or rebase, push, PR, CI. |
 | Ticket review (`/night-flow:ticket-review`) | after the implementer and the gates; not with `ticketReview: false`; a second time, on its own findings only, after the fix try | no new commit and no tracked file changed (else the ticket stops). No findings: rebase, push, PR, CI. Findings: one fix try. Findings after the fix try: the ticket stops. Both runs' findings are in `results.json` (`review`, `reviewAfterFix`). |
-| Fix agent (ticket review) | once, when the ticket review has findings and `maxFixTries` isn't 0 | at least one new commit; no acceptance test changed; every `gates` command passes. Then the second review. |
+| Fix agent (ticket review) | once, when the ticket review has findings and `maxFixTries` isn't 0 | no acceptance test changed; every `gates` command passes. It may commit nothing if it finds every finding wrong: the second review decides. Then the second review. |
 | Rebase agent | when `git rebase` onto the night branch conflicts; up to `maxFixTries` runs | no acceptance test changed (the ticket's own change to each test file is the same as before the rebase); no rebase left in progress, and the branch now contains the night branch. Then push and CI. |
 | Fix agent (CI or gate) | when a required check is still red after one re-run, or a `gates` command fails; up to `maxFixTries` runs per ticket for CI and as many for the gates | at least one new commit; no acceptance test changed. After a CI fix, every `gates` command passes. Then rebase, push, CI. Still red or failing after the last try stops the ticket. |
 | Review (`/night-flow:review`) | after the last ticket, if any merged, after `setup` in its worktree; again with `night-flow review` | no checks on the code: its message goes into the report, after its status if that isn't `done`, and after a line saying it didn't run the tests if `setup` failed. A `done` with findings starts the review fix agent. If it hits `maxBudgetUsd`, the report says so; if it crashes, the report comes without it. |
@@ -141,7 +141,7 @@ After an agent answers `done`, the script checks:
 
 After Ctrl+C no check runs: the agents are stopped, and their tickets with them.
 
-A failed check gets another try while tries are left. These stop the ticket at once, with no more tries: the agent answers `blocked` or `question`, a fix agent made no commit, or an acceptance test changed (the reason names the file). With `testWriter: false` no acceptance test is checked.
+A failed check gets another try while tries are left. These stop the ticket at once, with no more tries: the agent answers `blocked` or `question`, a fix agent made no commit (except the ticket review's: a second review decides), or an acceptance test changed (the reason names the file). With `testWriter: false` no acceptance test is checked.
 
 The script never runs the tests itself: the required CI checks do. Nothing checks that the test writer's tests failed before the code existed, or that it committed only tests.
 
