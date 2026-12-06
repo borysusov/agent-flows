@@ -2002,20 +2002,11 @@ class Night:
 
 
 def render_report(state):
-    p = state / "results.json"
-    results = json.loads(p.read_text()) if p.exists() else {}
-    night = results.pop("_night", {})
-    snap = (
-        json.loads((state / "snapshot.json").read_text())
-        if (state / "snapshot.json").exists()
-        else {"tickets": []}
-    )
-    runs = read_runs(state)
-    log = read_log(state)
+    t = read_night(state)
+    results, night, snap = t.results, t.night, t.snap
     costs = {}
-    for r in sorted(runs, key=lambda r: r.name):
-        costs.setdefault(r.key, []).append((r.kind, r.data.get("total_cost_usd", 0)))
-    took = spans(log)
+    for r in sorted(t.runs, key=lambda r: r.name):
+        costs.setdefault(r.key, []).append((r.kind, r.cost))
     date = state.name
     lines = [f"# night-flow report {date}", ""]
     if "testWriter" in night:
@@ -2032,8 +2023,8 @@ def render_report(state):
             lines.append(f"## {status.capitalize()} ({len(rows)})")
             for k, v in sorted(rows.items(), key=lambda kv: int(kv[0])):
                 runs_text = ", ".join(f"{kind} ${c:.2f}" for kind, c in costs.get(k, []))
-                if k in took:
-                    runs_text += f"; {elapsed(took[k])}"
+                if k in t.took:
+                    runs_text += f"; {elapsed(t.took[k])}"
                 setup = f" [{setup_text(v['setup'])}]" if "setup" in v else ""
                 extra = f" — {v['reason']}" if status == "stopped" else ""
                 lines.append(
@@ -2043,11 +2034,13 @@ def render_report(state):
     rest = [n for n in snap["tickets"] if str(n) not in results]
     if rest:
         why = ": deadline" if night.get("deadlinePassed") else ""
-        waits = night.get("notReady", {})
+        reasons = night.get("notReady", {})
         lines += [
             f"## Not started{why} ({len(rest)})",
             "- "
-            + ", ".join(f"#{n}" + (f" ({waits[str(n)]})" if str(n) in waits else "") for n in rest),
+            + ", ".join(
+                f"#{n}" + (f" ({reasons[str(n)]})" if str(n) in reasons else "") for n in rest
+            ),
             "",
         ]
     for s in night.get("stops", []):
@@ -2058,150 +2051,150 @@ def render_report(state):
         "",
         f"Diff: git diff night-start-{date}..night/{date}",
     ]
-    fix = json.loads((state / "fix.json").read_text()) if (state / "fix.json").exists() else None
-    if (state / "review.md").exists():
-        lines += ["", "## Review", "", (state / "review.md").read_text().strip()]
-    if fix:
-        lines += ["", *fix_lines(fix)]
-    lines += ["", *gap_lines(gaps(results, night, snap, runs, log, fix))]
+    if t.review is not None:
+        lines += ["", "## Review", "", t.review.strip()]
+    if t.fix:
+        lines += ["", *fix_lines(t.fix)]
+    lines += ["", *gap_lines(gaps(t))]
     return "\n".join(lines)
 
 
 # -- gaps: what the night shows about night-flow itself ------------------------
 # Found by the script from the night's own files, never by an agent: each kind has one way
 # to check it and a ticket title to propose. The owner files the ones they want.
-GAPS = {  # kind -> (what happened, one way to check it, a proposed ticket title)
-    "unfinished": (
+Gap = collections.namedtuple("Gap", "what check title")  # what happened, a check, a ticket
+GAPS = {  # kind -> Gap, in the order the report lists them
+    "unfinished": Gap(
         "The night ended with a ticket still running",
         "Read the last lines of night.log: a night killed by sleep, a closed terminal or a crash "
         "outside the queue loop leaves no NIGHT STOPPED line.",
         "night-flow: a night that dies mid-way says why in the report",
     ),
-    "crash": (
+    "crash": Gap(
         "An unexpected error stopped the night",
         "Find the traceback in night.log and write a test that raises the same error from fake "
         "state.",
         "night-flow: handle the error that stopped the night",
     ),
-    "github": (
+    "github": Gap(
         "GitHub's rate limit or errors stopped or slowed the night",
         "Run `gh api rate_limit` at the start and the end of the next night of the same size: "
         "the drop is the night's GitHub calls.",
         "night-flow: fewer GitHub calls per night",
     ),
-    "usage": (
+    "usage": Gap(
         "A usage limit stopped or paused the night",
         "Add up the agent runs and their cost before the first limit line in night.log and "
         "compare with what the subscription allows in five hours.",
         "night-flow: fit a night into the subscription's usage limit",
     ),
-    "new-issues": (
+    "new-issues": Gap(
         "New issues stopped the night",
         "Open each new issue: if a bot or a template made it, it need not stop the night.",
         "night-flow: decide which new issues stop a night",
     ),
-    "setup": (
+    "setup": Gap(
         "The repo's setup failed",
         "Run the config's `setup` in a fresh worktree of the night branch.",
         "night-flow: check `setup` before the first ticket starts",
     ),
-    "question": (
+    "question": Gap(
         "Prep let through a ticket that stopped on a question or a blocker",
         "Run /night-flow:prep on this ticket alone: if it doesn't ask what the agent asked, "
         "prep's checks miss it.",
         "night-flow prep: ask the questions that stop tickets at night",
     ),
-    "ci": (
+    "ci": Gap(
         "CI went red on a PR",
         "Run the failed check's command on the branch (`gh run view <id> --log-failed` shows it): "
         "if the agent's own checks pass there, they don't run what CI runs.",
         "night-flow: the agent's checks miss what CI catches",
     ),
-    "gate": (
+    "gate": Gap(
         "A gate failed after the agent said done",
         "Run the gate on the agent's commit before the fix: if it fails, the agent didn't run "
         "the gates before it answered.",
         "night-flow: the agents run the gates before they say done",
     ),
-    "rebase": (
+    "rebase": Gap(
         "Tickets conflicted on the night branch",
         "`gh pr diff <pr> --name-only` for the tickets that ran side by side: shared files mean "
         "prep's lanes should have kept them apart.",
         "night-flow prep: put tickets that change the same files in one lane",
     ),
-    "unmerged": (
+    "unmerged": Gap(
         "GitHub didn't merge a green PR by itself",
         "`gh pr view <pr> --json mergeStateStatus,autoMergeRequest` and the repo's rules for "
         "night/**: what held the merge?",
         "night-flow: green PRs that GitHub's auto-merge leaves alone",
     ),
-    "slow-ci": (
+    "slow-ci": Gap(
         "CI took longer than the night waits",
         "Compare the PR's check run times on GitHub with the 60 minutes the script waits.",
         "night-flow: what to do with CI slower than an hour",
     ),
-    "budget": (
+    "budget": Gap(
         "An agent run hit maxBudgetUsd",
         "Read the run file: `num_turns` and `result` say whether it looped or the ticket was too "
         "big for one run.",
         "night-flow: tickets that need more than one run's budget",
     ),
-    "review": (
+    "review": Gap(
         "The ticket review's findings stopped a ticket",
         "Read the findings against the ticket's diff: right ones mean the implementer misses "
         "them; wrong ones mean the review needs tuning.",
         "night-flow: ticket review findings the fix doesn't clear",
     ),
-    "tests-changed": (
+    "tests-changed": Gap(
         "An agent changed the acceptance tests",
         "Diff the test file on the branch: a wrong test points at the test writer, a weakened "
         "one at the agent.",
         "night-flow: agents change the acceptance tests",
     ),
-    "no-change": (
+    "no-change": Gap(
         "An agent said done but committed nothing",
         "Read the agent's message in its run file: did it find the work already done, or skip it?",
         "night-flow: agents that say done with nothing committed",
     ),
-    "edited": (
+    "edited": Gap(
         "A ticket's text changed after the night started",
         "Open the issue's edit history: a typo fix or a bot's edit need not stop the ticket.",
         "night-flow: which edits to a ticket stop it",
     ),
-    "denied": (
+    "denied": Gap(
         "An agent was refused a tool",
         "Read `permission_denials` in the run file: the skill needs a tool its agent isn't "
         "allowed.",
         "night-flow: allow the tools the agents need",
     ),
-    "review-run": (
+    "review-run": Gap(
         "The night's review or its fix didn't finish",
         "Run `night-flow review <date>` again and read why it stops.",
         "night-flow: the night's review stops before it ends",
     ),
-    "config": (
+    "config": Gap(
         "A config or label problem",
         "Check .night-flow.json and the tickets' labels against the README's config keys and "
         "label table.",
         "night-flow: check config and labels before the night",
     ),
-    "images": (
+    "images": Gap(
         "A ticket's images were not published",
         "Push one image to the assets branch by hand and read git's error.",
         "night-flow: PR images that don't reach the assets branch",
     ),
-    "not-started": (
+    "not-started": Gap(
         "Tickets in tonight's queue never started",
         "Open each ticket: prep should have caught why it couldn't start, or left it out.",
         "night-flow prep: leave out tickets the night can't start",
     ),
-    "outlier": (
+    "outlier": Gap(
         "A ticket cost or took far more than the others",
         "Read its run files' `num_turns` and night.log between its start and its end: a loop, a "
         "long CI wait, or a big ticket?",
         "night-flow: flag tickets that cost far more than the rest",
     ),
-    "stop": (
+    "stop": Gap(
         "A ticket stopped for another reason",
         "Read the ticket's comment and its last run file.",
         "night-flow: a ticket stop the report can't sort",
@@ -2231,14 +2224,17 @@ LOG_KINDS = (  # night.log lines that show a gap even when the ticket went on
     (r"^#\S+ gate `.*` failed, fix try", "gate"),
     (r"^#\S+ (PR conflicts with|rebase conflict)", "rebase"),
     (r"^PR \d+ green and clean but not merged", "unmerged"),
-    (r"^GitHub rate limit, retrying|^gh \S+ \S+ failed .*trying again", "github"),
-    (r"^#\S+ \w+: usage limit, retrying", "usage"),
+    (r"^GitHub rate limit, retrying|^gh \S+ \S+ .*failed", "github"),  # a retry, or given up
+    (r"^\S+ \w+: usage limit, retrying", "usage"),  # "#3 build: …", "night review: …"
     (r"^WARNING: ANTHROPIC_API_KEY|^#\d+ ignoring unknown label", "config"),
     (r"^#\S+ images not published", "images"),
     (r"^review: .*reading only|^review (failed|stopped): ", "review-run"),
 )
 LOG_LINE = re.compile(r"(\d\d):(\d\d):(\d\d) (.*)")
-Run = collections.namedtuple("Run", "name key kind when data")
+REVIEW_NOT_DONE = re.compile(r"(The review read the code .*?\n\n)?Review \w+: ", re.S)
+Run = collections.namedtuple("Run", "name key kind when cost data")
+# the night's files as the report reads them; `took` is spans() of the log
+Tonight = collections.namedtuple("Tonight", "results night snap runs log took fix review")
 Line = collections.namedtuple("Line", "at time msg")  # seconds from the log's first day, HH:MM:SS
 MAX_EVIDENCE = 10  # lines per gap; the rest are counted
 
@@ -2252,21 +2248,48 @@ def read_runs(state):
             data = json.loads(f.read_text())
         except ValueError:
             data = None
+        data = data if isinstance(data, dict) else {}
+        cost = data.get("total_cost_usd")
+        cost = cost if isinstance(cost, (int, float)) and not isinstance(cost, bool) else 0
         key, kind = [*f.stem.split("-"), ""][:2]
-        out.append(
-            Run(f.name, key, kind, f.stat().st_mtime, data if isinstance(data, dict) else {})
-        )
+        out.append(Run(f.name, key, kind, f.stat().st_mtime, cost, data))
     return sorted(out, key=lambda r: r.when)
 
 
+def read_night(state):
+    """The night's files, for the report: results.json (its `_night` apart), snapshot.json,
+    runs/, night.log, fix.json and review.md (None when missing)."""
+
+    def text(name):
+        return (state / name).read_text() if (state / name).exists() else None
+
+    results = json.loads(text("results.json") or "{}")
+    log = read_log(state)
+    fix = text("fix.json")
+    return Tonight(
+        results=results,
+        night=results.pop("_night", {}),
+        snap=json.loads(text("snapshot.json") or '{"tickets": []}'),
+        runs=read_runs(state),
+        log=log,
+        took=spans(log),
+        fix=json.loads(fix) if fix else None,
+        review=text("review.md"),
+    )
+
+
 def read_log(state):
-    """night.log's timed lines. Past midnight the seconds go on growing."""
+    """night.log's timed lines. A line without a time (a traceback, or a message with gh's or a
+    gate's output in it) belongs to the timed line before it. Past midnight the seconds go on
+    growing."""
     p = state / "night.log"
     out, day, last = [], 0, None
     for text in p.read_text(errors="replace").splitlines() if p.exists() else []:
         m = LOG_LINE.fullmatch(text)
         if not m:
-            continue  # a traceback line
+            if out:
+                out[-1] = out[-1]._replace(msg=f"{out[-1].msg}\n{text}")
+            continue
         h, mi, s, msg = m.groups()
         t = int(h) * 3600 + int(mi) * 60 + int(s)
         if last is not None and t < last - 12 * 3600:
@@ -2312,7 +2335,8 @@ def alive(pid):
 def stop_kind(reason):
     """A stop reason's gap kind. A night stop on a ticket starts with its number: skipped."""
     reason = re.sub(r"^#\d+ ", "", reason)
-    return next((k for pattern, k in STOP_KINDS if re.match(pattern, reason)), "stop")
+    kind = next((k for pattern, k in STOP_KINDS if re.match(pattern, reason)), "stop")
+    return "github" if kind == "crash" and RATE_LIMITED.search(reason) else kind
 
 
 def far_above(values, floor):
@@ -2326,91 +2350,112 @@ def far_above(values, floor):
     return [k for k, v in sorted(values.items()) if v > 2 * median and v - median >= floor], median
 
 
-def gaps(results, night, snap, runs, log, fix):
-    """What went wrong tonight: {kind: [evidence lines]}, each line naming its ticket and where
-    it shows (a night.log line, a run file, results.json). Empty when nothing went wrong."""
+def gaps(t):
+    """What went wrong tonight: {kind: [evidence lines]} in GAPS order, each line naming its
+    ticket and where it shows (a night.log line, a run file, results.json). Empty when nothing
+    went wrong."""
     found = {}
+    for part in (stop_gaps, log_gaps, queue_gaps, outlier_gaps):
+        for kind, line in part(t):
+            found.setdefault(kind, []).append(line)
+    return {k: found[k] for k in GAPS if k in found}
 
-    def add(kind, line):
-        found.setdefault(kind, []).append(line)
 
-    def logged(text):
-        """Where night.log says `text`: its time, or None."""
-        return next((f"night.log {x.time}" for x in log if x.msg.startswith(text)), None)
+def where(*places):
+    """Where a gap shows, as " (night.log 22:05:00; runs/…)", or ""."""
+    places = [p for p in places if p]
+    return f" ({'; '.join(places)})" if places else ""
 
-    def last_run(key):
-        mine = [r.name for r in runs if r.key == key]
-        return f"runs/{mine[-1]}" if mine else None
 
-    def where(*places):
-        places = [p for p in places if p]
-        return f" ({'; '.join(places)})" if places else ""
+def logged(log, text):
+    """Where night.log has a line starting with `text`: its time, or None."""
+    return next((f"night.log {x.time}" for x in log if x.msg.startswith(text)), None)
 
-    stops = night.get("stops", [])
+
+def stop_gaps(t):
+    """The night's stops, each ticket's stop (by you: none), a ticket a dead night left
+    `running`, the review and its fix."""
+    stops = t.night.get("stops", [])
     for reason in stops:
-        add(stop_kind(reason), f"night: {cut(reason)}{where(logged('NIGHT STOPPED: ' + reason))}")
-    by_pr = {v["pr"].rsplit("/", 1)[-1]: k for k, v in results.items() if v.get("pr")}
-    if fix and fix.get("pr"):
-        by_pr[fix["pr"].rsplit("/", 1)[-1]] = "night"
-    for k, v in sorted(results.items(), key=lambda kv: int(kv[0])):
+        at = logged(t.log, f"NIGHT STOPPED: {reason}")
+        yield stop_kind(reason), f"night: {cut(reason)}{where(at)}"
+    dead = not alive(t.night.get("pid"))
+    for k, v in sorted(t.results.items(), key=lambda kv: int(kv[0])):
         reason = v.get("reason", "")
         if v.get("status") == "stopped" and reason not in stops and reason != "stopped by you":
-            at = logged(f"TICKET STOPPED: #{k} ")
-            add(stop_kind(reason), f"#{k}: {cut(reason)}{where(at, last_run(k), v.get('pr'))}")
-        if v.get("status") == "running" and not alive(night.get("pid")):
-            end = f"night.log ends at {log[-1].time}: {cut(log[-1].msg, 80)}" if log else None
-            add("unfinished", f"#{k}: still `running` in results.json{where(end)}")
-    for line in log:
-        kind = next((k for pattern, k in LOG_KINDS if re.search(pattern, line.msg)), None)
+            runs = [r.name for r in t.runs if r.key == k]
+            last = f"runs/{runs[-1]}" if runs else None
+            at = logged(t.log, f"TICKET STOPPED: #{k} ")
+            yield stop_kind(reason), f"#{k}: {cut(reason)}{where(at, last, v.get('pr'))}"
+        if v.get("status") == "running" and dead:
+            end = t.log and f"night.log ends at {t.log[-1].time}: {cut(t.log[-1].msg, 80)}"
+            yield "unfinished", f"#{k}: still `running` in results.json{where(end)}"
+    review = t.review and REVIEW_NOT_DONE.match(t.review)
+    if review:  # "Review blocked: …", "Review stopped: …", after the setup note if any
+        yield "review-run", f"night: {cut(t.review[len(review.group(1) or '') :])} (review.md)"
+    if t.fix and t.fix.get("status") == "stopped":
+        yield "review-run", f"night: review fix stopped: {cut(t.fix.get('reason', ''))} (fix.json)"
+
+
+def log_gaps(t):
+    """night.log lines of LOG_KINDS, a PR's line under its ticket; agent runs refused a tool."""
+    by_pr = {v["pr"].rsplit("/", 1)[-1]: k for k, v in t.results.items() if v.get("pr")}
+    if t.fix and t.fix.get("pr"):
+        by_pr[t.fix["pr"].rsplit("/", 1)[-1]] = "night"
+    for line in t.log:
+        kind = next((k for p, k in LOG_KINDS if re.search(p, line.msg, re.S)), None)
         if kind:
             pr = re.search(r"pull/(\d+)|^PR (\d+) ", line.msg)
             ticket = by_pr.get(next(g for g in pr.groups() if g)) if pr else None
-            add(
-                kind,
-                f"{'#' + ticket + ': ' if ticket else ''}{cut(line.msg)} (night.log {line.time})",
-            )
-    if fix and fix.get("status") == "stopped":
-        add("review-run", f"night: review fix stopped: {cut(fix.get('reason', ''))} (fix.json)")
-    for r in runs:
-        denied = sorted(
-            {str(d.get("tool_name", "?")) for d in r.data.get("permission_denials") or []}
-        )
-        if denied:
-            add(
-                "denied",
-                f"{who(int(r.key)) if r.key.isdigit() else r.key}: {', '.join(denied)} (runs/{r.name})",
-            )
-    tickets = set(snap["tickets"])
-    waits = night.get("notReady", {})
-    for n in snap["tickets"]:
-        if str(n) in results:
-            continue
-        why = waits.get(str(n))
+            mine = f"#{ticket}: " if ticket else ""
+            yield kind, f"{mine}{cut(line.msg)} (night.log {line.time})"
+    for r in t.runs:
+        denials = r.data.get("permission_denials") or []
+        tools = sorted({str(d.get("tool_name", "?")) for d in denials if isinstance(d, dict)})
+        if tools:
+            owner = f"#{r.key}" if r.key.isdigit() else r.key
+            yield "denied", f"{owner}: {', '.join(tools)} (runs/{r.name})"
+
+
+def queue_gaps(t):
+    """Tickets in the snapshot that never started, with why, unless that's a ticket of
+    tonight's that didn't merge (its own gap says why) or the night ended early."""
+    tonight = set(t.snap["tickets"])
+    reasons = t.night.get("notReady", {})
+    early = t.night.get("stops") or t.night.get("deadlinePassed")
+    early = early or any(v.get("status") == "running" for v in t.results.values())
+    for n in t.snap["tickets"]:
+        why = reasons.get(str(n))
         blockers = {int(b) for b in re.findall(r"#(\d+)", why or "")}
-        if why and not (why.startswith("blocked by") and blockers <= tickets):
-            add("not-started", f"#{n}: {why} (results.json _night.notReady)")
-        elif not why and not (stops or night.get("deadlinePassed") or "unfinished" in found):
-            add("not-started", f"#{n}: never read as ready, and no reason recorded")
-    if len(snap["tickets"]) >= QUEUE_LIMIT:
-        add(
+        if str(n) in t.results or ((why or "").startswith("blocked by") and blockers <= tonight):
+            continue
+        if why:
+            yield "not-started", f"#{n}: {why} (results.json _night.notReady)"
+        elif not early:
+            yield "not-started", f"#{n}: never read as ready, and no reason recorded"
+    if len(t.snap["tickets"]) >= QUEUE_LIMIT:
+        yield (
             "not-started",
-            f"snapshot.json: {len(snap['tickets'])} tickets, the most it reads: more may carry "
-            "the label",
+            (
+                f"snapshot.json: {len(t.snap['tickets'])} tickets, the most it reads: more may "
+                "carry the label"
+            ),
         )
+
+
+def outlier_gaps(t):
+    """Tickets that cost or took far more than the night's others."""
     cost = {}
-    for r in runs:
+    for r in t.runs:
         if r.key.isdigit():
-            cost[r.key] = cost.get(r.key, 0) + r.data.get("total_cost_usd", 0)
+            cost[r.key] = cost.get(r.key, 0) + r.cost
     high, median = far_above(cost, 1.0)
     for k in high:
-        add("outlier", f"#{k}: ${cost[k]:.2f}, the night's median ${median:.2f} (runs/{k}-*.json)")
-    took = spans(log)
-    high, median = far_above(took, 15 * 60)
+        yield "outlier", f"#{k}: ${cost[k]:.2f}, the night's median ${median:.2f} (runs/{k}-*.json)"
+    high, median = far_above(t.took, 15 * 60)
     for k in high:
-        add(
-            "outlier", f"#{k}: {elapsed(took[k])}, the night's median {elapsed(median)} (night.log)"
-        )
-    return {k: found[k] for k in GAPS if k in found}
+        took = elapsed(t.took[k])
+        yield "outlier", f"#{k}: {took}, the night's median {elapsed(median)} (night.log)"
 
 
 def gap_lines(found):
@@ -2421,17 +2466,17 @@ def gap_lines(found):
         "## Gaps",
         "",
         f"{len(found)} {'gap' if len(found) == 1 else 'gaps'} in night-flow itself, found by the "
-        "script in results.json, night.log and runs/. Nothing was filed: open the proposed "
-        "tickets you want in agent-flows.",
+        "script in the night's files (results.json, night.log, runs/, fix.json, review.md). "
+        "Nothing was filed: open the proposed tickets you want in agent-flows.",
     ]
     for i, (kind, evidence) in enumerate(found.items(), 1):
-        what, check, title = GAPS[kind]
+        gap = GAPS[kind]
         more = len(evidence) - MAX_EVIDENCE
-        lines += ["", f"### {i}. {what}", ""]
+        lines += ["", f"### {i}. {gap.what}", ""]
         lines += [f"- {e}" for e in evidence[:MAX_EVIDENCE]]
         if more > 0:
             lines.append(f"- and {more} more")
-        lines += ["", f"Check: {check}", "", f"Proposed ticket: {title}"]
+        lines += ["", f"Check: {gap.check}", "", f"Proposed ticket: {gap.title}"]
     return lines
 
 
