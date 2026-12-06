@@ -1929,7 +1929,7 @@ class LiveView(unittest.TestCase):
         self.assertNotIn("▶", log)
 
 
-PR = "https://github.com/o/books/pull/"
+PR = "https://github.com/o/app/pull/"
 
 
 def fake_board(others=(), stops=()):
@@ -1937,7 +1937,7 @@ def fake_board(others=(), stops=()):
     S, T = nf.Step, nf.Ticket
     tickets = (
         T(12, "Fix totals", "stopped", took=540, cost=0.8, reason="agent says question:\nWhich?"),
-        T(16, "Reading goals", "queued"),
+        T(16, "Weekly goals", "queued"),
         T(
             14,
             "Search",
@@ -1964,7 +1964,7 @@ def fake_board(others=(), stops=()):
         ),
     )
     return nf.Board(
-        "o/books",
+        "o/app",
         "2026-12-06",
         2,
         "claude-opus-5-5",
@@ -1985,7 +1985,7 @@ class Board(unittest.TestCase):
         self.assertEqual(
             rows,
             [
-                "night-flow · o/books · night 2026-12-06 · cap 2 · claude-opus-5-5",
+                "night-flow · o/app · night 2026-12-06 · cap 2 · claude-opus-5-5",
                 "███▓▓▓▒▒▒▒▒▒▒░░░░░░░  1/6 merged · 2 running · 1 waiting · 1 stopped"
                 " · 43m 00s · $4.10",
                 "",
@@ -1997,7 +1997,7 @@ class Board(unittest.TestCase):
                 "    ⠋ waiting for GitHub to merge  30s",
                 "",
                 "◷ #15 Dark mode  waiting for a lane (lane:ui)  7m 00s",
-                "· #16 Reading goals",
+                "· #16 Weekly goals",
                 "",
                 f"✓ #11 Login page  {PR}31  14m 00s · $2.10",
                 "✗ #12 Fix totals  9m 00s · $0.80",
@@ -2028,7 +2028,7 @@ class Board(unittest.TestCase):
 
     def test_issue_and_pr_numbers_are_links_where_the_terminal_shows_them(self):
         rows = nf.board_rows(fake_board(), 720.0, nf.Style(links=True), 200)
-        issue = "\x1b]8;;https://github.com/o/books/issues/11\x1b\\#11\x1b]8;;\x1b\\"
+        issue = "\x1b]8;;https://github.com/o/app/issues/11\x1b\\#11\x1b]8;;\x1b\\"
         pr = f"\x1b]8;;{PR}31\x1b\\PR #31\x1b]8;;\x1b\\"
         self.assertEqual(rows[13], f"✓ {issue} Login page  {pr}  14m 00s · $2.10")
 
@@ -2037,7 +2037,7 @@ class Board(unittest.TestCase):
         self.assertTrue(rows[13].startswith("\x1b[32;1m✓\x1b[0m #11"))
         self.assertTrue(rows[14].startswith("\x1b[31;1m✗\x1b[0m #12"))
         self.assertTrue(rows[10].startswith("\x1b[33m◷\x1b[0m #15"))
-        self.assertEqual(rows[11], "\x1b[2m· #16 Reading goals\x1b[0m")
+        self.assertEqual(rows[11], "\x1b[2m· #16 Weekly goals\x1b[0m")
 
     def test_no_color_and_link_support_come_from_the_environment(self):
         style = nf.term_style

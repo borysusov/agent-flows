@@ -109,7 +109,7 @@ The script checks each PR every 10 seconds (`NIGHT_FLOW_POLL=<seconds>` changes 
 In the terminal, `night-flow start` first says where the night's log and state are and that Ctrl+C stops the night. Below the log lines it keeps a live view, redrawn in place 4 times a second (#83): a header with the night's progress, then a block per ticket, running ones first, then waiting and queued ones, then done ones:
 
 ```
-night-flow · o/books · night 2026-12-06 · cap 2 · claude-opus-5-5
+night-flow · o/app · night 2026-12-06 · cap 2 · claude-opus-5-5
 ███▓▓▓▒▒▒▒▒▒▒░░░░░░░  1/6 merged · 2 running · 1 waiting · 1 stopped · 43m 00s · $4.10
 
 ▶ #14 Search  sonnet · tests-off · 10m 20s · $1.20
@@ -120,7 +120,7 @@ night-flow · o/books · night 2026-12-06 · cap 2 · claude-opus-5-5
     ⠋ waiting for GitHub to merge  30s
 
 ◷ #15 Dark mode  waiting for a lane (lane:ui)  7m 00s
-· #16 Reading goals
+· #16 Weekly goals
 
 ✓ #11 Login page  PR #31  14m 00s · $2.10
 ✗ #12 Fix totals  9m 00s · $0.80
