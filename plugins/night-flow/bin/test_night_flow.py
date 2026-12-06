@@ -1570,5 +1570,15 @@ class GuardHook(unittest.TestCase):
         self.assertEqual(self.run_hook("git status").returncode, 0)
 
 
+class ConfigKeysInReadme(unittest.TestCase):
+    """The README's "Config keys" table has a row for every key in DEFAULTS, and no other."""
+
+    def test_table_matches_defaults(self):
+        text = (HERE.parent / "README.md").read_text()
+        table = text.split("### Config keys", 1)[1].split("\n#", 1)[0]
+        rows = {line.split("`")[1] for line in table.splitlines() if line.startswith("| `")}
+        self.assertEqual(rows, set(nf.DEFAULTS), "README Config keys table vs DEFAULTS")
+
+
 if __name__ == "__main__":
     unittest.main()
