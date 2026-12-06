@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.4.15
+
+- Prep's last message says what keeps the machine awake (a Mac's lid must stay open; nothing keeps Linux awake) and gives a cost ceiling and a likely figure from past nights, with a note on subscription limits. Prep defines its in-house terms (`ready-for-agent`, `ready-for-human`, prefactor, a blocker's internal id) and no longer names another plugin's ticket template (#124).
+
 ## 0.4.14
 
 - Morning checks each risk flag before listing it: it reads the data, test or caller that would make the flag real, and a flag it can show is harmless goes to routine with one line why (#123).

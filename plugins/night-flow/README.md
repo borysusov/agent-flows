@@ -107,7 +107,7 @@ The guard hook blocks `gh pr merge --admin`, `git reset --hard`, merging main in
 - `gh` and `claude` signed in. For a full night, run `claude setup-token` and export `CLAUDE_CODE_OAUTH_TOKEN`: an interactive login can expire.
 - If `ANTHROPIC_API_KEY` is set, the runs bill the API instead of your subscription.
 - Python 3.9 or later, no packages.
-- It runs on your machine. On a Mac it keeps the machine awake with `caffeinate`; elsewhere, keep it awake yourself.
+- It runs on your machine. On a Mac it stops idle sleep with `caffeinate`, but closing the lid still sleeps it: keep the lid open and the charger in. Elsewhere, keep it awake yourself (on Linux, turn off suspend).
 - Nothing caps a whole night's cost. Ten tickets take 30 or more runs, each up to `maxBudgetUsd`.
 - Each PR's CI runs against the night branch as it was at push time. Add `night/**` to your CI's push trigger to test the merged result.
 
