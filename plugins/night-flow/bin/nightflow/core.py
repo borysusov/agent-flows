@@ -26,10 +26,10 @@ DEFAULTS = {
     "requiredChecks": None,
     "gates": [],
     "setup": "",
-    "copyFiles": [],
-    "portEnv": [
-        "PORT"
-    ],  # the variables that carry each ticket's own free port (#130)  # git-ignored files (.env) copied from the checkout into each worktree
+    "copyFiles": [],  # git-ignored files (.env) copied from the checkout into each worktree
+    "portEnv": ["PORT"],  # the variables that carry each ticket's own free port (#130)
+    # the last line of every comment and PR body night-flow writes; null: night-flow's own
+    "attribution": None,
     "testWriter": True,  # false: no /night-flow:tests; the implementer writes the tests
     "ticketReview": True,  # false: no /night-flow:ticket-review before each ticket's push
     "deadline": None,  # "07:00": no new ticket starts after this local time
@@ -60,6 +60,9 @@ FILE_SOURCES = ("repo", "per-repo")  # the config files `requiredChecks` may com
 
 
 # `setup` when no file sets it: the first lockfile at the repo's root decides
+ATTRIBUTION = "🤖 Written by night-flow, an AI agent workflow"  # without an `attribution`
+
+
 VENV = ".venv"  # a Python worktree's own environment, which its setup makes
 
 

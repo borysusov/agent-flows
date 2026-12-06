@@ -32,7 +32,7 @@ from .core import (
     try_run,
 )
 from .github import GitHub, protection_checks
-from .issues import body_hash
+from .issues import body_hash, signed
 from .kinds import GAPS, crash, stop_kind
 from .night_agents import AgentsMixin
 from .night_build import BuildMixin
@@ -135,6 +135,10 @@ class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):
         else:
             self.tickets.note(n, **fields)
 
+    def signed(self, text):
+        """`text` as night-flow posts it: marked as night-flow's, the repo's attribution last."""
+        return signed(text, self.cfg.get("attribution"))
+
     def skip(self, n, reason, comment=None):
         """A problem with one ticket: stop that ticket, the rest of the night goes on.
         Tickets it blocks stay blocked, because it stays open. `reason` is a Reason: its kind
@@ -149,8 +153,11 @@ class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):
             "comment",
             str(n),
             "--body",
-            comment
-            or f"night-flow stopped on this ticket ({self.base}); the rest of the night went on:\n\n{reason}",
+            self.signed(
+                comment
+                or f"night-flow stopped on this ticket ({self.base}); the rest of the night "
+                f"went on:\n\n{reason}"
+            ),
             retry=False,
         )
         self.github.quiet("issue", "edit", str(n), "--add-label", STOP_LABEL)
