@@ -1058,16 +1058,25 @@ class Roles(unittest.TestCase):
 class AgentRunner(unittest.TestCase):
     """#144: the budget and usage-limit rules, against the Runner with a fake launcher."""
 
-    def runner(self, *outputs, wait=None):
+    def runner(self, *outputs, wait=None, signed_in=True):
         runs = iter(outputs)
 
         def launch(n, kind, wt, cmd):
             out = next(runs)
+            if isinstance(out, str):  # not JSON: claude -p crashed, or the network went away
+                return subprocess.CompletedProcess(cmd, 1, out, "connection reset")
             return subprocess.CompletedProcess(
                 cmd, 0 if "structured_output" in out else 1, json.dumps(out), ""
             )
 
-        return nf.Runner(dict(nf.DEFAULTS), launch, wait or mock.Mock())
+        self.paused = []
+        return nf.Runner(
+            dict(nf.DEFAULTS),
+            launch,
+            wait or mock.Mock(),
+            pause=self.paused.append,
+            signed_in=lambda: signed_in,
+        )
 
     def test_an_answer_comes_back(self):
         self.assertEqual(
@@ -1092,11 +1101,30 @@ class AgentRunner(unittest.TestCase):
         with self.assertRaises(nf.NightStop):
             r.ask(1, Path("."), "x", "build")
 
-    def test_a_failed_run_is_an_error(self):
-        with self.assertRaises(RuntimeError):
-            self.runner({"is_error": True, "result": "Not logged in"}).ask(
-                1, Path("."), "x", "build"
-            )
+    def test_a_failed_run_is_retried_once_after_a_pause(self):
+        # #183: a network blip after the laptop wakes ends nothing
+        for failed in ("oops", {"is_error": True, "result": "API Error: 529 Overloaded"}):
+            r = self.runner(failed, DONE_OUT)
+            self.assertEqual(r.ask(1, Path("."), "x", "build")["status"], "done")
+            self.assertEqual(self.paused, [nf.AGENT_RETRY])
+
+    def test_a_second_failure_stops_only_its_ticket(self):
+        r = self.runner("oops", {"is_error": True, "result": "API Error: 500"})
+        with self.assertRaises(nf.TicketStop) as e:
+            r.ask(1, Path("."), "x", "build")
+        reason = nf.reason_of(e.exception)
+        self.assertEqual(reason.kind, "agent-error")
+        self.assertIn("build agent run failed twice", reason)
+        self.assertIn("API Error: 500", reason)
+
+    def test_signed_out_still_stops_the_night(self):
+        r = self.runner("oops", "oops", signed_in=False)
+        with self.assertRaises(nf.NightStop) as e:
+            r.ask(1, Path("."), "x", "build")
+        self.assertIn("claude -p is not signed in", str(e.exception))
+        self.assertFalse(nf.claude_signed_in(lambda *a: '{"loggedIn": false}'))
+        self.assertTrue(nf.claude_signed_in(lambda *a: '{"loggedIn": true}'))
+        self.assertFalse(nf.claude_signed_in(mock.Mock(side_effect=RuntimeError("x"))))
 
 
 class ReviewNames(unittest.TestCase):
@@ -5556,16 +5584,20 @@ class BudgetCap(unittest.TestCase):
         report = ReviewFix.fix(ReviewFix(), n)
         self.assertIn("Review fix stopped: fix agent run hit maxBudgetUsd ($5)", report)
 
-    def test_other_failures_still_stop_the_night(self):
+    def test_signed_out_still_stops_the_night(self):
         n = Terminal.night(Terminal())
         signed_out = {"is_error": True, "result": "Not logged in · Please run /login"}
+        paused = []
         with (
             patch_all("agent_cmd", agent_printing(signed_out)),
-            self.assertRaises(RuntimeError) as e,
+            patch_all("pause", paused.append),
+            patch_all("claude_signed_in", lambda *a: False),
+            self.assertRaises(nf.NightStop) as e,
         ):
             n.claude(1, n.wt, "x", "build")
-        self.assertNotIsInstance(e.exception, (nf.TicketStop, nf.NightStop))
+        self.assertEqual(paused, [nf.AGENT_RETRY])  # it ran once more first
         self.assertIn("Not logged in", str(e.exception))
+        self.assertEqual(nf.reason_of(e.exception).kind, "agent-error")
 
 
 # a usage-limit refusal, in the shape claude -p 2.1 documents: api_error and rate_limit_info

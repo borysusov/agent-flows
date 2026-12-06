@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.4.40
+
+- A `claude -p` run that fails (output that isn't JSON, or an error that isn't a budget or usage limit) runs once more after a minute. A second failure stops only that ticket (gap kind `agent-error`) and the night goes on; when `claude auth status` says it is signed out, the night still stops. Before, one network blip ended a night (#183).
+
 ## 0.4.39
 
 - When the tests run here decide merges (the `gates`, or the repo's own test command in a repo with no CI), a `setup` or test that already fails on the default branch stops the night before any agent runs, naming the command and its last lines. `night-flow check` says so in one line and stays fast: it doesn't run them. Before, every ticket ran fully, then a fix run, then stopped at its merge (#181).

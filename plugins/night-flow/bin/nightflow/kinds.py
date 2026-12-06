@@ -112,6 +112,12 @@ GAPS = {  # kind -> Gap, in the order the report lists them
         "Compare the PR's check run times on GitHub with the 60 minutes the script waits.",
         "night-flow: what to do with CI slower than an hour",
     ),
+    "agent-error": Gap(
+        "A claude -p run failed (a crash, the network, an API error)",
+        "Find the run's `failed` line in night.log and its run file under runs/: a failure twice "
+        "in a row stopped its ticket.",
+        "night-flow: claude -p runs that fail",
+    ),
     "budget": Gap(
         "An agent run hit maxBudgetUsd",
         "Read the run file: `num_turns` and `result` say whether it looped or the ticket was too "
