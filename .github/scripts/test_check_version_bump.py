@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import check_version_bump as cvb
+import check_version_bump
 
 NF = "plugins/night-flow"
 
@@ -19,7 +19,7 @@ class PluginOf(unittest.TestCase):
             f"{NF}/hooks/guard.py",
             f"{NF}/.claude-plugin/plugin.json",
         ):
-            self.assertEqual(cvb.plugin_of(path), NF, path)
+            self.assertEqual(check_version_bump.plugin_of(path), NF, path)
 
     def test_not_shipped(self):
         for path in (
@@ -31,10 +31,10 @@ class PluginOf(unittest.TestCase):
             "bench/setup.py",
             "",
         ):
-            self.assertIsNone(cvb.plugin_of(path), path)
+            self.assertIsNone(check_version_bump.plugin_of(path), path)
 
     def test_only_the_top_readme_is_skipped(self):
-        self.assertEqual(cvb.plugin_of(f"{NF}/skills/prep/README.md"), NF)
+        self.assertEqual(check_version_bump.plugin_of(f"{NF}/skills/prep/README.md"), NF)
 
 
 class Problems(unittest.TestCase):
@@ -70,10 +70,13 @@ class Problems(unittest.TestCase):
         self.git("commit", "-q", "--allow-empty", "-m", msg)
 
     def check(self):
-        return cvb.problems("main", self.repo)
+        return check_version_bump.problems("main", self.repo)
+
+    def branch(self):
+        self.git("checkout", "-q", "-b", "pr")
 
     def change(self, *, script=False, readme=False, tests=False, version=None):
-        self.git("checkout", "-q", "-b", "pr")
+        self.branch()
         if script:
             self.write(f"{NF}/bin/night-flow", "v2\n")
         if readme:
@@ -104,20 +107,20 @@ class Problems(unittest.TestCase):
         self.assertEqual(self.check(), [])
 
     def test_deleted_shipped_file_counts(self):
-        self.git("checkout", "-q", "-b", "pr")
+        self.branch()
         self.git("rm", "-q", f"{NF}/bin/night-flow")
         self.commit("delete")
         self.assertEqual(len(self.check()), 1)
 
     def test_moving_a_file_out_of_the_plugin_counts(self):
-        self.git("checkout", "-q", "-b", "pr")
+        self.branch()
         Path(self.repo, "bench").mkdir()
         self.git("mv", f"{NF}/bin/night-flow", "bench/night-flow")
         self.commit("move")
         self.assertEqual(len(self.check()), 1)
 
     def test_new_plugin_without_manifest_on_base_passes(self):
-        self.git("checkout", "-q", "-b", "pr")
+        self.branch()
         self.write("plugins/other/bin/x", "x\n")
         self.write("plugins/other/.claude-plugin/plugin.json", '{"version": "0.1.0"}')
         self.commit("new plugin")
