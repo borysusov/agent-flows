@@ -42,6 +42,8 @@ You rarely need any. Each setting comes from the last place that sets it:
 | `ticketReview` | `true` | `false`: no review of each ticket before its push |
 | `assetsBranch` | `"night-flow-assets"` | Where PR screenshots are pushed |
 | `deadline` | none | `"HH:MM"`. No new ticket starts after it; running ones finish |
+| `calmCheck` | `true` | `false`: a `night-flow:solo` ticket starts without checking the machine |
+| `calmWaitMinutes` | `15` | The longest a solo ticket waits for a calm machine before it starts anyway, marked "measured while busy" |
 
 A bad value stops `night-flow start` with one line. An unknown key in a file is ignored, so check the spelling (`night-flow config set` refuses one).
 
@@ -52,7 +54,7 @@ Prep proposes these, and adds them once you agree.
 | Label | Effect |
 |---|---|
 | `lane:<name>` | Tickets in one lane run one after another |
-| `night-flow:solo` | Runs with nothing beside it. For timing tests or a shared port or database |
+| `night-flow:solo` | Runs with nothing beside it. For timing tests or a shared port or database. It first waits for a calm machine: low load and, on a Mac, no thermal throttling or low power mode. Its PR and the report say whether its timing ran on one |
 | `night-flow:model-sonnet` | Sonnet for this ticket's test writer and implementer |
 | `night-flow:tests-off` | No separate test writer for this ticket. Prep sets it when every acceptance criterion is by hand |
 
@@ -67,7 +69,7 @@ Prep proposes these, and adds them once you agree.
 
 State, logs and reports go to `~/.night-flow/<owner>-<repo>/<date>/`, never into the repo. Ctrl+C stops every agent; the next `night-flow start` picks the night up again.
 
-In a terminal, `night-flow start` prints one line (where the log and report are) and then a live board: a header with the repo, night, cap and model and any setting that isn't a default, then a block per ticket. A done ticket's line shows its PR's full URL, which any terminal that makes links clickable opens. Piped to a file, and in `night.log`, it prints every line instead.
+In a terminal, `night-flow start` prints one line (where the log and report are) and then a live board: a header with the repo, night, cap and model and any setting that isn't a default, then a block per ticket. A done ticket's line shows its PR's full URL, which any terminal that makes links clickable opens. The board shows every state, wait, fix try and warning the log has: a stop's full reason (up to three lines, the rest in the report) and what happens next, a queued ticket that won't run tonight and why, a ticket's latest notes, and the night's warnings under the header. At the end it prints only a summary box (each merged PR's URL, each stop's reason) and `Next: /night-flow:morning`; the full report is in `report.md`. Piped to a file, and in `night.log`, it prints every line and the report instead.
 
 ## When a ticket stops
 
