@@ -10,7 +10,7 @@ When a night-flow skill builds on another plugin's skill (for example Matt Pococ
 
 ## Tests and lint
 
-Code targets Python 3.9 with no packages. `.github/workflows/ci.yml` is the source of truth: it also gates coverage and checks JSON and workflow files. Install the `coverage` and `ruff` versions it pins, then from the repo root:
+Code targets Python 3.9 with no packages. `.github/workflows/ci.yml` is the source of truth: it also gates coverage and checks that JSON files parse. Install the `coverage` and `ruff` versions it pins, then from the repo root:
 
 ```bash
 coverage run -m unittest discover -s plugins/night-flow/bin && coverage report

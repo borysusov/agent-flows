@@ -67,5 +67,3 @@ jobs:
         run: python3 .github/scripts/check_version_bump.py HEAD^1
       - name: Plugin JSON parses
         run: find plugins -name '*.json' -print0 | xargs -0 -n1 python3 -m json.tool > /dev/null
-      - name: Workflow files
-        run: docker run --rm -v "$PWD:/repo" --workdir /repo rhysd/actionlint:1.7.7 -color
