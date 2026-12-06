@@ -154,8 +154,23 @@ def lockfile_setup(top):
         found = sorted(p.name for p in Path(top).glob(pattern) if p.is_file())
         if found:
             requirements = " ".join(f"-r {name}" for name in found)
+            if pattern == "pyproject.toml":
+                return pyproject_install(cmd, Path(top)), ", ".join(found)
             return cmd.replace("{requirements}", requirements), ", ".join(found)
     return None
+
+
+def pyproject_install(cmd, top):
+    """`pip install -e .` leaves out a project's dev tools: its `dev` extra when it has one,
+    else pytest when pytest runs its tests (#181)."""
+    text = (top / "pyproject.toml").read_text(errors="ignore")
+    extras = re.search(r"^\[project\.optional-dependencies\]\s*$(.*?)(?=^\[|\Z)", text, re.M | re.S)
+    if extras and re.search(r"^\s*\"?dev\"?\s*=", extras.group(1), re.M):
+        return cmd.replace("-e .", "-e '.[dev]'")
+    found = test_command(top)
+    if found and "pytest" in found[0]:
+        return cmd + " pytest"
+    return cmd
 
 
 RULE_FILES = ("AGENTS.md", "CLAUDE.md")  # where a repo asks agents to sign what they write
