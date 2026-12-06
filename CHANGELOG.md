@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.4.29
+
+- Each ticket gets its own free port: every agent run, gate and setup in its worktree has it in `PORT` (or the variables in the new `portEnv` setting), and two tickets at once never share one. Prep checks that the repo's e2e config reads it, and with a fixed port says so and proposes `cap` 1 or a config change. The ticket skill starts servers on `$PORT` (#130).
+
 ## 0.4.28
 
 - A new setting, `copyFiles`: git-ignored files the tests need (`.env`, a local config), copied from the checkout into each new worktree; a path git doesn't ignore isn't copied, with a warning. Prep proposes it. `setup` is also found from `uv.lock`, `poetry.lock`, `requirements*.txt` and `pyproject.toml`, and makes each worktree its own `.venv`. Agents, gates and the tests run with the worktree's venv and code, never with the owner's active venv, whose packages can import the main checkout (#116).

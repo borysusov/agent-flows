@@ -5,8 +5,10 @@ import os
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -40,6 +42,22 @@ def worktree_env(wt, environ=None):
         "PYTHONPATH": os.pathsep.join(code),
         **NO_BYTECODE,
     }
+
+
+PORT_LOCK = threading.Lock()
+
+
+def free_port(taken):
+    """A TCP port free on this machine now and not in `taken` (the ports this night already
+    gave out), which it joins: two tickets at once never share one (#130)."""
+    with PORT_LOCK:
+        while True:
+            with socket.socket() as s:
+                s.bind(("127.0.0.1", 0))
+                port = s.getsockname()[1]
+            if port not in taken:
+                taken.add(port)
+                return port
 
 
 def setup_env(wt):

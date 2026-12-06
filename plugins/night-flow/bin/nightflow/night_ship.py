@@ -33,7 +33,7 @@ from .shipping import (
     wait_start,
     wait_step,
 )
-from .workspace import broken, close_worktree, worktree_env
+from .workspace import broken, close_worktree
 
 
 class ShipMixin:
@@ -209,7 +209,7 @@ class ShipMixin:
         failure, or None."""
         for gate in self.cfg["gates"] if cmds is None else cmds:
             self.view.step(f"running gate `{gate}`")
-            r = try_run(gate, cwd=wt, env=worktree_env(wt))
+            r = try_run(gate, cwd=wt, env=self.env(wt))
             if r.returncode:
                 return gate, r.stdout + r.stderr
         return None

@@ -26,7 +26,10 @@ DEFAULTS = {
     "requiredChecks": None,
     "gates": [],
     "setup": "",
-    "copyFiles": [],  # git-ignored files (.env) copied from the checkout into each worktree
+    "copyFiles": [],
+    "portEnv": [
+        "PORT"
+    ],  # the variables that carry each ticket's own free port (#130)  # git-ignored files (.env) copied from the checkout into each worktree
     "testWriter": True,  # false: no /night-flow:tests; the implementer writes the tests
     "ticketReview": True,  # false: no /night-flow:ticket-review before each ticket's push
     "deadline": None,  # "07:00": no new ticket starts after this local time
