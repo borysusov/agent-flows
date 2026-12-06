@@ -244,6 +244,7 @@ class Waiting(unittest.TestCase):
             {},
             [],
         )
+        n.agents, n.stopping = {}, False
         n.log = lambda msg: None
         n.preflight = lambda: None
         n.open_night = lambda: {"started": "x", "tickets": tickets}
@@ -794,12 +795,130 @@ class KeepAwake(unittest.TestCase):
 
     def test_start_keeps_the_mac_awake(self):
         with (
+            mock.patch.object(nf, "need_repo"),
             mock.patch.object(nf, "keep_awake") as awake,
             mock.patch.object(nf, "Night") as night,
         ):
             night.return_value.run.return_value = 0
             self.assertEqual(nf.main(["night-flow", "start"]), 0)
         awake.assert_called_once_with()
+
+
+def agent_that(code):
+    """An agent_cmd stand-in: a Python process running `code`."""
+    return lambda *a, **k: [sys.executable, "-c", code]
+
+
+DONE = 'import json; print(json.dumps({"structured_output": {"status": "done", "message": "ok"}}))'
+
+
+class Terminal(unittest.TestCase):
+    """What `night-flow start` says in the terminal (#17)."""
+
+    def test_outside_a_git_repo_one_line_and_exit_1(self):
+        out = Path(tempfile.mkdtemp())
+        for cmd in ("start", "review", "report"):
+            p = subprocess.run(
+                [sys.executable, str(HERE / "night-flow"), cmd],
+                check=False,
+                cwd=out,
+                env={**os.environ, "GIT_CEILING_DIRECTORIES": str(out.parent)},
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(p.returncode, 1, cmd)
+            self.assertEqual(
+                p.stderr, f"Run night-flow {cmd} from the root of the repo you want to build\n"
+            )
+
+    def night(self, tickets=(1,)):
+        n = Waiting.night(Waiting(), list(tickets))
+        n.lines = []
+        n.log = n.lines.append
+        (n.state / "runs").mkdir()
+        n.wt = Path(tempfile.mkdtemp())
+
+        def build_ticket(i):
+            n.claude(i["number"], n.wt, "x", "build")
+            n.record(i["number"], status="merged")
+
+        n.build_ticket = build_ticket
+        return n
+
+    def test_the_first_lines_say_where_the_log_and_state_are_and_how_to_stop(self):
+        n = self.night(())
+        with mock.patch.object(nf, "gh_json", lambda *a: []):
+            n.run()
+        first = "\n".join(n.lines[:2])
+        self.assertIn(str(n.state / "night.log"), first)
+        self.assertIn(f"state and report in {n.state}", first)
+        self.assertIn("Ctrl+C stops the night", first)
+
+    def test_a_heartbeat_names_each_running_agent_and_its_minutes(self):
+        self.assertLessEqual(nf.HEARTBEAT, 300)
+        p = object()
+        agents = [("#3 build", 100.0, p), ("night review", 400.0, p)]
+        self.assertEqual(
+            nf.heartbeat_lines(agents, 640.0),
+            ["#3 build agent running (9 min)", "night review agent running (4 min)"],
+        )
+
+    def test_a_heartbeat_while_an_agent_runs(self):
+        n = self.night()
+        code = "import time; time.sleep(0.5); " + DONE
+        with (
+            mock.patch.object(nf, "agent_cmd", agent_that(code)),
+            mock.patch.object(nf, "HEARTBEAT", 0.1),
+            mock.patch.object(nf, "gh_json", lambda *a: []),
+        ):
+            n.run()
+        beats = [x for x in n.lines if x == "#1 build agent running (0 min)"]
+        self.assertGreaterEqual(len(beats), 2)
+        self.assertEqual(n.agents, {})
+
+    def test_ctrl_c_stops_the_agents_and_says_what_was_in_flight(self):
+        n = self.night()
+        n.results["1"] = {"title": "Sum", "branch": "ticket/1-sum", "status": "running"}
+        pids = []
+
+        class CtrlC(threading.Event):
+            def wait(self, timeout=None):  # Ctrl+C once the agent runs
+                end = time.time() + 10
+                while not n.agents and time.time() < end:
+                    time.sleep(0.01)
+                pids.extend(n.agents)
+                raise KeyboardInterrupt
+
+        n.wake = CtrlC()
+        n.candidates = lambda ts: [issue(1)]
+        out, err = io.StringIO(), io.StringIO()
+        with (
+            mock.patch.object(nf, "agent_cmd", agent_that("import time; time.sleep(60)")),
+            mock.patch.object(nf, "gh_json", lambda *a: []),
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(err),
+        ):
+            self.assertEqual(n.run(), 130)
+            end = time.time() + 10
+            while n.running and time.time() < end:  # the ticket's thread ends quietly
+                time.sleep(0.01)
+        self.assertEqual(len(pids), 1)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pids[0], 0)  # the agent is gone
+        self.assertIn("Stopped by you", "\n".join(n.lines))
+        text = out.getvalue()
+        self.assertIn("#1 Sum", text)
+        self.assertIn("gh issue edit 1 --remove-assignee @me", text)
+        self.assertIn("ticket/1-sum", text)
+        self.assertNotIn("Traceback", err.getvalue())
+        self.assertEqual(n.results["1"]["status"], "stopped")
+        self.assertEqual(n.results["1"]["reason"], "stopped by you")
+
+    def test_no_new_agent_starts_after_ctrl_c(self):
+        n = self.night()
+        n.stopping = True
+        with self.assertRaises(nf.Stopped):
+            n.claude(1, n.wt, "x", "build")
 
 
 class Guard(unittest.TestCase):

@@ -18,6 +18,10 @@ It follows the shape of Matt Pocock's [`implement-spec`](https://github.com/matt
 
 The script checks each PR every 10 seconds (`NIGHT_FLOW_POLL=<seconds>` changes it).
 
+In the terminal, `night-flow start` first says where the night's log and state are and that Ctrl+C stops the night. While agents run, it prints a heartbeat every 4 minutes, one line per agent: `20:16:02 #3 build agent running (9 min)`. Outside a git repo it prints one line and exits 1.
+
+Ctrl+C stops the night at once: the script stops every running agent (each `claude -p` runs in a process group of its own, which the script ends), marks the tickets in flight `stopped` ("stopped by you", no comment on the issue), and prints them with the commands to retry them in a later night. No traceback. `night-flow start` again continues the night without them.
+
 The agent never pushes or merges: `git push` and `gh pr merge` are disallowed in ticket runs, and auto mode blocks unapproved merges too.
 
 The agent never reads the issue from GitHub either (`gh issue` and `gh api` are disallowed). The script writes it to `.night-flow/ticket.md` in the worktree (git-ignored) with only the comments from people with write access, so on a public repo a stranger's comment can't reach the prompt. Next to it go `.night-flow/spec.md` (the spec the ticket belongs to, same filtering), `.night-flow/notes.md` (prep's shared decisions, see Evening) and `.night-flow/tonight.md` (every ticket tonight), so each agent builds its own ticket as part of the whole: it follows the spec's decisions, reuses shared code, and leaves what a sibling ticket owns alone. If the issue text changed after the night started, the ticket stops: it was reviewed before, not after.
@@ -34,6 +38,8 @@ After an agent answers `done`, the script checks:
 | Fix agent (CI or gate) | when a required check is still red after one re-run, or a `gates` command fails; up to `maxFixTries` runs per ticket for CI and as many for the gates | at least one new commit; no acceptance test changed. After a CI fix, every `gates` command passes. Then rebase, push, CI. Still red or failing after the last try stops the ticket. |
 | Review (`/night-flow:review`) | after the last ticket, if any merged; again with `night-flow review` | no checks on the code: its message goes into the report, after its status if that isn't `done`. A `done` with findings starts the review fix agent. If it crashes, the report comes without it. |
 | Review fix agent (`/night-flow:fix`) | after the review, if it has findings; after `setup`, on a `review-fix/<date>-<time>` branch from the night branch | at least one new commit; no acceptance test of tonight's tickets changed; every `gates` command passes. Then rebase, push, PR into the night branch, CI, with fix tries as for a ticket. The report marks each finding fixed or left. |
+
+After Ctrl+C no check runs: the agents are stopped, and their tickets with them.
 
 A failed check gets another try while tries are left. These stop the ticket at once, with no more tries: the agent answers `blocked` or `question`, a fix agent made no commit, or an acceptance test changed (the reason names the file). With `testWriter: false` no acceptance test is checked.
 
