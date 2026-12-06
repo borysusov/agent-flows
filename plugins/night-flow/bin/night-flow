@@ -134,26 +134,60 @@ NO_CI_QUICK = 60  # the same, in a repo with no GitHub Actions workflow
 NO_TESTS_STOP = "no CI and no test command: won't merge untested"  # #107
 STALL_LIMIT = 12 * 60  # seconds a PR may sit with its checks done and nothing changing
 TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}  # comment authors with write access
-TICKET_FILE = ".night-flow/ticket.md"  # in each worktree, git-ignored via info/exclude
-NO_TEST_WRITER = ".night-flow/no-test-writer.md"  # tells /night-flow:ticket to write the tests
-PR_FILE = ".night-flow/pr.md"  # the ticket agent's PR body, if it wrote one
-EVIDENCE = ".night-flow/evidence"  # the ticket agent's images, linked from pr.md as evidence/<file>
+# The files the script and the agents hand each other, in each worktree's .night-flow/ (kept
+# out of git via info/exclude). Every prompt the script builds names them from here, and a test
+# checks that each one a skill names is here.
+HANDOFF = {
+    "ticket": "ticket.md",  # the ticket, for every agent on it
+    "spec": "spec.md",  # the spec the ticket belongs to
+    "notes": "notes.md",  # prep's shared decisions for tonight
+    "tonight": "tonight.md",  # the other tickets tonight
+    "tickets": "tickets.md",  # the night review: tonight's merged tickets
+    "findings": "findings.md",  # the night review's findings, for its fix agent
+    "no-test-writer": "no-test-writer.md",  # tells /night-flow:ticket to write the tests
+    "pr": "pr.md",  # the ticket agent's PR body, if it wrote one
+    "evidence": "evidence",  # the ticket agent's images, linked from pr.md as evidence/<file>
+    "setup-failed": "setup-failed.md",  # tells /night-flow:review to review by reading
+    "diff": "diff.patch",  # the ticket's own change, for /night-flow:ticket-review
+    "review-findings": "review-findings.md",  # the ticket review's findings, for the fix
+    "protected-tests": "protected-tests.md",  # the test writer's lines, for the later agents
+    "changed-tests": "changed-tests.md",  # existing tests the builder changed, for the review
+    "gate-log": "gate.log",  # a failed gate's output, for the fix agent
+    "ci-log": "ci.log",  # failed CI logs, for the fix agent
+    "assets-index": "assets.index",  # a scratch git index for pushing images
+}
+
+
+def handoff(name):
+    """A handoff file's path in a worktree, e.g. ".night-flow/ticket.md"."""
+    return f".night-flow/{HANDOFF[name]}"
+
+
+TICKET_FILE = handoff("ticket")
+NO_TEST_WRITER = handoff("no-test-writer")
+PR_FILE = handoff("pr")
+EVIDENCE = handoff("evidence")
 IMAGE_TYPES = (".png", ".jpg", ".jpeg", ".gif", ".webp")
 MAX_IMAGE = 10 * 2**20  # bytes; a bigger evidence file isn't published
 # characters of pr.md in a PR body: GitHub takes 65,536, and Linux one argument (gh's --body)
 # of 128 KiB, which 30,000 characters of up to 4 bytes each stay under
 MAX_BODY = 30000
 ASSETS_LOCK = threading.Lock()  # one ticket at a time pushes to the assets branch
-SETUP_FAILED = ".night-flow/setup-failed.md"  # tells /night-flow:review to review by reading
-TICKET_DIFF = ".night-flow/diff.patch"  # the ticket's own change, for /night-flow:ticket-review
-REVIEW_FINDINGS = ".night-flow/review-findings.md"  # the ticket review's findings, for the fix
-PROTECTED = ".night-flow/protected-tests.md"  # the test writer's lines, for the later agents
-CHANGED_TESTS = ".night-flow/changed-tests.md"  # existing tests the builder changed, for review
+SETUP_FAILED = handoff("setup-failed")
+TICKET_DIFF = handoff("diff")
+REVIEW_FINDINGS = handoff("review-findings")
+PROTECTED = handoff("protected-tests")
+CHANGED_TESTS = handoff("changed-tests")
 NOTES_MARKER = "## night-flow notes"  # first line of prep's notes comment on the spec issue
 GIT_LOCK = threading.Lock()  # one git command at a time: worktrees share refs
 HEARTBEAT = 240  # seconds between plain "what each ticket is doing" lines
 VIEW_EVERY = 0.25  # seconds between redraws of the live view on a terminal (its spinner)
 QUEUE_LIMIT = 500  # the most tickets the night's snapshot reads
+# the issue fields each read takes, defined once
+QUEUE_FIELDS = "number,title,body,labels"  # the night's snapshot of its queue
+READY_FIELDS = "number,title,state,labels,assignees,blockedBy,subIssuesSummary"  # can it start?
+TICKET_FIELDS = "number,title,body,comments,parent"  # a ticket, as the agents read it
+SPEC_FIELDS = "number,title,body,comments"  # its spec
 ISSUE_POLL = 300  # seconds between new-issue checks, and between queue re-reads when no slot freed
 GH_TRIES = 3  # tries of a gh command that fails on a network error or a GitHub 5xx
 GH_BACKOFF = 5  # seconds before the 2nd try, doubled before each later one
@@ -212,6 +246,30 @@ def crash(text):
     return Reason("github" if RATE_LIMITED.search(text) else "crash", text)
 
 
+class GitHub:
+    """How gh runs for one caller: a rate-limit wait or a retry is one line to `log`, a wait is
+    bounded by `too_late` (why it would end the night, or None) and shown by `waiting` (a
+    context manager). A night has its own, with its log, deadline and live view; outside a
+    night, PLAIN prints."""
+
+    def __init__(self, log=None, too_late=None, waiting=None):
+        self.log = log or (lambda msg: print(msg, flush=True))
+        self.too_late = too_late or (lambda at: None)
+        self.waiting = waiting or (lambda text: contextlib.nullcontext())
+
+    def gh(self, *args, retry=True):
+        return gh(*args, retry=retry, github=self)
+
+    def json(self, *args):
+        return gh_json(*args, github=self)
+
+    def quiet(self, *args, retry=True):
+        return gh_quiet(*args, retry=retry, github=self)
+
+
+PLAIN = GitHub()  # gh outside a night: a wait is printed, never too late
+
+
 class NightStop(RuntimeError):
     """Stop the night with this plain reason, e.g. a limit that resets after the deadline."""
 
@@ -259,6 +317,23 @@ def exclude_night_folder():
     if ".night-flow/" not in (exclude.read_text() if exclude.exists() else ""):
         with open(exclude, "a") as f:
             f.write("\n.night-flow/\n")
+
+
+def close_worktree(wt):
+    """Remove the worktree at `wt`, and its folder even if git didn't know it as a worktree
+    (a leftover of an earlier run). Only a folder in a night's wt/ is ever deleted: any other
+    path, such as a checkout someone passed by mistake, is left as it is."""
+    try_run("git", "worktree", "remove", "--force", str(wt))
+    if Path(wt).absolute().parent.name == "wt":
+        shutil.rmtree(wt, ignore_errors=True)
+
+
+def open_worktree(wt, *add):
+    """A fresh worktree at `wt` (`add`: `git worktree add`'s other arguments): whatever an
+    earlier run left there goes first, so a stale folder doesn't stop the night."""
+    close_worktree(wt)
+    run("git", "worktree", "prune")
+    run("git", "worktree", "add", *add[:-1], str(wt), add[-1])
 
 
 def run(*cmd, cwd=None, env=None):
@@ -504,10 +579,10 @@ def set_setting(path, key, text):
     return f"set {key} to {json.dumps(value)} in {path}"
 
 
-def ruleset_checks(repo, base):
+def ruleset_checks(repo, base, github=PLAIN):
     """The checks the repo's rulesets require on branch `base`. GitHub refuses a merge without
     them, so a night waits for them even before they show on a PR."""
-    rules = gh_json("api", f"repos/{repo}/rules/branches/{base}") or []
+    rules = github.json("api", f"repos/{repo}/rules/branches/{base}") or []
     return sorted(
         {
             c["context"]
@@ -518,12 +593,14 @@ def ruleset_checks(repo, base):
     )
 
 
-def protection_checks(repo, branch):
+def protection_checks(repo, branch, github=PLAIN):
     """The checks classic branch protection (Settings → Branches) requires on `branch`, which
     must exist. GitHub answers 404 when no rule protects it, 403 to a user who can't read the
     rules: none known then, and a merge GitHub refuses stops its ticket at once (#106)."""
     try:
-        data = gh_json("api", f"repos/{repo}/branches/{branch}/protection/required_status_checks")
+        data = github.json(
+            "api", f"repos/{repo}/branches/{branch}/protection/required_status_checks"
+        )
     except RuntimeError as e:
         if re.search(r"HTTP 40[34]|Not Found|Branch not (found|protected)", str(e)):
             return []
@@ -535,11 +612,11 @@ def protection_checks(repo, branch):
 
 
 def merge_methods(info):
-    """The merge methods the repo allows (`gh api repos/<repo>`), in night-flow's order."""
+    """The merge methods the repo allows (REPO_FIELDS of `gh repo view`), in night-flow's order."""
     keys = {
-        "rebase": "allow_rebase_merge",
-        "squash": "allow_squash_merge",
-        "merge": "allow_merge_commit",
+        "rebase": "rebaseMergeAllowed",
+        "squash": "squashMergeAllowed",
+        "merge": "mergeCommitAllowed",
     }
     allowed = [m for m in MERGE_METHODS if info.get(keys[m]) is not False]
     return allowed or list(MERGE_METHODS)
@@ -727,15 +804,6 @@ def agent_cmd(cfg, prompt, kind, wt, schema=STATUS_SCHEMA):
     ]
 
 
-# how gh() reports, bounds and shows a rate-limit wait; a Night puts in its own log, deadline
-# and live view
-GH_WAIT = {
-    "log": lambda msg: print(msg, flush=True),
-    "too_late": lambda at: None,
-    "waiting": lambda text: contextlib.nullcontext(),
-}
-
-
 def github_reset(err):
     """When the rate limit named in a gh error resets (local time), or None for a secondary
     limit, which has none. `gh api rate_limit` does not count against the limit."""
@@ -749,7 +817,7 @@ def github_reset(err):
     return datetime.datetime.fromtimestamp(reset) if reset else None
 
 
-def gh(*args, retry=True):
+def gh(*args, retry=True, github=PLAIN):
     """Run gh; return its output. A rate limit is waited out with one log line, for any command:
     GitHub refused it, so nothing happened. A network error or a GitHub 5xx gets GH_TRIES tries,
     only with `retry`: a comment or a new PR that may have gone through is not sent twice.
@@ -765,37 +833,35 @@ def gh(*args, retry=True):
             at = github_reset(err)
             seconds = SECONDARY_WAIT if at is None else max((at - now()).total_seconds(), 0) + 5
             until = now() + datetime.timedelta(seconds=seconds)
-            late = GH_WAIT["too_late"](until)
+            late = github.too_late(until)
             if late:
                 raise NightStop(
                     Reason("github", f"GitHub rate limit, resets at {until:%H:%M}{late}")
                 )
             wait = f"GitHub rate limit, retrying at {until:%H:%M}"
-            GH_WAIT["log"](wait)
-            with GH_WAIT["waiting"](wait):
+            github.log(wait)
+            with github.waiting(wait):
                 pause(seconds)
             continue
         tries += 1
         if retry and TRANSIENT.search(err) and tries < GH_TRIES:
             seconds = GH_BACKOFF * 2 ** (tries - 1)
-            GH_WAIT["log"](
-                f"gh {args[0]} {args[1]} failed ({err[-120:]}), trying again in {seconds} s"
-            )
+            github.log(f"gh {args[0]} {args[1]} failed ({err[-120:]}), trying again in {seconds} s")
             pause(seconds)
             continue
         raise RuntimeError(f"gh {' '.join(map(str, args))} failed: {err[-500:]}")
 
 
-def gh_json(*args):
-    return json.loads(gh(*args) or "null")
+def gh_json(*args, github=PLAIN):
+    return json.loads(gh(*args, github=github) or "null")
 
 
-def gh_quiet(*args, retry=True):
+def gh_quiet(*args, retry=True, github=PLAIN):
     """gh() that never throws, for a comment or a label on the way out: its output, or ""."""
     try:
-        return gh(*args, retry=retry)
+        return gh(*args, retry=retry, github=github)
     except RuntimeError as e:
-        GH_WAIT["log"](str(e))
+        github.log(str(e))
         return ""
 
 
@@ -1810,6 +1876,23 @@ def repo_name():
     return gh_json("repo", "view", "--json", "nameWithOwner")["nameWithOwner"]
 
 
+# what a night reads of its repo, in one `gh repo view`: its name and the merge methods it allows
+REPO_FIELDS = "nameWithOwner,rebaseMergeAllowed,squashMergeAllowed,mergeCommitAllowed"
+
+
+def start_night(date=None, cap=None, new=False):
+    """Read what a night needs from git and GitHub, then build it: the Night itself reads
+    nothing from the network. A night cut off is continued, after midnight too, unless `new`."""
+    top = repo_top()
+    os.chdir(top)
+    info = gh_json("repo", "view", "--json", REPO_FIELDS)
+    repo = info["nameWithOwner"]
+    continued = None if date or new else unfinished_night(repo_dir(Path.home(), repo))
+    date = date or continued or now().date().isoformat()
+    cfg, sources = load_config(top, Path.home(), cap, repo, ruleset_checks(repo, f"night/{date}"))
+    return Night(repo, date, cfg, sources, merge_methods(info), continued)
+
+
 def state_root():
     return repo_dir(Path.home(), repo_name())
 
@@ -1857,19 +1940,14 @@ def latest_night(date=None):
 
 
 class Night:
-    def __init__(self, date=None, cap=None, new=False):
-        top = repo_top()
-        os.chdir(top)
-        self.repo = repo_name()
-        # a night cut off is continued, after midnight too, unless `start --new`
-        self.continued = None if date or new else unfinished_night(repo_dir(Path.home(), self.repo))
-        self.date = date or self.continued or now().date().isoformat()
+    def __init__(self, repo, date, cfg, sources, methods, continued=None):
+        """A night of `repo` from facts start_night() read: no network here. `continued`: the
+        date of the cut-off night this start continues, if any."""
+        self.repo, self.date, self.continued = repo, date, continued
         self.base = f"night/{self.date}"
-        self.cfg, self.sources = load_config(
-            top, Path.home(), cap, self.repo, ruleset_checks(self.repo, self.base)
-        )
+        self.cfg, self.sources = cfg, sources
         # the script merges each PR itself once its checks pass: no auto-merge, no ruleset
-        self.methods = merge_methods(gh_json("api", f"repos/{self.repo}"))
+        self.methods = methods
         self.no_ci_wait = NO_CI_WAIT  # preflight shortens it in a repo with no workflow
         self.state = repo_dir(Path.home(), self.repo) / self.date
         (self.state / "runs").mkdir(parents=True, exist_ok=True)
@@ -1879,7 +1957,7 @@ class Night:
         self.view = View()  # what each ticket is doing now, and the terminal
         for r in read_runs(self.state):  # an earlier start of this night's runs
             self.view.spend(int(r.key) if r.key.isdigit() else r.key, r.cost)
-        GH_WAIT.update(
+        self.github = GitHub(
             log=lambda msg: self.log(msg, kind="github"),
             too_late=self.too_late,
             waiting=self.view.waiting,
@@ -1935,7 +2013,7 @@ class Night:
         kind = getattr(reason, "kind", None) or stop_kind(reason)
         self.log(f"TICKET STOPPED: #{n} {reason}", kind=kind)
         self.record(n, status="stopped", reason=reason, kind=kind)
-        gh_quiet(
+        self.github.quiet(
             "issue",
             "comment",
             str(n),
@@ -1944,7 +2022,7 @@ class Night:
             or f"night-flow stopped on this ticket ({self.base}); the rest of the night went on:\n\n{reason}",
             retry=False,
         )
-        gh_quiet("issue", "edit", str(n), "--add-label", STOP_LABEL)
+        self.github.quiet("issue", "edit", str(n), "--add-label", STOP_LABEL)
 
     def stop_night(self, reason, n=None):
         """A problem with the whole night (setup, claude -p itself, new issues): start no new tickets."""
@@ -1985,7 +2063,9 @@ class Night:
                 "WARNING: ANTHROPIC_API_KEY is set; claude -p will bill the API, not your subscription",
                 kind="config",
             )
-        workflows = gh_json("api", f"repos/{self.repo}/actions/workflows", "--jq", ".total_count")
+        workflows = self.github.json(
+            "api", f"repos/{self.repo}/actions/workflows", "--jq", ".total_count"
+        )
         if not workflows and not self.cfg["requiredChecks"]:
             self.no_ci_wait = NO_CI_QUICK
             cmds, source = self.local_tests(repo_top())
@@ -2001,7 +2081,7 @@ class Night:
             )
         if self.methods[0] != "rebase":
             self.warn(f"rebase merging is off in this repo: night PRs merge with {self.methods[0]}")
-        gh(
+        self.github.gh(
             "label",
             "create",
             STOP_LABEL,
@@ -2011,7 +2091,7 @@ class Night:
             "--description",
             "night-flow stopped on this ticket; see its comment",
         )
-        gh(
+        self.github.gh(
             "label",
             "create",
             self.cfg["label"],
@@ -2026,7 +2106,7 @@ class Night:
         """Add the checks classic branch protection requires on the night branch, once it
         exists, to those a ruleset requires: the night waits for each before it merges (#106).
         `requiredChecks` from a config file is the owner's list: it stays as it is."""
-        found = protection_checks(self.repo, self.base)
+        found = protection_checks(self.repo, self.base, self.github)
         if not found or self.sources["requiredChecks"] in FILE_SOURCES:
             return
         have = set(self.cfg["requiredChecks"] or [])
@@ -2059,7 +2139,7 @@ class Night:
         exclude_night_folder()
         snap = self.state / "snapshot.json"
         if not snap.exists():
-            issues = gh_json(
+            issues = self.github.json(
                 "issue",
                 "list",
                 "--state",
@@ -2067,7 +2147,7 @@ class Night:
                 "--label",
                 self.cfg["label"],
                 "--json",
-                "number,title,body,labels",
+                QUEUE_FIELDS,
                 "--limit",
                 str(QUEUE_LIMIT),
             )
@@ -2096,12 +2176,12 @@ class Night:
         for n in tickets:
             if str(n) in self.results or n in self.running:
                 continue
-            i = gh_json(
+            i = self.github.json(
                 "issue",
                 "view",
                 str(n),
                 "--json",
-                "number,title,state,labels,assignees,blockedBy,subIssuesSummary",
+                READY_FIELDS,
             )
             i["labels"] = [x["name"] for x in i["labels"]]
             i["blockedBy"] = (i["blockedBy"] or {}).get("nodes", [])  # gh returns {nodes: [...]}
@@ -2302,10 +2382,10 @@ class Night:
             if k == "_night" or not cut:
                 continue
             n, pr, branch = int(k), r.get("pr"), r.get("branch")
-            state = gh_json("pr", "view", pr, "--json", "state")["state"] if pr else None
+            state = self.github.json("pr", "view", pr, "--json", "state")["state"] if pr else None
             if state == "MERGED":
                 # a comment that may have gone through is not sent twice
-                gh_quiet(
+                self.github.quiet(
                     "issue",
                     "close",
                     k,
@@ -2317,15 +2397,13 @@ class Night:
                 self.log(f"#{n} merged while the night was cut off")
                 continue
             if state == "OPEN":
-                gh_quiet("pr", "close", pr, "--delete-branch")
+                self.github.quiet("pr", "close", pr, "--delete-branch")
             elif branch:
                 try_run("git", "push", "origin", "--delete", branch)
-            wt = self.state / "wt" / k
-            try_run("git", "worktree", "remove", "--force", str(wt))
-            shutil.rmtree(wt, ignore_errors=True)
+            close_worktree(self.state / "wt" / k)
             if branch:
                 try_run("git", "branch", "-D", branch)
-            gh_quiet("issue", "edit", k, "--remove-assignee", "@me")
+            self.github.quiet("issue", "edit", k, "--remove-assignee", "@me")
             with self.lock:
                 self.results.pop(k)
                 write_json(self.state / "results.json", self.results)
@@ -2344,7 +2422,7 @@ class Night:
         is read only with a free slot, and then when a ticket just ended (`woke`), nothing runs,
         or every ISSUE_POLL (an owner may unblock one by hand). Return the started numbers."""
         if self.due(checked, "issues"):
-            new = gh_json(
+            new = self.github.json(
                 "issue",
                 "list",
                 "--state",
@@ -2419,8 +2497,7 @@ class Night:
         for wt in sorted(folder.iterdir()):
             if self.results.get(wt.name, {}).get("status") == "stopped":
                 continue
-            try_run("git", "worktree", "remove", "--force", str(wt))
-            shutil.rmtree(wt, ignore_errors=True)  # in case git didn't know it as a worktree
+            close_worktree(wt)
         try_run("git", "worktree", "prune")
         with contextlib.suppress(OSError):
             folder.rmdir()  # only if no stopped ticket's worktree is left
@@ -2434,17 +2511,15 @@ class Night:
             run("git", "fetch", "origin", "--tags", self.base)
             exclude_night_folder()  # `review` on a clone where `start` never ran
             wt = self.state / "wt" / "review"
-            try_run("git", "worktree", "remove", "--force", str(wt))
-            run("git", "worktree", "prune")
-            run("git", "worktree", "add", "--detach", str(wt), f"origin/{self.base}")
+            open_worktree(wt, "--detach", f"origin/{self.base}")
             (wt / ".night-flow").mkdir(exist_ok=True)
             tickets = [
-                gh_json("issue", "view", k, "--json", "number,title,body,comments,parent")
+                self.github.json("issue", "view", k, "--json", TICKET_FIELDS)
                 for k in sorted(merged, key=int)
             ]
-            (wt / ".night-flow" / "tickets.md").write_text(
-                "\n".join(ticket_markdown(t) for t in tickets)
-            )
+            (wt / handoff("tickets")).write_text("\n".join(ticket_markdown(t) for t in tickets))
+            # on purpose only the first spec (the lowest number): one spec.md, as a ticket has;
+            # a night that spans specs is rare, and the review reads every ticket anyway
             for spec in sorted({parent_number(t) for t in tickets} - {None})[:1]:
                 self.write_spec(wt, spec)
             # the review runs the tests, so it needs the project's dependencies
@@ -2474,7 +2549,7 @@ class Night:
             except RuntimeError as e:  # a failed review must not lose the night's report
                 self.log(f"review failed: {e}", kind="review-run")
             finally:
-                try_run("git", "worktree", "remove", "--force", str(wt))
+                close_worktree(wt)
                 self.close_tmp("night")
 
     def fix_review(self, wt, findings, setup_error=None):
@@ -2512,7 +2587,7 @@ class Night:
         # a lockfile): they must not reach the fix's commits
         run("git", "checkout", "--", ".", cwd=wt)
         run("git", "switch", "-C", branch, cwd=wt)
-        (wt / ".night-flow" / "findings.md").write_text(findings_md(self.base, findings))
+        (wt / handoff("findings")).write_text(findings_md(self.base, findings))
         tests = merge_protected(
             *(v.get("protected") for k, v in sorted(self.results.items()) if k != "_night")
         )
@@ -2664,11 +2739,9 @@ class Night:
         branch = f"ticket/{n}-{slug}"
         wt = self.state / "wt" / str(n)
         self.view.step("setting up its worktree")
-        gh("issue", "edit", str(n), "--add-assignee", "@me")
+        self.github.gh("issue", "edit", str(n), "--add-assignee", "@me")
         run("git", "fetch", "origin", self.base)
-        try_run("git", "worktree", "remove", "--force", str(wt))
-        run("git", "worktree", "prune")
-        run("git", "worktree", "add", "-B", branch, str(wt), f"origin/{self.base}")
+        open_worktree(wt, "-B", branch, f"origin/{self.base}")
         cfg = ticket_cfg(self.cfg, issue["labels"])
         unknown = unknown_labels(self.cfg, issue["labels"])
         if unknown:
@@ -2760,7 +2833,9 @@ class Night:
         )
         if reason:
             return self.skip(n, reason)
-        gh("issue", "close", str(n), "--comment", f"Merged into {self.base} by {pr}.", retry=False)
+        self.github.gh(
+            "issue", "close", str(n), "--comment", f"Merged into {self.base} by {pr}.", retry=False
+        )
         self.record(n, status="merged")
         self.log(f"#{n} merged")
 
@@ -2788,7 +2863,7 @@ class Night:
             n,
             wt,
             "A reviewer read this ticket's change and found the problems numbered in "
-            ".night-flow/review-findings.md. Fix each one that is right. If none is, commit "
+            f"{REVIEW_FINDINGS}. Fix each one that is right. If none is, commit "
             "nothing and say why in your message: a second review decides.",
             tests,
             "ticket review findings",
@@ -2853,7 +2928,7 @@ class Night:
             self.view.step("pushing" if pr else "pushing and opening its PR")
             run("git", "push", "--force-with-lease", "origin", f"HEAD:refs/heads/{branch}", cwd=wt)
             if pr is None:
-                pr = gh(
+                pr = self.github.gh(
                     "pr",
                     "create",
                     "--base",
@@ -2874,7 +2949,7 @@ class Night:
                 if result == "fixed":
                     continue  # a gate fix: push it, and its PR waits again
             if result == "merged":
-                try_run("git", "worktree", "remove", "--force", str(wt))
+                close_worktree(wt)
                 try_run("git", "branch", "-D", branch)
                 return pr, None
             if result == "red":
@@ -2939,7 +3014,9 @@ class Night:
         while True:
             method = self.methods[0]
             try:
-                gh("pr", "merge", pr, f"--{method}", "--match-head-commit", sha, retry=False)
+                self.github.gh(
+                    "pr", "merge", pr, f"--{method}", "--match-head-commit", sha, retry=False
+                )
                 return None
             except RuntimeError as e:
                 error = str(e).split(" failed: ", 1)[-1]
@@ -2976,7 +3053,7 @@ class Night:
         else goes to that branch; the ticket's branch, index and files stay as they are."""
         branch = self.cfg["assetsBranch"]
         ref = f"refs/heads/{branch}"
-        index = wt / ".night-flow" / "assets.index"  # a scratch index: the worktree's is untouched
+        index = wt / handoff("assets-index")  # a scratch index: the worktree's is untouched
         env = {"GIT_INDEX_FILE": str(index)}
         self.view.step("pushing its images")
         with ASSETS_LOCK:
@@ -3042,13 +3119,13 @@ class Night:
                     "gate", f"gate `{gate}` failed after {tries} fix tries: {output[-800:]}"
                 )
             self.gate_fixes[wt] = used + 1
-            (wt / ".night-flow" / "gate.log").write_text(output[-20000:])
+            (wt / handoff("gate-log")).write_text(output[-20000:])
             self.note(f"#{n} gate `{gate}` failed, fix try {used + 1}/{tries}", kind="gate")
             reason = self.fix(
                 n,
                 wt,
                 f"The gate `{gate}`, a check this repo's owner runs before every push, failed on "
-                f"this branch. Its output is in .night-flow/gate.log.",
+                f"this branch. Its output is in {handoff('gate-log')}.",
                 tests,
                 f"gate `{gate}` failed",
                 "gate",
@@ -3061,13 +3138,14 @@ class Night:
         """CI is red after a re-run: one fix-agent run on this branch, then the gates.
         Return a reason to stop the ticket, or None when there is a fix commit to push."""
         log = "\n".join(
-            gh_quiet("run", "view", run_id, "--log-failed")[-20000:] for run_id in run_ids(failed)
+            self.github.quiet("run", "view", run_id, "--log-failed")[-20000:]
+            for run_id in run_ids(failed)
         )
-        (wt / ".night-flow" / "ci.log").write_text(log)
+        (wt / handoff("ci-log")).write_text(log)
         self.note(f"#{n} CI red ({names(failed)}), fix try {attempt}", kind="ci")
         problem = (
             f"Required CI checks ({names(failed)}) failed on this branch, also after a re-run. "
-            f"The failing logs are in .night-flow/ci.log."
+            f"The failing logs are in {handoff('ci-log')}."
         )
         return self.fix(
             n, wt, problem, tests, f"CI red ({names(failed)})", "ci", attempt=attempt
@@ -3081,7 +3159,7 @@ class Night:
         before = run("git", "rev-parse", "HEAD", cwd=wt)
         self.view.thread.trying = f"{attempt}: {what}" if attempt else what
         keep = (
-            "Never change the test writer's lines listed in .night-flow/protected-tests.md "
+            f"Never change the test writer's lines listed in {PROTECTED} "
             f"(in {', '.join(tests)}); never"
             if tests
             else "Never"
@@ -3089,9 +3167,10 @@ class Night:
         out = self.claude(
             n,
             wt,
-            f"{problem} What this branch is for is in .night-flow/ (the ticket in ticket.md, or "
-            f"the night review's findings in findings.md; the spec in spec.md and tonight's shared "
-            f"decisions in notes.md, if there are any). Find the cause and fix it on this branch: "
+            f"{problem} What this branch is for is in .night-flow/ (the ticket in "
+            f"{HANDOFF['ticket']}, or the night review's findings in {HANDOFF['findings']}; the "
+            f"spec in {HANDOFF['spec']} and tonight's shared decisions in {HANDOFF['notes']}, if "
+            f"there are any). Find the cause and fix it on this branch: "
             f"run the full test suite, then commit. {keep} skip or weaken any test. Do not push. "
             f"If the cause is outside this branch's work (another ticket's code, the CI setup, a "
             f"flaky service) or needs its own ticket, change nothing and return status blocked "
@@ -3153,7 +3232,7 @@ class Night:
     def write_ticket(self, n, wt):
         """Write the ticket for the agent into the worktree. Return a reason to stop if the
         issue text changed after tonight's snapshot (it was reviewed before, not after)."""
-        issue = gh_json("issue", "view", str(n), "--json", "number,title,body,comments,parent")
+        issue = self.github.json("issue", "view", str(n), "--json", TICKET_FIELDS)
         was = self.snap.get("bodies", {}).get(str(n))
         if was and was != body_hash(issue["body"]):
             return Reason(
@@ -3162,7 +3241,7 @@ class Night:
         (wt / TICKET_FILE).parent.mkdir(exist_ok=True)
         (wt / TICKET_FILE).write_text(ticket_markdown(issue))
         self.write_spec(wt, parent_number(issue))
-        (wt / ".night-flow" / "tonight.md").write_text(tonight_markdown(self.snap, n))
+        (wt / handoff("tonight")).write_text(tonight_markdown(self.snap, n))
         return None
 
     def write_spec(self, wt, spec):
@@ -3170,11 +3249,11 @@ class Night:
         shared decisions (its latest trusted comment starting with NOTES_MARKER) as .night-flow/notes.md."""
         if not spec:
             return
-        issue = gh_json("issue", "view", str(spec), "--json", "number,title,body,comments")
-        (wt / ".night-flow" / "spec.md").write_text(ticket_markdown(issue))
+        issue = self.github.json("issue", "view", str(spec), "--json", SPEC_FIELDS)
+        (wt / handoff("spec")).write_text(ticket_markdown(issue))
         notes = [c["body"] for c in trusted(issue) if is_notes(c)]
         if notes:
-            (wt / ".night-flow" / "notes.md").write_text(notes[-1].strip() + "\n")
+            (wt / handoff("notes")).write_text(notes[-1].strip() + "\n")
 
     def claude(self, n, wt, prompt, kind, schema=STATUS_SCHEMA, cfg=None):
         """One agent run, on `cfg` (a ticket's own, else the night's); return its structured answer
@@ -3303,7 +3382,7 @@ class Night:
                 wt,
                 f"Rebase this branch ({branch}) onto {onto}: run `git rebase {onto}`, resolve every "
                 f"conflict keeping the intent of both sides (tonight's shared decisions are in "
-                f".night-flow/notes.md, if there is one), run the full test suite, and finish the "
+                f"{handoff('notes')}, if there is one), run the full test suite, and finish the "
                 f"rebase. Do not push. If you cannot resolve it cleanly, run `git rebase --abort` "
                 f"and return status blocked with why.",
                 "rebase",
@@ -3347,7 +3426,7 @@ class Night:
             if self.stopping:  # Ctrl+C or a crash: this ticket is already marked stopped
                 raise Stopped
             asked = clock()
-            v = gh_json(
+            v = self.github.json(
                 "pr", "view", pr, "--json", "state,mergeStateStatus,headRefOid,statusCheckRollup"
             )
             if clock() - asked > SLOW_CALL:  # a rate-limit wait: the PR wasn't watched meanwhile
@@ -3368,7 +3447,7 @@ class Night:
                 if rerun:
                     return "red", failed
                 for run_id in run_ids(failed):
-                    gh("run", "rerun", run_id, "--failed")
+                    self.github.gh("run", "rerun", run_id, "--failed")
                 stale.update({c["link"]: c["name"] for c in failed})
                 rerun = True
                 self.note(f"{pr} CI red ({names(failed)}), re-running once", kind="ci")
@@ -4134,11 +4213,11 @@ def command(argv):
     if cmd == "start":
         cap, new = start_args(argv[2:])
         keep_awake()
-        return Night(cap=cap, new=new).run()
+        return start_night(cap=cap, new=new).run()
     if cmd == "config":
         return config(argv[2:])
     if cmd == "review":
-        night = Night(latest_night(argv[2] if len(argv) > 2 else None))
+        night = start_night(latest_night(argv[2] if len(argv) > 2 else None))
         try:
             night.protection()
             night.review()
