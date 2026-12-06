@@ -105,6 +105,11 @@ class NightStop(RuntimeError):
     """Stop the night with this plain reason, e.g. a limit that resets after the deadline."""
 
 
+class TicketStop(RuntimeError):
+    """Stop only this ticket (or the review, or its fix) with this reason, e.g. an agent run
+    that hit maxBudgetUsd: one expensive ticket is not a problem with the night."""
+
+
 # one running claude -p: `ticket` is its number, or "night" for the review and its fix
 Agent = collections.namedtuple("Agent", "ticket label start process")
 
@@ -303,6 +308,18 @@ def gh_quiet(*args, retry=True):
     except RuntimeError as e:
         GH_WAIT["log"](str(e))
         return ""
+
+
+def hit_budget(data):
+    """A claude -p result that ended on --max-budget-usd."""
+    return (
+        data.get("subtype") == "error_max_budget_usd"
+        or data.get("terminal_reason") == "budget_exhausted"
+    )
+
+
+def run_text(data):
+    return f"{data.get('result') or ''} {' '.join(map(str, data.get('errors') or []))}"
 
 
 def lane(issue):
@@ -880,6 +897,11 @@ class Night:
                 (self.state / "fix.json").unlink()  # a re-run's findings replace the last ones
             if out["status"] == "done" and out.get("findings"):
                 self.fix_review(wt, out["findings"])
+        except (TicketStop, NightStop) as e:  # the cap, or a usage limit past the deadline
+            if isinstance(e, NightStop):
+                self.stop_night(str(e))
+            (self.state / "review.md").write_text(f"Review stopped: {e}")
+            self.log(f"review stopped: {e}")
         except RuntimeError as e:  # a failed review must not lose the night's report
             self.log(f"review failed: {e}")
         finally:
@@ -897,6 +919,11 @@ class Night:
         save()
         try:
             reason = self.fix_findings(wt, findings, save)
+        except TicketStop as e:  # e.g. the fix agent hit maxBudgetUsd: only the fix stops
+            reason = str(e)
+        except NightStop as e:
+            self.stop_night(str(e))
+            reason = str(e)
         except Exception as e:  # a failed fix must not lose the night's report
             reason = f"error: {e}"
         if reason:
@@ -954,6 +981,9 @@ class Night:
             self.build_ticket(issue)
         except Stopped:
             pass  # Ctrl+C: stopped_by_you reports it
+        except TicketStop as e:  # e.g. an agent run hit maxBudgetUsd
+            if not self.stopping:
+                self.skip(n, str(e))
         except NightStop as e:  # a plain reason, e.g. a limit that resets after the deadline
             if not self.stopping:
                 self.stop_night(str(e), n)
@@ -1185,8 +1215,29 @@ class Night:
             (wt / ".night-flow" / "notes.md").write_text(notes[-1].strip() + "\n")
 
     def claude(self, n, wt, prompt, kind, schema=STATUS_SCHEMA):
+        """One agent run; return its structured answer (status, message, ...). The agent answering
+        blocked or question is the caller's to handle. claude -p itself failing:
+        - maxBudgetUsd hit: TicketStop, only this ticket (or the review, or its fix) stops;
+        - anything else (signed out, usage limit, a crash): RuntimeError, and work() stops the night."""
         cmd = agent_cmd(self.cfg, prompt, kind, wt, schema)
         label = f"#{n} {kind}" if isinstance(n, int) else f"{n} {kind}"
+        r = self.agent_run(n, kind, label, wt, cmd)
+        try:
+            data = json.loads(r.stdout)
+        except ValueError:
+            data = None
+        if not isinstance(data, dict):
+            raise RuntimeError(f"claude -p exit {r.returncode}: {r.stderr.strip()[-500:]}")
+        self.log(f"#{n} {kind} run: ${data.get('total_cost_usd', 0):.2f}")
+        out = data.get("structured_output")
+        if not (r.returncode or data.get("is_error")) and isinstance(out, dict):
+            return out
+        if hit_budget(data):
+            raise TicketStop(f"{kind} agent run hit maxBudgetUsd (${self.cfg['maxBudgetUsd']})")
+        raise RuntimeError(f"claude -p failed: {run_text(data).strip()[-500:]}")
+
+    def agent_run(self, n, kind, label, wt, cmd):
+        """Run one claude -p; save its output under runs/."""
         with self.lock:  # with the check, so Ctrl+C sees every agent that starts
             if self.stopping:
                 raise Stopped
@@ -1207,22 +1258,9 @@ class Night:
             self.agents.pop(p.pid, None)
         if self.stopping:
             raise Stopped
-        r = subprocess.CompletedProcess(cmd, p.returncode, stdout, stderr)
         stamp = datetime.datetime.now().strftime("%H%M%S")
-        (self.state / "runs" / f"{n}-{kind}-{stamp}.json").write_text(r.stdout or r.stderr)
-        # claude -p itself failing (signed out, usage limit, crash) is a night problem: raise,
-        # and work() stops the night. The agent answering blocked/question is a ticket problem.
-        try:
-            data = json.loads(r.stdout)
-        except ValueError:
-            raise RuntimeError(
-                f"claude -p exit {r.returncode}: {r.stderr.strip()[-500:]}"
-            ) from None
-        self.log(f"#{n} {kind} run: ${data.get('total_cost_usd', 0):.2f}")
-        out = data.get("structured_output")
-        if r.returncode or data.get("is_error") or not isinstance(out, dict):
-            raise RuntimeError(f"claude -p failed: {str(data.get('result'))[-500:]}")
-        return out
+        (self.state / "runs" / f"{n}-{kind}-{stamp}.json").write_text(stdout or stderr)
+        return subprocess.CompletedProcess(cmd, p.returncode, stdout, stderr)
 
     def rebase(self, n, wt, branch, tests):
         """Rebase onto the night branch. On a conflict, up to maxFixTries rebase-agent runs, each
