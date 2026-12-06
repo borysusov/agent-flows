@@ -458,7 +458,7 @@ def fix_night(**cfg):
     n.cfg = {**nf.DEFAULTS, **cfg}
     n.date, n.base = "2026-12-06", "night/2026-12-06"
     n.log = lambda msg: None
-    n.gate_fixes = {}
+    n.gate_fixes, n.stopping = {}, False
     return n
 
 
@@ -1088,6 +1088,15 @@ class GitHubErrors(FakeGh):
         )
         self.assertEqual(self.pauses, [])
 
+    def test_a_short_wait_is_fine_even_past_the_deadline(self):
+        # a running ticket finishes after the deadline: a minute's secondary limit must not stop it
+        night = nf.Night.__new__(nf.Night)
+        night.cfg, night.deadline = {"deadline": "03:00"}, self.T0 - datetime.timedelta(hours=1)
+        self.assertIsNone(night.too_late(self.T0 + datetime.timedelta(minutes=1)))
+        self.assertIn(
+            "after the deadline", night.too_late(self.T0 + datetime.timedelta(minutes=10))
+        )
+
     def test_with_no_deadline_a_wait_of_up_to_five_hours_is_fine(self):
         night = nf.Night.__new__(nf.Night)
         night.cfg, night.deadline = {}, None
@@ -1127,7 +1136,7 @@ class NeverDieSilently(unittest.TestCase):
         self.assertIn("KeyError: 'boom'", log)
         self.assertNotIn("Traceback", out.getvalue() + err.getvalue())
         self.assertIn(
-            f"NIGHT STOPPED: unexpected error: 'boom' (traceback in {n.state / 'night.log'})",
+            "NIGHT STOPPED: unexpected error: 'boom' (traceback in night.log)",
             out.getvalue(),
         )
         self.assertIn(
@@ -1263,6 +1272,22 @@ class StuckPr(unittest.TestCase):
         self.assertEqual(nudge.call_count, 1)
         self.assertLess(end, nf.CI_TIMEOUT)
         self.assertTrue(10 * 60 <= nf.STALL_LIMIT <= 15 * 60)
+
+    def test_the_stall_reaches_ship_as_a_ticket_reason(self):
+        n = fix_night(requiredChecks=["test"])
+        n.rebase = mock.Mock(return_value=None)
+        t = [0.0]
+        view = {"state": "OPEN", "mergeStateStatus": "BLOCKED", "statusCheckRollup": [GREEN]}
+        with (
+            mock.patch.object(nf, "run", lambda *c, cwd=None: ""),
+            mock.patch.object(nf, "gh", lambda *a, **k: self.PR),
+            mock.patch.object(nf, "gh_json", lambda *a: view),
+            mock.patch.object(nf, "clock", lambda: t[0]),
+            mock.patch.object(nf, "pause", lambda s: t.__setitem__(0, t[0] + s)),
+        ):
+            pr, reason = n.ship(1, Path("."), "ticket/1-x", "t", "b", [], lambda pr: None)
+        self.assertEqual(pr, self.PR)
+        self.assertIn("merge state BLOCKED, nothing changed for 12 min", reason)
 
     def test_running_checks_are_not_a_stall(self):
         # a long CI run keeps CI_TIMEOUT, not the stall limit

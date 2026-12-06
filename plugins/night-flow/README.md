@@ -146,11 +146,11 @@ A problem with the whole night launches no new tickets (running ones finish) and
 
 A stopped ticket gets a comment with the reason and the `night-flow-stopped` label.
 
-Usage limit: a `claude -p` run refused by your subscription's usage limit is not the ticket's fault, so it isn't `blocked`. The script reads the reset time from the run's answer and logs `#3 build: usage limit, retrying at 05:00; no new ticket starts before`. If the reset comes before the `deadline`, it waits (no new ticket starts meanwhile), then runs the same agent again in the same worktree. If it comes after the `deadline`, or more than 5 hours away when no `deadline` is set (a weekly limit), or its time is unknown, the night stops: `usage limit, resets at 05:00, after the deadline 04:30`.
+Usage limit: a `claude -p` run refused by your subscription's usage limit is not the ticket's fault, so it isn't `blocked`. The script reads the reset time from the run's answer and logs `#3 build: usage limit, retrying at 05:00; no new ticket starts before`. If the reset comes before the `deadline`, it waits (no new ticket starts meanwhile), then runs the same agent again in the same worktree. If it comes after the `deadline` (and more than 5 minutes away), or more than 5 hours away when no `deadline` is set (a weekly limit), or its time is unknown, the night stops: `usage limit, resets at 05:00, after the deadline 04:30`.
 
 GitHub errors:
 
-- A rate limit: every `gh` call waits until it resets (from `gh api rate_limit`; a minute for a secondary limit) with one line, `GitHub rate limit, retrying at 13:05`, then goes on. If it resets after the `deadline` (or, with no deadline, more than 5 hours away), the night stops: `GitHub rate limit, resets at 13:05, after the deadline 07:00`.
+- A rate limit: every `gh` call waits until it resets (from `gh api rate_limit`; a minute for a secondary limit) with one line, `GitHub rate limit, retrying at 13:05`, then goes on. If it resets after the `deadline` (or, with no deadline, more than 5 hours away), the night stops: `GitHub rate limit, resets at 13:05, after the deadline 07:00`. A wait of 5 minutes or less is always fine, so a ticket still running after the deadline can finish.
 - A network error or a GitHub 5xx: 3 tries, 5 and 10 seconds apart, then it counts as an error. A comment, a new PR and closing an issue are never sent twice: they may have gone through.
 - Any other error on a ticket stops the night, as above. One in the queue loop itself stops the agents and writes its traceback to `night.log`; the tickets in flight stop with the label, and the report says why. The terminal shows one line pointing to the log, not a traceback.
 
