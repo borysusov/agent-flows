@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.4.25
+
+- A person's change during a night stops only the ticket it touches: a commit on a ticket's branch that night-flow didn't push stops it unmerged, checked before each push and before the merge, and the report names the commit; an issue edited while its ticket ran stops it before the merge. A person's commit on the night branch is allowed, rebased onto, and noted in the report. A PR merged by hand counts as merged (#146). Only a new issue with the night's label stops the night; the report lists the others under "Opened during the night" (#114).
+
 ## 0.4.24
 
 - Shipping is a decision table: each look at a PR goes through one pure step (poll, re-run, merge or done), and a thin driver performs it; a new head commit also resets the re-run and GitHub's last refusal. One fix budget per ticket: `maxFixTries` per problem, and a new `maxTicketFixes` (default 4) for all its CI, gate and rebase fixes together. Each rebase for a conflict is a rebase try and the next look waits a poll, so a conflict GitHub is slow to clear can't loop. A PR with no CI gets the same merge retries and stall window. The merge-method fallback has its own lock, so two tickets refused at once drop a method only once (#145). While a PR waits on CI its slot is free for the next ticket; its fix waits for a slot, keeping the solo rule (#115). By default only GitHub Actions checks (and any a ruleset or branch protection requires) gate a merge; other apps' checks show on the board and in the report, and `requiredChecks` set in a file still decides (#117).

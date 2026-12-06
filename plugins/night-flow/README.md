@@ -84,7 +84,8 @@ The rest of the night goes on. A stopped ticket gets a comment (its reason, and 
 - a check still fails after `maxFixTries`;
 - the ticket review's findings survive one fix try;
 - an agent changed or removed a line the test writer wrote. A test moved unchanged to another file is fine. Other lines, in the same test files too, the implementer may change (say the ticket tightens an existing check); the PR and the report list each existing test it changed;
-- the issue was edited after the night started;
+- the issue was edited after the night started (checked when the ticket starts, and again before its PR merges);
+- its branch has a commit night-flow didn't push (a person's), checked before each push and before the merge;
 - an agent run hit `maxBudgetUsd`;
 - CI takes over an hour, or GitHub refuses to merge a green PR (a rule that asks for a review, say);
 - a PR with no CI fails its gates or test command after `maxFixTries`, or has no test command to run.
@@ -93,10 +94,18 @@ The rest of the night goes on. A stopped ticket gets a comment (its reason, and 
 
 No new ticket starts and running ones finish. The night stops when:
 
-- a new issue is opened during the night;
+- a new issue with the night's label is opened during the night. Other new issues don't stop it: the report lists them under "Opened during the night";
 - `setup` fails;
 - `claude -p` itself fails;
 - a usage limit or GitHub rate limit resets after the `deadline` (or more than 5 hours away if no `deadline` is set).
+
+## When someone changes things during a night
+
+- **A ticket's issue text:** the ticket stops before its PR merges, and the report says the issue changed while it ran.
+- **A commit on a ticket's branch:** the ticket stops unmerged, and the report names the commit. Nothing else stops.
+- **A ticket's PR merged by hand** counts as merged; **closed by hand**, the ticket stops.
+- **A commit on the night branch** is allowed: later tickets rebase onto it, and the report notes it.
+- Labels, assignees and new comments during a night are not checked.
 
 ## What agents can't do
 
