@@ -1314,6 +1314,7 @@ class Night:
         """The review if any ticket merged, then the report; return the exit code."""
         if review and any(v.get("status") == "merged" for v in self.results.values()):
             self.review()
+        self.clear_worktrees()
         report = render_report(self.state)
         (self.state / "report.md").write_text(report)
         self.view.print("\n" + report)
@@ -1321,6 +1322,22 @@ class Night:
             v.get("status") == "stopped" for k, v in self.results.items() if k != "_night"
         )
         return 1 if self.stops or stopped else 0
+
+    def clear_worktrees(self):
+        """The night is over: remove every worktree in wt/ but a stopped ticket's (kept for
+        inspection), so the state folder holds logs and reports, not checkouts and node_modules.
+        A merged ticket's branch is on GitHub; removing a worktree keeps its local branch."""
+        folder = self.state / "wt"
+        if not folder.is_dir():
+            return
+        for wt in sorted(folder.iterdir()):
+            if self.results.get(wt.name, {}).get("status") == "stopped":
+                continue
+            try_run("git", "worktree", "remove", "--force", str(wt))
+            shutil.rmtree(wt, ignore_errors=True)  # in case git didn't know it as a worktree
+        try_run("git", "worktree", "prune")
+        with contextlib.suppress(OSError):
+            folder.rmdir()  # only if no stopped ticket's worktree is left
 
     def review(self):
         """Review the whole night branch while the owner sleeps; the report shows it in the morning."""

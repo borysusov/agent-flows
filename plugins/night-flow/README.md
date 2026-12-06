@@ -62,7 +62,7 @@ The **Kind** column says what does each step:
 | Merge | The ruleset waits for green required checks; auto-merge merges. | deterministic (GitHub) |
 | Wait | Checks the PR every 10 seconds, one GitHub call each. A conflict with the night branch: rebase again. Green and `CLEAN` but still not merged a minute later: the script merges it itself (`gh pr merge --rebase`, once). Closed without merging, green but stuck for 12 minutes, or CI over an hour: the ticket stops. | deterministic |
 | Close | Closes the issue with a comment (issues don't auto-close on a non-default branch). | deterministic |
-| Stop | A stopped ticket gets a comment with the reason and `night-flow-stopped`; it stays assigned and its worktree stays. | deterministic |
+| Stop | A stopped ticket gets a comment with the reason and `night-flow-stopped`; it stays assigned and its worktree stays, also after the night ends. | deterministic |
 
 ### End of the night
 
@@ -72,6 +72,7 @@ The **Kind** column says what does each step:
 | Review | `/night-flow:review` runs the test suite, checks each item of the spec's testing section and each ticket's acceptance criteria for a test, and reads the whole night's diff on two axes, standards and spec. It changes nothing and returns its findings as a list. | LLM agent `review` |
 | Review fix | If there are findings: `/night-flow:fix` fixes what it safely can on `review-fix/<date>-<time>`, runs the full test suite before it answers, and lists what it leaves (also any fix that would change stored data or an API answer the spec didn't ask for). Not run if `setup` failed. | LLM agent `fix` |
 | Ship the fix | The same checks as a ticket, then a PR into the night branch, merged on green CI, with fix tries. | deterministic |
+| Clean up | Removes the worktrees in the night's `wt/` folder, all but a stopped ticket's. Their local branches stay. | deterministic |
 | Report | `report.md`: merged, stopped (with reasons), not started (with why, when the queue knew), cost per run and time per ticket, the review, each finding fixed or left, and the night's [gaps](#gaps). Printed at the end. | deterministic |
 
 ### In the morning
@@ -257,7 +258,7 @@ night-flow start
 
 `night-flow start --cap 3` runs at most 3 tickets at once tonight, whatever `cap` says in either config file. Prep prints the start command with the cap you confirmed.
 
-State (worktrees, logs, per-run JSON with cost, report) goes to `~/.night-flow/<owner>-<repo>/<date>/`, never into the repo.
+State (worktrees, logs, per-run JSON with cost, report) goes to `~/.night-flow/<owner>-<repo>/<date>/`, never into the repo. When the night ends, the script removes the worktrees in its `wt/` folder, all but a stopped ticket's, so the folder keeps logs and reports.
 
 ### Two config files
 

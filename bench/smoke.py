@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
 """A short real night on a fresh repo made from the bench seed, run before a 0.x.0 night-flow release.
 
-  bench/smoke.py <owner>/<name> [--yes]
+  bench/smoke.py <owner>/nf-<name> [--yes] [--keep]
 
 Without --yes it prints what it would create and writes nothing. With --yes it creates a public
 repo with the seed, a cheap `.night-flow.json` and three tickets labelled for tonight, then prints
 the commands that run the night and print its report with this checkout's night-flow, the code
 being released. Run it from the checkout you are releasing.
+
+The last command, once the report is in the release PR, is `bench/setup.py cleanup`: it archives
+the night state to ~/bench/archive/night-flow-state/, then deletes the repo, its clone and its
+state. With --keep it prints no cleanup and the repo stays. Without --keep the name must start
+with nf-, the only repos the cleanup deletes.
 
 What the night goes through, while every ticket gets that far:
 - T2 merges first (test writer, then implementer);
@@ -30,6 +35,7 @@ import setup
 
 CHECKOUT = setup.BENCH.parent
 NIGHT_FLOW = CHECKOUT / "plugins" / "night-flow" / "bin" / "night-flow"
+SETUP = setup.BENCH / "setup.py"
 PLUGIN_JSON = CHECKOUT / "plugins" / "night-flow" / ".claude-plugin" / "plugin.json"
 LABEL = "night-flow:tonight"
 TICKETS = {  # bench key: tonight's labels besides LABEL, and the smoke's blocked-by links
@@ -70,7 +76,11 @@ def tickets():
     return [{**by_key[k], "blockedBy": t["blockedBy"]} for k, t in TICKETS.items()]
 
 
-def smoke(repo, yes=False):
+def smoke(repo, yes=False, keep=False):
+    if not keep and not repo.split("/")[1].startswith("nf-"):
+        sys.exit(
+            f"{repo}: the cleanup after the night only deletes nf- repos. Name it nf-..., or add --keep."
+        )
     picked = tickets()
     print(f"{repo}: a new public repo, the bench seed with:")
     for path, text in FILES.items():
@@ -90,10 +100,10 @@ def smoke(repo, yes=False):
         adds = [x for label in [LABEL, *t["labels"]] for x in ("--add-label", label)]
         setup.run("gh", "issue", "edit", str(number[key]), "-R", repo, *adds)
     print(f"labelled {', '.join(f'#{number[k]}' for k in TICKETS)} for tonight")
-    print(commands(repo))
+    print(commands(repo, keep))
 
 
-def commands(repo):
+def commands(repo, keep=False):
     """Which night-flow runs, and the commands that start the night and print its report."""
     version = json.loads(PLUGIN_JSON.read_text())["version"]
     commit = setup.run("git", "-C", str(CHECKOUT), "rev-parse", "--short", "HEAD")
@@ -105,15 +115,22 @@ def commands(repo):
         f"gh repo clone {repo} {clone} && cd {clone} && {NIGHT_FLOW} start\n\n"
         f"When it ends, paste the report into the release PR, with the line above:\n\n"
         f"cd {clone} && {NIGHT_FLOW} report"
+        + (
+            f"\n\n--keep: the repo, its clone and its night state stay. To remove them later:\n\n"
+            f"{SETUP} cleanup {repo} --yes"
+            if keep
+            else f"\n\nOnce the report is in the PR, archive the night state to {setup.ARCHIVE}, then delete "
+            f"the repo, its clone and its state:\n\n{SETUP} cleanup {repo} --yes"
+        )
     )
 
 
 def main(argv):
-    yes = "--yes" in argv
-    args = [a for a in argv if a != "--yes"]
+    yes, keep = "--yes" in argv, "--keep" in argv
+    args = [a for a in argv if a not in ("--yes", "--keep")]
     if len(args) != 1 or args[0].count("/") != 1:
         sys.exit(__doc__)
-    smoke(args[0], yes=yes)
+    smoke(args[0], yes=yes, keep=keep)
 
 
 if __name__ == "__main__":

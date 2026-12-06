@@ -183,6 +183,20 @@ class Smoke(unittest.TestCase):
             out,
         )
         self.assertIn(f"cd ~/bench/nf-smoke && {smoke.NIGHT_FLOW} report", out)
+        self.assertTrue(out.rstrip().endswith(f"{smoke.SETUP} cleanup me/nf-smoke --yes"))
+        self.assertIn("Once the report is in the PR", out)
+
+    def test_keep_prints_no_cleanup_step(self):
+        _, out = cli("me/nf-smoke", "--yes", "--keep")
+        self.assertIn("--keep: the repo, its clone and its night state stay", out)
+        self.assertNotIn("Once the report is in the PR", out)
+
+    def test_a_name_the_cleanup_would_refuse_needs_keep(self):
+        with self.assertRaises(SystemExit) as e:
+            cli("me/smoke", "--yes")
+        self.assertIn("--keep", str(e.exception.code))
+        gh, _ = cli("me/smoke", "--keep")  # dry run: allowed, writes nothing
+        self.assertEqual(gh.calls, [])
 
     def test_says_when_the_plugin_has_uncommitted_changes(self):
         def git(*cmd, **_):
@@ -203,7 +217,7 @@ class Smoke(unittest.TestCase):
         for argv in ([], ["nf-smoke"], ["me/a", "me/b"], ["--yes"]):
             with self.assertRaises(SystemExit) as e:
                 cli(*argv)
-            self.assertIn("bench/smoke.py <owner>/<name>", str(e.exception.code))
+            self.assertIn("bench/smoke.py <owner>/nf-<name>", str(e.exception.code))
 
 
 class Config(unittest.TestCase):
