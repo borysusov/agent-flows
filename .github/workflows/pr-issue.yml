@@ -1,0 +1,17 @@
+name: PR names its issue
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize] # edited: a body fix re-runs it
+permissions:
+  contents: read
+
+jobs:
+  issue:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: PR body names an issue
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }} # env, never inline: the body is untrusted
+        run: python3 .github/scripts/check_pr_issue.py
