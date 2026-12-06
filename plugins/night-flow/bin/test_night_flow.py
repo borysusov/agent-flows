@@ -31,6 +31,14 @@ nf = load("night_flow", HERE / "night-flow")
 guard = load("guard", HERE.parent / "hooks" / "guard.py")
 
 
+def bare_night():
+    """A Night without __init__ (no repo, no GitHub); each test sets what it needs. Its view
+    prints plain lines, as when piped."""
+    n = nf.Night.__new__(nf.Night)
+    n.view = nf.View(live=False)
+    return n
+
+
 def issue(
     n,
     lane=None,
@@ -196,7 +204,7 @@ class SpecAndTonight(unittest.TestCase):
         wt = Path(tempfile.mkdtemp())
         (wt / ".night-flow").mkdir()
         with mock.patch.object(nf, "gh_json", lambda *a: spec):
-            nf.Night.__new__(nf.Night).write_spec(wt, 1)
+            bare_night().write_spec(wt, 1)
         self.spec_md = (wt / ".night-flow" / "spec.md").read_text()
         notes = wt / ".night-flow" / "notes.md"
         return notes.read_text() if notes.exists() else None
@@ -284,7 +292,7 @@ class Waiting(unittest.TestCase):
             self.assertEqual(load("nf_env", path).POLL, 3)
 
     def night(self, tickets):
-        n = nf.Night.__new__(nf.Night)
+        n = bare_night()
         n.cfg = {**nf.DEFAULTS, "cap": 1}
         n.state = Path(tempfile.mkdtemp())
         n.lock, n.wake, n.running, n.results, n.stops = (
@@ -358,7 +366,7 @@ class ReviewFix(unittest.TestCase):
         self.assertIn("1. a.js:3 bug 2. see also b.js\n2. c.js:1 bug\n", md)
 
     def night(self):
-        n = nf.Night.__new__(nf.Night)
+        n = bare_night()
         n.cfg = dict(nf.DEFAULTS)
         n.date, n.base = "2026-12-05", "night/2026-12-05"
         n.state = Path(tempfile.mkdtemp())
@@ -540,7 +548,7 @@ class ReviewFix(unittest.TestCase):
 
     def test_touched_with_no_files_is_empty_not_every_file(self):
         # `git diff --name-only a..b --` with no paths would list every changed file
-        n = nf.Night.__new__(nf.Night)
+        n = bare_night()
         with mock.patch.object(nf, "run", mock.Mock(return_value="x.js")) as run:
             self.assertEqual(n.touched(Path("."), "abc", []), [])
         run.assert_not_called()
@@ -565,7 +573,7 @@ def commit(repo, files, msg):
 
 
 def fix_night(**cfg):
-    n = nf.Night.__new__(nf.Night)
+    n = bare_night()
     n.cfg = {**nf.DEFAULTS, **cfg}
     n.date, n.base = "2026-12-06", "night/2026-12-06"
     n.log = lambda msg: None
@@ -1346,7 +1354,7 @@ class Terminal(unittest.TestCase):
     def night(self, tickets=(1,)):
         n = Waiting.night(Waiting(), list(tickets))
         n.lines = []
-        n.log = n.lines.append
+        n.log = lambda msg, terminal=True: n.lines.append(msg)
         (n.state / "runs").mkdir()
         n.wt = Path(tempfile.mkdtemp())
 
@@ -1369,11 +1377,11 @@ class Terminal(unittest.TestCase):
     def test_a_heartbeat_names_each_running_agent_and_its_minutes(self):
         self.assertLessEqual(nf.HEARTBEAT, 300)
         agents = [
-            nf.Agent(3, "#3 build", 100.0, None),
-            nf.Agent("night", "night review", 400.0, None),
+            nf.Agent(3, "build", 100.0, None),
+            nf.Agent("night", "review", 400.0, None),
         ]
         self.assertEqual(
-            nf.heartbeat_lines(agents, 640.0),
+            nf.view_lines(agents, {}, {}, 640.0),
             ["#3 build agent running (9 min)", "night review agent running (4 min)"],
         )
 
@@ -1386,7 +1394,7 @@ class Terminal(unittest.TestCase):
             mock.patch.object(nf, "gh_json", lambda *a: []),
         ):
             n.run()
-        beats = [x for x in n.lines if x == "#1 build agent running (0 min)"]
+        beats = [x for x in n.lines if x.startswith("#1 build agent running (0 s)")]
         self.assertGreaterEqual(len(beats), 2)
         self.assertEqual(n.agents, {})
 
@@ -1477,6 +1485,237 @@ class Terminal(unittest.TestCase):
         n.stopping = True
         with self.assertRaises(nf.Stopped):
             n.claude(1, n.wt, "x", "build")
+
+
+class LiveView(unittest.TestCase):
+    """#63: what each ticket is doing now and for how long, waits on GitHub included."""
+
+    def test_the_line_for_each_ticket_from_a_fake_state(self):
+        agents = [nf.Agent(3, "build", 100.0, None), nf.Agent(4, "fix", 0.0, None)]
+        steps = {
+            4: ("rebasing onto night/2026-12-06", 600.0),  # its fix agent runs: that line wins
+            12: ("waiting for CI on PR 31", 520.0),
+            5: ("CI green, waiting for GitHub to merge PR 30", 600.0),
+            "night": ("setting up the review", 620.0),
+            "queue": ("GitHub rate limit, retrying at 04:10", 580.0),
+        }
+        waits = {7: ("waiting for a lane (lane:math)", 0.0), 5: ("waiting for a free slot", 0.0)}
+        self.assertEqual(
+            nf.view_lines(agents, steps, waits, 640.0),
+            [
+                "#3 build agent running (9 min)",
+                "#4 fix agent running (10 min)",
+                "#5 CI green, waiting for GitHub to merge PR 30 (40 s)",
+                "#7 waiting for a lane (lane:math) (10 min)",
+                "#12 waiting for CI on PR 31 (2 min)",
+                "night setting up the review (20 s)",
+                "queue GitHub rate limit, retrying at 04:10 (1 min)",
+            ],
+        )
+
+    def test_how_long_reads_in_seconds_minutes_and_hours(self):
+        self.assertEqual(
+            [nf.elapsed(x) for x in (0, 59.9, 60, 3599, 3600, 3900)],
+            ["0 s", "59 s", "1 min", "59 min", "1 h 0 min", "1 h 5 min"],
+        )
+
+    def test_what_a_ready_ticket_that_did_not_start_waits_for(self):
+        def waits(cands, running, cap=2):
+            picks = nf.pick(cands, running, cap, "night-flow:tonight")
+            return picks, nf.queue_waits(cands, running, picks, "night-flow:tonight")
+
+        self.assertEqual(
+            waits([issue(1, "math"), issue(2, "math"), issue(3, "ui"), issue(4, "db")], {}),
+            ([1, 3], {2: "waiting for a lane (lane:math)", 4: "waiting for a free slot"}),
+        )
+        self.assertEqual(
+            waits([issue(2, solo=True), issue(3)], {1: "lane:x"}),
+            ([3], {2: "waiting to run alone"}),
+        )
+        self.assertEqual(
+            waits([issue(2), issue(3, blocked_by=[(1, "OPEN")])], {1: nf.SOLO}),
+            ([], {2: "waiting for the solo ticket to end"}),  # a blocked ticket isn't waiting
+        )
+
+    def view(self):
+        v, t = nf.View(live=False), [100.0]
+        patch = mock.patch.object(nf, "clock", lambda: t[0])
+        patch.start()
+        self.addCleanup(patch.stop)
+        return v, t
+
+    def test_a_step_keeps_its_time_until_it_changes_and_each_thread_has_its_own(self):
+        v, t = self.view()
+        v.mine(3)
+        v.step("waiting for CI on PR 9")
+        t[0] = 160.0
+        v.step("waiting for CI on PR 9")
+        other = threading.Thread(target=lambda: (v.mine(4), v.step("running setup")))
+        other.start()
+        other.join()
+        t[0] = 220.0
+        self.assertEqual(
+            v.lines([]), ["#3 waiting for CI on PR 9 (2 min)", "#4 running setup (1 min)"]
+        )
+        v.step("CI green, waiting for GitHub to merge PR 9")
+        self.assertEqual(v.lines([])[0], "#3 CI green, waiting for GitHub to merge PR 9 (0 s)")
+        v.done()
+        self.assertEqual(v.lines([]), ["#4 running setup (1 min)"])
+
+    def test_a_github_wait_shows_on_its_ticket_then_the_step_comes_back(self):
+        v, t = self.view()
+        v.mine(3)
+        v.step("waiting for CI on PR 9")
+        seen = []
+
+        def pause(seconds):
+            t[0] += seconds
+            seen.extend(v.lines([]))
+
+        reset = int(datetime.datetime(2030, 1, 1, 4, 10).timestamp())
+        answers = iter([{"code": 1, "stderr": LIMITED}, {"stdout": "[]"}])
+        with (
+            mock.patch.object(nf, "try_run", self.fake_gh(answers, reset)),
+            mock.patch.object(nf, "pause", pause),
+            mock.patch.object(nf, "now", lambda: datetime.datetime(2030, 1, 1, 4, 0)),
+            mock.patch.dict(nf.GH_WAIT, log=lambda m: None, waiting=v.waiting),
+        ):
+            nf.gh("pr", "view", "9")
+        self.assertEqual(seen, ["#3 GitHub rate limit, retrying at 04:10 (10 min)"])
+        self.assertEqual(v.lines([]), ["#3 waiting for CI on PR 9 (10 min)"])
+
+    def fake_gh(self, answers, reset):
+        def try_run(*cmd, cwd=None):
+            if cmd[1:] == ("api", "rate_limit"):
+                core = {"remaining": 0, "reset": reset}
+                return subprocess.CompletedProcess(
+                    cmd, 0, json.dumps({"resources": {"core": core}}), ""
+                )
+            a = next(answers)
+            return subprocess.CompletedProcess(
+                cmd, a.get("code", 0), a.get("stdout", ""), a.get("stderr", "")
+            )
+
+        return try_run
+
+    def test_the_pr_wait_says_ci_running_then_green_and_not_merged(self):
+        n = fix_night(requiredChecks=["test"])
+        n.view.mine(3)
+        t, seen = [0.0], []
+        pending = {**GREEN, "status": "IN_PROGRESS", "conclusion": None}
+        polls = iter([[pending], [pending], [GREEN], [GREEN], "MERGED"])
+
+        def view(*a):
+            rollup = next(polls)
+            state = "MERGED" if rollup == "MERGED" else "OPEN"
+            return {"state": state, "mergeStateStatus": "BLOCKED", "statusCheckRollup": rollup}
+
+        def pause(seconds):
+            t[0] += seconds
+            seen.extend(n.view.lines([]))
+
+        with (
+            mock.patch.object(nf, "gh_json", view),
+            mock.patch.object(nf, "clock", lambda: t[0]),
+            mock.patch.object(nf, "pause", pause),
+            mock.patch.object(nf, "POLL", 30),
+        ):
+            self.assertEqual(n.wait("https://github.com/o/r/pull/9"), ("merged", None))
+        self.assertEqual(
+            seen,
+            [
+                "#3 waiting for CI on PR 9 (30 s)",
+                "#3 waiting for CI on PR 9 (1 min)",
+                "#3 CI green, waiting for GitHub to merge PR 9 (30 s)",
+                "#3 CI green, waiting for GitHub to merge PR 9 (1 min)",
+            ],
+        )
+
+    def test_a_usage_limit_wait_shows_on_its_ticket(self):
+        n = fix_night()
+        n.lock, n.paused_until, n.deadline = threading.Lock(), None, None
+        n.view.mine(2)
+        clock = [datetime.datetime(2026, 12, 7, 4, 0)]
+        seen = []
+
+        def pause(seconds):
+            clock[0] += datetime.timedelta(seconds=seconds)
+            seen.extend(n.view.lines([]))
+
+        with (
+            mock.patch.object(nf, "now", lambda: clock[0]),
+            mock.patch.object(nf, "pause", pause),
+            mock.patch.object(nf, "clock", lambda: 0.0),
+        ):
+            n.wait_for_usage("#2 build", datetime.datetime(2026, 12, 7, 4, 5))
+        self.assertEqual(set(seen), {"#2 usage limit, retrying at 04:05 (0 s)"})
+        self.assertEqual(n.view.lines([]), [])
+
+    def test_on_a_terminal_the_view_is_redrawn_in_place_below_the_log_lines(self):
+        v, out = nf.View(live=True), io.StringIO()
+        with contextlib.redirect_stdout(out):
+            v.draw(["#1 build agent running (2 min)"])
+            v.print("21:00:00 #2 merged")
+            v.draw([])
+        self.assertEqual(
+            out.getvalue(),
+            "now:\n  #1 build agent running (2 min)\n"
+            "\r\x1b[2A\x1b[J21:00:00 #2 merged\nnow:\n  #1 build agent running (2 min)\n"
+            "\r\x1b[2A\x1b[J",
+        )
+
+    def test_a_live_line_is_cut_to_the_terminal_width(self):
+        v, out = nf.View(live=True), io.StringIO()
+        size = os.terminal_size((30, 10))
+        with (
+            contextlib.redirect_stdout(out),
+            mock.patch.object(nf.shutil, "get_terminal_size", lambda: size),
+        ):
+            v.draw(["#1 " + "x" * 60])
+        self.assertEqual(out.getvalue().splitlines(), ["now:", "  #1 " + "x" * 24])
+
+    def test_piped_output_gets_plain_lines_only(self):
+        self.assertFalse(nf.on_tty(io.StringIO()))
+        v, out = nf.View(live=False), io.StringIO()
+        with contextlib.redirect_stdout(out):
+            v.draw(["#1 build agent running (2 min)"])
+            v.print("21:00:00 #2 merged")
+        self.assertEqual(out.getvalue(), "21:00:00 #2 merged\n")
+
+    def night(self, live):
+        n = Terminal.night(Terminal(), ())
+        del n.log  # the real one: night.log and the terminal
+        n.view = nf.View(live=live)
+        n.view.mine(5)
+        n.view.step("waiting for CI on PR 9")
+        return n
+
+    def beat(self, n, seconds):
+        done, out = threading.Event(), io.StringIO()
+        with (
+            contextlib.redirect_stdout(out),
+            mock.patch.object(nf, "HEARTBEAT", 0.05),
+            mock.patch.object(nf, "VIEW_EVERY", 0.01),
+        ):
+            beat = threading.Thread(target=n.heartbeat, args=(done,))
+            beat.start()
+            time.sleep(seconds)
+            done.set()
+            beat.join()
+        return out.getvalue(), (n.state / "night.log").read_text()
+
+    def test_piped_a_github_wait_gets_heartbeat_lines_like_an_agent(self):
+        out, log = self.beat(self.night(live=False), 0.2)
+        self.assertIn("#5 waiting for CI on PR 9 (0 s)", out)
+        self.assertEqual(out, log)  # the terminal and night.log: the same plain lines
+
+    def test_on_a_terminal_night_log_keeps_plain_lines_only(self):
+        out, log = self.beat(self.night(live=True), 0.2)
+        self.assertIn("now:\n  #5 waiting for CI on PR 9 (0 s)\n", out)
+        self.assertTrue(out.endswith("\x1b[J"))  # cleared at the end
+        self.assertIn("#5 waiting for CI on PR 9 (0 s)", log)
+        self.assertNotIn("\x1b", log)
+        self.assertNotIn("now:", log)
 
 
 FAKE_GH = """
@@ -1584,7 +1823,7 @@ class GitHubErrors(FakeGh):
 
     def test_a_rate_limit_past_the_deadline_stops_the_night(self):
         self.answers({"code": 1, "stderr": LIMITED}, reset_in=90)
-        night = nf.Night.__new__(nf.Night)
+        night = bare_night()
         night.cfg, night.deadline = {"deadline": "05:00"}, self.T0 + datetime.timedelta(hours=1)
         nf.GH_WAIT["too_late"] = night.too_late
         with self.assertRaises(nf.NightStop) as e:
@@ -1596,7 +1835,7 @@ class GitHubErrors(FakeGh):
 
     def test_a_short_wait_is_fine_even_past_the_deadline(self):
         # a running ticket finishes after the deadline: a minute's secondary limit must not stop it
-        night = nf.Night.__new__(nf.Night)
+        night = bare_night()
         night.cfg, night.deadline = {"deadline": "03:00"}, self.T0 - datetime.timedelta(hours=1)
         self.assertIsNone(night.too_late(self.T0 + datetime.timedelta(minutes=1)))
         self.assertIn(
@@ -1604,7 +1843,7 @@ class GitHubErrors(FakeGh):
         )
 
     def test_with_no_deadline_a_wait_of_up_to_five_hours_is_fine(self):
-        night = nf.Night.__new__(nf.Night)
+        night = bare_night()
         night.cfg, night.deadline = {}, None
         self.assertIsNone(night.too_late(self.T0 + datetime.timedelta(hours=5)))
         self.assertIn("more than 5 h", night.too_late(self.T0 + datetime.timedelta(hours=6)))
