@@ -20,7 +20,7 @@ The **Kind** column says what does each step:
 | Step | What happens | Kind |
 |---|---|---|
 | `/night-flow:prep` | Reads the `ready-for-agent` tickets, checks each one, grills you on what's open, posts your answers and the `## night-flow notes` comment, sets lanes by the files each ticket touches. | LLM, with you |
-| Tonight's set | You OK the set and its size; only then prep adds `night-flow:tonight` and `lane:*`. | you |
+| Tonight's set | You OK the set and its size; only then prep adds the night's `label` and `lane:*`. | you |
 | `! night-flow setup` (once) | Writes a `night-flow` launcher to `~/.local/bin` that runs the newest installed version. | deterministic |
 
 ### Start of the night (`night-flow start`)
@@ -251,7 +251,7 @@ In a Claude session in the target repo: `/night-flow:prep`. It is the gate: only
 - It grills you on everything open (Matt Pocock's `grilling` skill if you have it) and posts your answers as issue comments, which the night's agents read.
 - It posts the shared decisions (conventions, shared errors, what a missing record returns, where shared lookups live) as a short comment on the spec issue whose first line is `## night-flow notes`. The script writes the latest such comment from someone with write access to `.night-flow/notes.md` for every agent of a ticket under that spec. The review and its fix agent get the spec and notes of the night's first spec.
 - It sets lanes by the files each ticket will likely edit: tickets that share a file share a lane and run one after another, the rest run in parallel, with one line of why per lane.
-- It proposes tonight's set (you decide its size; it lists what it leaves out and why), and on your OK labels them `night-flow:tonight` and `lane:*`, then prints the start command, `night-flow start`, with `! night-flow setup` before it if the short command isn't installed yet.
+- It proposes tonight's set (you decide its size; it lists what it leaves out and why), and on your OK labels them with the night's `label` and `lane:*`, then prints the start command, `night-flow start`, with `! night-flow setup` before it if the short command isn't installed yet. After that, nothing needs you until morning.
 
 ## Morning
 
