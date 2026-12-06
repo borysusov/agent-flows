@@ -86,6 +86,8 @@ ISSUE_POLL = 300  # seconds between new-issue checks, and between queue re-reads
 GH_TRIES = 3  # tries of a gh command that fails on a network error or a GitHub 5xx
 GH_BACKOFF = 5  # seconds before the 2nd try, doubled before each later one
 LIMIT_WAITS = 5  # rate-limit waits for one gh command before the night stops
+USAGE_WAITS = 3  # usage-limit waits for one agent run before the night stops
+LIMIT_GRACE = datetime.timedelta(minutes=5)  # a wait this short is fine even past the deadline
 SECONDARY_WAIT = 60  # seconds to wait out a secondary rate limit, which has no reset time
 MAX_WAIT = datetime.timedelta(hours=5)  # with no `deadline`, the longest wait for a limit to reset
 USAGE_MARGIN = datetime.timedelta(minutes=1)  # after a usage limit's reset, before the run again
@@ -326,6 +328,7 @@ def hit_budget(data):
 
 
 def run_text(data):
+    """A claude -p result's message and errors, as one string."""
     return f"{data.get('result') or ''} {' '.join(map(str, data.get('errors') or []))}"
 
 
@@ -466,6 +469,7 @@ def required_checks(rollup, required):
                 "NEUTRAL": "pass",
                 "SKIPPED": "pass",
                 "CANCELLED": "cancel",
+                "STALE": None,  # superseded, as gh pr checks treats it: pending
             }.get(c.get("conclusion"), "fail")
             link = c.get("detailsUrl")
         out.append({"name": name, "bucket": bucket or "pending", "link": link or ""})
@@ -598,7 +602,10 @@ class Night:
 
     def too_late(self, at):
         """Why waiting until `at` for a limit to reset would end the night instead (the tail of
-        a reason), or None. With no deadline, a wait of up to MAX_WAIT is fine."""
+        a reason), or None. With no deadline, a wait of up to MAX_WAIT is fine; a wait of up to
+        LIMIT_GRACE always is, so a running ticket can still finish after the deadline."""
+        if at - now() <= LIMIT_GRACE:
+            return None
         if self.deadline:
             return f", after the deadline {self.cfg['deadline']}" if at > self.deadline else None
         hours = int(MAX_WAIT.total_seconds() // 3600)
@@ -739,16 +746,11 @@ class Night:
     def crashed(self, e):
         """An unexpected error in the queue loop: its traceback goes to night.log, not the
         terminal; the agents stop, the tickets in flight stop with the label, the report says why."""
-        with self.lock:
-            self.stopping = True
-            agents = list(self.agents.values())
-            flight = sorted(self.running)
-        for a in agents:
-            stop_agent(a.process)
-        log = self.state / "night.log"
-        with self.lock, open(log, "a") as f:
+        _, flight = self.halt()
+        with self.lock, open(self.state / "night.log", "a") as f:
             f.write("".join(traceback.format_exception(type(e), e, e.__traceback__)))
-        reason = f"unexpected error: {str(e)[-300:]} (traceback in {log})"
+        # no full path: the reason also goes into comments on the issues
+        reason = f"unexpected error: {str(e)[-300:]} (traceback in night.log)"
         self.stop_night(reason)
         for n in flight:
             self.skip(
@@ -765,16 +767,21 @@ class Night:
             for line in heartbeat_lines(agents, time.monotonic()):
                 self.log(line)
 
+    def halt(self):
+        """Start no new agent and stop the running ones; return them and the tickets in flight."""
+        with self.lock:
+            self.stopping = True
+            agents = list(self.agents.values())
+            flight = sorted(self.running)
+        for a in agents:
+            stop_agent(a.process)
+        return agents, flight
+
     def stopped_by_you(self):
         """After Ctrl+C: stop the agents, mark the tickets in flight stopped, say what's next."""
         old = signal.signal(signal.SIGINT, signal.SIG_IGN)  # a second Ctrl+C can't cut this short
         try:
-            with self.lock:
-                self.stopping = True
-                agents = list(self.agents.values())
-                flight = sorted(self.running)
-            for a in agents:
-                stop_agent(a.process)
+            agents, flight = self.halt()
             self.log("Stopped by you")
             for n in flight:
                 self.record(n, status="stopped", reason="stopped by you")
@@ -1270,7 +1277,7 @@ class Night:
         - anything else (signed out, a crash): RuntimeError, and work() stops the night."""
         cmd = agent_cmd(self.cfg, prompt, kind, wt, schema)
         label = f"#{n} {kind}" if isinstance(n, int) else f"{n} {kind}"
-        for _ in range(LIMIT_WAITS):
+        for _ in range(USAGE_WAITS):
             r = self.agent_run(n, kind, label, wt, cmd)
             try:
                 data = json.loads(r.stdout)
@@ -1292,7 +1299,7 @@ class Night:
                 if not hit_usage_limit(data):
                     raise RuntimeError(f"claude -p failed: {run_text(data).strip()[-500:]}")
             self.wait_for_usage(label, usage_reset(data, now()))
-        raise NightStop(f"usage limit: {label} still refused after {LIMIT_WAITS} waits")
+        raise NightStop(f"usage limit: {label} still refused after {USAGE_WAITS} waits")
 
     def wait_for_usage(self, label, at):
         """A run hit the subscription's usage limit: wait for the reset (no new ticket starts
@@ -1387,7 +1394,12 @@ class Night:
         rerun, stale, deadline = False, set(), clock() + CI_TIMEOUT
         last, since, nudged = None, clock(), False
         while clock() < deadline:
+            if self.stopping:  # Ctrl+C or a crash: this ticket is already marked stopped
+                raise Stopped
+            asked = clock()
             v = gh_json("pr", "view", pr, "--json", "state,mergeStateStatus,statusCheckRollup")
+            if clock() - asked > NUDGE_AFTER:  # a rate-limit wait: the PR wasn't watched meanwhile
+                last = None
             if v["state"] == "MERGED":
                 return "merged", None
             if v["state"] == "CLOSED":
@@ -1408,21 +1420,26 @@ class Night:
                 stale |= {c["link"] for c in failed}
                 rerun = True
                 self.log(f"{pr} CI red ({names(failed)}), re-running once")
-            now_state = (v["mergeStateStatus"], sorted(tuple(c.values()) for c in live))
-            if now_state != last:
-                last, since = now_state, clock()
+            pr_state = (v["mergeStateStatus"], sorted(tuple(c.values()) for c in live))
+            if pr_state != last:
+                last, since = pr_state, clock()
             green = set(required) <= {c["name"] for c in live} and all(
                 c["bucket"] == "pass" for c in live
             )
-            idle = clock() - since
-            if green and v["mergeStateStatus"] == "CLEAN" and not nudged and idle >= NUDGE_AFTER:
+            unchanged = clock() - since
+            if (
+                green
+                and v["mergeStateStatus"] == "CLEAN"
+                and not nudged
+                and unchanged >= NUDGE_AFTER
+            ):
                 nudged = True
                 self.log(
                     f"PR {pr.rsplit('/', 1)[-1]} green and clean but not merged after "
                     f"{NUDGE_AFTER} s, merging"
                 )
                 gh_quiet("pr", "merge", pr, "--rebase")
-            elif green and idle >= STALL_LIMIT:
+            elif green and unchanged >= STALL_LIMIT:
                 return "stop", (
                     f"{pr} not merged: checks green, merge state {v['mergeStateStatus']}, "
                     f"nothing changed for {STALL_LIMIT // 60} min"
