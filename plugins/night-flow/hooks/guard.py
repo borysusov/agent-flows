@@ -33,7 +33,13 @@ def in_night(data, environ=None):
     return False
 
 
-PROTECTED = re.compile(r"^(\+?)(refs/heads/)?(main|night/.+)$")
+UNKNOWN_DEFAULT = ["main", "master"]  # protected when origin's HEAD doesn't say (#185)
+
+
+def protected(dst, defaults):
+    """`dst` (a push's destination) is the default branch or a night branch."""
+    name = re.sub(r"^\+?(refs/heads/)?", "", dst)
+    return name in defaults or name.startswith("night/")
 
 
 def _git_sub(tokens):
@@ -44,7 +50,7 @@ def _git_sub(tokens):
     return (tokens[i], tokens[i + 1 :]) if i < len(tokens) else (None, [])
 
 
-def _segment_reason(tokens):
+def _segment_reason(tokens, defaults):
     if not tokens:
         return None
     if tokens[:3] == ["gh", "pr", "merge"] and "--admin" in tokens:
@@ -56,8 +62,9 @@ def _segment_reason(tokens):
         return "git reset --hard loses work; stop and report instead."
     if sub in ("merge", "pull"):
         for a in args:
-            if re.fullmatch(r"(\w+/)?main|refs/heads/main", a):
-                return "Do not merge main into a branch; rebase onto the base branch instead."
+            name = re.sub(r"^(refs/heads/|refs/remotes/\w+/|\w+/)", "", a)
+            if name in defaults:
+                return f"Do not merge {name} into a branch; rebase onto the base branch instead."
     if sub == "push":
         force = any(a in ("-f", "--force") or a.startswith("--force-with-lease") for a in args)
         refs = [a for a in args if not a.startswith("-")][1:]  # first non-flag is the remote
@@ -69,7 +76,7 @@ def _segment_reason(tokens):
             return "Force push without a branch name; name the branch explicitly."
         for r in refs:
             dst = r.split(":")[-1]
-            if PROTECTED.match(dst):
+            if protected(dst, defaults):
                 return f"Force push to protected branch {dst.lstrip('+')} is blocked."
     return None
 
@@ -82,9 +89,11 @@ def _segments(command):
             yield seg.split()
 
 
-def reason(command):
+def reason(command, defaults=None):
+    """Why a night must not run `command`, or None. `defaults`: the repo's default branch, in
+    a list; with None, main and master."""
     for tokens in _segments(command):
-        r = _segment_reason(tokens)
+        r = _segment_reason(tokens, defaults or UNKNOWN_DEFAULT)
         if r:
             return r
     return None
@@ -168,26 +177,34 @@ def _git(cwd, *args):
     return r.stdout.strip() if r.returncode == 0 else ""
 
 
+def default_branches(cwd):
+    """The repo's default branch, from origin's HEAD, in a list; main and master when git
+    doesn't say."""
+    default = _git(cwd, "symbolic-ref", "--short", "refs/remotes/origin/HEAD").split("/", 1)[-1]
+    return [default] if default else list(UNKNOWN_DEFAULT)
+
+
 def prep_reason(data):
-    """In a prep session, a push to the default branch (origin's HEAD, else main)."""
+    """In a prep session, a push to the default branch (origin's HEAD, else main or master)."""
     command = data.get("tool_input", {}).get("command", "")
     if "push" not in command or not in_prep(data.get("transcript_path")):
         return None
     cwd = data.get("cwd") or None
-    default = _git(cwd, "symbolic-ref", "--short", "refs/remotes/origin/HEAD").split("/", 1)[-1]
-    default = default or "main"
-    if pushes_to(command, default, _git(cwd, "symbolic-ref", "--short", "HEAD")):
-        return (
-            f"Prep never pushes to the default branch ({default}); put the change on a branch "
-            "and open a PR for the owner to merge."
-        )
+    current = _git(cwd, "symbolic-ref", "--short", "HEAD")
+    for default in default_branches(cwd):
+        if pushes_to(command, default, current):
+            return (
+                f"Prep never pushes to the default branch ({default}); put the change on a "
+                "branch and open a PR for the owner to merge."
+            )
     return None
 
 
 if __name__ == "__main__":
     data = json.load(sys.stdin)
     command = data.get("tool_input", {}).get("command", "")
-    r = (reason(command) if in_night(data) else None) or prep_reason(data)
+    night = in_night(data) and reason(command, default_branches(data.get("cwd") or None))
+    r = night or prep_reason(data)
     if r:
         print(f"night-flow guard: {r}", file=sys.stderr)
         sys.exit(2)

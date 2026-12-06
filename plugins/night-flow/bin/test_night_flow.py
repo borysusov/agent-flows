@@ -2086,8 +2086,11 @@ class PrBody(unittest.TestCase):
         self.assertEqual(nf.DEFAULTS["assetsBranch"], "night-flow-assets")
         for good in ("x", "assets/pr"):
             self.assertIsNone(nf.config_error({**nf.DEFAULTS, "assetsBranch": good}), good)
-        for bad in ("", "a..b", "has space", "main", "night/x", "ticket/1-x", 5, None):
+        for bad in ("", "a..b", "has space", "main", "master", "night/x", "ticket/1-x", 5, None):
             self.assertIsNotNone(nf.config_error({**nf.DEFAULTS, "assetsBranch": bad}), bad)
+        # #185: never the repo's default branch, whatever its name
+        self.assertIsNone(nf.assets_error("trunk"))
+        self.assertIn("trunk", nf.assets_error("trunk", "trunk"))
 
 
 class TicketReview(unittest.TestCase):
@@ -5056,6 +5059,7 @@ class RepoAndHome(GhClock):
         for p in (
             patch_all("repo_top", lambda: self.top),
             patch_all("awake_problem", lambda *a: None),  # a Linux runner has no caffeinate
+            patch_all("laptop_problem", lambda *a: None),  # nor a battery; a Mac may
             mock.patch.object(nf.os, "chdir", lambda path: None),
             mock.patch.object(nf.Path, "home", lambda: self.home),
         ):
@@ -5752,6 +5756,19 @@ class Guard(unittest.TestCase):
         for cmd in self.allowed:
             self.assertIsNone(guard.reason(cmd), cmd)
 
+    def test_the_repos_default_branch_is_protected_not_only_main(self):
+        # #185: a trunk or master repo's default branch, from origin's HEAD
+        for cmd in ("git merge origin/trunk", "git pull origin trunk", "git push -f origin trunk"):
+            self.assertIsNotNone(guard.reason(cmd, ["trunk"]), cmd)
+        self.assertIsNone(guard.reason("git push -f origin main", ["trunk"]))
+        for cmd in ("git merge master", "git push --force origin master"):  # unknown: both
+            self.assertIsNotNone(guard.reason(cmd), cmd)
+        top = Path(tempfile.mkdtemp())
+        git("init", "-q", "-b", "trunk", cwd=top)
+        self.assertEqual(guard.default_branches(str(top)), ["main", "master"])
+        git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk", cwd=top)
+        self.assertEqual(guard.default_branches(str(top)), ["trunk"])
+
 
 class GuardHook(unittest.TestCase):
     """The real hook interface: JSON on stdin, exit code 2 blocks, 0 allows. The night's rules
@@ -6261,6 +6278,12 @@ class PreFlight(unittest.TestCase):
         self.assertEqual(nf.ci_workflows("o/app", FakeGitHub({"actions/workflows": DYNAMIC})), 0)
         self.assertEqual(nf.ci_workflows("o/app", FakeGitHub({"actions/workflows": CI})), 1)
 
+    def test_an_assets_branch_that_is_the_default_branch_stops(self):
+        n = self.night()
+        n.default, n.cfg["assetsBranch"] = "trunk", "trunk"
+        (line,) = self.stops(n)
+        self.assertIn("the default branch (trunk)", line)
+
     def test_claude_signed_out_stops_before_any_agent(self):
         def out(*cmd, **k):
             return '{"loggedIn": false}' if cmd[0] == "claude" else signed_in(*cmd, **k)
@@ -6432,6 +6455,18 @@ class PreFlight(unittest.TestCase):
             else:
                 self.assertEqual(lines[-1], "ready: a night would start from master")
             self.assertFalse(any("--method" in c or "create" in c for c in github.calls))
+
+    def test_a_mac_laptop_warns_about_the_lid(self):
+        def pmset(out):
+            return lambda *cmd: out if cmd[0] == "pmset" else signed_in(*cmd)
+
+        laptop = "Now drawing from 'AC Power'\n -InternalBattery-0 (id=1)\t100%; charged"
+        self.assertIn("keep the lid open", nf.laptop_problem("darwin", pmset(laptop)))
+        self.assertIsNone(nf.laptop_problem("darwin", pmset("Now drawing from 'AC Power'")))
+        self.assertIsNone(nf.laptop_problem("linux", pmset(laptop)))
+        self.assertIsNone(nf.laptop_problem("darwin", signed_in))  # pmset failed: no guess
+        lines = nf.warning_lines("night/x", "main", 0, pmset(laptop), "darwin", lambda c: "/x")
+        self.assertTrue(any("keep the lid open" in line for line in lines))
 
     def test_no_keep_awake_warns(self):
         self.assertIn("nothing keeps", nf.awake_problem("linux", lambda name: None))
