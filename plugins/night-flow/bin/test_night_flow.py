@@ -2603,7 +2603,7 @@ class Board(unittest.TestCase):
                 f"✓ #11 {PR}31  Login page  14m 00s · $2.10",
                 "✗ #12 Fix totals  9m 00s · $0.80",
                 "    agent says question: Which?",
-                "    kept for the morning (worktree and branch); unassign #12 to retry it",
+                "    the next night redoes it from the start",
             ],
         )
 
@@ -2822,9 +2822,7 @@ class EveryStateOnTheBoard(unittest.TestCase):
         block = rows[rows.index("✗ #12 Size") + 1 :]
         self.assertEqual(" ".join(x.strip() for x in block[:3]), self.LONG)
         self.assertTrue(all(len(x) <= 80 for x in block))
-        self.assertEqual(
-            block[3], "    kept for the morning (worktree and branch); unassign #12 to retry it"
-        )
+        self.assertEqual(block[3], "    the next night redoes it from the start")
 
     def test_a_reason_longer_than_three_lines_points_to_the_report(self):
         rows = self.board((nf.Ticket(12, "Size", "stopped", reason="gate output " * 40),))
@@ -3093,11 +3091,15 @@ class NeverDieSilently(unittest.TestCase):
 
 
 class ClearWorktrees(unittest.TestCase):
-    def test_the_night_end_removes_worktrees_but_a_stopped_tickets(self):
+    def test_the_night_end_removes_worktrees_but_one_stopped_by_you(self):
         n = bare_night()
         n.state = Path(tempfile.mkdtemp())
-        n.results = {"1": {"status": "merged"}, "2": {"status": "stopped"}}
-        for name in ("1", "2", "review"):
+        n.results = {
+            "1": {"status": "merged"},
+            "2": {"status": "stopped", "reason": nf.BY_YOU},
+            "3": {"status": "stopped", "reason": "CI still red"},
+        }
+        for name in ("1", "2", "3", "review"):
             (n.state / "wt" / name / "node_modules").mkdir(parents=True)
         git = mock.Mock()
         with mock.patch.object(nf, "try_run", git):
@@ -3123,10 +3125,111 @@ class ClearWorktrees(unittest.TestCase):
         n.state = Path(tempfile.mkdtemp())
         n.results, n.stops = {}, []
         order = []
+        n.clean_stopped = lambda: order.append("clean")
         n.clear_worktrees = lambda: order.append("clear")
         with mock.patch.object(nf, "render_report", lambda state: order.append("report") or ""):
             n.finish()
-        self.assertEqual(order, ["clear", "report"])
+        self.assertEqual(order, ["clean", "clear", "report"])
+
+
+class CleanStopped(unittest.TestCase):
+    """#113: at the night's end every stopped ticket is undone, so the next night redoes it."""
+
+    def night(self, results):
+        n = fix_night()
+        n.state = Path(tempfile.mkdtemp())
+        n.results, n.stops = results, []
+        n.warn = n.log = lambda *a, **k: None
+        n.github = mock.Mock()
+        n.github.json = lambda *a, **k: {"state": "OPEN"}
+        return n
+
+    def test_a_ticket_with_a_pr_and_one_with_only_a_worktree_are_both_undone(self):
+        n = self.night(
+            {
+                "4": {
+                    "status": "stopped",
+                    "reason": "CI still red",
+                    "pr": "https://pr/9",
+                    "branch": "ticket/4-a",
+                },
+                "5": {"status": "stopped", "reason": "tests failed", "branch": "ticket/5-b"},
+                "6": {"status": "merged", "branch": "ticket/6-c"},
+            }
+        )
+        for k in ("4", "5"):
+            (n.state / "wt" / k).mkdir(parents=True)
+        git = mock.Mock()
+        with mock.patch.object(nf, "try_run", git):
+            n.clean_stopped()
+        calls = [c.args for c in n.github.quiet.call_args_list]
+        self.assertIn(("pr", "close", "https://pr/9", "--delete-branch"), calls)
+        for k in ("4", "5"):
+            self.assertIn(("issue", "edit", k, "--remove-assignee", "@me"), calls)
+            self.assertFalse((n.state / "wt" / k).exists())
+        self.assertIn(
+            mock.call("git", "push", "origin", "--delete", "ticket/5-b"), git.call_args_list
+        )
+        self.assertIn(mock.call("git", "branch", "-D", "ticket/4-a"), git.call_args_list)
+        self.assertNotIn(("issue", "edit", "6", "--remove-assignee", "@me"), calls)
+        saved = json.loads((n.state / "results.json").read_text())
+        self.assertEqual((saved["4"]["status"], saved["4"]["cleaned"]), ("stopped", True))
+        self.assertTrue(saved["5"]["cleaned"])
+        # the next night's candidate check finds no branch and no assignee: the ticket is ready
+        c = {
+            "number": 5,
+            "state": "OPEN",
+            "labels": ["night"],
+            "assignees": [],
+            "blockedBy": [],
+            "has_branch": False,
+        }
+        self.assertIsNone(nf.not_ready(c, {}, "night"))
+
+    def test_a_ticket_stopped_by_you_is_kept_for_resume(self):
+        n = self.night({"4": {"status": "stopped", "reason": nf.BY_YOU, "branch": "ticket/4-a"}})
+        (n.state / "wt" / "4").mkdir(parents=True)
+        with mock.patch.object(nf, "try_run", mock.Mock()) as git:
+            n.clean_stopped()
+        n.github.quiet.assert_not_called()
+        git.assert_not_called()
+        self.assertTrue((n.state / "wt" / "4").exists())
+
+    def test_a_cleaned_ticket_is_not_undone_twice(self):
+        n = self.night({"4": {"status": "stopped", "reason": "x", "cleaned": True, "branch": "b"}})
+        with mock.patch.object(nf, "try_run", mock.Mock()) as git:
+            n.clean_stopped()
+        n.github.quiet.assert_not_called()
+        git.assert_not_called()
+
+    def test_ctrl_c_cleans_the_stopped_tickets_but_not_the_ones_in_flight(self):
+        n = self.night(
+            {
+                "4": {"status": "stopped", "reason": "CI still red", "branch": "ticket/4-a"},
+                "5": {"status": "running", "branch": "ticket/5-b"},
+            }
+        )
+        n.halt = lambda: ([], [5])
+        n.view = nf.View(live=False)
+        with (
+            mock.patch.object(nf, "try_run", mock.Mock()),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            n.stopped_by_you()
+        saved = json.loads((n.state / "results.json").read_text())
+        self.assertTrue(saved["4"]["cleaned"])
+        self.assertEqual((saved["5"]["reason"], saved["5"].get("cleaned")), (nf.BY_YOU, None))
+
+    def test_the_report_says_the_next_night_redoes_it(self):
+        state = night_state(
+            {
+                "4": {"title": "a", "status": "stopped", "reason": "CI still red", "cleaned": True},
+                "5": {"title": "b", "status": "stopped", "reason": nf.BY_YOU},
+            }
+        )
+        report = nf.render_report(state)
+        self.assertIn("CI still red; the next night redoes it", report)
+        self.assertIn(f"{nf.BY_YOU}; `night-flow start --resume` runs it again", report)
 
 
 def night_state(results=None, log=(), runs=None, snapshot=None, fix=None):
