@@ -1,5 +1,6 @@
 """Run: python3 -m unittest discover -s plugins/night-flow/bin"""
 
+import datetime
 import importlib.machinery
 import importlib.util
 import json
@@ -670,6 +671,53 @@ class TestWriterSwitch(unittest.TestCase):
     def test_test_writer_must_be_true_or_false(self):
         self.assertIsNotNone(nf.config_error({**nf.DEFAULTS, "testWriter": "no"}))
         self.assertIsNone(nf.config_error({**nf.DEFAULTS, "testWriter": False}))
+
+
+class Deadline(unittest.TestCase):
+    def at(self, h, m, day=7):
+        return datetime.datetime(2026, 12, day, h, m)
+
+    def test_the_deadline_is_the_next_such_time_after_the_start(self):
+        self.assertEqual(nf.deadline_at("07:00", self.at(22, 0, day=6)), self.at(7, 0))
+        self.assertEqual(nf.deadline_at("07:00", self.at(1, 30)), self.at(7, 0))
+
+    def night(self, deadline, clock):
+        n = Waiting.night(Waiting(), [1, 2, 3])
+        (n.state / "snapshot.json").write_text(json.dumps({"tickets": [1, 2, 3]}))
+        if deadline:
+            n.cfg["deadline"] = deadline
+
+        def build_ticket(i):  # the ticket takes until past 07:00
+            clock[0] = self.at(7, 5)
+            n.record(i["number"], title=f"t{i['number']}", status="merged")
+
+        n.build_ticket = build_ticket
+        with (
+            mock.patch.object(nf, "now", lambda: clock[0]),
+            mock.patch.object(nf, "gh_json", lambda *a: []),
+            mock.patch.object(nf, "POLL", 0.05),
+        ):
+            n.run()
+        return n
+
+    def test_after_the_deadline_no_new_ticket_starts_the_running_one_finishes(self):
+        n = self.night("07:00", [self.at(6, 50)])
+        self.assertEqual(sorted(k for k in n.results if k != "_night"), ["1"])
+        self.assertEqual(n.results["1"]["status"], "merged")
+        self.assertEqual(len(n.reviewed), 1)  # the review still runs
+        report = nf.render_report(n.state)
+        self.assertIn("## Not started: deadline (2)\n- #2, #3", report)
+
+    def test_no_deadline_behaviour_unchanged(self):
+        n = self.night(None, [self.at(6, 50)])
+        self.assertEqual(sorted(k for k in n.results if k != "_night"), ["1", "2", "3"])
+        self.assertNotIn("deadline", nf.render_report(n.state))
+
+    def test_deadline_must_be_hh_mm(self):
+        for bad in ("7", "7:00", "24:00", "07:60", 7, True):
+            self.assertIsNotNone(nf.config_error({**nf.DEFAULTS, "deadline": bad}), bad)
+        for ok in (None, "07:00", "23:59"):
+            self.assertIsNone(nf.config_error({**nf.DEFAULTS, "deadline": ok}), ok)
 
 
 class Guard(unittest.TestCase):
