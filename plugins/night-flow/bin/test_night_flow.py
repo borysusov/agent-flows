@@ -5630,25 +5630,63 @@ class Guard(unittest.TestCase):
 
 
 class GuardHook(unittest.TestCase):
-    """The real hook interface: JSON on stdin, exit code 2 blocks, 0 allows."""
+    """The real hook interface: JSON on stdin, exit code 2 blocks, 0 allows. The night's rules
+    hold only for a night agent or inside a night's worktree (#122)."""
 
-    def run_hook(self, command):
+    NIGHT_ONLY = ("git pull origin main", "git merge origin/main", "git reset --hard")
+
+    def run_hook(self, command, cwd=None, agent=False):
+        env = {k: v for k, v in os.environ.items() if k != nf.RUN_MARK}
+        if agent:
+            env[nf.RUN_MARK] = "night-3-build-1"
+        data = {"tool_input": {"command": command}, **({"cwd": str(cwd)} if cwd else {})}
         return subprocess.run(
             [sys.executable, str(HERE.parent / "hooks" / "guard.py")],
             check=False,
-            input=json.dumps({"tool_input": {"command": command}}),
+            input=json.dumps(data),
             capture_output=True,
             text=True,
+            env=env,
+            cwd=tempfile.mkdtemp(),
         )
 
-    def test_block_exits_2_with_reason_on_stderr(self):
-        for cmd in ("git reset --hard", "gh pr merge 5 --admin", "git push --force origin main"):
-            p = self.run_hook(cmd)
+    def night_folder(self):
+        """A night's folder as night-flow lays it out: <home>/.night-flow/<repo>/<night>."""
+        night = Path(tempfile.mkdtemp()) / nf.HOME_DIR / "o-app" / "2026-12-06"
+        (night / "wt" / "3" / "src").mkdir(parents=True)
+        return night
+
+    def test_a_night_agent_is_blocked_with_the_reason_on_stderr(self):
+        for cmd in (*self.NIGHT_ONLY, "gh pr merge 5 --admin", "git push --force origin main"):
+            p = self.run_hook(cmd, agent=True)
             self.assertEqual(p.returncode, 2, cmd)
             self.assertIn("night-flow guard", p.stderr)
+        self.assertEqual(self.run_hook("git status", agent=True).returncode, 0)
 
-    def test_allowed_exits_0(self):
-        self.assertEqual(self.run_hook("git status").returncode, 0)
+    def test_inside_a_night_worktree_it_is_blocked(self):
+        night = self.night_folder()
+        for cwd in (night / "wt" / "3", night / "wt" / "3" / "src", night / "wt" / "review"):
+            for cmd in self.NIGHT_ONLY:
+                self.assertEqual(self.run_hook(cmd, cwd=cwd).returncode, 2, (cmd, cwd))
+
+    def test_in_night(self):
+        night = self.night_folder()
+        self.assertTrue(guard.in_night({}, {nf.RUN_MARK: "x"}))
+        self.assertTrue(guard.in_night({"cwd": str(night / "wt" / "3" / "src")}, {}))
+        self.assertFalse(guard.in_night({"cwd": str(night)}, {}))
+        self.assertFalse(guard.in_night({"cwd": tempfile.mkdtemp()}, {}))
+
+    def test_the_hook_and_the_script_agree_on_what_a_night_is(self):
+        self.assertEqual((guard.RUN_MARK, guard.HOME_DIR), (nf.RUN_MARK, nf.HOME_DIR))
+
+    def test_any_other_session_is_unaffected(self):
+        repo = Path(tempfile.mkdtemp())
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        night = self.night_folder()
+        # an unrelated repo, a plain session in the night's own repo, the night's state folder
+        for cwd in (repo, None, night, night.parent):
+            for cmd in (*self.NIGHT_ONLY, "git push --force origin main"):
+                self.assertEqual(self.run_hook(cmd, cwd=cwd).returncode, 0, (cmd, cwd))
 
 
 def transcript(*entries):
@@ -5727,6 +5765,7 @@ class PrepPush(unittest.TestCase):
             input=json.dumps(data),
             capture_output=True,
             text=True,
+            env={k: v for k, v in os.environ.items() if k != nf.RUN_MARK},  # a plain session
         )
 
     def test_the_hook_blocks_it_only_in_prep(self):

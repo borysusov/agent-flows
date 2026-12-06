@@ -1,16 +1,37 @@
 #!/usr/bin/env python3
-"""PreToolUse hook for Bash: block a few git/gh commands no agent should run.
+"""PreToolUse hook for Bash: block a few git/gh commands no night agent should run.
 
-Reads the hook JSON on stdin; exits 2 with a reason on stderr to block. In a session where
-the owner ran /night-flow:prep, it also blocks a plain push to the default branch: prep's
-repo changes go on a branch with a PR.
+Reads the hook JSON on stdin; exits 2 with a reason on stderr to block. The night's rules hold
+only in a night: for an agent night-flow started, or inside a night's worktree. Every other
+session is left alone (#122). In a session where the owner ran /night-flow:prep, it also blocks
+a plain push to the default branch: prep's repo changes go on a branch with a PR.
 """
 
 import json
+import os
 import re
 import shlex
 import subprocess
 import sys
+
+RUN_MARK = "NIGHT_FLOW_RUN"  # night-flow sets it in each agent run's environment
+HOME_DIR = ".night-flow"  # a night's worktrees: ~/.night-flow/<repo>/<night>/wt/<name>
+
+
+def in_night(data, environ=None):
+    """True for a night agent (its run's mark in the environment) or a command whose folder is
+    in a night's worktree."""
+    environ = os.environ if environ is None else environ
+    if environ.get(RUN_MARK):
+        return True
+    cwd = data.get("cwd") or os.getcwd()
+    for path in {cwd, os.path.realpath(cwd)}:
+        parts = path.split(os.sep)
+        for i, part in enumerate(parts[:-4]):
+            if part == HOME_DIR and parts[i + 3] == "wt":
+                return True
+    return False
+
 
 PROTECTED = re.compile(r"^(\+?)(refs/heads/)?(main|night/.+)$")
 
@@ -165,7 +186,8 @@ def prep_reason(data):
 
 if __name__ == "__main__":
     data = json.load(sys.stdin)
-    r = reason(data.get("tool_input", {}).get("command", "")) or prep_reason(data)
+    command = data.get("tool_input", {}).get("command", "")
+    r = (reason(command) if in_night(data) else None) or prep_reason(data)
     if r:
         print(f"night-flow guard: {r}", file=sys.stderr)
         sys.exit(2)
