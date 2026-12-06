@@ -43,9 +43,9 @@ jobs:
             echo
             coverage report --format=markdown || true
           } >> "$GITHUB_STEP_SUMMARY"
-      # Gate sits just under today's number (71%): it can go up, never down.
+      # Gate sits under today's number (93-97%): it can go up, never down. Below it, add tests.
       - name: Coverage gate
-        run: coverage report --fail-under=68
+        run: coverage report --fail-under=90
 
   lint:
     runs-on: ubuntu-24.04
