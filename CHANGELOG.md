@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.4.22
+
+- A night's labels don't outlive it: when it ends, the script removes its label, `lane:*` and the `night-flow:` settings from every ticket in its queue (merged, stopped and not run), deletes each such label night-flow made (a `lane:*` only if prep created it) from the repo once no open issue uses it, and the report lists both in one line. The repo's own labels and `night-flow-stopped` stay; after Ctrl+C nothing is removed, so `--resume` still finds them. Prep removes a past night's stop label when it labels a ticket again (#137).
+
 ## 0.4.21
 
 - A stopped ticket no longer waits for the owner: when the night ends (Ctrl+C too), the script closes its PR, deletes its `ticket/*` branch and worktree, and unassigns it, so the next night redoes it from the start. The board and the report say so. A ticket stopped by you stays for `start --resume`. Prep reads a stopped ticket's reason and asks the owner the question it stopped on. This replaces `retry` and `ship` commands: the owner doesn't act on a ticket during or after a night (#113).

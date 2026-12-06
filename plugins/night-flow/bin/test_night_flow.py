@@ -3127,9 +3127,145 @@ class ClearWorktrees(unittest.TestCase):
         order = []
         n.clean_stopped = lambda: order.append("clean")
         n.clear_worktrees = lambda: order.append("clear")
+        n.clear_labels = lambda: order.append("labels")
         with mock.patch.object(nf, "render_report", lambda state: order.append("report") or ""):
             n.finish()
-        self.assertEqual(order, ["clean", "clear", "report"])
+        self.assertEqual(order, ["clean", "clear", "labels", "report"])
+
+
+class ClearLabels(unittest.TestCase):
+    """#137: at the night's end its labels leave every ticket of its queue, and the repo."""
+
+    def night(self, labels, used=()):
+        n = fix_night()
+        n.state = Path(tempfile.mkdtemp())
+        n.results, n.stops = {}, []
+        n.snap = {"tickets": sorted(int(k) for k in labels)}
+        calls = []
+
+        def json_(*args, **k):
+            calls.append(args)
+            if args[:2] == ("issue", "view"):
+                return {"labels": [{"name": x} for x in labels[args[2]]]}
+            if args[:2] == ("label", "list"):
+                return [
+                    {
+                        "name": "lane:store",
+                        "description": "night-flow lane; removed when the night ends",
+                    },
+                    {
+                        "name": "lane:ui",
+                        "description": "night-flow lane; removed when the night ends",
+                    },
+                    {"name": "lane:team", "description": "the team's own"},
+                    {"name": "bug", "description": ""},
+                    *(
+                        {"name": x, "description": ""}
+                        for x in (
+                            "night-flow:tonight",
+                            "night-flow:solo",
+                            "night-flow:model-sonnet",
+                            "night-flow:tests-off",
+                        )
+                    ),
+                ]
+            if "--limit" in args:  # the open issues still using a label
+                label = args[args.index("--label") + 1]
+                return [{"number": 99}] if label in used else []
+            raise AssertionError(args)
+
+        n.github = mock.Mock()
+        n.github.json = json_
+        n.calls = calls
+        return n
+
+    def test_every_ticket_loses_the_nights_labels_and_keeps_the_repos(self):
+        labels = {
+            "1": ["night-flow:tonight", "lane:store", "bug", "ready-for-agent"],  # merged
+            "2": ["night-flow:tonight", "lane:ui", "night-flow:solo", nf.STOP_LABEL],  # stopped
+            "5": ["lane:team"],  # a team's own lane label: off the ticket, never out of the repo
+            "3": [
+                "night-flow:tonight",
+                "night-flow:model-sonnet",
+                "night-flow:tests-off",
+            ],  # not run
+            "4": ["bug"],  # nothing of the night's
+        }
+        n = self.night(labels, used={"lane:ui"})
+        n.clear_labels()
+        edits = [c.args for c in n.github.quiet.call_args_list if c.args[:2] == ("issue", "edit")]
+        self.assertEqual(
+            edits,
+            [
+                ("issue", "edit", "1", "--remove-label", "lane:store,night-flow:tonight"),
+                (
+                    "issue",
+                    "edit",
+                    "2",
+                    "--remove-label",
+                    "lane:ui,night-flow:solo,night-flow:tonight",
+                ),
+                (
+                    "issue",
+                    "edit",
+                    "3",
+                    "--remove-label",
+                    "night-flow:model-sonnet,night-flow:tests-off,night-flow:tonight",
+                ),
+                ("issue", "edit", "5", "--remove-label", "lane:team"),
+            ],
+        )
+        deleted = [
+            c.args[2] for c in n.github.quiet.call_args_list if c.args[:2] == ("label", "delete")
+        ]
+        # lane:ui: another open issue still uses it; the stop label stays for the morning
+        self.assertEqual(
+            deleted,
+            [
+                "lane:store",
+                "night-flow:model-sonnet",
+                "night-flow:solo",
+                "night-flow:tests-off",
+                "night-flow:tonight",
+            ],
+        )
+        self.assertTrue(
+            all(
+                c.args[-1] == "--yes"
+                for c in n.github.quiet.call_args_list
+                if c.args[:2] == ("label", "delete")
+            )
+        )
+        saved = json.loads((n.state / "results.json").read_text())["_night"]["labels"]
+        self.assertEqual(saved["tickets"], [1, 2, 3, 5])
+        self.assertEqual(saved["deleted"], deleted)
+
+    def test_the_report_says_what_was_removed(self):
+        state = night_state(
+            {
+                "_night": {
+                    "labels": {"tickets": [1, 2], "deleted": ["lane:store", "night-flow:tonight"]}
+                }
+            }
+        )
+        self.assertIn(
+            "Labels: the night's labels removed from #1, #2; deleted from the repo: lane:store, night-flow:tonight",
+            nf.render_report(state),
+        )
+
+    def test_finish_clears_labels_and_ctrl_c_does_not(self):
+        n = self.night({"1": ["night-flow:tonight"]})
+        n.review = n.clear_worktrees = n.clear_tmp = n.clean_stopped = lambda *a: None
+        n.clear_labels = mock.Mock()
+        n.view = nf.View(live=False)
+        with (
+            mock.patch.object(nf, "render_report", lambda state: ""),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            n.finish()
+            n.halt = lambda: ([], [])
+            n.stopped_by_you()
+        n.clear_labels.assert_called_once_with()
 
 
 class CleanStopped(unittest.TestCase):

@@ -762,6 +762,25 @@ def unknown_labels(cfg, labels):
     return sorted(x for x in labels if x.startswith("night-flow:") and x not in known)
 
 
+def night_labels(cfg, labels):
+    """The labels on a ticket that are the night's: its label, lanes and night-flow: settings.
+    The stop label (night-flow-stopped) isn't one: it stays for the morning."""
+    return sorted(x for x in labels if x == cfg["label"] or x.startswith(("lane:", "night-flow:")))
+
+
+LANE_MARK = "night-flow lane"  # prep's description on each lane:* label it creates
+
+
+def made_by_night(cfg, name, description):
+    """A repo label night-flow made, so the night may delete it: its label, a night-flow:
+    setting, or a lane:* label prep created (its description says so). Never a team's own."""
+    return (
+        name == cfg["label"]
+        or name.startswith("night-flow:")
+        or (name.startswith("lane:") and (description or "").startswith(LANE_MARK))
+    )
+
+
 def ticket_setup(cfg):
     """What a ticket runs with, for results.json and the report: the test writer's model (None:
     no test writer) and the implementer's."""
@@ -2681,6 +2700,7 @@ class Night:
             self.review()
         self.clean_stopped()
         self.clear_worktrees()
+        self.clear_labels()
         self.clear_tmp()
         report = render_report(self.state)
         (self.state / "report.md").write_text(report)
@@ -2692,6 +2712,48 @@ class Night:
             self.view.print("\n" + report)
         # any stop, this start's or an earlier start's of the same night
         return 1 if self.stops or self.tickets.any_stop() else 0
+
+    def clear_labels(self):
+        """The night is over: its labels leave every ticket of its queue (merged, stopped, not
+        run), and each one no open issue uses any more leaves the repo. Prep adds them again for
+        the next night. Not after Ctrl+C: a resumed night still needs them."""
+        removed, tickets = set(), []
+        snap = getattr(self, "snap", None) or {}  # none if the night stopped before its queue
+        for n in snap.get("tickets", []):
+            info = self.github.json("issue", "view", str(n), "--json", "labels")
+            mine = night_labels(self.cfg, [x["name"] for x in info["labels"]])
+            if mine:
+                self.github.quiet("issue", "edit", str(n), "--remove-label", ",".join(mine))
+                removed.update(mine)
+                tickets.append(n)
+        repo = (
+            self.github.json("label", "list", "--json", "name,description", "--limit", "1000")
+            if removed
+            else []
+        )
+        made = {x["name"] for x in repo if made_by_night(self.cfg, x["name"], x["description"])}
+        deleted = []
+        for label in sorted(removed & made):
+            used = self.github.json(
+                "issue",
+                "list",
+                "--state",
+                "open",
+                "--label",
+                label,
+                "--json",
+                "number",
+                "--limit",
+                "1",
+            )
+            if not used:
+                self.github.quiet("label", "delete", label, "--yes")
+                deleted.append(label)
+        self.tickets.note_night(labels={"tickets": tickets, "deleted": deleted})
+        if tickets:
+            self.log(
+                f"the night's labels removed from {len(tickets)} tickets; deleted {len(deleted)} from the repo"
+            )
 
     def clear_worktrees(self):
         """The night is over: remove every worktree in wt/ but a ticket's stopped by you (kept
@@ -3765,6 +3827,18 @@ def render_report(state):
         ]
     for s in night.get("stops", []):
         lines += [f"Night stopped: {s}", ""]
+    labels = night.get("labels") or {}
+    if labels.get("tickets"):
+        lines += [
+            "Labels: the night's labels removed from "
+            + ", ".join(f"#{n}" for n in labels["tickets"])
+            + (
+                f"; deleted from the repo: {', '.join(labels['deleted'])}"
+                if labels["deleted"]
+                else ""
+            ),
+            "",
+        ]
     total = sum(c for ticket in costs.values() for _, c in ticket)
     lines += [
         f"Total cost: ${total:.2f} (total_cost_usd; notional on a subscription)",
