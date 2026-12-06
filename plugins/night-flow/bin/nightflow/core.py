@@ -187,6 +187,7 @@ HANDOFF = {
     "tonight": "tonight.md",  # the other tickets tonight
     "tickets": "tickets.md",  # the night review: tonight's merged tickets
     "findings": "findings.md",  # the night review's findings, for its fix agent
+    "already-failing": "already-failing.md",  # failures on the default branch before tonight
     "no-test-writer": "no-test-writer.md",  # tells /night-flow:ticket to write the tests
     "pr": "pr.md",  # the ticket agent's PR body, if it wrote one
     "evidence": "evidence",  # the ticket agent's images, linked from pr.md as evidence/<file>
@@ -263,7 +264,7 @@ QUEUE_LIMIT = 500  # the most tickets the night's snapshot reads
 
 
 # the issue fields each read takes, defined once
-QUEUE_FIELDS = "number,title,body,labels"  # the night's snapshot of its queue
+QUEUE_FIELDS = "number,title,body,labels,assignees"  # the night's snapshot of its queue
 
 
 READY_FIELDS = "number,title,state,labels,assignees,blockedBy,subIssuesSummary"  # can it start?

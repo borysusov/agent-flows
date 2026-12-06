@@ -12,7 +12,7 @@ Fix what the review of night `$ARGUMENTS` found. The current directory is a bran
 3. Behaviour stays the same, except where a finding shows the code breaks the spec or a ticket (a spec bug). For a spec bug, first commit a new test that fails on it, then the fix.
 4. Leave a finding whose fix changes stored data (what is saved, or its format) or an API answer (a response's shape, status or values), unless the spec or a ticket asks for exactly that change. Say which in `why`.
 5. Never edit, skip or delete an existing test. If a fix needs one changed, leave the finding.
-6. Commit each fix; each message names the finding numbers, e.g. `review fix 1, 3`. Then, before you answer `done`, run the full test suite (and typecheck/lint if the project has them) on your last commit. All must pass. If they fail and you can't fix that, `git revert` the commits of the finding that broke them and leave that finding.
+6. Commit each fix; each message names the finding numbers, e.g. `review fix 1, 3`. Then, before you answer `done`, run the full test suite (and typecheck/lint if the project has them) on your last commit. All must pass, except the failures `.night-flow/already-failing.md` (if it exists) lists as already failing on the default branch before tonight: those aren't yours, so leave them. If they fail and you can't fix that, `git revert` the commits of the finding that broke them and leave that finding.
 
 Temporary files and copies go inside `$TMPDIR` (the script deletes it at the end); run each cleanup step as a command of its own, never chained to `git commit`.
 

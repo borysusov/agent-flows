@@ -63,6 +63,7 @@ Prep proposes these, and adds them once you agree. When a night ends (not after 
 
 - `night-flow start [--cap N] [--resume]`: run a new night. Each start gets its own folder: the date, then `-2`, `-3` for later starts that day. If the latest night was cut off (a crash, a dead battery, a closed lid, Ctrl+C) and has no report, `start` names it and still starts a new night; `--resume` continues the cut-off one instead, after midnight too, and runs its tickets that were in flight again from the start. A night with a report is never continued.
 - `night-flow clean [night]`: after the morning, remove a finished night's worktrees, logs and status files; its `report.md` and `morning-risk.md` stay. The morning skill runs it last.
+- `night-flow check`: what would stop a night in this repo, or might hurt it, without starting one. Prep runs it.
 - `night-flow config`: print each setting and its source.
 - `night-flow config set <key> <value>`: set one for this repo, in `~/.night-flow/<owner>-<repo>/config.json`.
 - `night-flow report [date]`: print a night's report.
@@ -89,6 +90,19 @@ The rest of the night goes on. A stopped ticket gets a comment (its reason, and 
 - an agent run hit `maxBudgetUsd`;
 - CI takes over an hour, or GitHub refuses to merge a green PR (a rule that asks for a review, say);
 - a PR with no CI fails its gates or test command after `maxFixTries`, or has no test command to run.
+
+## Before the night
+
+`night-flow start` checks first, before any agent runs. It doesn't start, with one line each, when:
+
+- `claude` is signed out, or `gh` is older than 2.13.0;
+- a ruleset or classic branch protection blocks the night: a review required to merge into `night/<id>`, or a rule against creating or pushing to it or its `night-start-<id>` tag (unless you may always bypass it);
+- GitHub doesn't say which is the repo's default branch, which each night starts from;
+- the repo has no CI and no test command (see above).
+
+It warns, one line each, and goes on when no workflow runs on pull requests into `night/**`, a queued ticket is assigned to someone else, nothing keeps the machine awake, or `ANTHROPIC_API_KEY` is set.
+
+Then it runs `setup` and the tests (`gates`, or the repo's own test command) once on the default branch, in a worktree of their own, for at most 15 minutes. If they already fail there, each agent gets their output in `.night-flow/already-failing.md` as not its own to fix, and the reviews don't count those failures as findings. A run cut off at 15 minutes, or a failing `setup`, is a warning.
 
 ## When the night stops
 

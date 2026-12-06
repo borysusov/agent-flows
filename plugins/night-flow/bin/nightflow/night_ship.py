@@ -284,7 +284,9 @@ class ShipMixin:
             f"run the full test suite, then commit. {keep} skip or weaken any test. Do not push. "
             f"If the cause is outside this branch's work (another ticket's code, the CI setup, a "
             f"flaky service) or needs its own ticket, change nothing and return status blocked "
-            f"with the cause.{seen_review(wt)}",
+            f"with the cause. A failure {HANDOFF['already-failing']} lists (if it exists) "
+            f"already fails on the default branch before tonight: it isn't this branch's, so "
+            f"leave it.{seen_review(wt)}",
             tests=tests,
             what=what,
             kind=kind,

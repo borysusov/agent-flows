@@ -1,0 +1,328 @@
+"""The checks before a night (#112): what stops it before any agent runs, what only warns,
+and the default branch's own tests, run once so the agents know which failures aren't theirs."""
+
+import fnmatch
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+
+from .github import PLAIN
+
+MIN_GH = (2, 13, 0)  # `gh pr merge --match-head-commit` came in 2.13.0
+BASELINE_LIMIT = 15 * 60  # the default branch's tests: cut off after this, with a warning
+BASELINE_TAIL = 150  # lines of a failing run's output the agents get
+ALREADY_FAILING = "already-failing.md"  # in the night's folder; each worktree gets a copy
+
+
+def gh_version_problem(text):
+    """Why the `gh --version` output `text` is too old for a night, or None."""
+    m = re.search(r"gh version (\d+)\.(\d+)\.(\d+)", text or "")
+    if not m or tuple(map(int, m.groups())) >= MIN_GH:
+        return None
+    need = ".".join(map(str, MIN_GH))
+    return (
+        f"gh {'.'.join(m.groups())} is older than {need}, the oldest night-flow works with. "
+        "Update it: `brew upgrade gh` on a Mac, or see https://github.com/cli/cli#installation"
+    )
+
+
+def glob_match(pattern, name):
+    """A GitHub ref pattern (fnmatch style; `*` stops at a slash, `**` doesn't) matches `name`."""
+    rx = re.escape(pattern).replace(r"\*\*", "\0").replace(r"\*", "[^/]*").replace("\0", ".*")
+    return re.fullmatch(rx.replace(r"\?", "[^/]"), name) is not None
+
+
+def in_ruleset(conditions, ref, default):
+    """A ruleset's `ref_name` conditions include the full ref `ref`. `~DEFAULT_BRANCH` is
+    `default`, `~ALL` every ref."""
+    names = (conditions or {}).get("ref_name") or {}
+
+    def hit(patterns):
+        for p in patterns or []:
+            if p == "~ALL" or (p == "~DEFAULT_BRANCH" and ref == f"refs/heads/{default}"):
+                return True
+            if glob_match(p, ref):
+                return True
+        return False
+
+    return hit(names.get("include")) and not hit(names.get("exclude"))
+
+
+BLOCKING = {  # a rule type on the night's branch or tag -> what it blocks
+    "creation": "creating it",
+    "update": "pushing to it",
+    "deletion": None,  # the night never deletes its branch or tag
+}
+
+
+def rule_blocks(rule):
+    """What a ruleset rule stops the night doing, or None."""
+    kind = rule.get("type")
+    if kind == "pull_request":
+        if (rule.get("parameters") or {}).get("required_approving_review_count"):
+            return "merging without an approving review"
+        return None
+    return BLOCKING.get(kind)
+
+
+def ruleset_stops(repo, base, tag, default, github=PLAIN):
+    """Lines for each ruleset that would block the night's merges into `base` or its tag
+    `tag`, unless the user may always bypass it. One call per ruleset that targets either."""
+    out = []
+    for r in github.json("api", f"repos/{repo}/rulesets?includes_parents=true") or []:
+        if r.get("target") not in ("branch", "tag") or r.get("enforcement") != "active":
+            continue
+        ref = f"refs/heads/{base}" if r["target"] == "branch" else f"refs/tags/{tag}"
+        full = github.json("api", f"repos/{repo}/rulesets/{r['id']}") or {}
+        if full.get("current_user_can_bypass") == "always":
+            continue
+        if not in_ruleset(full.get("conditions"), ref, default):
+            continue
+        blocks = sorted({b for b in map(rule_blocks, full.get("rules") or []) if b})
+        if blocks:
+            out.append(
+                f'the ruleset "{full.get("name", r["id"])}" on {ref.split("/", 2)[2]} blocks '
+                f"{' and '.join(blocks)}; exclude night/** and night-start-* from it, or add "
+                "yourself to its bypass list"
+            )
+    return out
+
+
+PROTECTION_RULES = (
+    "query($owner:String!,$name:String!){repository(owner:$owner,name:$name){"
+    "branchProtectionRules(first:100){nodes{pattern requiresApprovingReviews "
+    "restrictsPushes}}}}"
+)
+
+
+def protection_stops(repo, base, github=PLAIN):
+    """Lines for classic branch protection (Settings → Branches) whose pattern matches `base`
+    and that asks for a review or limits who may push. A user who can't read the rules: none."""
+    owner, name = repo.split("/")
+    try:
+        data = github.json(
+            "api",
+            "graphql",
+            "-f",
+            f"query={PROTECTION_RULES}",
+            "-F",
+            f"owner={owner}",
+            "-F",
+            f"name={name}",
+        )
+    except RuntimeError:
+        return []
+    repo_data = ((data or {}).get("data") or {}).get("repository") or {}
+    rules = (repo_data.get("branchProtectionRules") or {}).get("nodes") or []
+    out = []
+    for r in rules:
+        if not fnmatch.fnmatchcase(base, r.get("pattern") or ""):
+            continue
+        blocks = [
+            text
+            for key, text in (
+                ("requiresApprovingReviews", "merging without an approving review"),
+                ("restrictsPushes", "pushing to it"),
+            )
+            if r.get(key)
+        ]
+        if blocks:
+            out.append(
+                f'branch protection "{r["pattern"]}" on {base} blocks {" and ".join(blocks)}; '
+                "change it so night/** isn't protected"
+            )
+    return out
+
+
+def pull_request_block(text):
+    """The `pull_request` trigger of a workflow file's text: None when it has none, "" when
+    it runs on every pull request, else the lines nested under it."""
+    on = re.search(r"^(?:on|\"on\"|'on'|true)\s*:(.*)$", text, re.M)
+    if not on:
+        return None
+    inline = on.group(1).split("#")[0].strip()
+    if inline:  # on: pull_request, or on: [push, pull_request]
+        return "" if re.search(r"\bpull_request\b(?!_)", inline) else None
+    m = re.search(r"^(\s+)pull_request\s*(?::(.*))?$", text[on.end() :], re.M)
+    if not m:
+        m = re.search(r"^\s*-\s*pull_request\s*$", text[on.end() :], re.M)
+        return "" if m else None
+    if (m.group(2) or "").split("#")[0].strip() not in ("", "{}", "null"):
+        return ""
+    indent, lines = len(m.group(1)), []
+    for line in text[on.end() + m.end() :].splitlines()[1:]:
+        if line.strip() and len(line) - len(line.lstrip()) <= indent:
+            break
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def branch_list(block, key):
+    """The patterns under `key` (branches, branches-ignore) in a trigger block, or None."""
+    m = re.search(rf"^(\s*){re.escape(key)}\s*:(.*)$", block, re.M)
+    if not m:
+        return None
+    inline = m.group(2).split("#")[0].strip()
+    if inline.startswith("["):
+        return [x.strip().strip("'\"") for x in inline.strip("[]").split(",") if x.strip()]
+    if inline:
+        return [inline.strip("'\"")]
+    out = []
+    for line in block[m.end() :].splitlines()[1:]:
+        item = re.match(r"\s*-\s*(.+?)\s*(#.*)?$", line)
+        if not item:
+            if line.strip():
+                break
+            continue
+        out.append(item.group(1).strip("'\""))
+    return out
+
+
+def runs_on_night_prs(texts, base):
+    """Some workflow among `texts` runs on a pull request into `base`."""
+    for text in texts:
+        block = pull_request_block(text)
+        if block is None:
+            continue
+        only, ignore = branch_list(block, "branches"), branch_list(block, "branches-ignore")
+        if only is not None:
+            hit = [p for p in only if not p.startswith("!") and glob_match(p, base)]
+            if hit and not any(glob_match(p[1:], base) for p in only if p.startswith("!")):
+                return True
+            continue
+        if ignore is not None and any(glob_match(p, base) for p in ignore):
+            continue
+        return True
+    return False
+
+
+def workflow_texts(ref, show):
+    """The workflow files' texts on `ref`, read through `show` (a git command's output)."""
+    try:
+        names = show("git", "ls-tree", "--name-only", ref, ".github/workflows/").split()
+    except RuntimeError:
+        return []
+    return [show("git", "show", f"{ref}:{n}") for n in names if n.endswith((".yml", ".yaml"))]
+
+
+def assigned_elsewhere(issues, me):
+    """Lines for queued issues assigned to someone other than `me`."""
+    out = []
+    for i in issues:
+        others = [a["login"] for a in i.get("assignees") or [] if a.get("login") != me]
+        if others:
+            out.append(
+                f"#{i['number']} is assigned to {', '.join(others)}: night-flow builds it anyway"
+            )
+    return out
+
+
+def awake_problem(platform=sys.platform, which=shutil.which):
+    """Why nothing keeps the machine awake tonight, or None."""
+    if platform == "darwin" and which("caffeinate"):
+        return None
+    return (
+        "nothing keeps this machine awake tonight: turn off sleep and suspend yourself"
+        if platform != "darwin"
+        else "caffeinate isn't on this Mac's PATH: nothing keeps it awake tonight"
+    )
+
+
+def timed_run(cmd, cwd, limit):
+    """Run the shell command `cmd` (a gate or setup from the config) for at most `limit`
+    seconds. Return (returncode, output); returncode None when it was cut off, after the
+    command and every process it started were stopped."""
+    p = subprocess.Popen(  # noqa: S602  a test command from the config runs through the shell
+        cmd,
+        shell=True,
+        cwd=cwd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        out, _ = p.communicate(timeout=limit)
+        return p.returncode, out
+    except subprocess.TimeoutExpired:
+        os.killpg(p.pid, signal.SIGKILL)
+        out, _ = p.communicate()
+        return None, out
+
+
+def already_failing_md(default, cmd, output):
+    """The note each agent gets when `cmd` fails on the default branch before tonight."""
+    tail = "\n".join(output.rstrip().splitlines()[-BASELINE_TAIL:])
+    return (
+        f"# Already failing on {default}\n\n"
+        f"Before tonight's changes, `{cmd}` fails on the default branch ({default}). These "
+        "failures are not yours: don't fix them, don't stop on them, and don't report them as "
+        "findings. Every other failure is.\n\n"
+        f"Its last {BASELINE_TAIL} lines:\n\n```\n{tail}\n```\n"
+    )
+
+
+def stop_lines(repo, base, tag, default, github=PLAIN, run_cmd=None):
+    """Why a night of `repo` can't work, one line each, before any agent runs: claude signed
+    out, gh too old, a rule that blocks the night's merges into `base` or its tag `tag`."""
+    out = []
+    try:
+        signed_in = json.loads(run_cmd("claude", "auth", "status")).get("loggedIn")
+    except (RuntimeError, ValueError):
+        signed_in = False
+    if not signed_in:
+        out.append(
+            "claude -p is not signed in. Run `claude auth login`, or for unattended nights "
+            "`claude setup-token` and export CLAUDE_CODE_OAUTH_TOKEN"
+        )
+    try:
+        problem = gh_version_problem(run_cmd("gh", "--version"))
+    except RuntimeError:
+        problem = None
+    if problem:
+        out.append(problem)
+    out += ruleset_stops(repo, base, tag, default, github)
+    out += protection_stops(repo, base, github)
+    return out
+
+
+def no_ci_lines(workflows, cfg, tests):
+    """(stop, warning) for a repo with no GitHub Actions workflow: `tests` is (commands,
+    where from) of what would run here instead. Both None when the repo has CI."""
+    if workflows or cfg["requiredChecks"]:
+        return None, None
+    cmds, source = tests
+    if not cmds:  # every ticket would stop at its merge: none would land (#107)
+        return (
+            "no CI in this repo (no GitHub Actions workflow) and no test command found, so no "
+            "PR would merge: night-flow never merges untested code. Set one with "
+            "`night-flow config set gates '[\"<test command>\"]'`"
+        ), None
+    return None, (
+        "no CI in this repo (no GitHub Actions workflow): a PR merges after "
+        f"{', '.join(cmds)} ({source}) passes here"
+    )
+
+
+def warning_lines(base, default, workflows, run_cmd, platform=sys.platform, which=shutil.which):
+    """What might hurt the night, one line each; it still runs."""
+    out = []
+    if os.environ.get("ANTHROPIC_API_KEY"):
+        out.append("ANTHROPIC_API_KEY is set; claude -p will bill the API, not your subscription")
+    if workflows:
+        texts = workflow_texts(f"origin/{default}", run_cmd)
+        if texts and not runs_on_night_prs(texts, base):
+            out.append(
+                "no workflow on "
+                f"{default} runs on pull requests into night/**: each PR waits "
+                "for checks that never come, then runs the tests here. Add `night/**` to your "
+                "CI's pull_request branches"
+            )
+    problem = awake_problem(platform, which)
+    if problem:
+        out.append(problem)
+    return out

@@ -3,7 +3,6 @@
 import contextlib
 import datetime
 import json
-import os
 import re
 import shutil
 import signal
@@ -30,6 +29,7 @@ from .core import (
     cut,
     now,
     run,
+    try_run,
 )
 from .github import GitHub, protection_checks
 from .issues import body_hash
@@ -40,6 +40,7 @@ from .night_end import EndMixin
 from .night_queue import QueueMixin
 from .night_ship import ShipMixin
 from .nightfiles import read_runs
+from .preflight import assigned_elsewhere, no_ci_lines, stop_lines, warning_lines
 from .queue import lane
 from .report import render_report
 from .settings import repo_dir, settings_lines, settings_short
@@ -50,10 +51,11 @@ from .workspace import exclude_night_folder, night_running, repo_top, stop_agent
 
 
 class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):
-    def __init__(self, repo, date, cfg, sources, methods, continued=None):
+    def __init__(self, repo, date, cfg, sources, methods, continued=None, default="main"):
         """A night of `repo` from facts start_night() read: no network here. `continued`: the
-        date of the cut-off night this start continues, if any."""
-        self.repo, self.date, self.continued = repo, date, continued
+        date of the cut-off night this start continues, if any. `default`: the repo's default
+        branch, which each night starts from."""
+        self.repo, self.date, self.continued, self.default = repo, date, continued, default
         self.base = f"night/{self.date}"
         self.cfg, self.sources = cfg, sources
         # the script merges each PR itself once its checks pass: no auto-merge, no ruleset
@@ -169,32 +171,25 @@ class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):
 
     # -- start ---------------------------------------------------------------
     def preflight(self):
-        if not json.loads(run("claude", "auth", "status")).get("loggedIn"):
-            sys.exit(
-                "night-flow: claude -p is not signed in. Run `claude auth login`, or for unattended "
-                "nights `claude setup-token` and export CLAUDE_CODE_OAUTH_TOKEN"
-            )
-        if os.environ.get("ANTHROPIC_API_KEY"):
-            self.warn(
-                "WARNING: ANTHROPIC_API_KEY is set; claude -p will bill the API, not your subscription",
-                kind="config",
-            )
+        """Before any agent runs: stop the night if it can't work, one line each; warn about
+        what might hurt it, and go on (#112)."""
+        stops = stop_lines(
+            self.repo, self.base, f"night-start-{self.date}", self.default, self.github, run
+        )
         workflows = self.github.json(
             "api", f"repos/{self.repo}/actions/workflows", "--jq", ".total_count"
         )
-        if not workflows and not self.cfg["requiredChecks"]:
+        stop, no_ci = no_ci_lines(workflows, self.cfg, self.local_tests(repo_top()))
+        if stop:
+            stops.append(stop)
+        if stops:
+            sys.exit("\n".join(f"night-flow: {line}" for line in stops))
+        try_run("git", "fetch", "origin", self.default)
+        for line in warning_lines(self.base, self.default, workflows, run):
+            self.warn(f"WARNING: {line}", kind="config")
+        if no_ci:
             self.no_ci_wait = NO_CI_QUICK
-            cmds, source = self.local_tests(repo_top())
-            if not cmds:  # every ticket would stop at its merge: none would land (#107)
-                sys.exit(
-                    "night-flow: no CI in this repo (no GitHub Actions workflow) and no test "
-                    "command found, so no PR would merge: night-flow never merges untested code. "
-                    "Set one with `night-flow config set gates '[\"<test command>\"]'`"
-                )
-            self.warn(
-                "no CI in this repo (no GitHub Actions workflow): a PR merges after "
-                f"{', '.join(cmds)} ({source}) passes here"
-            )
+            self.warn(no_ci)
         if self.methods[0] != "rebase":
             self.warn(f"rebase merging is off in this repo: night PRs merge with {self.methods[0]}")
         self.github.gh(
@@ -239,7 +234,7 @@ class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):
         if run("git", "ls-remote", "--heads", "origin", self.base):
             self.log(f"reusing {self.base}", not self.view.live)
         else:
-            sha = run("git", "rev-parse", "origin/main")
+            sha = run("git", "rev-parse", f"origin/{self.default}")
             run(
                 "git",
                 "push",
@@ -269,6 +264,10 @@ class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):
             )
             for i in issues:
                 i["labels"] = [x["name"] for x in i["labels"]]
+            if any(i.get("assignees") for i in issues):
+                me = self.github.gh("api", "user", "--jq", ".login")
+                for line in assigned_elsewhere(issues, me):
+                    self.warn(f"WARNING: {line}", kind="config")
             snap.write_text(
                 json.dumps(
                     {
