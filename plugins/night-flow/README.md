@@ -45,7 +45,7 @@ The **Kind** column says what does each step:
 | Ticket files | Writes `.night-flow/ticket.md`, `spec.md`, `notes.md` and `tonight.md`, with only comments from people with write access. A ticket whose text changed since the snapshot stops. | deterministic |
 | `setup` | Your command, once in the new worktree. If it fails, the night stops. | deterministic |
 | Acceptance tests | `/night-flow:tests` commits failing tests from the ticket alone. Skipped with `testWriter: false` or the ticket's `night-flow:tests-off`. | LLM agent `tests` |
-| Code | `/night-flow:ticket` makes the tests pass. With no test writer it writes the tests first. Last, it writes the PR body to `.night-flow/pr.md` and any images to `.night-flow/evidence/` ([below](#the-pr-body)). | LLM agent `build` |
+| Code | `/night-flow:ticket` makes the tests pass, then runs every check the ticket and the repo's rules ask for, fixing a failing one up to `maxFixTries` times. With no test writer it writes the tests first. Last, it writes the PR body to `.night-flow/pr.md` and any images to `.night-flow/evidence/` ([below](#the-pr-body)). | LLM agent `build` |
 | Check each agent | New commits, no acceptance test changed ([table below](#what-the-script-checks-after-each-agent)). | deterministic |
 | `gates` | Your commands, in the worktree, after the implementer and after each CI fix. | deterministic |
 | Gate fix | A gate failed: up to `maxFixTries` runs for the ticket in all. | LLM agent `fix` |
@@ -143,6 +143,7 @@ The script never runs the tests itself: the required CI checks do. Nothing check
 A problem with one ticket stops only that ticket (`TICKET STOPPED: …`); the rest of the night goes on. Tickets it blocks stay blocked, since it stays open:
 
 - the agent says the ticket is impossible (`blocked`) or has a question whose answer changes the code (`question`);
+- a check the ticket or the repo's rules ask for (an end-to-end run, a comparison with the night branch) still fails after the implementer's `maxFixTries` fixes: it answers `question` with the check, its result and what it tried; a check that can't run on this machine is `blocked` with what's missing;
 - a check in the table above fails, once its fix tries are used up;
 - the issue text changed after the night started;
 - its PR was closed without merging;
