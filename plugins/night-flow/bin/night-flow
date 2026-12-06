@@ -25,6 +25,7 @@ import threading
 import time
 import traceback
 from pathlib import Path
+from urllib.parse import quote
 
 PLUGIN = Path(__file__).resolve().parent.parent
 DEFAULTS = {
@@ -39,6 +40,7 @@ DEFAULTS = {
     "setup": "",
     "testWriter": True,  # false: no /night-flow:tests; the implementer writes the tests
     "deadline": None,  # "07:00": no new ticket starts after this local time
+    "assetsBranch": "night-flow-assets",  # where the script pushes the images a ticket PR shows
 }
 STATUS_SCHEMA = {
     "type": "object",
@@ -84,6 +86,12 @@ STALL_LIMIT = 12 * 60  # seconds a PR may sit with its checks done and nothing c
 TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}  # comment authors with write access
 TICKET_FILE = ".night-flow/ticket.md"  # in each worktree, git-ignored via info/exclude
 NO_TEST_WRITER = ".night-flow/no-test-writer.md"  # tells /night-flow:ticket to write the tests
+PR_FILE = ".night-flow/pr.md"  # the ticket agent's PR body, if it wrote one
+EVIDENCE = ".night-flow/evidence"  # the ticket agent's images, linked from pr.md as evidence/<file>
+IMAGE_TYPES = (".png", ".jpg", ".jpeg", ".gif", ".webp")
+MAX_IMAGE = 10 * 2**20  # bytes; a bigger evidence file isn't published
+MAX_BODY = 60000  # characters of pr.md in a PR body; GitHub refuses a body over 65,536
+ASSETS_LOCK = threading.Lock()  # one ticket at a time pushes to the assets branch
 NOTES_MARKER = "## night-flow notes"  # first line of prep's notes comment on the spec issue
 GIT_LOCK = threading.Lock()  # one git command at a time: worktrees share refs
 HEARTBEAT = 240  # seconds between "agent running" lines, so the terminal never looks stuck
@@ -128,10 +136,11 @@ class TicketStop(RuntimeError):
 Agent = collections.namedtuple("Agent", "ticket label start process")
 
 
-def _exec(cmd, cwd, shell):
+def _exec(cmd, cwd, shell, env=None):
     if not shell and cmd[0] == "git":
+        env = {**os.environ, **env} if env else None
         with GIT_LOCK:
-            r = subprocess.run(cmd, check=False, cwd=cwd, capture_output=True, text=True)  # noqa: S603
+            r = subprocess.run(cmd, check=False, cwd=cwd, capture_output=True, text=True, env=env)  # noqa: S603
     else:
         # a gate or setup string from the owner's config runs through the shell on purpose
         r = subprocess.run(cmd, check=False, cwd=cwd, capture_output=True, text=True, shell=shell)  # noqa: S603
@@ -140,9 +149,10 @@ def _exec(cmd, cwd, shell):
     return r
 
 
-def run(*cmd, cwd=None):
-    """Run a command; return its output text. Throw if it fails."""
-    r = _exec(cmd, cwd, shell=False)
+def run(*cmd, cwd=None, env=None):
+    """Run a command; return its output text. Throw if it fails. `env` adds to a git command's
+    environment."""
+    r = _exec(cmd, cwd, shell=False, env=env)
     if r.returncode:
         raise RuntimeError(
             f"{' '.join(map(str, cmd))} failed: {(r.stderr or r.stdout).strip()[-500:]}"
@@ -210,7 +220,21 @@ def config_error(cfg):
         isinstance(deadline, str) and re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", deadline)
     ):
         return '"deadline" must be a time like "07:00"'
-    return models_error(cfg)
+    return models_error(cfg) or assets_error(cfg["assetsBranch"])
+
+
+def assets_error(branch):
+    """Why `assetsBranch` is wrong, or None. Images never go to main or a branch night-flow
+    makes."""
+    if not (
+        isinstance(branch, str)
+        and branch
+        and not try_run("git", "check-ref-format", f"refs/heads/{branch}").returncode
+        and branch != "main"
+        and not branch.startswith(("night/", "ticket/", "review-fix/"))
+    ):
+        return '"assetsBranch" must be a branch name of its own, like "night-flow-assets"'
+    return None
 
 
 def own_change(wt, onto, path):
@@ -502,6 +526,45 @@ def tonight_markdown(snap, n):
             f"- #{t} {snap.get('titles', {}).get(str(t), '')} [{snap.get('lanes', {}).get(str(t), 'default')}]{mark}"
         )
     return "\n".join(lines) + "\n"
+
+
+def evidence(wt):
+    """The ticket agent's images to publish, and a note for each other file in its evidence
+    folder: only plain image files up to MAX_IMAGE go out."""
+    folder = wt / EVIDENCE
+    images, left = [], []
+    for f in sorted(folder.iterdir()) if folder.is_dir() else []:
+        if f.is_symlink() or not f.is_file() or f.suffix.lower() not in IMAGE_TYPES:
+            left.append(f"{f.name} (not an image)")
+        elif f.stat().st_size > MAX_IMAGE:
+            left.append(f"{f.name} (over {MAX_IMAGE // 2**20} MB)")
+        else:
+            images.append(f)
+    return images, left
+
+
+def link_evidence(text, urls):
+    """pr.md with each `evidence/<file>` link (also `./evidence/`, `.night-flow/evidence/`)
+    replaced by that file's URL on the assets branch."""
+    for name, url in urls.items():
+        text = re.sub(
+            r"(?<![\w./-])(?:\.night-flow/|\./)?evidence/" + re.escape(name) + r"(?![\w-]|\.\w)",
+            lambda m, url=url: url,
+            text,
+        )
+    return text
+
+
+def ticket_body(n, base, text, left=()):
+    """A ticket PR's body: Closes, the agent's text (pr.md or its done summary), the evidence
+    left out, and the line that night-flow opened it."""
+    if len(text) > MAX_BODY:
+        text = text[:MAX_BODY] + f"\n\n(cut at {MAX_BODY} characters)"
+    parts = [f"Closes #{n}", text.strip()]
+    if left:
+        parts.append(f"Not published from `{EVIDENCE}/`: {', '.join(left)}.")
+    parts.append(f"Opened by night-flow for {base}.")
+    return "\n\n".join(p for p in parts if p)
 
 
 def required_checks(rollup, required):
@@ -1167,7 +1230,7 @@ class Night:
             wt,
             branch,
             f"{issue['title']} (#{n})",
-            f"Closes #{n}\n\nOpened by night-flow for {self.base}.",
+            self.pr_body(n, wt, out["message"]),
             tests,
             lambda pr: self.record(n, pr=pr),
         )
@@ -1220,6 +1283,61 @@ class Night:
             if result == "stop":
                 return pr, detail
             self.log(f"#{n} PR conflicts with {self.base}, rebasing")
+
+    def pr_body(self, n, wt, summary):
+        """The PR body from the agent's pr.md, its images pushed to the assets branch and linked
+        there; without pr.md, from its done summary."""
+        pr = wt / PR_FILE
+        if not pr.is_file():
+            return ticket_body(n, self.base, summary)
+        images, left = evidence(wt)
+        urls = {}
+        if images:
+            try:
+                urls = self.publish(n, wt, images)
+            except RuntimeError as e:  # the PR still opens, without its images
+                self.log(f"#{n} images not published: {e}")
+                left = [f"{f.name} (push failed)" for f in images] + left
+        return ticket_body(n, self.base, link_evidence(pr.read_text(), urls), left)
+
+    def publish(self, n, wt, images):
+        """Push the images to the assets branch under <n>/: one commit on top of it, or an
+        orphan commit if the branch doesn't exist yet. Return {file name: its URL}. Nothing
+        else goes to that branch; the ticket's branch, index and files stay as they are."""
+        branch = self.cfg["assetsBranch"]
+        ref = f"refs/heads/{branch}"
+        index = wt / ".night-flow" / "assets.index"  # a scratch index: the worktree's is untouched
+        env = {"GIT_INDEX_FILE": str(index)}
+        with ASSETS_LOCK:
+            if index.exists():
+                index.unlink()
+            tip = run("git", "ls-remote", "--heads", "origin", ref, cwd=wt).split()
+            parent = ["-p", tip[0]] if tip else []
+            if tip:
+                run("git", "fetch", "origin", ref, cwd=wt)
+                run("git", "read-tree", tip[0], cwd=wt, env=env)
+            for f in images:
+                blob = run("git", "hash-object", "-w", str(f), cwd=wt)
+                run(
+                    "git",
+                    "update-index",
+                    "--add",
+                    "--cacheinfo",
+                    "100644",
+                    blob,
+                    f"{n}/{f.name}",
+                    cwd=wt,
+                    env=env,
+                )
+            tree = run("git", "write-tree", cwd=wt, env=env)
+            sha = run("git", "commit-tree", tree, *parent, "-m", f"Images for #{n}", cwd=wt)
+            run("git", "push", "origin", f"{sha}:{ref}", cwd=wt)
+            index.unlink()
+        self.log(f"#{n} {len(images)} images pushed to {branch}")
+        return {
+            f.name: f"https://github.com/{self.repo}/blob/{quote(branch)}/{n}/{quote(f.name)}?raw=true"
+            for f in images
+        }
 
     def gates(self, wt):
         """Run the config's extra gate commands; return (gate, output) of the first failure, or None."""

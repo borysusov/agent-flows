@@ -45,13 +45,14 @@ The **Kind** column says what does each step:
 | Ticket files | Writes `.night-flow/ticket.md`, `spec.md`, `notes.md` and `tonight.md`, with only comments from people with write access. A ticket whose text changed since the snapshot stops. | deterministic |
 | `setup` | Your command, once in the new worktree. If it fails, the night stops. | deterministic |
 | Acceptance tests | `/night-flow:tests` commits failing tests from the ticket alone. Skipped with `testWriter: false` or the ticket's `night-flow:tests-off`. | LLM agent `tests` |
-| Code | `/night-flow:ticket` makes the tests pass. With no test writer it writes the tests first. | LLM agent `build` |
+| Code | `/night-flow:ticket` makes the tests pass. With no test writer it writes the tests first. Last, it writes the PR body to `.night-flow/pr.md` and any images to `.night-flow/evidence/` ([below](#the-pr-body)). | LLM agent `build` |
 | Check each agent | New commits, no acceptance test changed ([table below](#what-the-script-checks-after-each-agent)). | deterministic |
 | `gates` | Your commands, in the worktree, after the implementer and after each CI fix. | deterministic |
 | Gate fix | A gate failed: up to `maxFixTries` runs for the ticket in all. | LLM agent `fix` |
 | Rebase | `git rebase` onto the night branch. | deterministic |
 | Rebase conflict | Resolves it: up to `maxFixTries` runs per conflict. | LLM agent `fix` |
-| Push and PR | Pushes `ticket/<n>-*`, opens a PR into `night/<date>`, turns on auto-merge (`--rebase`). | deterministic |
+| Images | Pushes the images in `.night-flow/evidence/` to `assetsBranch` under `<n>/`, and nothing else. | deterministic |
+| Push and PR | Pushes `ticket/<n>-*`, opens a PR into `night/<date>` with the agent's body, turns on auto-merge (`--rebase`). | deterministic |
 | CI | Your required checks run on the PR. A red one is re-run once. | deterministic (GitHub, then the script) |
 | CI fix | Still red after the re-run: up to `maxFixTries` runs, then the gates again. | LLM agent `fix` |
 | Merge | The ruleset waits for green required checks; auto-merge merges. | deterministic (GitHub) |
@@ -105,6 +106,18 @@ Ctrl+C stops the night at once: the script stops every running agent (each `clau
 The agent never pushes or merges: `git push` and `gh pr merge` are disallowed in ticket runs, and auto mode blocks unapproved merges too.
 
 The agent never reads the issue from GitHub either (`gh issue` and `gh api` are disallowed). The script writes it to `.night-flow/ticket.md` in the worktree (git-ignored) with only the comments from people with write access, so on a public repo a stranger's comment can't reach the prompt. Next to it go `.night-flow/spec.md` (the spec the ticket belongs to, same filtering), `.night-flow/notes.md` (prep's shared decisions, see Evening) and `.night-flow/tonight.md` (every ticket tonight), so each agent builds its own ticket as part of the whole: it follows the spec's decisions, reuses shared code, and leaves what a sibling ticket owns alone. If the issue text changed after the night started, the ticket stops: it was reviewed before, not after.
+
+## The PR body
+
+The agent writes a ticket PR's body; the script publishes it. The agent's last step writes `.night-flow/pr.md` by the repo's own PR rules (its PR template, `AGENTS.md`, `CLAUDE.md`), or, with none, a short summary: what changed, and which test covers each acceptance criterion. Images those rules ask for (screenshots, charts) go to `.night-flow/evidence/`, linked from `pr.md` as `evidence/<file>`. `.night-flow/` is git-ignored, so none of it is committed.
+
+Before it opens the PR, the script:
+
+- pushes the png, jpg, gif and webp files in `.night-flow/evidence/` (up to 10 MB each) to the `assetsBranch` branch (default `night-flow-assets`) under `<n>/`, as one commit; it creates the branch as an orphan if it's missing. Nothing else goes to that branch, and no image goes to the night branch;
+- builds the body: `Closes #<n>`, then `pr.md` with each `evidence/<file>` link replaced by `https://github.com/<owner>/<repo>/blob/<assetsBranch>/<n>/<file>?raw=true` (a link that also shows in a private repo), a line naming any evidence file it didn't publish, then `Opened by night-flow for night/<date>.`;
+- with no `pr.md`, uses the agent's `done` summary in its place.
+
+If the push fails, the PR still opens, with the links left as they were and a line saying so.
 
 ## What the script checks after each agent
 
@@ -230,9 +243,10 @@ State (worktrees, logs, per-run JSON with cost, report) goes to `~/.night-flow/<
 | `gates` | `[]` | Shell commands run in the worktree after the implementer (or the review fix agent) and after each CI fix, before the push. A non-zero exit gets fix tries, then stops the ticket. |
 | `setup` | `""` | One shell command run once in each new worktree (each ticket, and the review fix), for example `npm ci`. If it fails on a ticket, the night stops; on the review fix, only the fix stops. |
 | `testWriter` | `true` | `false` runs without the test writer: the implementer writes the acceptance tests (by the same rules, committed before the code) and then the code. With no separate test writer there are no tests to guard, so the "no acceptance test changed" checks are skipped. The report and `results.json` (`_night.testWriter`) say which mode the night ran in. A ticket's `night-flow:tests-off` turns it off for that ticket alone; the report shows each ticket's setup. |
+| `assetsBranch` | `"night-flow-assets"` | The branch the script pushes a ticket PR's images to ([The PR body](#the-pr-body)). Set it to the branch your repo already keeps PR images on. Created as an orphan if missing. `main` and branches under `night/`, `ticket/` and `review-fix/` are refused. |
 | `deadline` | none | A local time, `"HH:MM"`: no new ticket starts after it. It's the first such time after `night-flow start`, so `"07:00"` started at 22:00 means the next morning. Running tickets finish, the review runs, and the report lists the rest as "Not started: deadline". A usage limit or GitHub rate limit is waited out only if it resets before the deadline; with no deadline, only if it resets within 5 hours. It belongs to the laptop, not the repo, and moves to a per-laptop config when that exists (#13). |
 
-A wrong `cap`, `maxFixTries`, `testWriter`, `deadline` or `models` stops `night-flow start` with one line. Other keys are ignored without a warning, so check the spelling.
+A wrong `cap`, `maxFixTries`, `testWriter`, `deadline`, `models` or `assetsBranch` stops `night-flow start` with one line. Other keys are ignored without a warning, so check the spelling.
 
 ### Per-ticket labels
 

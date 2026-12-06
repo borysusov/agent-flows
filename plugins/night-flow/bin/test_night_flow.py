@@ -708,6 +708,11 @@ class TestWriterSwitch(unittest.TestCase):
         )
         self.assertEqual(n.ship.call_args.args[5], ["test/a.test.js"])
         self.assertFalse((n.state / "wt" / "1" / ".night-flow" / "no-test-writer.md").exists())
+        # no pr.md: the body carries the implementer's done summary
+        self.assertEqual(
+            n.ship.call_args.args[4],
+            "Closes #1\n\nok\n\nOpened by night-flow for night/2026-12-06.",
+        )
 
     def test_off_the_code_writer_writes_the_tests_and_ships_on_ci(self):
         n = self.build(testWriter=False)
@@ -813,6 +818,131 @@ class Cap(unittest.TestCase):
             for bad in (["--cap"], ["--cap", "0"], ["--cap", "x"], ["--cap", "²"], ["--cop", "3"]):
                 with self.assertRaises(SystemExit):
                     nf.main(["night-flow", "start", *bad])
+
+
+def identity(test):
+    """A git author and committer for a test that commits: a CI runner has none."""
+    who = {
+        f"GIT_{r}_{k}": v
+        for r in ("AUTHOR", "COMMITTER")
+        for k, v in (("NAME", "t"), ("EMAIL", "t@t"))
+    }
+    env = mock.patch.dict(os.environ, who)
+    env.start()
+    test.addCleanup(env.stop)
+
+
+class PrBody(unittest.TestCase):
+    """A real origin and a ticket worktree: the agent's pr.md becomes the PR body, its images
+    go to the assets branch and nowhere else."""
+
+    URL = "https://github.com/o/r/blob/{}/{}/{}?raw=true"
+
+    def setUp(self):
+        identity(self)
+        root = Path(tempfile.mkdtemp())
+        self.origin, self.wt = root / "origin", root / "wt"
+        git("init", "-q", "--bare", "-b", "main", str(self.origin), cwd=root)
+        git("clone", "-q", str(self.origin), str(self.wt), cwd=root)
+        commit(self.wt, {"app.js": "x = 1\n"}, "base")
+        git("push", "-q", "origin", "HEAD:refs/heads/night/2026-12-06", cwd=self.wt)
+        git("switch", "-qc", "ticket/7-x", cwd=self.wt)
+        commit(self.wt, {"app.js": "x = 2\n"}, "build (#7)")
+        self.head = git("rev-parse", "HEAD", cwd=self.wt)
+        self.lines = []
+
+    def night(self, **cfg):
+        n = fix_night(**cfg)
+        n.repo = "o/r"
+        n.log = self.lines.append
+        return n
+
+    def agent_wrote(self, pr=None, **files):
+        out = self.wt / ".night-flow"
+        (out / "evidence").mkdir(parents=True, exist_ok=True)
+        if pr is not None:
+            (out / "pr.md").write_text(pr)
+        for name, data in files.items():
+            (out / "evidence" / name.replace("_", ".")).write_bytes(data)
+
+    def branch_files(self, branch):
+        return git("ls-tree", "-r", "--name-only", branch, cwd=self.origin).splitlines()
+
+    def test_the_body_is_pr_md_with_its_image_linked_on_the_assets_branch(self):
+        self.agent_wrote("## Summary\n\nSums.\n\n![chart](evidence/chart.png)\n", chart_png=b"PNG")
+        body = self.night().pr_body(7, self.wt, "summary")
+        url = self.URL.format("night-flow-assets", 7, "chart.png")
+        self.assertEqual(
+            body,
+            f"Closes #7\n\n## Summary\n\nSums.\n\n![chart]({url})\n\n"
+            "Opened by night-flow for night/2026-12-06.",
+        )
+        self.assertEqual(self.branch_files("night-flow-assets"), ["7/chart.png"])
+        self.assertEqual(git("show", "night-flow-assets:7/chart.png", cwd=self.origin), "PNG")
+
+    def test_images_go_only_to_the_assets_branch(self):
+        self.agent_wrote("![a](./evidence/a.jpg)", a_jpg=b"JPG")
+        self.night().pr_body(7, self.wt, "summary")
+        # an orphan: none of the repo's history, and nothing else on it
+        self.assertEqual(git("rev-list", "--count", "night-flow-assets", cwd=self.origin), "1")
+        self.assertEqual(self.branch_files("night/2026-12-06"), ["app.js"])
+        self.assertEqual(
+            git("for-each-ref", "--format=%(refname)", cwd=self.origin).splitlines(),
+            ["refs/heads/night-flow-assets", "refs/heads/night/2026-12-06"],
+        )
+        # the ticket's branch, index and files as they were
+        self.assertEqual(git("rev-parse", "HEAD", cwd=self.wt), self.head)
+        self.assertEqual(git("status", "--porcelain", "--", "app.js", cwd=self.wt), "")
+        self.assertEqual(git("diff", "--cached", "--name-only", cwd=self.wt), "")
+
+    def test_a_non_image_or_too_big_file_is_not_pushed_and_the_body_says_so(self):
+        self.agent_wrote("![a](evidence/a.png) [log](evidence/run.log)", a_png=b"x", run_log=b"x")
+        (self.wt / ".night-flow" / "evidence" / "big.gif").write_bytes(b"x" * 11)
+        with mock.patch.object(nf, "MAX_IMAGE", 10):
+            body = self.night().pr_body(7, self.wt, "summary")
+        self.assertEqual(self.branch_files("night-flow-assets"), ["7/a.png"])
+        self.assertIn("[log](evidence/run.log)", body)
+        self.assertIn(
+            "Not published from `.night-flow/evidence/`: big.gif (over 0 MB), run.log (not an image).",
+            body,
+        )
+
+    def test_a_second_ticket_adds_to_the_assets_branch(self):
+        self.agent_wrote("![a](evidence/a.png)", a_png=b"one")
+        self.night().pr_body(7, self.wt, "summary")
+        self.night().pr_body(8, self.wt, "summary")
+        self.assertEqual(self.branch_files("night-flow-assets"), ["7/a.png", "8/a.png"])
+        self.assertEqual(git("rev-list", "--count", "night-flow-assets", cwd=self.origin), "2")
+
+    def test_a_custom_assets_branch(self):
+        self.agent_wrote("![a](evidence/a.png)", a_png=b"x")
+        body = self.night(assetsBranch="pr-images").pr_body(7, self.wt, "summary")
+        self.assertIn(self.URL.format("pr-images", 7, "a.png"), body)
+        self.assertEqual(self.branch_files("pr-images"), ["7/a.png"])
+        self.assertNotIn("night-flow-assets", git("branch", cwd=self.origin))
+
+    def test_no_pr_md_the_done_summary_and_no_push(self):
+        self.agent_wrote(None, a_png=b"x")
+        body = self.night().pr_body(7, self.wt, "Adds sum.")
+        self.assertEqual(
+            body, "Closes #7\n\nAdds sum.\n\nOpened by night-flow for night/2026-12-06."
+        )
+        self.assertEqual(git("branch", cwd=self.origin), "night/2026-12-06")
+
+    def test_a_failed_push_still_gives_a_body(self):
+        self.agent_wrote("![a](evidence/a.png)", a_png=b"x")
+        git("remote", "set-url", "origin", str(self.origin) + "-gone", cwd=self.wt)
+        body = self.night().pr_body(7, self.wt, "summary")
+        self.assertIn("![a](evidence/a.png)", body)
+        self.assertIn("a.png (push failed)", body)
+        self.assertIn("#7 images not published", self.lines[0])
+
+    def test_assets_branch_default_and_bad_names(self):
+        self.assertEqual(nf.DEFAULTS["assetsBranch"], "night-flow-assets")
+        for good in ("x", "assets/pr"):
+            self.assertIsNone(nf.config_error({**nf.DEFAULTS, "assetsBranch": good}), good)
+        for bad in ("", "a..b", "has space", "main", "night/x", "ticket/1-x", 5, None):
+            self.assertIsNotNone(nf.config_error({**nf.DEFAULTS, "assetsBranch": bad}), bad)
 
 
 class Deadline(unittest.TestCase):
