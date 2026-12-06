@@ -2579,8 +2579,11 @@ def setup(plugin, home, path):
 
 
 def keep_awake(platform=sys.platform, popen=subprocess.Popen):
-    """On a Mac, keep it from idle sleep for as long as this process runs."""
-    if platform == "darwin":
+    """On a Mac, keep it from idle sleep for as long as this process runs. Elsewhere, or
+    without `caffeinate`, do nothing."""
+    if platform != "darwin":
+        return
+    with contextlib.suppress(OSError):
         popen(["caffeinate", "-i", "-w", str(os.getpid())])
 
 
