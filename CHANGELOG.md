@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.4.13
+
+- Four quick fixes: closing an issue after a cut-off night posts its "Merged into" comment at most once; the new-issue check reads the same queue limit as the night's snapshot; `night-flow review` keeps the night's service folder out of git on a clone where `start` never ran; the status file is written whole (a temporary file, then renamed), so a write cut off half-way leaves the previous file readable (#140).
+
 ## 0.4.12
 
 - The ticket review, the night review and the review fix follow a change to what a file, schema or function accepts to every reader or caller, found by a search: each review lists them as covered, not affected or a finding, and a fix for one reader covers the others (#121).
