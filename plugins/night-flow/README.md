@@ -32,8 +32,8 @@ The **Kind** column says what does each step:
 | Keep awake | On a Mac, `caffeinate -i` for as long as `night-flow start` runs. | deterministic |
 | Night branch | `night/<date>` and the tag `night-start-<date>` at `origin/main`; an existing night branch is reused. | deterministic |
 | Snapshot | The open issues with the night's `label`, saved once per date; each one's text is hashed, so a later edit is caught. | deterministic |
-| Next ticket | Re-reads the queue every 10 seconds, and at once when a slot frees. Ready: open, labelled, not a spec, unassigned, every "blocked by" closed, no `ticket/<n>-*` branch. Up to `cap` at once, one at a time per `lane:*`. | deterministic |
-| New issues | Any issue created after the snapshot stops the night. | deterministic |
+| Next ticket | Re-reads the queue at once when a slot frees, and every 5 minutes while a slot is free (a ticket you unblock by hand). Ready: open, labelled, not a spec, unassigned, every "blocked by" closed, no `ticket/<n>-*` branch. Up to `cap` at once, one at a time per `lane:*`. | deterministic |
+| New issues | Checked every 5 minutes: any issue created after the snapshot stops the night. | deterministic |
 | `deadline` | After it, no new ticket starts; running ones finish. | deterministic |
 | Heartbeat | Every 4 minutes, one line per running agent. | deterministic |
 
@@ -55,7 +55,7 @@ The **Kind** column says what does each step:
 | CI | Your required checks run on the PR. A red one is re-run once. | deterministic (GitHub, then the script) |
 | CI fix | Still red after the re-run: up to `maxFixTries` runs, then the gates again. | LLM agent `fix` |
 | Merge | The ruleset waits for green required checks; auto-merge merges. | deterministic (GitHub) |
-| Wait | Checks the PR every 10 seconds. A conflict with the night branch: rebase again. Closed without merging, or CI over an hour: the ticket stops. | deterministic |
+| Wait | Checks the PR every 10 seconds, one GitHub call each. A conflict with the night branch: rebase again. Closed without merging, or CI over an hour: the ticket stops. | deterministic |
 | Close | Closes the issue with a comment (issues don't auto-close on a non-default branch). | deterministic |
 | Stop | A stopped ticket gets a comment with the reason and `night-flow-stopped`; it stays assigned and its worktree stays. | deterministic |
 
@@ -84,6 +84,7 @@ The **Kind** column says what does each step:
 | Agent limits | Every `claude -p` runs without `git push`, `gh pr merge`, `gh issue` and `gh api`, with the repo's settings only and a `maxBudgetUsd` cap. | deterministic |
 | Safety hook | Blocks `gh pr merge --admin`, merging `main` into a branch, `git reset --hard` and some force pushes, in every session with the plugin, the night's agents too. | deterministic |
 | Ctrl+C | Stops every agent, marks the tickets in flight `stopped`, prints how to retry them. | deterministic |
+| GitHub errors | Every `gh` call waits out a rate limit and retries a network error or a GitHub 5xx ([below](#when-a-ticket-stops-when-the-night-stops)). An unexpected error still ends with the report. | deterministic |
 
 ## How a night runs
 
@@ -95,7 +96,7 @@ The **Kind** column says what does each step:
 6. When nothing is left, a review agent (`/night-flow:review`) starts as soon as the last ticket finishes. It reviews the whole night branch on two axes, standards and spec, and returns its findings as a list. The review goes into the report, which the script prints.
 7. If the review has findings, one fix agent (`/night-flow:fix`) works on a `review-fix/<date>-<time>` branch from the night branch with the findings numbered, the spec and tonight's tickets. Behaviour stays the same except for a spec bug, which gets a failing test first; it never edits existing tests, and lists back each finding it can't fix safely. The script checks it like a fix agent (no acceptance test of tonight's tickets touched, `gates` pass), then ships it like a ticket: a PR into `night/<date>`, merged only on green CI. The report marks each finding fixed or left, or says why the fix stopped. No findings, no fix agent.
 
-The script checks each PR every 10 seconds (`NIGHT_FLOW_POLL=<seconds>` changes it).
+The script checks each PR every 10 seconds (`NIGHT_FLOW_POLL=<seconds>` changes it), with one GitHub call each, and looks for new issues every 5 minutes, so a night stays far under GitHub's 5,000 calls an hour.
 
 In the terminal, `night-flow start` first says where the night's log and state are and that Ctrl+C stops the night. While agents run, it prints a heartbeat every 4 minutes, one line per agent: `20:16:02 #3 build agent running (9 min)`. Outside a git repo it prints one line and exits 1.
 
@@ -141,6 +142,12 @@ A problem with the whole night launches no new tickets (running ones finish) and
 - `claude -p` itself fails (signed out, usage limit, crash), or any unexpected error.
 
 A stopped ticket gets a comment with the reason and the `night-flow-stopped` label.
+
+GitHub errors:
+
+- A rate limit: every `gh` call waits until it resets (from `gh api rate_limit`; a minute for a secondary limit) with one line, `GitHub rate limit, retrying at 13:05`, then goes on. If it resets after the `deadline` (or, with no deadline, more than 5 hours away), the night stops: `GitHub rate limit, resets at 13:05, after the deadline 07:00`.
+- A network error or a GitHub 5xx: 3 tries, 5 and 10 seconds apart, then it counts as an error. A comment, a new PR and closing an issue are never sent twice: they may have gone through.
+- Any other error on a ticket stops the night, as above. One in the queue loop itself stops the agents and writes its traceback to `night.log`; the tickets in flight stop with the label, and the report says why. The terminal shows one line pointing to the log, not a traceback.
 
 ## Setup
 
@@ -220,7 +227,7 @@ State (worktrees, logs, per-run JSON with cost, report) goes to `~/.night-flow/<
 
 A wrong `maxFixTries`, `testWriter`, `deadline` or `models` stops `night-flow start` with one line. Other keys are ignored without a warning, so check the spelling.
 
-`NIGHT_FLOW_POLL=<seconds>` in the environment (default 10) sets how often the script re-reads the queue and checks a PR.
+`NIGHT_FLOW_POLL=<seconds>` in the environment (default 10) sets how often the script checks a PR, the deadline and a freed slot.
 
 A grep gate turns a rule into a check. This one fails on a `vi.mock` of the project's own modules (a relative or `@/` path) in any test file of the repo, so one already on `main` stops every ticket:
 
