@@ -35,7 +35,8 @@ The **Kind** column says what does each step:
 | Next ticket | Re-reads the queue at once when a slot frees, and every 5 minutes while a slot is free (a ticket you unblock by hand). Ready: open, labelled, not a spec, unassigned, every "blocked by" closed, no `ticket/<n>-*` branch. Up to `cap` at once, one at a time per `lane:*`; a `night-flow:solo` ticket only when nothing else runs, and nothing beside it. | deterministic |
 | New issues | Checked every 5 minutes: any issue created after the snapshot stops the night. | deterministic |
 | `deadline` | After it, no new ticket starts; running ones finish. A usage limit or GitHub rate limit that resets after it stops the night instead of waiting. | deterministic |
-| Heartbeat | Every 4 minutes, one line per running agent. | deterministic |
+| Live view | In a terminal, one line per ticket below the log, redrawn every second: the running agent and how long it has run, or what the ticket waits for (CI, GitHub to merge, a lane, a rate or usage limit) and for how long. | deterministic |
+| Heartbeat | Every 4 minutes, the same lines as plain log lines in `night.log`, and in the terminal when the output is piped. | deterministic |
 
 ### Each ticket
 
@@ -102,7 +103,20 @@ The **Kind** column says what does each step:
 
 The script checks each PR every 10 seconds (`NIGHT_FLOW_POLL=<seconds>` changes it), with one GitHub call each, and looks for new issues every 5 minutes, so a night stays far under GitHub's 5,000 calls an hour.
 
-In the terminal, `night-flow start` first says where the night's log and state are and that Ctrl+C stops the night. While agents run, it prints a heartbeat every 4 minutes, one line per agent: `20:16:02 #3 build agent running (9 min)`. Outside a git repo it prints one line and exits 1.
+In the terminal, `night-flow start` first says where the night's log and state are and that Ctrl+C stops the night. Below the log lines it keeps a live view, one line per ticket, redrawn in place every second:
+
+```
+now:
+  #3 build agent running (9 min)
+  #4 waiting for CI on PR 12 (2 min)
+  #5 CI green, waiting for GitHub to merge PR 11 (40 s)
+  #6 waiting for a lane (lane:math) (12 min)
+  #7 GitHub rate limit, retrying at 04:10 (3 min)
+```
+
+A running ticket shows its agent (`tests`, `build`, `review`, `fix`, `rebase`), else its step (setup, a gate, the rebase, the push) or its wait, each with how long. A ticket that is ready but not started says what it waits for: a lane, a free slot, or a solo ticket. The review shows as `night`, and a GitHub wait between tickets as `queue`.
+
+When the output is not a terminal (piped to a file), there is no live view: every 4 minutes the same lines come out as plain heartbeat lines, waits on GitHub included: `20:16:02 #4 waiting for CI on PR 12 (6 min)`. `night.log` always gets the plain lines, never the live view. Outside a git repo `night-flow start` prints one line and exits 1.
 
 Ctrl+C stops the night at once: the script stops every running agent (each `claude -p` runs in a process group of its own, which the script ends), marks the tickets in flight `stopped` ("stopped by you", no comment on the issue), and prints them with the commands to retry them in a later night. A ticket whose PR was already open keeps it: auto-merge is on, so it can still merge on green CI, and the printed command closes it. Git and `gh` commands cut short by the Ctrl+C don't count as a ticket error. No traceback. `night-flow start` again continues the night without them.
 
