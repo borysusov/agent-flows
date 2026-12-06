@@ -455,23 +455,69 @@ class ReviewFix(unittest.TestCase):
         n.claude.side_effect = RuntimeError("claude -p exit 1")
         self.assert_all_left(self.fix(n), "claude -p exit 1")
 
-    def review(self, findings):
+    def review(self, findings, setup_code=None, fix_review=True, **cfg):
+        """Run review(); `setup_code` is the exit code of the config's `setup`, if it has one."""
         n = self.night()
-        n.claude.return_value = {"status": "done", "message": "# Review", "findings": findings}
-        n.fix_review = mock.Mock()
+        n.cfg.update(cfg, **({"setup": "npm ci"} if setup_code is not None else {}))
+        review = {"status": "done", "message": "# Review", "findings": findings}
+        fixed = {"status": "done", "message": "fixed", "left": []}
+        n.events = []  # the setup command and the agent runs, in order
+
+        def agent(num, wt, prompt, *a):
+            n.events.append(("agent", prompt, wt))
+            return fixed if prompt.startswith("/night-flow:fix") else review
+
+        n.claude.side_effect = agent
+        if fix_review:
+            n.fix_review = mock.Mock()
+
+        def try_run(*cmd, cwd=None):
+            if cmd == ("npm ci",):
+                n.events.append(("setup", cwd))
+                return mock.Mock(returncode=setup_code, stdout="", stderr="npm ERR! 404")
+            return mock.Mock(returncode=0)
+
         issue = {"number": 3, "title": "t3", "body": "", "comments": [], "parent": None}
         with (
             mock.patch.object(nf, "run", fake_git),
-            mock.patch.object(nf, "try_run", mock.Mock()),
+            mock.patch.object(nf, "try_run", try_run),
             mock.patch.object(nf, "gh_json", lambda *a: issue),
         ):
             n.review()
-        self.assertEqual(n.claude.call_args.args[4], nf.REVIEW_SCHEMA)
+        self.assertEqual(n.claude.call_args_list[0].args[4], nf.REVIEW_SCHEMA)
         return n
 
     def test_findings_start_one_fix_agent(self):
         n = self.review(list(self.FINDINGS))
-        n.fix_review.assert_called_once_with(n.wt, list(self.FINDINGS))
+        n.fix_review.assert_called_once_with(n.wt, list(self.FINDINGS), None)
+
+    def test_the_review_runs_setup_in_its_worktree_before_the_agent(self):
+        n = self.review([], setup_code=0)
+        self.assertEqual(
+            n.events, [("setup", n.wt), ("agent", "/night-flow:review 2026-12-05", n.wt)]
+        )
+        self.assertFalse((n.wt / nf.SETUP_FAILED).exists())
+        self.assertEqual((n.state / "review.md").read_text(), "# Review")
+
+    def test_a_failed_setup_reviews_by_reading_and_says_so(self):
+        n = self.review([], setup_code=1)
+        self.assertEqual([e[0] for e in n.events], ["setup", "agent"])
+        self.assertIn("npm ERR! 404", (n.wt / nf.SETUP_FAILED).read_text())  # the agent knows
+        review = (n.state / "review.md").read_text()
+        self.assertTrue(review.startswith("The review read the code without running the tests"))
+        self.assertIn("npm ERR! 404", review)
+        self.assertIn("# Review", review)
+
+    def test_a_failed_setup_stops_the_fix_before_its_agent(self):
+        n = self.review(list(self.FINDINGS), setup_code=1, fix_review=False)
+        self.assertEqual([e[0] for e in n.events], ["setup", "agent"])  # the review, no fix agent
+        n.ship.assert_not_called()
+        self.assert_all_left(nf.render_report(n.state), "setup failed")
+
+    def test_setup_runs_once_for_the_review_and_its_fix(self):
+        n = self.review(list(self.FINDINGS), setup_code=0, fix_review=False)
+        self.assertEqual([e[0] for e in n.events], ["setup", "agent", "agent"])
+        self.assertEqual(n.events[2][1], "/night-flow:fix 2026-12-05")
 
     def test_no_findings_no_fix_agent(self):
         self.review([]).fix_review.assert_not_called()
