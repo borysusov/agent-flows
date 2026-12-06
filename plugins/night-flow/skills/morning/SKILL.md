@@ -21,6 +21,8 @@ The night's **state folder** is `~/.night-flow/<owner>-<repo>/<date>/` (`<owner>
 
 Then offer to open the PR `night/<date>` → the default branch, unless one is open. Never merge it: the owner does.
 
+**A dropped night.** When the owner drops the night (`night/<date>` won't merge), its merged tickets' issues were closed but their code never reaches the default branch. Offer to reopen them: on the owner's OK, `gh issue reopen <n> --comment "The night of <date> was dropped: its change never reached <default>."` for each merged ticket in `results.json`, the first, then the rest, and close the night PR if one is open. Note it in `morning.md`.
+
 **A conflicting night PR.** When that PR shows a conflict (`mergeable` is `CONFLICTING`: the default branch moved during the night), say so in one line with the files from `git merge-tree --write-tree --name-only origin/<default> origin/night/<date>`, and offer, for the owner to pick:
 - a rebase: on the owner's OK, in a worktree of `night/<date>`, `git rebase origin/<default>`, resolve each conflict keeping both sides' intent, run the full test suite, and show the result; the owner pushes it (`git push --force-with-lease origin night/<date>`), since a night branch is never force-pushed from here;
 - a fix agent: on the owner's OK, a subagent does the same rebase and test run and reports what it resolved and how, without pushing.

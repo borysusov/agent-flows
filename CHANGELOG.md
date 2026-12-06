@@ -2,6 +2,12 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.4.42
+
+- On a Mac with a battery, `check` and `start` warn: keep the lid open and the charger in. The README no longer lists a closed lid as something `--resume` recovers from, and says `night-flow start --resume` continues a stopped night (#185).
+- The guard protects the repo's default branch (from `origin/HEAD`; main and master when git doesn't say), not only `main`, for merges and force pushes; prep's push rule uses the same. `assetsBranch` may not be master or the default branch: `check` and `start` stop on it (#185).
+- Prep: lockfiles below the root get a proposed `setup` for a monorepo; with an API key it says every run bills the API instead of the `setup-token` line; an issue is split into sub-issues of the original, with the candidates' labels. Morning offers to reopen a dropped night's merged tickets (#185).
+
 ## 0.4.41
 
 - Each `portEnv` variable gets a free port of its own, the same for every run in that worktree: `WEB_PORT` and `API_PORT` no longer share one (#184).

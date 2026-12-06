@@ -64,7 +64,7 @@ Prep proposes these, and adds them once you agree. When a night ends (not after 
 
 ## Commands
 
-- `night-flow start [--cap N] [--resume]`: run a new night. Each start gets its own folder: the date, then `-2`, `-3` for later starts that day. If the latest night was cut off (a crash, a dead battery, a closed lid, Ctrl+C) and has no report, `start` names it and still starts a new night; `--resume` continues the cut-off one instead, after midnight too, and runs its tickets that were in flight again from the start. A night with a report is never continued.
+- `night-flow start [--cap N] [--resume]`: run a new night. Each start gets its own folder: the date, then `-2`, `-3` for later starts that day. If the latest night was cut off (a crash, a dead battery, Ctrl+C) and has no report, `start` names it and still starts a new night; `--resume` continues the cut-off one instead, after midnight too, and runs its tickets that were in flight again from the start. A night with a report is never continued.
 - `night-flow clean [night]`: after the morning, remove a finished night's worktrees, logs and status files; its `report.md`, `report.html` and the morning's `morning.md` and `morning-risk.md` stay. The morning skill runs it last.
 - `night-flow check`: what would stop a night in this repo, or might hurt it, without starting one. Prep runs it. When the tests here decide merges (the `gates`, or the test command of a repo with no CI), it says they run on the default branch at start, and that a failure there stops the night before any agent; it doesn't run them.
 - `night-flow config`: print each setting and its source.
@@ -73,7 +73,7 @@ Prep proposes these, and adds them once you agree. When a night ends (not after 
 - `night-flow review [date]`: run the night's review and its fix again.
 - `night-flow setup`: install the short command in `~/.local/bin`. Prep runs it for you.
 
-State, logs and reports go to `~/.night-flow/<owner>-<repo>/<date>/`, never into the repo. Ctrl+C stops every agent; the next `night-flow start` picks the night up again.
+State, logs and reports go to `~/.night-flow/<owner>-<repo>/<date>/`, never into the repo. Ctrl+C stops every agent; `night-flow start --resume` continues it.
 
 In a terminal, `night-flow start` prints one line (where the log and report are) and then a live board: a header with the repo, night, cap and model and any setting that isn't a default, then a block per ticket. A done ticket's line shows its PR's full URL, which any terminal that makes links clickable opens. The board shows every state, wait, fix try and warning the log has: a stop's full reason (up to three lines, the rest in the report) and what happens next, a queued ticket that won't run tonight and why, a ticket's latest notes, and the night's warnings under the header. At the end it prints only a summary box (each merged PR's URL, each stop's reason), where the page and `report.md` are, and `Next: /night-flow:morning`. Piped to a file it prints every line, then only where the report is, never the report itself.
 
@@ -108,7 +108,7 @@ The rest of the night goes on. A stopped ticket gets a comment (its reason, and 
 - GitHub doesn't say which is the repo's default branch, which each night starts from;
 - the repo has no CI and no test command (see above).
 
-It warns, one line each, and goes on when an earlier night branch isn't on the default branch yet (its PR unmerged, or none opened), no workflow runs on pull requests into `night/**`, a queued ticket is assigned to someone else (it won't start; one assigned only to you does), nothing keeps the machine awake, or `ANTHROPIC_API_KEY` is set.
+It warns, one line each, and goes on when an earlier night branch isn't on the default branch yet (its PR unmerged, or none opened), no workflow runs on pull requests into `night/**`, a queued ticket is assigned to someone else (it won't start; one assigned only to you does), nothing keeps the machine awake, the machine is a Mac laptop (keep the lid open), or `ANTHROPIC_API_KEY` is set.
 
 Then it runs `setup` and the tests (`gates`, or the repo's own test command) once on the default branch, in a worktree of their own, for at most 15 minutes. If they already fail there, each agent gets their output in `.night-flow/already-failing.md` as not its own to fix, and the reviews don't count those failures as findings. When those tests decide merges (the `gates`, or the repo's own test command in a repo with no CI), a failing `setup` or test stops the night before any agent runs, with the command and its last lines: no ticket could merge. Otherwise a failing `setup`, or a run cut off at 15 minutes, is a warning. For a `pyproject.toml` repo, `setup` installs its `dev` extra (`pip install -e '.[dev]'`), or adds `pytest` when pytest runs its tests.
 
@@ -135,14 +135,14 @@ Agents can't run `git push`, `gh pr merge`, `gh issue` or `gh api`. They read th
 
 Each ticket's agents get a temp folder of their own (`TMPDIR`), which the script deletes when the ticket ends. After each agent run, the script stops every process that run left running.
 
-The guard hook blocks `gh pr merge --admin`, `git reset --hard`, merging main into a branch, and force pushes to main or `night/*`, only in a night: for an agent night-flow started, or in a night's worktree. Your other sessions, in this repo or any other, are left alone. In a session where you ran `/night-flow:prep`, it also blocks any push to the default branch: prep's repo changes go through a PR.
+The guard hook blocks `gh pr merge --admin`, `git reset --hard`, merging the default branch into a branch, and force pushes to the default branch or `night/*` (the default branch from `origin/HEAD`; main and master when git doesn't say), only in a night: for an agent night-flow started, or in a night's worktree. Your other sessions, in this repo or any other, are left alone. In a session where you ran `/night-flow:prep`, it also blocks any push to the default branch: prep's repo changes go through a PR.
 
 ## Requirements and limits
 
 - `gh` 2.94.0 or later, and `gh` and `claude` signed in. For a full night, run `claude setup-token` and export `CLAUDE_CODE_OAUTH_TOKEN`: an interactive login can expire.
 - If `ANTHROPIC_API_KEY` is set, the runs bill the API instead of your subscription.
 - Python 3.9 or later, no packages.
-- It runs on your machine. On a Mac it stops idle sleep with `caffeinate`, but closing the lid still sleeps it: keep the lid open and the charger in. Elsewhere, keep it awake yourself (on Linux, turn off suspend).
+- It runs on your machine. On a Mac it stops idle sleep with `caffeinate`, but closing the lid still sleeps it, and the night doesn't continue on its own: keep the lid open and the charger in. On a Mac with a battery, `check` and `start` warn about it. Elsewhere, keep it awake yourself (on Linux, turn off suspend).
 - Nothing caps a whole night's cost. Ten tickets take 30 or more runs, each up to `maxBudgetUsd`.
 - Each PR's CI runs against the night branch as it was at push time. Add `night/**` to your CI's push trigger to test the merged result.
 

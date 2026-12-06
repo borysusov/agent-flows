@@ -347,7 +347,22 @@ def warning_lines(base, default, workflows, run_cmd, platform=sys.platform, whic
     problem = awake_problem(platform, which)
     if problem:
         out.append(problem)
+    out += filter(None, [laptop_problem(platform, run_cmd)])
     return out
+
+
+def laptop_problem(platform, run_cmd):
+    """A Mac with a battery (`pmset -g batt`): caffeinate can't stop a closed lid's sleep, and
+    a night cut off by it doesn't continue on its own (#185)."""
+    if platform != "darwin":
+        return None
+    try:
+        batt = run_cmd("pmset", "-g", "batt")
+    except RuntimeError:
+        return None
+    if "InternalBattery" not in batt:
+        return None
+    return "a laptop: keep the lid open and the charger in (a closed lid sleeps it all night)"
 
 
 def night_prs(default, github=PLAIN):

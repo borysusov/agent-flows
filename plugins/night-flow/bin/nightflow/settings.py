@@ -298,17 +298,19 @@ def set_setting(path, key, text):
     return f"set {key} to {json.dumps(value)} in {path}"
 
 
-def assets_error(branch):
-    """Why `assetsBranch` is wrong, or None. Images never go to main or a branch night-flow
-    makes."""
+def assets_error(branch, default=None):
+    """Why `assetsBranch` is wrong, or None. Images never go to the default branch (`default`;
+    main and master when it's not known yet) or a branch night-flow makes (#185)."""
     if not (
         isinstance(branch, str)
         and branch
         and not try_run("git", "check-ref-format", f"refs/heads/{branch}").returncode
-        and branch != "main"
+        and branch not in ("main", "master")
         and not branch.startswith(("night/", "ticket/", "review-fix/"))
     ):
         return '"assetsBranch" must be a branch name of its own, like "night-flow-assets"'
+    if branch == default:
+        return f'"assetsBranch" must be a branch of its own, not the default branch ({default})'
     return None
 
 
