@@ -46,7 +46,8 @@ DEFAULTS = {
     "assetsBranch": "night-flow-assets",  # where the script pushes the images a ticket PR shows
 }
 REPO_CONFIG = ".night-flow.json"  # at the repo's root: the team's settings, any key
-LAPTOP_CONFIG = Path(".night-flow") / "config.json"  # in the home folder: this laptop's settings
+HOME_DIR = ".night-flow"  # in the home folder: this laptop's config and each repo's nights
+LAPTOP_CONFIG = Path(HOME_DIR) / "config.json"  # this laptop's settings
 LAPTOP_KEYS = ("cap", "model", "models", "maxBudgetUsd", "deadline")  # all it may hold
 STATUS_SCHEMA = {
     "type": "object",
@@ -226,6 +227,11 @@ def config_error(cfg):
     cap = cfg["cap"]
     if type(cap) is not int or cap < 1:
         return '"cap" must be a whole number, 1 or more'
+    if not (isinstance(cfg["model"], str) and cfg["model"]):
+        return '"model" must be a model name, like "claude-opus-5-5"'
+    budget = cfg["maxBudgetUsd"]
+    if type(budget) not in (int, float) or budget <= 0:
+        return '"maxBudgetUsd" must be a number of dollars, more than 0'
     tries = cfg["maxFixTries"]
     if type(tries) is not int or tries < 0:  # not isinstance: True is an int too
         return '"maxFixTries" must be a whole number, 0 or more'
@@ -243,13 +249,11 @@ def config_error(cfg):
 def read_config(path):
     """A config file's settings: {} when it's missing or empty. Exit with one line when it
     isn't a JSON object."""
-    text = path.read_text() if path.exists() else ""
-    if not text.strip():
-        return {}
     try:
-        data = json.loads(text)
-    except ValueError as e:
-        sys.exit(f"night-flow: {path}: not valid JSON: {e}")
+        text = path.read_text() if path.exists() else ""
+        data = json.loads(text) if text.strip() else {}
+    except (OSError, ValueError) as e:  # a folder, not UTF-8, not JSON
+        sys.exit(f"night-flow: {path}: can't read it as JSON: {e}")
     if not isinstance(data, dict):
         sys.exit(f'night-flow: {path}: must be a JSON object, like {{"cap": 2}}')
     return data
@@ -855,6 +859,11 @@ def stop_agent(p):
         os.killpg(p.pid, signal.SIGKILL)  # whatever ignored SIGTERM
 
 
+def repo_top():
+    """The root folder of the repo the command runs in."""
+    return Path(run("git", "rev-parse", "--show-toplevel"))
+
+
 def need_repo(cmd):
     """Outside a git repo, one line and exit 1, not a traceback."""
     if try_run("git", "rev-parse", "--show-toplevel").returncode:
@@ -863,7 +872,7 @@ def need_repo(cmd):
 
 def state_root():
     repo = gh_json("repo", "view", "--json", "nameWithOwner")["nameWithOwner"]
-    return Path.home() / ".night-flow" / repo.replace("/", "-")
+    return Path.home() / HOME_DIR / repo.replace("/", "-")
 
 
 def latest_night(date=None):
@@ -877,7 +886,7 @@ def latest_night(date=None):
 
 class Night:
     def __init__(self, date=None, cap=None):
-        top = Path(run("git", "rev-parse", "--show-toplevel"))
+        top = repo_top()
         os.chdir(top)
         self.cfg, self.sources = load_config(top, Path.home(), cap)
         if not self.cfg["requiredChecks"]:
@@ -2145,8 +2154,7 @@ def command(argv):
         keep_awake()
         return Night(cap=cap).run()
     if cmd == "config":
-        top = Path(run("git", "rev-parse", "--show-toplevel"))
-        print("\n".join(settings_lines(*load_config(top, Path.home()))))
+        print("\n".join(settings_lines(*load_config(repo_top(), Path.home()))))
         return 0
     if cmd == "review":
         night = Night(latest_night(argv[2] if len(argv) > 2 else None))

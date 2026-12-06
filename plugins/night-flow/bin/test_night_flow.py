@@ -957,9 +957,12 @@ class LaptopConfig(unittest.TestCase):
         self.laptop.parent.mkdir(parents=True)
 
     def write(self, repo=None, laptop=None):
-        """Each argument a dict (written as JSON) or a str (written as is); None writes no file."""
+        """Each argument a dict (written as JSON), or str or bytes (written as is); None writes
+        no file."""
         for path, data in ((self.top / ".night-flow.json", repo), (self.laptop, laptop)):
-            if data is not None:
+            if isinstance(data, bytes):
+                path.write_bytes(data)
+            elif data is not None:
                 path.write_text(data if isinstance(data, str) else json.dumps(data))
 
     def load(self, cap=None):
@@ -1017,9 +1020,12 @@ class LaptopConfig(unittest.TestCase):
     def test_a_wrong_laptop_file_is_refused_with_its_path(self):
         self.write(repo={"cap": 3})
         for bad, why in (
-            ("{cap: 3", "not valid JSON"),
+            ("{cap: 3", "can't read it as JSON"),
+            (b"\xff", "can't read it as JSON"),
             ("[3]", "must be a JSON object"),
             ({"cap": 0}, '"cap" must be a whole number'),
+            ({"maxBudgetUsd": "5"}, '"maxBudgetUsd" must be a number'),
+            ({"model": ""}, '"model" must be a model name'),
             ({"deadline": "7am"}, '"deadline" must be a time'),
             ({"models": {"bild": "m"}}, 'unknown role in "models"'),
             ({"requiredChecks": ["test"]}, "requiredChecks can't go here"),
@@ -1031,7 +1037,7 @@ class LaptopConfig(unittest.TestCase):
             self.assertIn(why, line, bad)
 
     def test_a_wrong_repo_file_is_refused_with_its_path(self):
-        for bad, why in (("{", "not valid JSON"), ("3", "must be a JSON object")):
+        for bad, why in (("{", "can't read it as JSON"), ("3", "must be a JSON object")):
             self.write(repo=bad)
             line = self.refused()
             self.assertIn(str(self.top / ".night-flow.json"), line)
@@ -1069,7 +1075,7 @@ class LaptopConfig(unittest.TestCase):
         out = io.StringIO()
         with (
             mock.patch.object(nf, "need_repo"),
-            mock.patch.object(nf, "run", lambda *a: str(self.top)),
+            mock.patch.object(nf, "repo_top", lambda: self.top),
             mock.patch.object(nf.Path, "home", lambda: self.home),
             contextlib.redirect_stdout(out),
         ):
