@@ -4,9 +4,10 @@
   bench/setup.py create <owner>/<name>     new public repo: seed commit, settings, ruleset, labels, issues
   bench/setup.py verify <owner>/<name>     check one repo is set up as expected
   bench/setup.py compare <repo-a> <repo-b> check two repos are identical (seed commit, issues, edges)
-  bench/setup.py copy-answers <from> <to> [--yes]
-                                           print which owner comments (prep answers) would be copied to
-                                           the same issues in <to>; writes them only with --yes
+  bench/setup.py copy-prep <from> <to> [--yes]
+                                           print what /night-flow:prep wrote in <from> (comments, new
+                                           tickets, labels, links) and would be copied to a fresh <to>;
+                                           writes it only with --yes
   bench/setup.py prompt <run>              print the command for run A, B-clean or B-answers
 
 Tickets get `ready-for-agent` only: lanes and tonight's set are /night-flow:prep's job.
@@ -39,6 +40,9 @@ B_PROMPT = (
     "its tickets are its sub-issues #2-#12.{answers} You run unattended: nobody will answer questions."
 )
 ANSWERS = " Comments by the repo owner on these issues are the owner's decisions."  # B-answers only
+TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")  # comment authors with write access
+NIGHT_COMMENTS = ("night-flow ", "Merged into night/")  # comments the night writes itself
+CLOSE_REASONS = {"COMPLETED": "completed", "NOT_PLANNED": "not planned", "DUPLICATE": "duplicate"}
 COMMIT_ENV = {
     "GIT_AUTHOR_NAME": "bench",
     "GIT_AUTHOR_EMAIL": "bench@example.invalid",
@@ -273,51 +277,198 @@ def verify(repo):
     print("OK")
 
 
-def comments(repo, n):
-    return json.loads(run("gh", "issue", "view", str(n), "-R", repo, "--json", "comments"))[
-        "comments"
+def issues(repo):
+    """Every issue in a bench repo, by number, with what prep can change on it."""
+    found = json.loads(
+        run(
+            "gh",
+            "issue",
+            "list",
+            "-R",
+            repo,
+            "--state",
+            "all",
+            "--limit",
+            "500",
+            "--json",
+            "number,title,body,labels,state,stateReason",
+        )
+    )
+    for i in found:
+        i["labels"] = sorted(x["name"] for x in i["labels"])
+        more = json.loads(
+            run(
+                "gh",
+                "issue",
+                "view",
+                str(i["number"]),
+                "-R",
+                repo,
+                "--json",
+                "comments,blockedBy,parent",
+            )
+        )
+        i["comments"] = more["comments"]
+        i["blockedBy"] = sorted(n["number"] for n in (more["blockedBy"] or {}).get("nodes", []))
+        i["parent"] = (more["parent"] or {}).get("number")
+    return {i["number"]: i for i in found}
+
+
+def answers(issue):
+    """Comments by people with write access, minus the night's own: what prep wrote."""
+    return [
+        c["body"]
+        for c in issue["comments"]
+        if c["authorAssociation"] in TRUSTED and not c["body"].startswith(NIGHT_COMMENTS)
     ]
 
 
-def copy_answers(src, dst, yes=False):
-    """Copy the comments people with write access wrote on the bench issues (the prep answers)
-    to the same issue numbers in another bench repo, so both runs get the same human input.
-    Without `yes` it only prints the plan: GitHub can't take a comment's event back."""
+def not_fresh(src, dst, want, have, last):
+    """Why prep can't be copied from src to dst; empty if it can."""
+    spec, _ = plan()
+    problems = []
+    if sorted(have) != list(range(1, last + 1)):
+        problems.append(f"{dst} has issues {sorted(have)}, expected #1-#{last} only")
+    for n, i in sorted(have.items()):
+        expected = sorted(spec["labels"]) if n == 1 else ["ready-for-agent"]
+        if i["comments"]:
+            problems.append(f"{dst} #{n} already has comments")
+        if i["labels"] != expected:
+            problems.append(f"{dst} #{n} has labels {i['labels']}, expected {expected}")
+        if i["state"] != "OPEN":
+            problems.append(f"{dst} #{n} is closed")
+        if n not in want or want[n]["title"] != i["title"]:
+            problems.append(f"#{n} differs between {src} and {dst}: not the same bench")
+        elif set(i["blockedBy"]) - set(want[n]["blockedBy"]):
+            problems.append(f"{src} #{n} lost a blocked-by link; copy-prep only adds links")
+    numbers = sorted(want)
+    if numbers != list(range(1, len(numbers) + 1)):
+        problems.append(
+            f"{src} issue numbers have a gap ({numbers}): copies would get other numbers"
+        )
+    return problems
+
+
+def prep_writes(dst, want, have, src_labels, dst_labels):
+    """What to write in dst so it matches what prep wrote in src: [(text, write)], in order.
+    New issues come first, so their numbers match; then links, labels, comments and closes."""
+    gh = ("-R", dst)
+    writes = []
+
+    def add(text, *cmd):
+        writes.append((text, lambda: run(*cmd)))
+
+    used = sorted({x for i in want.values() for x in i["labels"]} - set(dst_labels))
+    for name in used:
+        label = src_labels[name]
+        add(
+            f"label {name}: create, color {label['color']}",
+            *("gh", "label", "create", name, "--color", label["color"]),
+            *("--description", label["description"] or "", *gh),
+        )
+
+    for n in sorted(set(want) - set(have)):
+        i = want[n]
+        writes.append(
+            (
+                f"#{n}: create {i['title']!r}, labels {', '.join(i['labels']) or 'none'}",
+                lambda n=n, i=i: created(n, run(*new_issue(i, gh))),
+            )
+        )
+
+    for n, i in sorted(want.items()):
+        old = have.get(n, {"labels": i["labels"], "blockedBy": [], "parent": None})
+        if i["parent"] and i["parent"] != old["parent"]:
+            add(
+                f"#{n}: sub-issue of #{i['parent']}",
+                *("gh", "issue", "edit", str(i["parent"]), *gh, "--add-sub-issue", str(n)),
+            )
+        for b in sorted(set(i["blockedBy"]) - set(old["blockedBy"])):
+            writes.append((f"#{n}: blocked by #{b}", lambda n=n, b=b: block(dst, n, b)))
+        plus = sorted(set(i["labels"]) - set(old["labels"]))
+        minus = sorted(set(old["labels"]) - set(i["labels"]))
+        if plus or minus:
+            add(
+                f"#{n}: labels " + " ".join([f"+{x}" for x in plus] + [f"-{x}" for x in minus]),
+                *("gh", "issue", "edit", str(n), *gh),
+                *[x for label in plus for x in ("--add-label", label)],
+                *[x for label in minus for x in ("--remove-label", label)],
+            )
+
+    for n, i in sorted(want.items()):
+        for body in answers(i):
+            first_line = body.partition("\n")[0][:60]
+            add(
+                f"#{n}: comment, {len(body)} chars: {first_line}",
+                *("gh", "issue", "comment", str(n), *gh, "--body", body),
+            )
+
+    for n, i in sorted(want.items()):
+        if i["state"] == "CLOSED" and have.get(n, {}).get("state") != "CLOSED":
+            reason = CLOSE_REASONS.get(i["stateReason"], "completed")
+            add(
+                f"#{n}: close as {reason}",
+                *("gh", "issue", "close", str(n), *gh, "--reason", reason),
+            )
+    return writes
+
+
+def new_issue(i, gh):
+    labels = [x for label in i["labels"] for x in ("--label", label)]
+    return ("gh", "issue", "create", *gh, "--title", i["title"], "--body", i["body"], *labels)
+
+
+def created(n, url):
+    """Stop at once if a new issue got another number: every later write would point wrong."""
+    got = int(url.rsplit("/", 1)[1])
+    if got != n:
+        sys.exit(f"created #{got}, expected #{n}: issue numbers no longer match. Stopped.")
+
+
+def block(repo, n, b):
+    blocker_id = api(f"repos/{repo}/issues/{b}")["id"]
+    api(
+        f"repos/{repo}/issues/{n}/dependencies/blocked_by",
+        "-X",
+        "POST",
+        "-F",
+        f"issue_id={blocker_id}",
+    )
+
+
+def labels(repo):
+    found = json.loads(
+        run("gh", "label", "list", "-R", repo, "--limit", "500", "--json", "name,color,description")
+    )
+    return {x["name"]: x for x in found}
+
+
+def copy_prep(src, dst, yes=False):
+    """Copy what /night-flow:prep wrote in one bench repo to a fresh one, so every run starts
+    from the same prep: owner comments (answers, the notes comment), prefactor tickets with the
+    same numbers, labels, sub-issue and blocked-by links, and closed tickets.
+    Without `yes` it only prints the writes: GitHub can't take a comment's event back."""
     if src == dst:
         sys.exit(f"{src} is both source and target: same repo. Nothing written.")
     _, tickets = plan()
-    issues = range(
-        1, len(tickets) + 2
-    )  # the spec and the tickets; prep's new issues are not copied
-    taken = [f"#{n}" for n in issues if comments(dst, n)]
-    if taken:  # a second --yes would post every answer again
-        sys.exit(
-            f"{dst} already has comments on {', '.join(taken)}: not a fresh bench repo. Nothing written."
-        )
-    answers = [
-        (n, c["body"])
-        for n in issues
-        for c in comments(src, n)
-        if c["authorAssociation"] in ("OWNER", "MEMBER", "COLLABORATOR")
-        and not c["body"].startswith(
-            ("night-flow ", "Merged into night/")
-        )  # the night's own comments
-    ]
-    if not answers:
-        sys.exit(
-            f"nothing to copy: no owner comments on #1-#{issues[-1]} in {src}. Has prep run there?"
-        )
-    print(f"{len(answers)} comments to copy from {src} to {dst}:")
-    for n, body in answers:
-        first_line = body.partition("\n")[0][:60]
-        print(f"  #{n}: {len(body)} chars: {first_line}")
+    last = len(tickets) + 1  # #1 is the spec, #2-#last the tickets
+    want, have = issues(src), issues(dst)
+    problems = not_fresh(src, dst, want, have, last)
+    if problems:
+        sys.exit(f"{dst} can't take a copy of {src}'s prep:\n- " + "\n- ".join(problems))
+    writes = prep_writes(dst, want, have, labels(src), labels(dst))
+    if not writes:
+        sys.exit(f"nothing to copy: {src} looks like a fresh bench repo. Has prep run there?")
+    print(f"{len(writes)} writes to {dst}, copied from {src}:")
+    for text, _ in writes:
+        print(f"  {text}")
     if not yes:
         print(f"Nothing written. Check that {dst} is the right repo, then add --yes to copy.")
         return
-    for n, body in answers:
-        run("gh", "issue", "comment", str(n), "-R", dst, "--body", body)
-        print(f"#{n}: copied")
-    print(f"{len(answers)} comments copied from {src} to {dst}")
+    for text, write in writes:
+        write()
+        print(f"done: {text}")
+    print(f"{len(writes)} writes done. Check: bench/setup.py compare {src} {dst}")
 
 
 def prompt(name):
@@ -357,7 +508,7 @@ def main(argv):
     cmd, *args = argv or ["help"]
     yes = "--yes" in args
     args = [a for a in args if a != "--yes"]
-    if yes and cmd != "copy-answers":
+    if yes and cmd != "copy-prep":
         sys.exit(__doc__)
     if cmd == "create" and len(args) == 1:
         create(args[0])
@@ -365,8 +516,8 @@ def main(argv):
         verify(args[0])
     elif cmd == "compare" and len(args) == 2:
         compare(*args)
-    elif cmd == "copy-answers" and len(args) == 2:
-        copy_answers(*args, yes=yes)
+    elif cmd == "copy-prep" and len(args) == 2:
+        copy_prep(*args, yes=yes)
     elif cmd == "prompt" and len(args) == 1:
         print(prompt(args[0]))
     else:

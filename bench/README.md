@@ -54,7 +54,7 @@ All three are scored the same way, with tests none of them has seen.
 | `spec.md` | The spec, in Matt's `to-spec` template. It becomes issue #1. |
 | `tickets.json` | 11 tickets in Matt's `to-tickets` issue template, with "blocked by", a suggested lane and the expected outcome (lane and outcome are not published). They become issues #2–#12, sub-issues of #1. |
 | `hidden-tests/` | Acceptance tests for every ticket. They never go into the bench repos. `run.sh <checkout>` runs them plus the seed's original tests and prints pass/fail per ticket. `BENCH_T10` picks the T10 tests that match the owner's answer. |
-| `setup.py` | Creates a bench repo, verifies it, compares two, copies the owner's answers from one to another (only with `--yes`), and prints each run's command (`prompt`). `python3 -m unittest discover -s bench` tests it with a fake `gh`. |
+| `setup.py` | Creates a bench repo, verifies it, compares two, copies what prep wrote from one to another (`copy-prep`, only with `--yes`), and prints each run's command (`prompt`). `python3 -m unittest discover -s bench` tests it with a fake `gh`. |
 
 ## The tickets
 
@@ -132,23 +132,7 @@ eval "$(bench/setup.py prompt A)"
 
 It opens Claude in `~/bench/nf-bench-script` and starts `/night-flow:prep`. Answer its questions as you would for a real project. Note your answer on T10 (#11): reject, merge, or none.
 
-**2. Copy the answers to B-answers**, before anything else runs. First without `--yes`: it prints which comments it would copy and where, and writes nothing.
-
-```bash
-bench/setup.py copy-answers <owner>/nf-bench-script <owner>/nf-bench-spec-answers-2
-```
-
-Check the target is `nf-bench-spec-answers-2`, then copy. GitHub keeps a comment's event even after it is deleted, so a wrong target means a new repo.
-
-```bash
-bench/setup.py copy-answers <owner>/nf-bench-script <owner>/nf-bench-spec-answers-2 --yes
-```
-
-It copies the comments written by people with write access on #1–#12. Tickets prep created (#13 and up) and labels are not copied. It writes nothing and stops if:
-
-- source and target are the same repo;
-- the target already has comments (a second run would double them);
-- there is nothing to copy.
+**2. Copy the answers to B-answers**, before anything else runs. Round 1 copied only the comments written by people with write access on #1–#12, with a `copy-answers` command (see `bench/setup.py` at commit 7d03a2f). It has since become `copy-prep`, which copies everything prep wrote (round 2 below), so it no longer gives B-answers the answers alone.
 
 **3. The night:** the command prep printed, in a terminal (not inside Claude), from `~/bench/nf-bench-script`. The night reviews its own branch at the end, and `night-flow report` prints the report with the review. State, logs and per-run costs are in `~/.night-flow/<owner>-nf-bench-script/<date>/`.
 
@@ -231,6 +215,65 @@ claude -p "Three implementations of the same spec are in ~/bench/X.diff, ~/bench
 ```
 
 Unblind with `key.txt`.
+
+## Round 2: three night-flow setups × 3 nights
+
+Agent-flows issue #30 has the design and the scoring. Night-flow only: 3 arms (setups) × 3 nights, 9 fresh repos, compared with round 1's results. **Prep runs once**, with the owner, in the first repo. `copy-prep` copies it into the other 8, so every night starts from the same prep.
+
+| Arm | Repos | `.night-flow.json` |
+|---|---|---|
+| default | `nf-r2-default-1` … `-3` | as shipped |
+| no-tests | `nf-r2-no-tests-1` … `-3` | `testWriter: false` |
+| sonnet | `nf-r2-sonnet-1` … `-3` | `models.tests` and `models.build` on `claude-sonnet-5-5` |
+
+**1. Create the 9 repos**, one by one:
+
+```bash
+bench/setup.py create <owner>/nf-r2-default-1
+```
+
+Then `nf-r2-default-2`, `nf-r2-default-3`, `nf-r2-no-tests-1` … `-3`, `nf-r2-sonnet-1` … `-3`.
+
+**2. Prep once**, in `nf-r2-default-1`, with the owner at the keyboard: clone it to `~/bench/nf-r2-default-1`, install the plugin fresh, and run `/night-flow:prep` there as in round 1's Run A. Note your T10 answer.
+
+**3. Copy prep into the other 8**, before any night runs and before any `.night-flow.json` change. For each target, first without `--yes`: it prints every write (labels to create, new tickets with their numbers and labels, sub-issue and blocked-by links, label changes, comments, closes) and where, and writes nothing.
+
+```bash
+bench/setup.py copy-prep <owner>/nf-r2-default-1 <owner>/nf-r2-default-2
+```
+
+Check the target, then copy. GitHub keeps a comment's event even after it is deleted, so a wrong target means a new repo.
+
+```bash
+bench/setup.py copy-prep <owner>/nf-r2-default-1 <owner>/nf-r2-default-2 --yes
+```
+
+```bash
+bench/setup.py compare <owner>/nf-r2-default-1 <owner>/nf-r2-default-2
+```
+
+`compare` must say identical: same seed commit, issues, labels, state and blocked-by links. Repeat for the other 7.
+
+It copies:
+- comments by people with write access on every issue, in order, including the `## night-flow notes` comment on the spec (the night's own comments are skipped);
+- prefactor tickets prep filed (#13 and up), in order so they get the same numbers, with their labels and sub-issue link to #1;
+- label changes on existing tickets (`night-flow:tonight`, `lane:*`, `ready-for-human`), creating missing labels with the same color;
+- blocked-by links prep added, also between existing tickets;
+- tickets prep closed, with the same reason. A duplicate is closed as `duplicate` without the link to the ticket it duplicates.
+
+It writes nothing and stops if:
+- source and target are the same repo;
+- the target is not a fresh bench repo: comments, issues past #12, closed issues, or labels beyond `spec` and `ready-for-agent`;
+- #1–#12 have other titles in the two repos (not the same bench);
+- the source's issue numbers have a gap, so copies would get other numbers;
+- the source lost a blocked-by link the target has (`copy-prep` only adds links);
+- there is nothing to copy.
+
+If a new ticket gets another number than in the source, it stops at once. A copy that stops halfway leaves a half-copied target, which `copy-prep` then refuses: make a new repo.
+
+**4. Set each arm's `.night-flow.json`** in its 3 repos, as the table says. `copy-prep` doesn't touch it.
+
+**5. The nights and the score**: as round 1's Run A step 3 and Score, per issue #30.
 
 ## Fairness notes
 
