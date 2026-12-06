@@ -69,8 +69,10 @@ class EndMixin:
         if state == "MERGED":
             return state
         if state == "OPEN":
-            self.github.quiet("pr", "close", pr, "--delete-branch")
-        elif branch:
+            # no --delete-branch: gh would delete the local branch too, which fails while the
+            # ticket's worktree still has it checked out (#179); the branch goes below
+            self.github.quiet("pr", "close", pr)
+        if branch:
             try_run("git", "push", "origin", "--delete", branch)
         close_worktree(self.state / "wt" / k, self.state / "wt")
         if branch:
@@ -78,26 +80,46 @@ class EndMixin:
         self.github.quiet("issue", "edit", k, "--remove-assignee", "@me")
         return state
 
+    def own_commits(self):
+        """(author time, subject) of each commit in the night's merged PRs (every merged ticket,
+        and the review's fix): a rebase merge keeps both, with the merging user as committer."""
+        prs = [
+            r["pr"] for _, r in self.tickets.items() if r.get("status") == "merged" and r.get("pr")
+        ]
+        with contextlib.suppress(OSError, ValueError, AttributeError):
+            prs.append(json.loads((self.state / "fix.json").read_text())["pr"])
+        own = set()
+        for pr in filter(None, prs):
+            try:
+                commits = self.github.json("pr", "view", pr, "--json", "commits")["commits"]
+            except (RuntimeError, KeyError, TypeError):
+                continue
+            for c in commits:
+                when = datetime.datetime.fromisoformat(c["authoredDate"].replace("Z", "+00:00"))
+                own.add((int(when.timestamp()), c["messageHeadline"]))
+        return own
+
     def person_commits(self):
         """The night branch's commits from a person, not a night PR's merge, for the report: on
         the first-parent line every commit GitHub made by merging has GitHub as its committer
-        (#146). They are allowed: later tickets rebased onto them."""
+        (#146), and a rebase-merged PR's commits keep their author time and subject (#179).
+        They are allowed: later tickets rebased onto them."""
         if not (hasattr(self, "date") and hasattr(self, "base")):  # a night never built
             return
         tag = f"night-start-{self.date}"
         if try_run("git", "fetch", "origin", self.base).returncode:
             return
         r = try_run(
-            "git", "log", "--first-parent", "--format=%h %ce %s", f"{tag}..origin/{self.base}"
+            "git", "log", "--first-parent", "--format=%h %ce %at %s", f"{tag}..origin/{self.base}"
         )
         if r.returncode:
             return
+        lines = [[*line.split(" ", 3), "", "", ""][:4] for line in r.stdout.splitlines() if line]
+        own = self.own_commits() if any(e != GITHUB_COMMITTER for _, e, _, _ in lines) else set()
         found = [
             f"{sha} {subject}"
-            for sha, email, subject in (
-                [*line.split(" ", 2), "", ""][:3] for line in r.stdout.splitlines() if line
-            )
-            if email != GITHUB_COMMITTER
+            for sha, email, at, subject in lines
+            if email != GITHUB_COMMITTER and (int(at or 0), subject) not in own
         ]
         if found:
             self.record(NIGHT, personCommits=found)
