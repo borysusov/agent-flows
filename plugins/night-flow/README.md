@@ -34,7 +34,7 @@ The **Kind** column says what does each step:
 | Snapshot | The open issues with the night's `label`, saved once per date; each one's text is hashed, so a later edit is caught. | deterministic |
 | Next ticket | Re-reads the queue at once when a slot frees, and every 5 minutes while a slot is free (a ticket you unblock by hand). Ready: open, labelled, not a spec, unassigned, every "blocked by" closed, no `ticket/<n>-*` branch. Up to `cap` at once, one at a time per `lane:*`. | deterministic |
 | New issues | Checked every 5 minutes: any issue created after the snapshot stops the night. | deterministic |
-| `deadline` | After it, no new ticket starts; running ones finish. A GitHub rate limit that resets after it stops the night instead of waiting. | deterministic |
+| `deadline` | After it, no new ticket starts; running ones finish. A usage limit or GitHub rate limit that resets after it stops the night instead of waiting. | deterministic |
 | Heartbeat | Every 4 minutes, one line per running agent. | deterministic |
 
 ### Each ticket
@@ -141,9 +141,12 @@ A problem with the whole night launches no new tickets (running ones finish) and
 
 - a new issue was created during the night (unreviewed tickets never run);
 - the `setup` command fails;
-- `claude -p` itself fails (signed out, usage limit, crash), or any unexpected error.
+- `claude -p` itself fails (signed out, a crash), or any unexpected error;
+- the usage limit of your subscription, if it resets too late (below).
 
 A stopped ticket gets a comment with the reason and the `night-flow-stopped` label.
+
+Usage limit: a `claude -p` run refused by your subscription's usage limit is not the ticket's fault, so it isn't `blocked`. The script reads the reset time from the run's answer and logs `#3 build: usage limit, retrying at 05:00; no new ticket starts before`. If the reset comes before the `deadline`, it waits (no new ticket starts meanwhile), then runs the same agent again in the same worktree. If it comes after the `deadline`, or more than 5 hours away when no `deadline` is set (a weekly limit), or its time is unknown, the night stops: `usage limit, resets at 05:00, after the deadline 04:30`.
 
 GitHub errors:
 
@@ -225,7 +228,7 @@ State (worktrees, logs, per-run JSON with cost, report) goes to `~/.night-flow/<
 | `gates` | `[]` | Shell commands run in the worktree after the implementer (or the review fix agent) and after each CI fix, before the push. A non-zero exit gets fix tries, then stops the ticket. |
 | `setup` | `""` | One shell command run once in each new worktree (each ticket, and the review fix), for example `npm ci`. If it fails on a ticket, the night stops; on the review fix, only the fix stops. |
 | `testWriter` | `true` | `false` runs without the test writer: the implementer writes the acceptance tests (by the same rules, committed before the code) and then the code. With no separate test writer there are no tests to guard, so the "no acceptance test changed" checks are skipped. The report and `results.json` (`_night.testWriter`) say which mode the night ran in. |
-| `deadline` | none | A local time, `"HH:MM"`: no new ticket starts after it. It's the first such time after `night-flow start`, so `"07:00"` started at 22:00 means the next morning. Running tickets finish, the review runs, and the report lists the rest as "Not started: deadline". A GitHub rate limit is waited out only if it resets before the deadline; with no deadline, only if it resets within 5 hours. It belongs to the laptop, not the repo, and moves to a per-laptop config when that exists (#13). |
+| `deadline` | none | A local time, `"HH:MM"`: no new ticket starts after it. It's the first such time after `night-flow start`, so `"07:00"` started at 22:00 means the next morning. Running tickets finish, the review runs, and the report lists the rest as "Not started: deadline". A usage limit or GitHub rate limit is waited out only if it resets before the deadline; with no deadline, only if it resets within 5 hours. It belongs to the laptop, not the repo, and moves to a per-laptop config when that exists (#13). |
 
 A wrong `maxFixTries`, `testWriter`, `deadline` or `models` stops `night-flow start` with one line. Other keys are ignored without a warning, so check the spelling.
 
