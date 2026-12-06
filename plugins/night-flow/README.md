@@ -264,7 +264,7 @@ State (worktrees, logs, per-run JSON with cost, report) goes to `~/.night-flow/<
 - `.night-flow.json` at the root of the target repo: the team's settings, committed. It may hold every key.
 - `~/.night-flow/config.json` on the laptop that runs the night: this laptop's settings, for every repo it runs. It may hold only `cap`, `model`, `models`, `maxBudgetUsd` and `deadline`: how many tickets this machine runs at once, which models and budget its subscription pays for, and when its owner needs it back. Any other key there stops `night-flow start` with one line.
 
-Each setting comes from the last of these that sets it: the default, the repo's file, the laptop's file, `night-flow start --cap N`. A missing or empty laptop file changes nothing. `night-flow start` prints every setting with its source (`default`, `repo`, `laptop` or `flag`), and `night-flow config` prints the same list without starting a night; prep shows it to you.
+Each setting comes from the last of these that sets it: the default, the repo's file, the laptop's file, `night-flow start --cap N`. `models` counts as one setting: a laptop file's `models` replaces the repo's whole, so list every role you want there. A missing or empty laptop file changes nothing. `night-flow start` prints every setting with its source (`default`, `repo`, `laptop` or `flag`), and `night-flow config` prints the same list without starting a night; prep shows it to you.
 
 ### Config keys
 
@@ -286,7 +286,7 @@ Only `requiredChecks` is required. **Where** says which file may hold the key ([
 | `assetsBranch` | `"night-flow-assets"` | repo | The branch the script pushes a ticket PR's images to ([The PR body](#the-pr-body)). Set it to the branch your repo already keeps PR images on. Created as an orphan if missing. `main` and branches under `night/`, `ticket/` and `review-fix/` are refused. |
 | `deadline` | none | repo, laptop | A local time, `"HH:MM"`: no new ticket starts after it. It's the first such time after `night-flow start`, so `"07:00"` started at 22:00 means the next morning. Running tickets finish, the review runs, and the report lists the rest as "Not started: deadline". A usage limit or GitHub rate limit is waited out only if it resets before the deadline; with no deadline, only if it resets within 5 hours. |
 
-A wrong `cap`, `maxFixTries`, `testWriter`, `ticketReview`, `deadline`, `models` or `assetsBranch` in either file, or a file that isn't a JSON object, stops `night-flow start` with one line that names the file. Other keys in `.night-flow.json` are ignored without a warning, so check the spelling.
+A wrong `cap`, `model`, `models`, `maxBudgetUsd`, `maxFixTries`, `testWriter`, `ticketReview`, `deadline` or `assetsBranch` in either file, or a file that isn't a JSON object, stops `night-flow start` with one line that names the file. Other keys in `.night-flow.json` are ignored without a warning, so check the spelling.
 
 ### Per-ticket labels
 
