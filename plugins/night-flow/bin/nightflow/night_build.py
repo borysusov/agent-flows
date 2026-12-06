@@ -1,5 +1,6 @@
 """Building one ticket: its worktree, the test writer, the implementer, the ticket review, and its PR body."""
 
+import json
 import re
 from urllib.parse import quote
 
@@ -39,7 +40,13 @@ from .issues import (
     trusted,
 )
 from .kinds import Reason
-from .preflight import ALREADY_FAILING, BASELINE_LIMIT, already_failing_md, timed_run
+from .preflight import (
+    ALREADY_FAILING,
+    BASELINE_LIMIT,
+    already_failing_md,
+    baseline_stop_text,
+    timed_run,
+)
 from .report import findings_md, numbered
 from .settings import setup_text, ticket_cfg, ticket_setup, unknown_labels
 from .tickets import BY_YOU
@@ -364,6 +371,9 @@ class BuildMixin:
         not theirs; a cut-off run or a failing setup is a warning (#112)."""
         done = self.state / "baseline.json"
         if done.exists():  # an earlier start of this night ran them
+            stop = json.loads(done.read_text()).get("stop")
+            if stop:
+                self.baseline_stop(stop)
             return
         root = self.state / "wt"
         wt = root / "baseline"
@@ -377,6 +387,23 @@ class BuildMixin:
         finally:
             close_worktree(wt, root)
         write_json(done, result)
+        if result.get("stop"):
+            self.baseline_stop(result["stop"])
+
+    def baseline_stop(self, text):
+        """Setup or a command that decides merges fails on the default branch: every ticket
+        would run, then stop at its merge, so the night stops before any agent runs (#181)."""
+        reason = Reason("setup", text)
+        if reason in self.tickets.night.get("stops", []):  # a resumed night: said once
+            with self.lock:
+                self.stops.append(reason)
+        else:
+            self.stop_night(reason)
+
+    def decides_merges(self):
+        """Whether the tests run here decide merges: the `gates`, or the repo's own test
+        command when it has no CI."""
+        return bool(self.cfg["gates"]) or not getattr(self, "ci", True)
 
     def baseline_run(self, wt, cmds):
         setup = [self.cfg["setup"]] if self.cfg["setup"] else []
@@ -393,6 +420,10 @@ class BuildMixin:
                     "of failures already there",
                     kind="config",
                 )
+                return result
+            if code and self.decides_merges():
+                result["failing"] = cmd
+                result["stop"] = baseline_stop_text(self.default, cmd, cmd in setup, output)
                 return result
             if code and cmd in setup:
                 self.warn(

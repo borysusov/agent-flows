@@ -9,8 +9,13 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
+import time
+from pathlib import Path
 
 from .github import PLAIN
+from .settings import test_command
+from .workspace import close_worktree, copy_files, free_port, open_worktree, setup_env, worktree_env
 
 MIN_GH = (2, 94, 0)  # the issue fields blockedBy, parent, subIssuesSummary in --json came in 2.94.0
 BASELINE_LIMIT = 15 * 60  # the default branch's tests: cut off after this, with a warning
@@ -266,6 +271,55 @@ def already_failing_md(default, cmd, output):
         "findings. Every other failure is.\n\n"
         f"Its last {BASELINE_TAIL} lines:\n\n```\n{tail}\n```\n"
     )
+
+
+def baseline_stop_text(default, cmd, setup, output):
+    """The night's stop when `cmd` (`setup` or not) fails on the default branch and the tests
+    run here decide merges: every ticket would run, then stop at its merge (#181)."""
+    tail = "\n".join(output.rstrip().splitlines()[-10:])
+    return (
+        f"{'setup' if setup else cmd} fails on {default}, before any ticket, and the tests run "
+        f"here decide merges: no ticket would merge. Fix it on {default} or change "
+        f"`setup`/`gates` (`night-flow config`). `{cmd}`, its last lines:\n{tail}"
+    )
+
+
+def baseline_failure(top, default, cfg, cmds, limit=BASELINE_LIMIT):
+    """For `night-flow check`: `setup`, then `cmds`, once on the default branch in a worktree
+    of their own, as a night's start runs them. The stop text of the first that fails, or
+    None (a run cut off at `limit` included)."""
+    root = Path(tempfile.mkdtemp(prefix="night-flow-check-"))
+    wt = root / "baseline"
+    setup = [cfg["setup"]] if cfg["setup"] else []
+    end = time.monotonic() + limit
+    open_worktree(wt, root, "--detach", f"origin/{default}")
+    try:
+        copy_files(top, wt, cfg["copyFiles"])
+        ports = {name: str(free_port(set())) for name in cfg["portEnv"]}
+        for cmd in setup + list(cmds):
+            env = {**(setup_env(wt) if cmd in setup else worktree_env(wt)), **ports}
+            code, output = timed_run(cmd, wt, max(1, end - time.monotonic()), env)
+            if code is None:
+                return None
+            if code:
+                return baseline_stop_text(default, cmd, cmd in setup, output)
+        return None
+    finally:
+        close_worktree(wt, root)
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def baseline_stops(top, default, cfg, workflows):
+    """`night-flow check`'s stop when the tests that decide merges here (the `gates`, or the
+    repo's own test command with no CI) already fail on the default branch (#181)."""
+    if not (cfg["gates"] or not (workflows or cfg["requiredChecks"])):
+        return []
+    found = test_command(top)
+    cmds = list(cfg["gates"]) or ([found[0]] if found else [])
+    if not cmds:
+        return []  # no_ci_lines() stops it already
+    stop = baseline_failure(top, default, cfg, cmds)
+    return [stop] if stop else []
 
 
 def stop_lines(repo, base, tag, default, github=PLAIN, run_cmd=None):

@@ -6383,6 +6383,7 @@ class PreFlight(unittest.TestCase):
                 patch_all("repo_top", lambda: Path(tempfile.mkdtemp())),
                 patch_all("load_config", lambda *a, **k: ({**nf.DEFAULTS, "gates": ["t"]}, {})),
                 patch_all("awake_problem", lambda *a: None),
+                patch_all("baseline_stops", lambda *a: []),
                 contextlib.redirect_stdout(out),
             ):
                 self.assertEqual(nf.main(["night-flow", "check"]), code)
@@ -6450,8 +6451,56 @@ class DefaultBranch(unittest.TestCase):
         n.open_night()
         self.assertEqual(n.warned, ["WARNING: #1 won't start: assigned to x"])
 
+    def test_a_failing_gate_on_the_default_branch_stops_the_night_before_any_agent(self):
+        # #181: a command that decides merges fails already: every ticket would stop at merge
+        for cfg, ci in (({"gates": ["echo 'FAIL test_old_bug'; exit 1"]}, True), ({}, False)):
+            n = self.night(**cfg)
+            n.results, n.ci, n.stops = {}, ci, []
+            if not cfg:  # no CI: the repo's own test command decides merges
+                n.local_tests = lambda wt: (["echo 'FAIL test_old_bug'; exit 1"], "Makefile")
+            n.baseline()
+            (reason,) = n.stops
+            self.assertEqual(reason.kind, "setup")
+            self.assertIn("echo 'FAIL test_old_bug'; exit 1 fails on master", reason)
+            self.assertIn("FAIL test_old_bug", reason)  # its last lines
+            self.assertEqual(n.results["_night"]["stops"], [reason])
+            n.stops = []
+            n.baseline()  # a resumed night stops again, without running them or a 2nd entry
+            self.assertEqual(n.stops, [reason])
+            self.assertEqual(n.results["_night"]["stops"], [reason])
+
+    def test_check_runs_them_too_in_a_folder_of_its_own(self):
+        cfg = {**nf.DEFAULTS, "gates": ["echo 'FAIL test_old_bug'; exit 1"]}
+        stop = nf.baseline_failure(self.top, "master", cfg, cfg["gates"])
+        self.assertIn("fails on master, before any ticket", stop)
+        self.assertIn("FAIL test_old_bug", stop)
+        self.assertEqual(git("worktree", "list", cwd=self.top).count("\n"), 0)  # removed
+        self.assertIsNone(nf.baseline_failure(self.top, "master", cfg, ["true"]))
+        # check: a STOP line when the tests here decide merges; nothing run when CI decides
+        ran = []
+
+        def failure(*a):
+            ran.append(a)
+            return "x fails on master"
+
+        for gates, want in (([], []), (["make test"], ["x fails on master"])):
+            with patch_all("baseline_failure", failure):
+                got = nf.baseline_stops(self.top, "master", {**cfg, "gates": gates}, 1)
+            self.assertEqual(got, want)
+        self.assertEqual(len(ran), 1)
+
+    def test_a_failing_setup_stops_the_night_when_the_tests_here_decide_merges(self):
+        n = self.night(gates=["true"], setup="echo 'no such package'; exit 1")
+        n.results, n.ci, n.stops = {}, True, []
+        n.baseline()
+        (reason,) = n.stops
+        self.assertIn("setup fails on master", reason)
+        self.assertIn("no such package", reason)
+
     def test_a_test_failing_on_the_default_branch_reaches_the_agents_as_not_theirs(self):
-        n = self.night(gates=["echo 'FAIL test_old_bug'; exit 1"])
+        n = self.night()
+        n.ci = True  # CI decides merges: the repo's own test command only informs the agents
+        n.local_tests = lambda wt: (["echo 'FAIL test_old_bug'; exit 1"], "Makefile")
         n.baseline()
         note = (n.state / "already-failing.md").read_text()
         self.assertIn("FAIL test_old_bug", note)
@@ -6560,12 +6609,22 @@ class WorktreeFiles(unittest.TestCase):
                 ),
             ),
             ({"pyproject.toml": ""}, (f"{venv} -e .", "pyproject.toml")),
+            # #181: the dev extra, or pytest when it runs the tests
+            (
+                {"pyproject.toml": '[project.optional-dependencies]\ndev = ["pytest"]\n'},
+                (f"{venv} -e '.[dev]'", "pyproject.toml"),
+            ),
+            (
+                {"pyproject.toml": "[project]\n", "tests/test_a.py": ""},
+                (f"{venv} -e . pytest", "pyproject.toml"),
+            ),
             ({"package-lock.json": "", "uv.lock": ""}, ("npm ci", "package-lock.json")),
             ({"setup.cfg": ""}, None),
         ]
         for files, want in cases:
             top = Path(tempfile.mkdtemp())
             for name, text in files.items():
+                (top / name).parent.mkdir(exist_ok=True)
                 (top / name).write_text(text)
             self.assertEqual(nf.lockfile_setup(top), want, files)
 

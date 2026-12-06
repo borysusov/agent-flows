@@ -194,6 +194,7 @@ class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):
             self.repo, self.base, f"night-start-{self.date}", self.default, self.github, run
         )
         workflows = ci_workflows(self.repo, self.github)
+        self.ci = bool(workflows or self.cfg["requiredChecks"])  # else the tests here decide
         stop, no_ci = no_ci_lines(workflows, self.cfg, self.local_tests(repo_top()))
         if stop:
             stops.append(stop)
