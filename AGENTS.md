@@ -4,6 +4,10 @@
 
 This repo is public. In code, commits, issues, PRs and comments, write generic content only: no real names, emails or home-folder paths, and nothing from private projects.
 
+## night-flow principles
+
+When you design or review a night-flow change, read [plugins/night-flow/PRINCIPLES.md](plugins/night-flow/PRINCIPLES.md): a review uses it as night-flow's standards.
+
 ## Installed plugins
 
 When a night-flow skill builds on another plugin's skill (for example Matt Pocock's), read that skill at `~/.claude/plugins/cache/<marketplace>/<plugin>/<version>/`.
