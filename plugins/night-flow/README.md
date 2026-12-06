@@ -1,6 +1,6 @@
 # night-flow
 
-v0.1, experimental. Tested only on a toy sandbox repo so far.
+v0.2, experimental. Tested only on a toy sandbox repo so far.
 
 A Claude Code plugin plus a small script that works through a queue of reviewed GitHub issues overnight: one fresh `claude -p` per ticket, one PR per ticket into a night branch, merged by GitHub auto-merge once CI passes. In the morning a human reviews the whole night branch and merges it into `main`.
 
@@ -160,6 +160,19 @@ In every session with the plugin enabled, a `PreToolUse` hook blocks: `gh pr mer
 ```bash
 python3 -m unittest discover -s plugins/night-flow/bin
 ```
+
+## Changes in 0.2.0
+
+- One fix agent acts on the night review's findings (#19).
+- Agents start with the repo's settings only, not your own skills, hooks and MCP servers (#20).
+- Prep owns what tickets share: prefactor tickets and a `## night-flow notes` comment (#21), and sets lanes by the files tickets touch (#25).
+- Leaner acceptance tests: one per criterion, no mocks of the project's own modules (#22).
+- A model per agent role: `models` (#23).
+- Less waiting between CI, tickets and the review (#24).
+- Skill lines that changed nothing are gone; the README has a table of checks per agent (#26).
+- CI runs the tests, ruff and the guard hook tests (#27), now also on `bin/night-flow` (#34); the repo has a short `AGENTS.md` (#28).
+- `maxFixTries`: the rebase agent and the fix agent get up to 2 runs per problem, a failed gate gets fix runs too, and a rebase agent that changes an acceptance test stops the ticket (#18).
+- `testWriter: false` runs without the separate test writer (#45).
 
 ## Later (not built)
 
