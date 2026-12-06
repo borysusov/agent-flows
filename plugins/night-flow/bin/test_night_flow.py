@@ -2,6 +2,7 @@
 
 import contextlib
 import datetime
+import html
 import importlib.machinery
 import importlib.util
 import io
@@ -3063,13 +3064,11 @@ class Board(unittest.TestCase):
                 patch_all("render_report", lambda state: "# report"),
             ):
                 n.finish(review=False)
-            # on a terminal only the box and what's next; the report stays in report.md
+            # never the full report (#110): the box on a terminal, then where the report is
             self.assertEqual("╰" in out.getvalue(), fancy)
-            self.assertEqual("# report" in out.getvalue(), not fancy)
-            if fancy:
-                self.assertTrue(out.getvalue().endswith("╯\nNext: `/night-flow:morning`\n"))
-            else:
-                self.assertTrue(out.getvalue().startswith("\n# report\n"))
+            self.assertNotIn("# report", out.getvalue())
+            end = f"Markdown: {n.state / 'report.md'}\nNext: `/night-flow:morning`\n"
+            self.assertTrue(out.getvalue().endswith(end), out.getvalue())
             self.assertEqual((n.state / "report.md").read_text(), "# report")
 
 
@@ -6817,6 +6816,154 @@ class FollowUps(unittest.TestCase):
         self.assertIn("`## Follow-ups`", morning)
         self.assertIn("offer to file it", morning)
         self.assertIn("Create the first, show its link, then the rest", morning)
+
+
+class ReportPage(unittest.TestCase):
+    """#110: report.html, one self-contained page per night, built from the night's files."""
+
+    REASON = (
+        "test writer says blocked: " + "the criterion needs a real device. " * 30 + "\nlast line"
+    )
+    LOG = (
+        "22:00:00 created night/2026-12-06",
+        "22:00:05 start #3 Add sums [lane:math, solo]",
+        "22:00:06 #3 tests run started",
+        "22:01:06 #3 tests run: $0.20",
+        "22:01:07 #3 build run started",
+        "22:14:37 #3 build run: $1.25",
+        "22:14:40 #3 PR https://github.com/o/app/pull/31, auto-merge on",
+        "22:14:41 #3 waiting for CI on PR 31 (0 s)",
+        "22:18:41 #3 waiting for CI on PR 31 (4 min)",
+        "22:20:00 #3 merged",
+        "22:20:05 start #4 Phone layout [lane:ui]",
+        "22:20:06 #4 tests run started",
+        "22:21:00 #4 tests run: $0.10",
+        "22:21:00 TICKET STOPPED: #4 test writer says blocked",
+        "22:30:00 reviewing night/2026-12-06 (1 merged tickets)",
+        "22:30:01 #night review run started",
+        "22:32:01 #night review run: $0.50",
+    )
+
+    def night(self):
+        results = {
+            "_night": {"repo": "o/app", "notReady": {"5": "blocked by #4"}},
+            "3": {
+                "title": "Add sums",
+                "status": "merged",
+                "pr": "https://github.com/o/app/pull/31",
+                "review": ["app.js:3 (spec): <b>sums</b> skips 0"],
+                "reviewAfterFix": [],
+            },
+            "4": {"title": "Phone layout", "status": "stopped", "reason": self.REASON},
+        }
+        runs = {  # the run file says 10 s; the log says 13 min 30 s
+            "3-build-221437.json": {"total_cost_usd": 1.25, "duration_ms": 10000},
+            "3-tests-220106.json": {"total_cost_usd": 0.20, "duration_ms": 60000},
+            "4-tests-222100.json": {"total_cost_usd": 0.10},
+        }
+        state = night_state(
+            results,
+            log=self.LOG,
+            runs=runs,
+            snapshot={"tickets": [3, 4, 5], "titles": {"5": "Dark mode"}},
+            fix={
+                "status": "merged",
+                "pr": "https://github.com/o/app/pull/40",
+                "findings": ["app.js:9 (standards): a <script> tag in a comment"],
+                "left": {},
+            },
+        )
+        (state / "review.md").write_text(
+            "Tests: `npm test` passed\n\n## Findings\n\n- app.js:9 one\n"
+        )
+        (state / nf.FOLLOW_UPS).write_text(
+            json.dumps([{"ticket": 3, "role": "build", "title": "Fix the flaky test", "why": "x"}])
+        )
+        return state
+
+    def test_every_section_the_counts_and_each_stop_reason_in_full(self):
+        state = self.night()
+        page = nf.render_html(state)
+        for h in (
+            "Tickets",
+            "Timeline",
+            "Night review",
+            "Review fix",
+            "Follow-ups",
+            "Gaps",
+            "Raw files",
+        ):
+            self.assertIn(f"<h2>{h}</h2>", page)
+        self.assertIn("✓ 1 merged", page)
+        self.assertIn("✗ 1 stopped", page)
+        self.assertIn("1 not run", page)
+        self.assertIn("$1.55", page)  # the run files' cost, as in report.md
+        self.assertIn(html.escape(self.REASON), page)  # never cut
+        self.assertIn('href="https://github.com/o/app/issues/3"', page)
+        self.assertIn('href="https://github.com/o/app/pull/31"', page)
+        self.assertIn('href="https://github.com/o/app/pull/40"', page)
+        self.assertIn("lane:math, solo", page)
+        self.assertIn("Dark mode", page)
+        self.assertIn("blocked by #4", page)
+        self.assertIn("every finding fixed", page)
+        self.assertIn('href="night.log"', page)
+        self.assertIn('href="runs/3-build-221437.json"', page)
+        self.assertIn("prefers-color-scheme:dark", page)
+        self.assertIn('name="viewport"', page)
+
+    def test_step_times_come_from_the_log_not_the_run_file(self):
+        page = nf.render_html(self.night())
+        self.assertIn("<td>build</td><td>13 min</td><td>$1.25</td>", page)
+        self.assertIn("<td>CI wait</td><td>5 min</td>", page)
+        self.assertNotIn("10 s", page)
+        # a night from before the `run started` line: from the ticket's line before the run
+        log = [nf.Line(0, "", "start #3 a"), nf.Line(30, "", "#3 build run: $1.00")]
+        self.assertEqual(nf.timeline(log), {"3": [nf.Piece("build", 0, 30, 1.0)]})
+
+    def test_the_page_loads_nothing_from_outside_and_escapes_what_agents_wrote(self):
+        page = nf.render_html(self.night())
+        for asset in ("<script", "<link", "<img", " src=", "@import", "url("):
+            self.assertNotIn(asset, page.lower())
+        self.assertIn("&lt;b&gt;sums&lt;/b&gt;", page)
+        self.assertIn("&lt;script&gt; tag", page)
+
+    def test_the_morning_adds_its_own_section(self):
+        state = self.night()
+        self.assertNotIn("Morning", nf.render_html(state))
+        (state / "morning.md").write_text("- #4: the owner drops the device criterion\n")
+        (state / "morning-risk.md").write_text("## Read these lines\n\n1. `app.js:3`\n")
+        page = nf.render_html(state)
+        self.assertIn("<h2>Morning</h2>", page)
+        self.assertIn("the owner drops the device criterion", page)
+        self.assertIn("<h2>Morning: risk</h2>", page)
+        self.assertLess(page.index("<h2>Morning</h2>"), page.index("<h2>Tickets</h2>"))
+
+    def test_write_html_and_clean_keep_the_page(self):
+        state = self.night()
+        (state / "report.md").write_text("# report")
+        self.assertEqual(nf.write_html(state), state / "report.html")
+        (state / "morning.md").write_text("notes")
+        with patch_all("try_run", lambda *a, **k: None):
+            nf.clean_night(state)
+        self.assertEqual(
+            sorted(p.name for p in state.iterdir()), ["morning.md", "report.html", "report.md"]
+        )
+        self.assertIsNone(nf.write_html(state))  # cleaned: the page it has stays
+        self.assertIn("<h2>Tickets</h2>", (state / "report.html").read_text())
+
+    def test_each_agent_run_logs_its_start(self):
+        lines = []
+        out = {"structured_output": {"status": "done"}, "total_cost_usd": 0.5}
+        launch = lambda n, kind, wt, cmd: subprocess.CompletedProcess(cmd, 0, json.dumps(out), "")  # noqa: E731
+        nf.Runner(dict(nf.DEFAULTS), launch, mock.Mock(), log=lines.append).ask(
+            3, Path("."), "x", "build"
+        )
+        self.assertEqual(lines, ["#3 build run started", "#3 build run: $0.50"])
+
+    def test_the_morning_skill_writes_its_notes_and_offers_the_page(self):
+        skill = (HERE.parent / "skills" / "morning" / "SKILL.md").read_text()
+        self.assertIn("Write `morning.md` in the state folder", skill)
+        self.assertIn("`open <path>` on macOS", skill)
 
 
 if __name__ == "__main__":

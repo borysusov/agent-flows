@@ -35,6 +35,7 @@ from .preflight import (
     warning_lines,
 )
 from .report import render_report
+from .report_html import write_html
 from .settings import load_config, repo_dir, set_setting, settings_lines, test_command
 from .workspace import (
     clean_night,
@@ -276,10 +277,14 @@ def command(argv):
         except (KeyboardInterrupt, Stopped):
             return night.stopped_by_you()
         print(render_report(night.state))
+        write_html(night.state)
         return 0
     if cmd == "report":
-        date = latest_night(argv[2] if len(argv) > 2 else None)
-        print(render_report(state_root() / date))
+        state = state_root() / latest_night(argv[2] if len(argv) > 2 else None)
+        print(render_report(state))
+        page = write_html(state)
+        if page:
+            print(f"\nPage: {page}")
         return 0
     print(__doc__)
     return 2

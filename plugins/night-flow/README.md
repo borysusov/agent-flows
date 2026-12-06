@@ -65,17 +65,17 @@ Prep proposes these, and adds them once you agree. When a night ends (not after 
 ## Commands
 
 - `night-flow start [--cap N] [--resume]`: run a new night. Each start gets its own folder: the date, then `-2`, `-3` for later starts that day. If the latest night was cut off (a crash, a dead battery, a closed lid, Ctrl+C) and has no report, `start` names it and still starts a new night; `--resume` continues the cut-off one instead, after midnight too, and runs its tickets that were in flight again from the start. A night with a report is never continued.
-- `night-flow clean [night]`: after the morning, remove a finished night's worktrees, logs and status files; its `report.md` and `morning-risk.md` stay. The morning skill runs it last.
+- `night-flow clean [night]`: after the morning, remove a finished night's worktrees, logs and status files; its `report.md`, `report.html` and the morning's `morning.md` and `morning-risk.md` stay. The morning skill runs it last.
 - `night-flow check`: what would stop a night in this repo, or might hurt it, without starting one. Prep runs it.
 - `night-flow config`: print each setting and its source.
 - `night-flow config set <key> <value>`: set one for this repo, in `~/.night-flow/<owner>-<repo>/config.json`.
-- `night-flow report [date]`: print a night's report. Its `## Follow-ups` section lists what agents found outside their tickets, each title once with the tickets that found it; `/night-flow:morning` offers to file each as an issue.
+- `night-flow report [date]`: print a night's report, and write its page `report.html` beside `report.md`: one self-contained file (no JavaScript, nothing loaded from outside, light and dark) with the counts, a card per ticket with each step's time and cost (from `night.log`), a timeline, the night review and its fix, follow-ups, gaps and links to the raw files. `/night-flow:morning` adds its own notes to it. Its `## Follow-ups` section lists what agents found outside their tickets, each title once with the tickets that found it; `/night-flow:morning` offers to file each as an issue.
 - `night-flow review [date]`: run the night's review and its fix again.
 - `night-flow setup`: install the short command in `~/.local/bin`. Prep runs it for you.
 
 State, logs and reports go to `~/.night-flow/<owner>-<repo>/<date>/`, never into the repo. Ctrl+C stops every agent; the next `night-flow start` picks the night up again.
 
-In a terminal, `night-flow start` prints one line (where the log and report are) and then a live board: a header with the repo, night, cap and model and any setting that isn't a default, then a block per ticket. A done ticket's line shows its PR's full URL, which any terminal that makes links clickable opens. The board shows every state, wait, fix try and warning the log has: a stop's full reason (up to three lines, the rest in the report) and what happens next, a queued ticket that won't run tonight and why, a ticket's latest notes, and the night's warnings under the header. At the end it prints only a summary box (each merged PR's URL, each stop's reason) and `Next: /night-flow:morning`; the full report is in `report.md`. Piped to a file, and in `night.log`, it prints every line and the report instead.
+In a terminal, `night-flow start` prints one line (where the log and report are) and then a live board: a header with the repo, night, cap and model and any setting that isn't a default, then a block per ticket. A done ticket's line shows its PR's full URL, which any terminal that makes links clickable opens. The board shows every state, wait, fix try and warning the log has: a stop's full reason (up to three lines, the rest in the report) and what happens next, a queued ticket that won't run tonight and why, a ticket's latest notes, and the night's warnings under the header. At the end it prints only a summary box (each merged PR's URL, each stop's reason), where the page and `report.md` are, and `Next: /night-flow:morning`. Piped to a file it prints every line, then only where the report is, never the report itself.
 
 ## The night branch
 

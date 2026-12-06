@@ -452,8 +452,8 @@ def night_running(results):
     return pid if "night-flow" in r.stdout else None  # not a reused pid
 
 
-# what a cleaned night keeps: the report and the morning's risk split
-KEPT = ("report.md", "morning-risk.md")
+# what a cleaned night keeps: the report, its page, and the morning's notes and risk split
+KEPT = ("report.md", "report.html", "morning.md", "morning-risk.md")
 
 
 def clean_night(state):

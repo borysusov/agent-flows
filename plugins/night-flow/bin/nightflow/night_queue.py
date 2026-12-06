@@ -59,7 +59,7 @@ class QueueMixin:
         self.clear_tmp()
         self.retry_cut_off()
         # the pid tells a later report whether a ticket still `running` lost its night
-        self.record(NIGHT, testWriter=self.cfg["testWriter"], pid=os.getpid())
+        self.record(NIGHT, testWriter=self.cfg["testWriter"], pid=os.getpid(), repo=self.repo)
         self.log(
             f"queue: {snap['tickets']}, cap {self.cfg['cap']}, model {self.cfg['model']}"
             + (f", models {json.dumps(self.cfg['models'])}" if self.cfg["models"] else ""),
