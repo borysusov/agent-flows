@@ -14,9 +14,10 @@ Review the night `$ARGUMENTS`. The current directory is a throwaway checkout of 
    - **Standards**: the repo's documented rules (AGENTS.md, CLAUDE.md, coding standards, lint config) and tonight's shared decisions in `.night-flow/notes.md`, if there is one.
    - **Spec**: for each ticket, missing, wrong or unasked-for behaviour. Quote the ticket.
 6. Look hardest where tickets meet: two tickets merged on the same night were never tested together until this branch. Try the edge cases a ticket names (an empty value, a different case, a repeat) against the code.
+7. When a change alters what a file, schema or function accepts or returns (a stricter schema, a renamed field, a new required argument), search the repo for every reader or caller of it (`grep` or `git grep`, not from memory) and name each one in `message`: covered (the change handles it), not affected, or a finding. A reader the night's tickets left unchanged is where a stricter check breaks.
 
 A fix agent acts on your findings after you, so report only real problems, each one you'd want changed.
 
 Finish with status `done` and:
-- `message`: the review in Markdown: a `Tests:` line (the command and its result, or why it didn't run); the testing items, one line each with its test or "no test"; findings per axis, most severe first, each with `file:line`, the ticket number and why it matters; then one line with the worst finding per axis. No findings on an axis: say so in one line.
+- `message`: the review in Markdown: a `Tests:` line (the command and its result, or why it didn't run); the testing items, one line each with its test or "no test"; each changed file, schema or function with its readers, one line each with covered, not affected or a finding; findings per axis, most severe first, each with `file:line`, the ticket number and why it matters; then one line with the worst finding per axis. No findings on an axis: say so in one line.
 - `findings`: the same findings as a list, most severe first, one line each that stands on its own: `file:line`, the axis, the ticket number, what is wrong and why it matters. No findings: an empty list.
