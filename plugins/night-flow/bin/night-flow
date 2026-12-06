@@ -2,8 +2,10 @@
 """night-flow: run a reviewed queue of GitHub issues to merged code on a night branch.
 
   night-flow setup            once, from a Claude session: install the short `night-flow` command
-  night-flow start [--cap N]  run tonight's queue (from the target repo's checkout); --cap N
-                              runs at most N tickets at once, whatever the config says
+  night-flow start [--cap N] [--new]
+                              run tonight's queue (from the target repo's checkout), or continue
+                              the latest night that didn't finish; --new starts a new one;
+                              --cap N runs at most N tickets at once, whatever the config says
   night-flow config           print the settings a night would run on, each with its source
   night-flow config set K V   set one for this repo, in ~/.night-flow/<owner>-<repo>/config.json
   night-flow review [date]    review a night's branch again and fix what it finds (default: the latest night)
@@ -358,6 +360,20 @@ def settings_lines(cfg, sources, repo=None):
         f"< laptop ~/{LAPTOP_CONFIG} < per-repo {mine} < flag --cap",
         *(f"  {k:<{width}}  {json.dumps(cfg[k])}  ({sources[k]})" for k in DEFAULTS),
     ]
+
+
+def settings_short(cfg, sources):
+    """The settings that aren't defaults, in one short line for the board's header, e.g.
+    `cap 1 (flag) · requiredChecks check, e2e (ruleset)`; "" when all are defaults."""
+
+    def value(v):
+        if isinstance(v, list):
+            return ", ".join(map(str, v)) or "none"
+        return v if isinstance(v, str) else json.dumps(v)
+
+    return " · ".join(
+        f"{k} {value(cfg[k])} ({sources[k]})" for k in DEFAULTS if sources[k] != "default"
+    )
 
 
 def set_setting(path, key, text):
@@ -982,9 +998,10 @@ class View:
         with self.lock:
             return view_lines(agents, self.steps, self.waits, clock())
 
-    def board(self, head, snap, results, running, agents, stops):
+    def board(self, head, snap, results, running, agents, stops, settings=""):
         """The live view's state: head is (repo, date, cap, model); snap the night's snapshot
-        (or None before it is read); results, running and agents as the Night holds them."""
+        (or None before it is read); results, running and agents as the Night holds them;
+        settings the ones that aren't defaults, as settings_short() gives them."""
         with self.lock:
             steps, waits = dict(self.steps), dict(self.waits)
             history = {k: list(v) for k, v in self.history.items()}
@@ -1032,6 +1049,7 @@ class View:
             tickets=tuple(tickets),
             others=others,
             stops=tuple(stops),
+            settings=settings,
         )
 
     def print(self, text):
@@ -1073,7 +1091,8 @@ class View:
 
 SGR = {"bold": "1", "dim": "2", "red": "31", "green": "32", "yellow": "33", "cyan": "36"}
 SPIN = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"  # a frame per redraw while a step runs
-# terminals known to show OSC 8 links; elsewhere a PR's URL is printed as text
+# terminals known to show OSC 8 links, for ticket numbers and a running ticket's PR; elsewhere
+# a PR's URL is printed as text. A done ticket's PR is always its full URL
 LINK_TERMINALS = {"iTerm.app", "WezTerm", "vscode", "ghostty", "Hyper", "Tabby", "rio"}
 ESCAPE = re.compile(r"(\x1b\[[0-9;]*m|\x1b\]8;;[^\x1b]*\x1b\\)")  # a colour, or a link's start/end
 HISTORY = 4  # finished steps a running ticket shows
@@ -1097,7 +1116,9 @@ Ticket = collections.namedtuple(
     defaults=((), None, (), None, None, None, None, None, None),
 )
 Board = collections.namedtuple(
-    "Board", "repo date cap model took cost total tickets others stops", defaults=((), ())
+    "Board",
+    "repo date cap model took cost total tickets others stops settings",
+    defaults=((), (), ""),
 )
 
 
@@ -1213,6 +1234,8 @@ def board_head(b, now, st):
         + st(f" · {b.repo} · night {b.date} · cap {b.cap} · {b.model}", "dim"),
         bar + "  " + " · ".join(facts),
     ]
+    if b.settings:
+        rows.insert(1, st(b.settings, "dim"))
     spin = SPIN[int(now / VIEW_EVERY) % len(SPIN)]
     for key, step in b.others:
         rows.append(
@@ -1258,14 +1281,18 @@ def ticket_rows(b, t, now, st, history=True):
             f"{st('?', 'yellow')} {num} {t.title}  {st('left running by an earlier start', 'yellow')}"
         ]
     meta = " · ".join(x for x in (timer(t.took) if t.took is not None else "", cost) if x)
+    # a done ticket's PR as its full URL, never an OSC 8 link: every terminal that makes URLs
+    # clickable (Terminal.app with ⌘-click too) opens it. Before the title, so a line cut to the
+    # terminal's width keeps it
+    url = f"{t.pr}  " if t.pr else ""
     if t.state == "merged":
         return [
-            f"{st('✓', 'green', 'bold')} {num} {t.title}  {pr}"
+            f"{st('✓', 'green', 'bold')} {num} {url}{t.title}"
             + (f"  {st(meta, 'dim')}" if meta else "")
         ]
     reason = " ".join((t.reason or "stopped").split())
     return [
-        f"{st('✗', 'red', 'bold')} {num} {t.title}" + (f"  {st(meta, 'dim')}" if meta else ""),
+        f"{st('✗', 'red', 'bold')} {num} {url}{t.title}" + (f"  {st(meta, 'dim')}" if meta else ""),
         f"    {st(reason, 'red')}",
     ]
 
@@ -1361,6 +1388,29 @@ def nights(root):
     return sorted(d.name for d in root.iterdir() if d.is_dir() and NIGHT_NAME.fullmatch(d.name))
 
 
+def unfinished_night(root):
+    """The latest night if it started (a snapshot) and never finished (no report.md): cut off
+    by a crash, a dead battery or Ctrl+C. None otherwise."""
+    found = nights(root)
+    if not found:
+        return None
+    night = root / found[-1]
+    return (
+        found[-1]
+        if (night / "snapshot.json").exists() and not (night / "report.md").exists()
+        else None
+    )
+
+
+def night_running(results):
+    """The pid of a night-flow still running this night (another terminal), or None."""
+    pid = results.get("_night", {}).get("pid")
+    if not pid or pid == os.getpid() or not alive(pid):
+        return None
+    r = try_run("ps", "-p", str(pid), "-o", "command=")
+    return pid if "night-flow" in r.stdout else None  # not a reused pid
+
+
 def latest_night(date=None):
     root = state_root()
     found = nights(root)
@@ -1371,11 +1421,13 @@ def latest_night(date=None):
 
 
 class Night:
-    def __init__(self, date=None, cap=None):
+    def __init__(self, date=None, cap=None, new=False):
         top = repo_top()
         os.chdir(top)
         self.repo = repo_name()
-        self.date = date or datetime.date.today().isoformat()
+        # a night cut off is continued, after midnight too, unless `start --new`
+        self.continued = None if date or new else unfinished_night(repo_dir(Path.home(), self.repo))
+        self.date = date or self.continued or now().date().isoformat()
         self.base = f"night/{self.date}"
         self.cfg, self.sources = load_config(
             top, Path.home(), cap, self.repo, ruleset_checks(self.repo, self.base)
@@ -1395,6 +1447,9 @@ class Night:
         self.running = {}  # number -> slot(): its lane, or SOLO
         self.wake = threading.Event()  # a ticket thread ended: the loop need not sleep out its poll
         self.results = self._load_results()
+        pid = night_running(self.results)
+        if pid:
+            sys.exit(f"night-flow: the night of {self.date} is still running (pid {pid})")
         self.stops = []  # night-level stops: once non-empty, no new tickets start
         self.gate_fixes = {}  # worktree -> gate-fix runs so far
         self.agents = {}  # pid -> Agent of each running claude -p
@@ -1504,7 +1559,7 @@ class Night:
     def open_night(self):
         run("git", "fetch", "origin", "--tags")
         if run("git", "ls-remote", "--heads", "origin", self.base):
-            self.log(f"reusing {self.base}")
+            self.log(f"reusing {self.base}", not self.view.live)
         else:
             sha = run("git", "rev-parse", "origin/main")
             run(
@@ -1514,7 +1569,10 @@ class Night:
                 f"{sha}:refs/tags/night-start-{self.date}",
                 f"{sha}:refs/heads/{self.base}",
             )
-            self.log(f"created {self.base} and tag night-start-{self.date} at {sha[:7]}")
+            self.log(
+                f"created {self.base} and tag night-start-{self.date} at {sha[:7]}",
+                not self.view.live,
+            )
         run("git", "fetch", "origin", "--tags")
         exclude = Path(run("git", "rev-parse", "--git-path", "info/exclude"))
         exclude.parent.mkdir(parents=True, exist_ok=True)
@@ -1575,10 +1633,28 @@ class Night:
 
     def run(self):
         """Run tonight's queue, then the review and the report. Ctrl+C stops it cleanly."""
-        self.log(f"log: {self.state / 'night.log'}; state and report in {self.state}")
-        self.log("Ctrl+C stops the night")
+        # on a terminal one line, then the live board, whose header has the rest; night.log
+        # and piped output get every line
+        plain = not self.view.live
+        self.log(f"log: {self.state / 'night.log'}; state and report in {self.state}", plain)
+        self.log("Ctrl+C stops the night", plain)
         for line in settings_lines(self.cfg, self.sources, self.repo):
-            self.log(line)
+            self.log(line, plain)
+        if not plain:
+            self.view.print(
+                f"log and report: {self.state} · settings: `night-flow config` · "
+                "Ctrl+C stops the night"
+            )
+        with contextlib.suppress(FileNotFoundError):
+            (self.state / "report.md").unlink()  # from an earlier start: this one isn't done
+        if getattr(self, "continued", None):
+            snap = json.loads((self.state / "snapshot.json").read_text())
+            merged = sum(
+                v.get("status") == "merged" for k, v in self.results.items() if k != "_night"
+            )
+            self.log(
+                f"continuing the night of {self.date} ({merged}/{len(snap['tickets'])} merged)"
+            )
         done = threading.Event()
         beat = threading.Thread(target=self.heartbeat, args=(done,), daemon=True)
         beat.start()
@@ -1636,7 +1712,9 @@ class Night:
             stops = list(self.stops)
         head = (getattr(self, "repo", ""), getattr(self, "date", ""), cfg["cap"], cfg["model"])
         snap = getattr(self, "snap", None)
-        return self.view.board(head, snap, results, running, agents, stops)
+        sources = getattr(self, "sources", None)
+        settings = settings_short(cfg, sources) if sources else ""
+        return self.view.board(head, snap, results, running, agents, stops, settings)
 
     def screen(self):
         """The live view's rows for this terminal: at most two thirds of its height, so a
@@ -1674,27 +1752,15 @@ class Night:
         if not flight:
             lines = ["No ticket was in flight."]
         else:
-            lines = [
-                f"In flight, now stopped (assigned to you, worktrees under {self.state / 'wt'}):"
-            ]
-            retry = []
+            lines = ["In flight, now stopped:"]
             for n in flight:
                 r = self.results.get(str(n), {})
                 pr = r.get("pr")
                 lines.append(f"- #{n} {r.get('title', '')}" + (f" (PR {pr} is open)" if pr else ""))
-                retry.append(
-                    f"  gh pr close {pr} --delete-branch; gh issue edit {n} --remove-assignee @me"
-                    if pr
-                    else f"  gh issue edit {n} --remove-assignee @me; "
-                    f"git push origin --delete {r.get('branch', f'ticket/{n}-*')}"
-                )
-            lines += [
-                "To build one in a later night, unassign it and delete its branch if it was pushed:",
-                *retry,
-            ]
         lines.append(
-            "Next: `night-flow start` continues tonight's queue without them; "
-            "`night-flow report` shows the night so far."
+            "Next: `night-flow start` continues this night"
+            + (", and runs them again from the start" if flight else "")
+            + "; `night-flow report` shows the night so far."
         )
         if any(a.ticket == "night" for a in agents):
             lines.append(
@@ -1705,11 +1771,13 @@ class Night:
     def run_queue(self):
         self.preflight()
         snap = self.open_night()
+        self.retry_cut_off()
         # the pid tells a later report whether a ticket still `running` lost its night
         self.record("_night", testWriter=self.cfg["testWriter"], pid=os.getpid())
         self.log(
             f"queue: {snap['tickets']}, cap {self.cfg['cap']}, model {self.cfg['model']}"
-            + (f", models {json.dumps(self.cfg['models'])}" if self.cfg["models"] else "")
+            + (f", models {json.dumps(self.cfg['models'])}" if self.cfg["models"] else ""),
+            not self.view.live,
         )
         if self.cfg["deadline"]:
             self.deadline = deadline_at(self.cfg["deadline"], now())
@@ -1744,6 +1812,36 @@ class Night:
                 break
             woke = self.wake.wait(POLL)
         return self.finish()
+
+    def retry_cut_off(self):
+        """The tickets an earlier start of this night left in flight (it died, or Ctrl+C) run
+        again from the start: their PR closed, branch and worktree removed, unassigned, their
+        result dropped so the report counts them once. One whose PR merged meanwhile is merged."""
+        for k, r in sorted(self.results.items()):
+            cut = r.get("status") == "running" or r.get("reason") == "stopped by you"
+            if k == "_night" or not cut:
+                continue
+            n, pr, branch = int(k), r.get("pr"), r.get("branch")
+            state = gh_json("pr", "view", pr, "--json", "state")["state"] if pr else None
+            if state == "MERGED":
+                gh_quiet("issue", "close", k, "--comment", f"Merged into {self.base} by {pr}.")
+                self.record(n, status="merged", reason=None)
+                self.log(f"#{n} merged while the night was cut off")
+                continue
+            if state == "OPEN":
+                gh_quiet("pr", "close", pr, "--delete-branch")
+            elif branch:
+                try_run("git", "push", "origin", "--delete", branch)
+            wt = self.state / "wt" / k
+            try_run("git", "worktree", "remove", "--force", str(wt))
+            shutil.rmtree(wt, ignore_errors=True)
+            if branch:
+                try_run("git", "branch", "-D", branch)
+            gh_quiet("issue", "edit", k, "--remove-assignee", "@me")
+            with self.lock:
+                self.results.pop(k)
+                (self.state / "results.json").write_text(json.dumps(self.results, indent=2))
+            self.log(f"#{n} was cut off: running it again from the start")
 
     def due(self, checked, key):
         """True once every ISSUE_POLL seconds per key, and the first time."""
@@ -2900,7 +2998,7 @@ def spans(log):
     for line in log:
         m = re.match(r"start #(\d+) ", line.msg)
         if m:
-            start.setdefault(m.group(1), line.at)
+            start[m.group(1)] = line.at  # a ticket run again: from its last start
         m = re.fullmatch(r"#(\d+) merged", line.msg) or re.match(
             r"TICKET STOPPED: #(\d+) ", line.msg
         )
@@ -3171,13 +3269,16 @@ def main(argv):
         return 130
 
 
-def start_cap(args):
-    """The N of `night-flow start --cap N`, or None with no flag. Exit on anything else."""
+def start_args(args):
+    """`night-flow start [--cap N] [--new]`: (N or None, new). Exit on anything else."""
+    args, new = list(args), "--new" in args
+    if new:
+        args.remove("--new")
     if not args:
-        return None
+        return None, new
     if len(args) == 2 and args[0] == "--cap" and re.fullmatch(r"[1-9][0-9]*", args[1]):
-        return int(args[1])
-    sys.exit("night-flow: usage: night-flow start [--cap N], N a whole number, 1 or more")
+        return int(args[1]), new
+    sys.exit("night-flow: usage: night-flow start [--cap N] [--new], N a whole number, 1 or more")
 
 
 def config(args):
@@ -3208,9 +3309,9 @@ def command(argv):
     if cmd in ("start", "review", "report", "config"):
         need_repo(cmd)
     if cmd == "start":
-        cap = start_cap(argv[2:])
+        cap, new = start_args(argv[2:])
         keep_awake()
-        return Night(cap=cap).run()
+        return Night(cap=cap, new=new).run()
     if cmd == "config":
         return config(argv[2:])
     if cmd == "review":

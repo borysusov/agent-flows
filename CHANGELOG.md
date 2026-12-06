@@ -2,6 +2,12 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.4.9
+
+- On a terminal, `night-flow start` prints one line before the live board instead of the settings dump. Settings that aren't defaults show in the board's header; `night.log` and piped output keep every line (#94).
+- A done ticket's line on the board shows its PR's full URL as text, so Terminal.app and other terminals without OSC 8 links open it with a click (#97).
+- `night-flow start` continues the latest night that was cut off, after midnight too, and runs the tickets that were in flight again from the start. `--new` starts a new night; a night with a report is never continued (#98).
+
 ## 0.4.8
 
 - No setup beyond the install: the script merges each night PR itself once every check on its head commit has passed, by that commit's SHA. No auto-merge, no ruleset, no repo settings. If rebase merging is off, it squashes or makes a merge commit and says which. A PR with no CI merges after the gates pass locally, and the report says so (#93).

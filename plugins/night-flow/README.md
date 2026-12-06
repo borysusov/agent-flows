@@ -58,14 +58,16 @@ Prep proposes these, and adds them once you agree.
 
 ## Commands
 
-- `night-flow start [--cap N]`: run or continue tonight's night.
+- `night-flow start [--cap N] [--new]`: run tonight's night. If the latest night was cut off (a crash, a dead battery, a closed lid, Ctrl+C) and has no report yet, it continues that night instead, after midnight too, and runs the tickets that were in flight again from the start. `--new` starts a new night anyway. A night with a report is never continued.
 - `night-flow config`: print each setting and its source.
 - `night-flow config set <key> <value>`: set one for this repo, in `~/.night-flow/<owner>-<repo>/config.json`.
 - `night-flow report [date]`: print a night's report.
 - `night-flow review [date]`: run the night's review and its fix again.
 - `night-flow setup`: install the short command in `~/.local/bin`. Prep runs it for you.
 
-State, logs and reports go to `~/.night-flow/<owner>-<repo>/<date>/`, never into the repo. Ctrl+C stops every agent and prints how to retry the tickets that were in flight.
+State, logs and reports go to `~/.night-flow/<owner>-<repo>/<date>/`, never into the repo. Ctrl+C stops every agent; the next `night-flow start` picks the night up again.
+
+In a terminal, `night-flow start` prints one line (where the log and report are) and then a live board: a header with the repo, night, cap and model and any setting that isn't a default, then a block per ticket. A done ticket's line shows its PR's full URL, which any terminal that makes links clickable opens. Piped to a file, and in `night.log`, it prints every line instead.
 
 ## When a ticket stops
 
