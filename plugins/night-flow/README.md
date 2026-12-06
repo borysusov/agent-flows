@@ -12,7 +12,7 @@ The **Kind** column says what does each step:
 
 - **deterministic**: plain code with fixed rules: the script (`bin/night-flow`), the safety hook, or GitHub (your ruleset and CI). The same input gives the same result; no model is involved.
 - **LLM agent `<role>`**: a language model working alone: a fresh `claude -p` (Claude Code's non-interactive mode) with one skill or prompt, a dollar cap per run (`maxBudgetUsd`) and a fixed answer (`done`, `blocked` or `question`). Its role picks the model: `models.<role>`, else `model`; a ticket's own labels can change it for that ticket ([Per-ticket labels](#per-ticket-labels)). The script checks what it did before anything ships.
-- **LLM, with you**: a skill you run in your own Claude session. It uses that session's model; `.night-flow.json` doesn't set it.
+- **LLM, with you**: a skill you run in your own Claude session. It uses that session's model; the config files don't set it.
 - **you**: a person decides.
 
 ### In the evening
@@ -27,7 +27,8 @@ The **Kind** column says what does each step:
 
 | Step | What happens | Kind |
 |---|---|---|
-| Check the setup | `.night-flow.json` is valid and has `requiredChecks`; the repo allows auto-merge and rebase merging; `claude` is signed in; a ruleset on `night/<date>` requires every name in `requiredChecks`. Any failure: one line, exit. Warns if `ANTHROPIC_API_KEY` is set. | deterministic |
+| Check the setup | `.night-flow.json` and `~/.night-flow/config.json` are valid, and `requiredChecks` is set; the repo allows auto-merge and rebase merging; `claude` is signed in; a ruleset on `night/<date>` requires every name in `requiredChecks`. Any failure: one line, exit. Warns if `ANTHROPIC_API_KEY` is set. | deterministic |
+| Settings | Prints every setting with its value and where it came from: `default`, `repo`, `laptop` or `flag` ([Two config files](#two-config-files)). | deterministic |
 | Labels | Creates (or updates) `night-flow-stopped` and the night's `label`. | deterministic |
 | Keep awake | On a Mac, `caffeinate -i` for as long as `night-flow start` runs. | deterministic |
 | Night branch | `night/<date>` and the tag `night-start-<date>` at `origin/main`; an existing night branch is reused. | deterministic |
@@ -195,22 +196,17 @@ GitHub errors:
 
 In the target repo:
 
-- `.night-flow.json` at the root (only `requiredChecks` is required; every key is in [Config keys](#config-keys)):
+- `.night-flow.json` at the root, the team's settings (only `requiredChecks` is required; every key is in [Config keys](#config-keys), and [Two config files](#two-config-files) says which go where):
 
   ```json
   {
     "label": "night-flow:tonight",
-    "cap": 2,
-    "model": "claude-opus-5-5",
-    "models": { "tests": "claude-sonnet-5-5", "build": "claude-sonnet-5-5", "review": "claude-opus-5-5" },
-    "maxBudgetUsd": 5,
     "maxFixTries": 2,
     "requiredChecks": ["test"],
     "gates": ["npm run perf:check"],
     "setup": "npm ci",
     "testWriter": true,
-    "ticketReview": true,
-    "deadline": "07:00"
+    "ticketReview": true
   }
   ```
 - Night agents run with the repo's settings only (`claude -p --setting-sources project --strict-mcp-config`, night-flow itself loaded with `--plugin-dir`). Your own skills, hooks and MCP servers don't reach them; they were about 18k tokens on every agent start. What the repo needs goes in the repo itself, committed: hooks in `.claude/settings.json` (`settings.local.json` is skipped too), MCP servers in `.mcp.json`, which the script passes with `--mcp-config` so they load without the usual approval. The script doesn't use `--bare`, because that would also skip night-flow's guard hook.
@@ -220,6 +216,17 @@ In the target repo:
 
 On the machine:
 
+- Optional: `~/.night-flow/config.json`, this laptop's settings for every repo it runs ([Two config files](#two-config-files)):
+
+  ```json
+  {
+    "cap": 3,
+    "model": "claude-opus-5-5",
+    "models": { "tests": "claude-sonnet-5-5", "build": "claude-sonnet-5-5" },
+    "maxBudgetUsd": 5,
+    "deadline": "07:00"
+  }
+  ```
 - `gh` signed in; `claude` signed in (`claude auth status`). For unattended nights, `claude setup-token` and export `CLAUDE_CODE_OAUTH_TOKEN`: an interactive login can expire mid-night.
 - If `ANTHROPIC_API_KEY` is set, `claude -p` bills the API instead of your subscription. The script warns.
 - Python 3, no packages.
@@ -248,31 +255,38 @@ Then run a night from the root of the target repo, in a normal terminal. On a Ma
 night-flow start
 ```
 
-`night-flow start --cap 3` runs at most 3 tickets at once tonight, whatever `cap` says in `.night-flow.json`. Prep prints the start command with the cap you confirmed.
+`night-flow start --cap 3` runs at most 3 tickets at once tonight, whatever `cap` says in either config file. Prep prints the start command with the cap you confirmed.
 
 State (worktrees, logs, per-run JSON with cost, report) goes to `~/.night-flow/<owner>-<repo>/<date>/`, never into the repo.
 
+### Two config files
+
+- `.night-flow.json` at the root of the target repo: the team's settings, committed. It may hold every key.
+- `~/.night-flow/config.json` on the laptop that runs the night: this laptop's settings, for every repo it runs. It may hold only `cap`, `model`, `models`, `maxBudgetUsd` and `deadline`: how many tickets this machine runs at once, which models and budget its subscription pays for, and when its owner needs it back. Any other key there stops `night-flow start` with one line.
+
+Each setting comes from the last of these that sets it: the default, the repo's file, the laptop's file, `night-flow start --cap N`. A missing or empty laptop file changes nothing. `night-flow start` prints every setting with its source (`default`, `repo`, `laptop` or `flag`), and `night-flow config` prints the same list without starting a night; prep shows it to you.
+
 ### Config keys
 
-`.night-flow.json` at the root of the target repo. Only `requiredChecks` is required.
+Only `requiredChecks` is required. **Where** says which file may hold the key ([Two config files](#two-config-files)).
 
-| Key | Default | What it does |
-|---|---|---|
-| `requiredChecks` | none (required) | The CI check names a ruleset on `night/**` must require. `night-flow start` refuses to run if one is missing. Which checks a PR waits for is GitHub's call: the script waits on the PR's required checks. |
-| `label` | `"night-flow:tonight"` | The label that marks tonight's tickets. Prep puts it on them; `night-flow start` creates it if it's missing. |
-| `cap` | `2` | How many tickets run at once; `night-flow start --cap N` overrides it for one night. Tickets in one `lane:*` still run one after another, and a `night-flow:solo` ticket runs alone. 3 is fine on a 16 GB Mac: each agent takes about 200–400 MB. |
-| `model` | `"claude-opus-5-5"` | The model of every agent role not set in `models`. |
-| `models` | `{}` | One model per role: `tests` (test writer), `build` (implementer), `fix` (gate fix, CI fix, rebase, ticket review fix and review fix agents), `review` (the ticket review and the end-of-night review). A role not listed uses `model`; an unknown role stops `night-flow start`. A ticket's `night-flow:model-sonnet` overrides `tests` and `build` for that ticket. Prep and morning run in your own session and use its model. |
-| `maxBudgetUsd` | `5` | A dollar cap for **each agent run**, not for a ticket or the night: the script passes it to every `claude -p` as `--max-budget-usd`. A ticket that merges takes 3 runs (one fewer with `testWriter: false`, one fewer with `ticketReview: false`) plus one per fix try (two for a ticket review fix try: the fix and the second review), and the night adds the review and its fix. So 10 tickets with no fix tries can cost up to 30 × $5 = $150; nothing caps the night as a whole. A run that hits the cap stops only its ticket: `TICKET STOPPED: #3 build agent run hit maxBudgetUsd ($5)`, with the usual comment and label; the rest of the night goes on. For the review, the report says the review hit the cap; for the review fix, the fix stops. |
-| `maxFixTries` | `2` | Agent runs per kind of problem on one ticket: the rebase agent per rebase conflict, the fix agent for red CI and, separately, for failed gates (one count for all of the ticket's gate failures). The implementer also gets this many fixes for each check the ticket or the repo's rules ask for. The ticket review's findings get one fix try at most. 0 stops the ticket at the first problem. |
-| `gates` | `[]` | Shell commands run in the worktree after the implementer (or the review fix agent) and after each CI fix, before the push. A non-zero exit gets fix tries, then stops the ticket. |
-| `setup` | `""` | One shell command run once in each new worktree (each ticket, and the night review, whose fix works in the same worktree), for example `npm ci`. If it fails on a ticket, the night stops; on the review, the review reads the code without running the tests and the fix doesn't run. |
-| `testWriter` | `true` | `false` runs without the test writer: the implementer writes the acceptance tests (by the same rules, committed before the code) and then the code. With no separate test writer there are no tests to guard, so the "no acceptance test changed" checks are skipped. The report and `results.json` (`_night.testWriter`) say which mode the night ran in. A ticket's `night-flow:tests-off` turns it off for that ticket alone; the report shows each ticket's setup. |
-| `ticketReview` | `true` | `false` skips the ticket review: each ticket ships after the implementer and the gates, as before. On, a fresh `review` agent reads each ticket's own diff before its push; its findings get one fix try, and any that still stand stop the ticket. It costs one run per ticket, two more for a ticket with findings. |
-| `assetsBranch` | `"night-flow-assets"` | The branch the script pushes a ticket PR's images to ([The PR body](#the-pr-body)). Set it to the branch your repo already keeps PR images on. Created as an orphan if missing. `main` and branches under `night/`, `ticket/` and `review-fix/` are refused. |
-| `deadline` | none | A local time, `"HH:MM"`: no new ticket starts after it. It's the first such time after `night-flow start`, so `"07:00"` started at 22:00 means the next morning. Running tickets finish, the review runs, and the report lists the rest as "Not started: deadline". A usage limit or GitHub rate limit is waited out only if it resets before the deadline; with no deadline, only if it resets within 5 hours. It belongs to the laptop, not the repo, and moves to a per-laptop config when that exists (#13). |
+| Key | Default | Where | What it does |
+|---|---|---|---|
+| `requiredChecks` | none (required) | repo | The CI check names a ruleset on `night/**` must require. `night-flow start` refuses to run if one is missing. Which checks a PR waits for is GitHub's call: the script waits on the PR's required checks. |
+| `label` | `"night-flow:tonight"` | repo | The label that marks tonight's tickets. Prep puts it on them; `night-flow start` creates it if it's missing. |
+| `cap` | `2` | repo, laptop | How many tickets run at once; `night-flow start --cap N` overrides it for one night. Tickets in one `lane:*` still run one after another, and a `night-flow:solo` ticket runs alone. 3 is fine on a 16 GB Mac: each agent takes about 200–400 MB. |
+| `model` | `"claude-opus-5-5"` | repo, laptop | The model of every agent role not set in `models`. |
+| `models` | `{}` | repo, laptop | One model per role: `tests` (test writer), `build` (implementer), `fix` (gate fix, CI fix, rebase, ticket review fix and review fix agents), `review` (the ticket review and the end-of-night review). A role not listed uses `model`; an unknown role stops `night-flow start`. A ticket's `night-flow:model-sonnet` overrides `tests` and `build` for that ticket. Prep and morning run in your own session and use its model. |
+| `maxBudgetUsd` | `5` | repo, laptop | A dollar cap for **each agent run**, not for a ticket or the night: the script passes it to every `claude -p` as `--max-budget-usd`. A ticket that merges takes 3 runs (one fewer with `testWriter: false`, one fewer with `ticketReview: false`) plus one per fix try (two for a ticket review fix try: the fix and the second review), and the night adds the review and its fix. So 10 tickets with no fix tries can cost up to 30 × $5 = $150; nothing caps the night as a whole. A run that hits the cap stops only its ticket: `TICKET STOPPED: #3 build agent run hit maxBudgetUsd ($5)`, with the usual comment and label; the rest of the night goes on. For the review, the report says the review hit the cap; for the review fix, the fix stops. |
+| `maxFixTries` | `2` | repo | Agent runs per kind of problem on one ticket: the rebase agent per rebase conflict, the fix agent for red CI and, separately, for failed gates (one count for all of the ticket's gate failures). The implementer also gets this many fixes for each check the ticket or the repo's rules ask for. The ticket review's findings get one fix try at most. 0 stops the ticket at the first problem. |
+| `gates` | `[]` | repo | Shell commands run in the worktree after the implementer (or the review fix agent) and after each CI fix, before the push. A non-zero exit gets fix tries, then stops the ticket. |
+| `setup` | `""` | repo | One shell command run once in each new worktree (each ticket, and the night review, whose fix works in the same worktree), for example `npm ci`. If it fails on a ticket, the night stops; on the review, the review reads the code without running the tests and the fix doesn't run. |
+| `testWriter` | `true` | repo | `false` runs without the test writer: the implementer writes the acceptance tests (by the same rules, committed before the code) and then the code. With no separate test writer there are no tests to guard, so the "no acceptance test changed" checks are skipped. The report and `results.json` (`_night.testWriter`) say which mode the night ran in. A ticket's `night-flow:tests-off` turns it off for that ticket alone; the report shows each ticket's setup. |
+| `ticketReview` | `true` | repo | `false` skips the ticket review: each ticket ships after the implementer and the gates, as before. On, a fresh `review` agent reads each ticket's own diff before its push; its findings get one fix try, and any that still stand stop the ticket. It costs one run per ticket, two more for a ticket with findings. |
+| `assetsBranch` | `"night-flow-assets"` | repo | The branch the script pushes a ticket PR's images to ([The PR body](#the-pr-body)). Set it to the branch your repo already keeps PR images on. Created as an orphan if missing. `main` and branches under `night/`, `ticket/` and `review-fix/` are refused. |
+| `deadline` | none | repo, laptop | A local time, `"HH:MM"`: no new ticket starts after it. It's the first such time after `night-flow start`, so `"07:00"` started at 22:00 means the next morning. Running tickets finish, the review runs, and the report lists the rest as "Not started: deadline". A usage limit or GitHub rate limit is waited out only if it resets before the deadline; with no deadline, only if it resets within 5 hours. |
 
-A wrong `cap`, `maxFixTries`, `testWriter`, `ticketReview`, `deadline`, `models` or `assetsBranch` stops `night-flow start` with one line. Other keys are ignored without a warning, so check the spelling.
+A wrong `cap`, `maxFixTries`, `testWriter`, `ticketReview`, `deadline`, `models` or `assetsBranch` in either file, or a file that isn't a JSON object, stops `night-flow start` with one line that names the file. Other keys in `.night-flow.json` are ignored without a warning, so check the spelling.
 
 ### Per-ticket labels
 
@@ -284,7 +298,7 @@ Prep proposes them and adds them on your OK; the script reads them when the tick
 | `night-flow:model-sonnet` | `claude-sonnet-5-5` for this ticket's test writer and implementer, whatever `model` and `models` say. Its fix agents and the review keep the night's models. |
 | `night-flow:tests-off` | No separate test writer for this ticket: the implementer writes the acceptance tests, as with `testWriter: false`. |
 
-Any other `night-flow:` label (apart from the night's `label`) is ignored, with a log line. A ticket without these labels runs on `.night-flow.json` as before. On small tickets with exact acceptance criteria, bench round 2 found Sonnet and no separate test writer gave the same quality for much less, so prep proposes them for simple tickets and keeps the defaults for vague or risky ones.
+Any other `night-flow:` label (apart from the night's `label`) is ignored, with a log line. A ticket without these labels runs on the night's settings as before. On small tickets with exact acceptance criteria, bench round 2 found Sonnet and no separate test writer gave the same quality for much less, so prep proposes them for simple tickets and keeps the defaults for vague or risky ones.
 
 `NIGHT_FLOW_POLL=<seconds>` in the environment (default 10) sets how often the script checks a PR, the deadline and a freed slot.
 
