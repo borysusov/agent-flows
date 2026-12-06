@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """PreToolUse hook for Bash: block a few git/gh commands no agent should run.
 
-Reads the hook JSON on stdin; exits 2 with a reason on stderr to block.
+Reads the hook JSON on stdin; exits 2 with a reason on stderr to block. In a session where
+the owner ran /night-flow:prep, it also blocks a plain push to the default branch: prep's
+repo changes go on a branch with a PR.
 """
 
 import json
 import re
 import shlex
+import subprocess
 import sys
 
 PROTECTED = re.compile(r"^(\+?)(refs/heads/)?(main|night/.+)$")
@@ -50,21 +53,119 @@ def _segment_reason(tokens):
     return None
 
 
-def reason(command):
+def _segments(command):
     for seg in re.split(r"&&|\|\||[;|\n]", command):
         try:
-            tokens = shlex.split(seg)
+            yield shlex.split(seg)
         except ValueError:
-            tokens = seg.split()
+            yield seg.split()
+
+
+def reason(command):
+    for tokens in _segments(command):
         r = _segment_reason(tokens)
         if r:
             return r
     return None
 
 
+PUSH_VALUE_FLAGS = ("-o", "--push-option", "--repo", "--receive-pack", "--exec")
+PREP_MARK = "<command-name>/night-flow:prep</command-name>"
+
+
+def pushes_to(command, branch, current):
+    """True if `command` has a git push that updates `branch`. `current` is the checked-out
+    branch, which a push with no refspec (or HEAD) goes to."""
+    for tokens in _segments(command):
+        if not tokens or tokens[0] != "git":
+            continue
+        sub, args = _git_sub(tokens)
+        if sub != "push":
+            continue
+        if any(a in ("--all", "--mirror", "--branches") for a in args):
+            return True
+        plain, skip = [], False
+        for a in args:
+            if skip:
+                skip = False
+            elif a in PUSH_VALUE_FLAGS:
+                skip = True
+            elif not a.startswith("-"):
+                plain.append(a)
+        refs = plain[1:]  # the first is the remote
+        for r in refs or ["HEAD"]:
+            dst = r.lstrip("+").split(":")[-1]
+            dst = current if dst == "HEAD" else dst
+            if dst and re.sub(r"^refs/heads/", "", dst) == branch:
+                return True
+    return False
+
+
+def in_prep(transcript):
+    """True if the owner ran /night-flow:prep in this session (its transcript, JSON lines).
+    Only the owner's own messages count, not tool output that quotes the command."""
+    try:
+        with open(transcript, encoding="utf-8") as f:
+            return any(_runs_prep(line) for line in f)
+    except (OSError, TypeError):
+        return False
+
+
+def _runs_prep(line):
+    """True if one transcript line is the owner's own message running /night-flow:prep."""
+    if PREP_MARK not in line:
+        return False
+    try:
+        entry = json.loads(line)
+    except ValueError:
+        return False
+    if not isinstance(entry, dict) or entry.get("type") != "user":
+        return False
+    content = (entry.get("message") or {}).get("content")
+    if isinstance(content, str):
+        content = [{"type": "text", "text": content}]
+    if not isinstance(content, list):
+        return False
+    return any(
+        isinstance(b, dict) and b.get("type") == "text" and PREP_MARK in str(b.get("text", ""))
+        for b in content
+    )
+
+
+def _git(cwd, *args):
+    try:
+        r = subprocess.run(  # noqa: S603
+            ["git", *args],  # noqa: S607
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def prep_reason(data):
+    """In a prep session, a push to the default branch (origin's HEAD, else main)."""
+    command = data.get("tool_input", {}).get("command", "")
+    if "push" not in command or not in_prep(data.get("transcript_path")):
+        return None
+    cwd = data.get("cwd") or None
+    default = _git(cwd, "symbolic-ref", "--short", "refs/remotes/origin/HEAD").split("/", 1)[-1]
+    default = default or "main"
+    if pushes_to(command, default, _git(cwd, "symbolic-ref", "--short", "HEAD")):
+        return (
+            f"Prep never pushes to the default branch ({default}); put the change on a branch "
+            "and open a PR for the owner to merge."
+        )
+    return None
+
+
 if __name__ == "__main__":
     data = json.load(sys.stdin)
-    r = reason(data.get("tool_input", {}).get("command", ""))
+    r = reason(data.get("tool_input", {}).get("command", "")) or prep_reason(data)
     if r:
         print(f"night-flow guard: {r}", file=sys.stderr)
         sys.exit(2)

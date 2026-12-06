@@ -68,6 +68,15 @@ def with_fields(**fields):
     }
 
 
+NO_TESTS = "no-tests"  # the test writer found no criterion a test can check
+# the test writer may also answer NO_TESTS; the script accepts it only for an all-by-hand ticket
+TESTS_SCHEMA = {
+    **STATUS_SCHEMA,
+    "properties": {
+        **STATUS_SCHEMA["properties"],
+        "status": {"type": "string", "enum": ["done", "question", "blocked", NO_TESTS]},
+    },
+}
 # the review's findings, one self-contained string each; the script numbers them for the fix agent
 REVIEW_SCHEMA = with_fields(findings={"type": "array", "items": {"type": "string"}})
 # the findings the fix agent did not fix, by number
@@ -614,6 +623,33 @@ def ticket_markdown(issue):
         if not is_notes(c):
             parts += ["", f"## Comment by {c['author']['login']}", "", c["body"]]
     return "\n".join(parts) + "\n"
+
+
+BY_HAND = re.compile(r"\bby hand\b|\bmanual(ly)?\b", re.I)  # marks a criterion no test checks
+HEADING = re.compile(r"^#{1,6}\s")
+ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?(.*)")
+CHECKBOX = re.compile(r"^\s*[-*+]\s+\[[ xX]\]\s")
+
+
+def criteria(text):
+    """A ticket's acceptance criteria: every checkbox item, and every list item under an
+    "Acceptance criteria" heading (in the issue or a comment)."""
+    found, under = [], False
+    for line in text.splitlines():
+        if HEADING.match(line):
+            under = "acceptance criteria" in line.lower()
+            continue
+        m = ITEM.match(line)
+        if m and (under or CHECKBOX.match(line)) and m.group(1).strip():
+            found.append(m.group(1).strip())
+    return found
+
+
+def all_by_hand(text):
+    """True when the ticket has acceptance criteria and each says it is checked by hand
+    ("by hand", "manual", "manually"): the only case where no test can be written."""
+    items = criteria(text)
+    return bool(items) and all(BY_HAND.search(c) for c in items)
 
 
 def parent_number(issue):
@@ -1846,13 +1882,32 @@ class Night:
         if cfg["testWriter"]:
             # 1. a test writer commits failing acceptance tests from the ticket alone (no code yet)
             start = run("git", "rev-parse", "HEAD", cwd=wt)
-            out = self.claude(n, wt, f"/night-flow:tests {n}", "tests", cfg=cfg)
-            if out["status"] != "done":
+            out = self.claude(
+                n, wt, f"/night-flow:tests {n}", "tests", schema=TESTS_SCHEMA, cfg=cfg
+            )
+            if out["status"] == NO_TESTS:
+                # nothing a test can check: the builder still runs, as with tests-off, but only
+                # when the ticket itself marks every criterion by hand; else it's a real blocker
+                if not all_by_hand((wt / TICKET_FILE).read_text()):
+                    return self.skip(
+                        n,
+                        "test writer says blocked: it found nothing to test, but not every "
+                        f"acceptance criterion is marked by hand: {out['message']}",
+                    )
+                self.log(f"#{n} no automated tests: criteria are by hand")
+                self.record(n, noTests=True)
+                (wt / NO_TEST_WRITER).write_text(
+                    "The test writer found no criterion a test can check: every acceptance "
+                    "criterion is by hand. Write no acceptance tests.\n"
+                )
+                tests = []
+            elif out["status"] != "done":
                 return self.skip(n, f"test writer says {out['status']}: {out['message']}")
-            tests = run("git", "diff", "--name-only", f"{start}..HEAD", cwd=wt).splitlines()
-            if not tests:
-                return self.skip(n, "test writer reported done but committed no tests")
-            self.record(n, tests=tests)  # the review fix agent may not touch them either
+            else:
+                tests = run("git", "diff", "--name-only", f"{start}..HEAD", cwd=wt).splitlines()
+                if not tests:
+                    return self.skip(n, "test writer reported done but committed no tests")
+                self.record(n, tests=tests)  # the review fix agent may not touch them either
         else:
             # the implementer writes the acceptance tests itself, so there are none to guard
             (wt / NO_TEST_WRITER).write_text(
@@ -2390,6 +2445,8 @@ def render_report(state):
                     runs_text += f"; {elapsed(t.took[k])}"
                 setup = f" [{setup_text(v['setup'])}]" if "setup" in v else ""
                 extra = f" — {v['reason']}" if status == "stopped" else ""
+                if v.get("noTests"):
+                    extra = " — no automated tests: criteria are by hand" + extra
                 lines.append(
                     f"- #{k} {v.get('title', '')} {v.get('pr', '')} ({runs_text}){setup}{extra}"
                 )

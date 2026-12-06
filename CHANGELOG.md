@@ -2,6 +2,13 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.4.7
+
+- Prep never proposes steps night agents can't do, such as a push or reading a CI log (#89).
+- Prep reads the repo's rules on local resources before it proposes a `cap` (#90).
+- Prep never commits or pushes to the default branch, and the guard blocks such a push in a prep session (#91, part).
+- Prep picks the test writer from the acceptance criteria. A test writer that finds only by-hand criteria answers `no-tests` and the implementer still runs (#95).
+
 ## 0.4.6
 
 - A coloured, grouped live view in the terminal: a progress header, a block per ticket with a spinner and timers, ✓ and ✗ marks, clickable issue and PR links, and a summary at the end (#83).
