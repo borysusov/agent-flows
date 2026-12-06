@@ -4,7 +4,7 @@ night-flow versions. Numbers in brackets are issues in this repo.
 
 ## 0.4.27
 
-- One check before the night, before any agent runs: `night-flow start` refuses to start, one line each, when `claude` is signed out, `gh` is older than 2.13.0, a ruleset or branch protection blocks the night's merges or its start tag, or GitHub doesn't name the default branch. It warns and goes on when no workflow runs on pull requests into `night/**`, a queued ticket is assigned to someone else, or nothing keeps the machine awake. `night-flow check` gives the same lines without starting a night, and prep runs it. The night starts from the repo's default branch, not `main`. The default branch's tests run once first (at most 15 minutes): what already fails there reaches every agent as not theirs, and the reviews don't count it (#112).
+- One check before the night, before any agent runs: `night-flow start` refuses to start, one line each, when `claude` is signed out, `gh` is older than 2.94.0, a ruleset or branch protection blocks the night's merges or its start tag, or GitHub doesn't name the default branch. It warns and goes on when no workflow runs on pull requests into `night/**`, a queued ticket is assigned to someone else, or nothing keeps the machine awake. `night-flow check` gives the same lines without starting a night, and prep runs it. The night starts from the repo's default branch, not `main`. The default branch's tests run once first (at most 15 minutes): what already fails there reaches every agent as not theirs, and the reviews don't count it (#112).
 
 ## 0.4.26
 

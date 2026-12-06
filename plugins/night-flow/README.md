@@ -95,7 +95,7 @@ The rest of the night goes on. A stopped ticket gets a comment (its reason, and 
 
 `night-flow start` checks first, before any agent runs. It doesn't start, with one line each, when:
 
-- `claude` is signed out, or `gh` is older than 2.13.0;
+- `claude` is signed out, or `gh` is older than 2.94.0 (the first with the issue fields `blockedBy`, `parent` and `subIssuesSummary`);
 - a ruleset or classic branch protection blocks the night: a review required to merge into `night/<id>`, or a rule against creating or pushing to it or its `night-start-<id>` tag (unless you may always bypass it);
 - GitHub doesn't say which is the repo's default branch, which each night starts from;
 - the repo has no CI and no test command (see above).
@@ -131,7 +131,7 @@ The guard hook blocks `gh pr merge --admin`, `git reset --hard`, merging main in
 
 ## Requirements and limits
 
-- `gh` and `claude` signed in. For a full night, run `claude setup-token` and export `CLAUDE_CODE_OAUTH_TOKEN`: an interactive login can expire.
+- `gh` 2.94.0 or later, and `gh` and `claude` signed in. For a full night, run `claude setup-token` and export `CLAUDE_CODE_OAUTH_TOKEN`: an interactive login can expire.
 - If `ANTHROPIC_API_KEY` is set, the runs bill the API instead of your subscription.
 - Python 3.9 or later, no packages.
 - It runs on your machine. On a Mac it stops idle sleep with `caffeinate`, but closing the lid still sleeps it: keep the lid open and the charger in. Elsewhere, keep it awake yourself (on Linux, turn off suspend).

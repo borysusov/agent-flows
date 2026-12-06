@@ -12,7 +12,7 @@ import sys
 
 from .github import PLAIN
 
-MIN_GH = (2, 13, 0)  # `gh pr merge --match-head-commit` came in 2.13.0
+MIN_GH = (2, 94, 0)  # the issue fields blockedBy, parent, subIssuesSummary in --json came in 2.94.0
 BASELINE_LIMIT = 15 * 60  # the default branch's tests: cut off after this, with a warning
 BASELINE_TAIL = 150  # lines of a failing run's output the agents get
 ALREADY_FAILING = "already-failing.md"  # in the night's folder; each worktree gets a copy
