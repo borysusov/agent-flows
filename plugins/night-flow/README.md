@@ -14,7 +14,7 @@ It follows the shape of Matt Pocock's [`implement-spec`](https://github.com/matt
 4. For each ticket, in its own worktree: claim it (assign); a test writer (`claude -p "/night-flow:tests <n>"`) commits failing acceptance tests from the ticket alone; a separate implementer (`claude -p "/night-flow:ticket <n>"`) makes them pass, and the ticket stops if it changed those tests; run any extra `gates`; rebase onto the night branch, push, open a PR into `night/<date>`, `gh pr merge --rebase --auto`.
 5. GitHub merges the PR when the required checks pass. The script closes the issue (issues don't auto-close on non-default branches) and picks the next ticket. A freed slot starts the next ready ticket at once, not on the next poll.
 6. When nothing is left, a review agent (`/night-flow:review`) starts as soon as the last ticket finishes. It reviews the whole night branch on two axes, standards and spec, and returns its findings as a list. The review goes into the report, which the script prints.
-7. If the review has findings, one fix agent (`/night-flow:fix`) works on a `review-fix/<date>-<time>` branch from the night branch with the findings numbered, the spec and tonight's tickets. Behaviour stays the same except for a spec bug, which gets a failing test first; it never edits existing tests, and lists back each finding it can't fix safely. The script checks it like the CI fix agent (no acceptance test of tonight's tickets touched, `gates` pass), then ships it like a ticket: a PR into `night/<date>`, merged only on green CI. The report marks each finding fixed or left, or says why the fix stopped. No findings, no fix agent.
+7. If the review has findings, one fix agent (`/night-flow:fix`) works on a `review-fix/<date>-<time>` branch from the night branch with the findings numbered, the spec and tonight's tickets. Behaviour stays the same except for a spec bug, which gets a failing test first; it never edits existing tests, and lists back each finding it can't fix safely. The script checks it like a fix agent (no acceptance test of tonight's tickets touched, `gates` pass), then ships it like a ticket: a PR into `night/<date>`, merged only on green CI. The report marks each finding fixed or left, or says why the fix stopped. No findings, no fix agent.
 
 The script checks each PR every 10 seconds (`NIGHT_FLOW_POLL=<seconds>` changes it).
 
@@ -30,12 +30,14 @@ After an agent answers `done`, the script checks:
 |---|---|---|
 | Test writer (`/night-flow:tests`) | after `setup`, in the ticket's new worktree | commits that change at least one file. Those files become the ticket's acceptance tests. |
 | Implementer (`/night-flow:ticket`) | after the test writer | at least one new commit; no acceptance test changed; every `gates` command passes. Then rebase, push, PR, CI. |
-| Rebase agent | when `git rebase` onto the night branch conflicts | no rebase left in progress, and the branch now contains the night branch. Then push and CI. |
-| CI fix agent | when a required check is still red after one re-run | at least one new commit; no acceptance test changed; every `gates` command passes. Then rebase, push, CI; still red stops the ticket. |
+| Rebase agent | when `git rebase` onto the night branch conflicts; up to `maxFixTries` runs | no acceptance test changed (the ticket's own change to each test file is the same as before the rebase); no rebase left in progress, and the branch now contains the night branch. Then push and CI. |
+| Fix agent (CI or gate) | when a required check is still red after one re-run, or a `gates` command fails; up to `maxFixTries` runs per problem | at least one new commit; no acceptance test changed. After a CI fix, every `gates` command passes. Then rebase, push, CI. Still red or failing after the last try stops the ticket. |
 | Review (`/night-flow:review`) | after the last ticket, if any merged; again with `night-flow review` | no checks on the code: its message goes into the report, after its status if that isn't `done`. A `done` with findings starts the review fix agent. If it crashes, the report comes without it. |
-| Review fix agent (`/night-flow:fix`) | after the review, if it has findings; after `setup`, on a `review-fix/<date>-<time>` branch from the night branch | at least one new commit; no acceptance test of tonight's tickets changed; every `gates` command passes. Then rebase, push, PR into the night branch, CI (one CI fix attempt). The report marks each finding fixed or left. |
+| Review fix agent (`/night-flow:fix`) | after the review, if it has findings; after `setup`, on a `review-fix/<date>-<time>` branch from the night branch | at least one new commit; no acceptance test of tonight's tickets changed; every `gates` command passes. Then rebase, push, PR into the night branch, CI, with fix tries as for a ticket. The report marks each finding fixed or left. |
 
-The script never runs the tests itself: the required CI checks do. Nothing checks that the test writer's tests failed before the code existed, that it committed only tests, or that the rebase agent left the acceptance tests alone.
+A failed check gets another try while tries are left. These stop the ticket at once, with no more tries: the agent answers `blocked` or `question`, a fix agent made no commit, or an acceptance test changed (the reason names the file).
+
+The script never runs the tests itself: the required CI checks do. Nothing checks that the test writer's tests failed before the code existed, or that it committed only tests.
 
 ## When a ticket stops, when the night stops
 
@@ -67,6 +69,7 @@ In the target repo:
     "model": "claude-opus-5-5",
     "models": { "tests": "claude-sonnet-5-5", "build": "claude-sonnet-5-5", "review": "claude-opus-5-5" },
     "maxBudgetUsd": 5,
+    "maxFixTries": 2,
     "requiredChecks": ["test"],
     "gates": ["npm run perf:check"],
     "setup": "npm ci"
@@ -75,11 +78,13 @@ In the target repo:
 
   `model` is the default for every agent. `models` sets one per role and is optional: `tests` (test writer), `build` (implementer), `fix` (CI fix, rebase and review fix agents), `review` (the end-of-night review). A role not listed uses `model`; an unknown role name stops `night-flow start`.
 
+  `maxFixTries` (default 2) is how many runs the rebase agent and the fix agent each get for one problem on one ticket: a rebase conflict, red CI, a failed gate. 0 stops the ticket at the first one.
+
   `cap` is how many tickets run at once. 3 is fine on a 16 GB Mac: each agent takes about 200–400 MB.
 
   `gates` run in the ticket's worktree before push; `setup` runs once in each new worktree. Project rules stay in the repo's `AGENTS.md` / `CLAUDE.md`.
 
-  Each gate is a shell command, and a non-zero exit stops the ticket. A grep gate turns a rule into a check. This one fails on a `vi.mock` of the project's own modules (a relative or `@/` path) in any test file of the repo, so one already on `main` stops every ticket:
+  Each gate is a shell command. A non-zero exit gets fix tries (`maxFixTries`), then stops the ticket. A grep gate turns a rule into a check. This one fails on a `vi.mock` of the project's own modules (a relative or `@/` path) in any test file of the repo, so one already on `main` stops every ticket:
 
   ```json
   "gates": ["! git grep -nE 'vi\\.mock\\(.(\\.|@/)' -- '*.test.*' '*.spec.*'"]

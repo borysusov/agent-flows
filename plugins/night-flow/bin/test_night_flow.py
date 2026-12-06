@@ -322,7 +322,7 @@ class ReviewFix(unittest.TestCase):
             }
         )
         n.touched = mock.Mock(return_value=[])
-        n.gates = mock.Mock(return_value=None)
+        n.gates_fixed = mock.Mock(return_value=None)
         n.ship_reason = None
 
         def ship(num, wt, branch, title, body, tests, on_pr):
@@ -371,7 +371,7 @@ class ReviewFix(unittest.TestCase):
 
     def test_failed_gate_blocked_agent_or_no_commits_is_not_shipped(self):
         for setup, reason in (
-            (lambda n: setattr(n.gates, "return_value", "gate `lint` failed"), "gate `lint`"),
+            (lambda n: setattr(n.gates_fixed, "return_value", "gate `lint` failed"), "gate `lint`"),
             (
                 lambda n: setattr(n.claude, "return_value", {"status": "blocked", "message": "no"}),
                 "blocked",
@@ -428,6 +428,172 @@ class ReviewFix(unittest.TestCase):
         with mock.patch.object(nf, "run", mock.Mock(return_value="x.js")) as run:
             self.assertEqual(n.touched(Path("."), "abc", []), [])
         run.assert_not_called()
+
+
+def git(*args, cwd):
+    return subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.editor=true", *args],
+        cwd=cwd,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+def commit(repo, files, msg):
+    for name, text in files.items():
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text(text)
+    git("add", "-A", cwd=repo)
+    git("commit", "-qm", msg, cwd=repo)
+
+
+def fix_night(**cfg):
+    n = nf.Night.__new__(nf.Night)
+    n.cfg = {**nf.DEFAULTS, **cfg}
+    n.date, n.base = "2026-12-06", "night/2026-12-06"
+    n.log = lambda msg: None
+    return n
+
+
+TEST_LINES = "".join(f"t{i}\n" for i in range(1, 11))
+
+
+class RebaseTries(unittest.TestCase):
+    """A real repo: the ticket and the night branch both change app.js (a conflict), and the
+    acceptance test file test/app.test.js, which already existed: the ticket adds a test at
+    the end, the night branch changes its first line (no conflict there)."""
+
+    TEST = "test/app.test.js"
+
+    def setUp(self):
+        root = Path(tempfile.mkdtemp())
+        self.origin, self.wt = root / "origin", root / "wt"
+        self.origin.mkdir()
+        git("init", "-q", "-b", "night/2026-12-06", cwd=self.origin)
+        commit(self.origin, {"app.js": "x = 1\n", self.TEST: TEST_LINES}, "base")
+        git("clone", "-q", str(self.origin), str(self.wt), cwd=root)
+        git("switch", "-qc", "ticket/1-x", cwd=self.wt)
+        commit(self.wt, {self.TEST: TEST_LINES + "new\n"}, "test: acceptance tests for #1")
+        commit(self.wt, {"app.js": "x = 2\n"}, "build (#1)")
+        commit(
+            self.origin,
+            {"app.js": "x = 3\n", self.TEST: TEST_LINES.replace("t1\n", "T1\n")},
+            "sibling",
+        )
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(
+            self.wt
+        )  # the script fetches from the main checkout, which shares the worktree's .git
+
+    def agent(self, test_edit=None, finish=True):
+        """A fake rebase agent: rebases, resolves app.js, maybe edits the test, maybe finishes."""
+
+        def claude(n, wt, prompt, kind, schema=None):
+            subprocess.run(
+                ["git", "rebase", "origin/night/2026-12-06"],
+                check=False,
+                cwd=wt,
+                capture_output=True,
+            )
+            (wt / "app.js").write_text("x = 2\n")
+            if test_edit:
+                (wt / self.TEST).write_text(test_edit((wt / self.TEST).read_text()))
+            git("add", "-A", cwd=wt)
+            if finish:
+                git("rebase", "--continue", cwd=wt)
+            return {"status": "done", "message": "ok"}
+
+        return mock.Mock(side_effect=claude)
+
+    def rebase(self, claude, **cfg):
+        n = fix_night(**cfg)
+        n.claude = claude
+        return n.rebase(1, self.wt, "ticket/1-x", [self.TEST])
+
+    def test_resolved_without_touching_the_tests_goes_on(self):
+        claude = self.agent()
+        self.assertIsNone(self.rebase(claude))
+        self.assertEqual(claude.call_count, 1)
+        self.assertEqual(
+            (self.wt / self.TEST).read_text(), TEST_LINES.replace("t1\n", "T1\n") + "new\n"
+        )
+
+    def test_a_changed_acceptance_test_stops_at_once_and_is_named(self):
+        claude = self.agent(test_edit=lambda t: t.replace("new\n", "weaker\n"))
+        reason = self.rebase(claude)
+        self.assertIn("rebase agent changed the acceptance tests", reason)
+        self.assertIn(self.TEST, reason)
+        self.assertEqual(claude.call_count, 1)
+
+    def test_at_most_max_fix_tries_runs_then_stop(self):
+        claude = self.agent(finish=False)
+        reason = self.rebase(claude, maxFixTries=2)
+        self.assertEqual(claude.call_count, 2)
+        self.assertIn("2 tries", reason)
+
+    def test_a_blocked_agent_stops_at_once(self):
+        claude = mock.Mock(return_value={"status": "blocked", "message": "both sides rewrote it"})
+        reason = self.rebase(claude, maxFixTries=3)
+        self.assertEqual(claude.call_count, 1)
+        self.assertIn("both sides rewrote it", reason)
+
+    def test_no_tests_to_guard_still_rebases(self):
+        n = fix_night()
+        n.claude = self.agent()
+        self.assertIsNone(n.rebase(1, self.wt, "ticket/1-x", []))
+
+
+class CiAndGateTries(unittest.TestCase):
+    def ship(self, results, **cfg):
+        n = fix_night(**cfg)
+        n.rebase = mock.Mock(return_value=None)
+        n.wait = mock.Mock(side_effect=results)
+        n.fix_ci = mock.Mock(return_value=None)
+        with (
+            mock.patch.object(nf, "run", lambda *c, cwd=None: "https://pr/1"),
+            mock.patch.object(nf, "try_run", mock.Mock()),
+        ):
+            _, reason = n.ship(1, Path("."), "ticket/1-x", "t", "b", ["t.js"], lambda pr: None)
+        return n, reason
+
+    RED = ("red", [{"name": "test", "link": "x/runs/5/job/1"}])
+
+    def test_red_ci_gets_max_fix_tries_then_stops(self):
+        n, reason = self.ship([self.RED] * 3, maxFixTries=2)
+        self.assertEqual(n.fix_ci.call_count, 2)
+        self.assertIn("2 fix tries", reason)
+
+    def test_a_later_try_can_turn_ci_green(self):
+        n, reason = self.ship([self.RED, self.RED, ("merged", None)], maxFixTries=2)
+        self.assertIsNone(reason)
+        self.assertEqual(n.fix_ci.call_count, 2)
+
+    def gates_fixed(self, gate_results, **cfg):
+        n = fix_night(gates=["lint"], **cfg)
+        n.fix = mock.Mock(return_value=None)
+        wt = Path(tempfile.mkdtemp())
+        (wt / ".night-flow").mkdir()
+        rs = [mock.Mock(returncode=rc, stdout="out", stderr="") for rc in gate_results]
+        with mock.patch.object(nf, "try_run", mock.Mock(side_effect=rs)):
+            return n, n.gates_fixed(1, wt, ["t.js"])
+
+    def test_a_failed_gate_gets_max_fix_tries_then_stops(self):
+        n, reason = self.gates_fixed([1, 1, 1], maxFixTries=2)
+        self.assertEqual(n.fix.call_count, 2)
+        self.assertIn("gate `lint` failed", reason)
+        self.assertIn("2 fix tries", reason)
+
+    def test_a_fixed_gate_goes_on(self):
+        n, reason = self.gates_fixed([1, 0])
+        self.assertIsNone(reason)
+        self.assertEqual(n.fix.call_count, 1)
+        self.assertIn("`lint`", n.fix.call_args.args[2])
+
+    def test_max_fix_tries_must_be_a_whole_number(self):
+        for bad in (-1, "2", 1.5, None, True):
+            self.assertIsNotNone(nf.config_error({**nf.DEFAULTS, "maxFixTries": bad}), bad)
+        self.assertIsNone(nf.config_error({**nf.DEFAULTS, "maxFixTries": 0}))
 
 
 class Guard(unittest.TestCase):
