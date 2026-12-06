@@ -1286,6 +1286,90 @@ class StuckPr(unittest.TestCase):
         self.assertEqual(n.stops, [])
 
 
+# what claude -p 2.1 printed for `--max-budget-usd 0.0001` (trimmed): exit 1, no structured_output
+BUDGET = {
+    "type": "result",
+    "subtype": "error_max_budget_usd",
+    "is_error": True,
+    "terminal_reason": "budget_exhausted",
+    "errors": ["Reached maximum budget ($0.0001)"],
+    "total_cost_usd": 0.0079602,
+}
+
+
+def agent_printing(*outputs, code=1):
+    """A fake claude -p that prints the next of `outputs` (as JSON) on each run."""
+    count = Path(tempfile.mkdtemp()) / "count"
+    script = (
+        "import json, pathlib, sys\n"
+        f"p = pathlib.Path({str(count)!r})\n"
+        "i = int(p.read_text()) if p.exists() else 0\n"
+        "p.write_text(str(i + 1))\n"
+        f"outs = {json.dumps([json.dumps(o) for o in outputs])}\n"
+        "out = json.loads(outs[min(i, len(outs) - 1)])\n"
+        "print(json.dumps(out))\n"
+        f"sys.exit(0 if 'structured_output' in out else {code})\n"
+    )
+    return agent_that(script)
+
+
+DONE_OUT = {"structured_output": {"status": "done", "message": "ok"}, "total_cost_usd": 0.1}
+
+
+class BudgetCap(unittest.TestCase):
+    """#52: a run that hits maxBudgetUsd stops only its ticket."""
+
+    def test_a_ticket_over_budget_stops_alone_and_the_night_goes_on(self):
+        n = Terminal.night(Terminal(), tickets=(1, 2))
+        n.base = "night/2026-12-07"
+        build = n.build_ticket
+        n.build_ticket = lambda i: build(i) if i["number"] == 1 else n.record(2, status="merged")
+        gh = mock.Mock(return_value="")
+        with (
+            mock.patch.object(nf, "agent_cmd", agent_printing(BUDGET)),
+            mock.patch.object(nf, "gh_json", lambda *a: []),
+            mock.patch.object(nf, "gh", gh),
+        ):
+            n.run()
+        self.assertEqual(n.results["1"]["status"], "stopped")
+        self.assertEqual(n.results["1"]["reason"], "build agent run hit maxBudgetUsd ($5)")
+        self.assertIn("TICKET STOPPED: #1 build agent run hit maxBudgetUsd ($5)", n.lines)
+        self.assertEqual(n.results["2"]["status"], "merged")
+        self.assertEqual(n.stops, [])
+        calls = [c.args for c in gh.call_args_list]
+        self.assertIn(("issue", "edit", "1", "--add-label", nf.STOP_LABEL), calls)
+
+    def test_the_review_over_budget_is_in_the_report(self):
+        n = ReviewFix.night(ReviewFix())
+        n.claude.side_effect = nf.TicketStop("review agent run hit maxBudgetUsd ($5)")
+        issue = {"number": 3, "title": "t3", "body": "", "comments": [], "parent": None}
+        with (
+            mock.patch.object(nf, "run", fake_git),
+            mock.patch.object(nf, "try_run", mock.Mock()),
+            mock.patch.object(nf, "gh_json", lambda *a: issue),
+        ):
+            n.review()
+        report = nf.render_report(n.state)
+        self.assertIn("Review stopped: review agent run hit maxBudgetUsd ($5)", report)
+
+    def test_the_review_fix_over_budget_stops_the_fix(self):
+        n = ReviewFix.night(ReviewFix())
+        n.claude.side_effect = nf.TicketStop("fix agent run hit maxBudgetUsd ($5)")
+        report = ReviewFix.fix(ReviewFix(), n)
+        self.assertIn("Review fix stopped: fix agent run hit maxBudgetUsd ($5)", report)
+
+    def test_other_failures_still_stop_the_night(self):
+        n = Terminal.night(Terminal())
+        signed_out = {"is_error": True, "result": "Not logged in · Please run /login"}
+        with (
+            mock.patch.object(nf, "agent_cmd", agent_printing(signed_out)),
+            self.assertRaises(RuntimeError) as e,
+        ):
+            n.claude(1, n.wt, "x", "build")
+        self.assertNotIsInstance(e.exception, (nf.TicketStop, nf.NightStop))
+        self.assertIn("Not logged in", str(e.exception))
+
+
 class Guard(unittest.TestCase):
     blocked = (
         "gh pr merge 5 --rebase --admin",

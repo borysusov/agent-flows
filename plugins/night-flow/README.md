@@ -34,7 +34,7 @@ The **Kind** column says what does each step:
 | Snapshot | The open issues with the night's `label`, saved once per date; each one's text is hashed, so a later edit is caught. | deterministic |
 | Next ticket | Re-reads the queue at once when a slot frees, and every 5 minutes while a slot is free (a ticket you unblock by hand). Ready: open, labelled, not a spec, unassigned, every "blocked by" closed, no `ticket/<n>-*` branch. Up to `cap` at once, one at a time per `lane:*`. | deterministic |
 | New issues | Checked every 5 minutes: any issue created after the snapshot stops the night. | deterministic |
-| `deadline` | After it, no new ticket starts; running ones finish. | deterministic |
+| `deadline` | After it, no new ticket starts; running ones finish. A GitHub rate limit that resets after it stops the night instead of waiting. | deterministic |
 | Heartbeat | Every 4 minutes, one line per running agent. | deterministic |
 
 ### Each ticket
@@ -116,7 +116,7 @@ After an agent answers `done`, the script checks:
 | Implementer (`/night-flow:ticket`) | after the test writer; with `testWriter: false` it writes the acceptance tests first | at least one new commit; no acceptance test changed; every `gates` command passes (a failing one goes to the fix agent). Then rebase, push, PR, CI. |
 | Rebase agent | when `git rebase` onto the night branch conflicts; up to `maxFixTries` runs | no acceptance test changed (the ticket's own change to each test file is the same as before the rebase); no rebase left in progress, and the branch now contains the night branch. Then push and CI. |
 | Fix agent (CI or gate) | when a required check is still red after one re-run, or a `gates` command fails; up to `maxFixTries` runs per ticket for CI and as many for the gates | at least one new commit; no acceptance test changed. After a CI fix, every `gates` command passes. Then rebase, push, CI. Still red or failing after the last try stops the ticket. |
-| Review (`/night-flow:review`) | after the last ticket, if any merged; again with `night-flow review` | no checks on the code: its message goes into the report, after its status if that isn't `done`. A `done` with findings starts the review fix agent. If it crashes, the report comes without it. |
+| Review (`/night-flow:review`) | after the last ticket, if any merged; again with `night-flow review` | no checks on the code: its message goes into the report, after its status if that isn't `done`. A `done` with findings starts the review fix agent. If it hits `maxBudgetUsd`, the report says so; if it crashes, the report comes without it. |
 | Review fix agent (`/night-flow:fix`) | after the review, if it has findings; after `setup`, on a `review-fix/<date>-<time>` branch from the night branch | at least one new commit; no acceptance test of tonight's tickets changed; every `gates` command passes. Then rebase, push, PR into the night branch, CI, with fix tries as for a ticket. The report marks each finding fixed or left. |
 
 After Ctrl+C no check runs: the agents are stopped, and their tickets with them.
@@ -133,6 +133,7 @@ A problem with one ticket stops only that ticket (`TICKET STOPPED: …`); the re
 - a check in the table above fails, once its fix tries are used up;
 - the issue text changed after the night started;
 - its PR was closed without merging;
+- an agent run hits `maxBudgetUsd` (`build agent run hit maxBudgetUsd ($5)`);
 - its PR is green but stays unmerged for 12 minutes with nothing changing (the stall limit). A green, `CLEAN` PR that auto-merge didn't merge a minute after its checks passed is first merged by the script, once, with a log line: `PR 13 green and clean but not merged after 60 s, merging`;
 - CI takes over an hour.
 
@@ -219,12 +220,12 @@ State (worktrees, logs, per-run JSON with cost, report) goes to `~/.night-flow/<
 | `cap` | `2` | How many tickets run at once. Tickets in one `lane:*` still run one after another. 3 is fine on a 16 GB Mac: each agent takes about 200–400 MB. |
 | `model` | `"claude-opus-5-5"` | The model of every agent role not set in `models`. |
 | `models` | `{}` | One model per role: `tests` (test writer), `build` (implementer), `fix` (gate fix, CI fix, rebase and review fix agents), `review` (the end-of-night review). A role not listed uses `model`; an unknown role stops `night-flow start`. Prep and morning run in your own session and use its model. |
-| `maxBudgetUsd` | `5` | A dollar cap for **each agent run**, not for a ticket or the night: the script passes it to every `claude -p` as `--max-budget-usd`. A ticket that merges takes 2 runs (1 with `testWriter: false`) plus one per fix try, and the night adds the review and its fix. So 10 tickets with no fix tries can cost up to 20 × $5 = $100; nothing caps the night as a whole. A run that hits the cap ends without an answer, which the script treats like any `claude -p` failure ([the night stops](#when-a-ticket-stops-when-the-night-stops)). |
+| `maxBudgetUsd` | `5` | A dollar cap for **each agent run**, not for a ticket or the night: the script passes it to every `claude -p` as `--max-budget-usd`. A ticket that merges takes 2 runs (1 with `testWriter: false`) plus one per fix try, and the night adds the review and its fix. So 10 tickets with no fix tries can cost up to 20 × $5 = $100; nothing caps the night as a whole. A run that hits the cap stops only its ticket: `TICKET STOPPED: #3 build agent run hit maxBudgetUsd ($5)`, with the usual comment and label; the rest of the night goes on. For the review, the report says the review hit the cap; for the review fix, the fix stops. |
 | `maxFixTries` | `2` | Agent runs per kind of problem on one ticket: the rebase agent per rebase conflict, the fix agent for red CI and, separately, for failed gates (one count for all of the ticket's gate failures). 0 stops the ticket at the first problem. |
 | `gates` | `[]` | Shell commands run in the worktree after the implementer (or the review fix agent) and after each CI fix, before the push. A non-zero exit gets fix tries, then stops the ticket. |
 | `setup` | `""` | One shell command run once in each new worktree (each ticket, and the review fix), for example `npm ci`. If it fails on a ticket, the night stops; on the review fix, only the fix stops. |
 | `testWriter` | `true` | `false` runs without the test writer: the implementer writes the acceptance tests (by the same rules, committed before the code) and then the code. With no separate test writer there are no tests to guard, so the "no acceptance test changed" checks are skipped. The report and `results.json` (`_night.testWriter`) say which mode the night ran in. |
-| `deadline` | none | A local time, `"HH:MM"`: no new ticket starts after it. It's the first such time after `night-flow start`, so `"07:00"` started at 22:00 means the next morning. Running tickets finish, the review runs, and the report lists the rest as "Not started: deadline". It belongs to the laptop, not the repo, and moves to a per-laptop config when that exists (#13). |
+| `deadline` | none | A local time, `"HH:MM"`: no new ticket starts after it. It's the first such time after `night-flow start`, so `"07:00"` started at 22:00 means the next morning. Running tickets finish, the review runs, and the report lists the rest as "Not started: deadline". A GitHub rate limit is waited out only if it resets before the deadline; with no deadline, only if it resets within 5 hours. It belongs to the laptop, not the repo, and moves to a per-laptop config when that exists (#13). |
 
 A wrong `maxFixTries`, `testWriter`, `deadline` or `models` stops `night-flow start` with one line. Other keys are ignored without a warning, so check the spelling.
 
