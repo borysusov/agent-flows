@@ -339,6 +339,19 @@ In every session with the plugin enabled, a `PreToolUse` hook blocks: `gh pr mer
 python3 -m unittest discover -s plugins/night-flow/bin
 ```
 
+## Changes in 0.4.0
+
+- GitHub errors never end a night silently: `gh` retries, a rate limit is waited out with a plain line, fewer GitHub calls, and an unexpected error still writes the log, report and stop labels (#58).
+- A green, clean PR that auto-merge forgot gets merged; a PR stuck past the stall limit stops its ticket, not the night (#59).
+- An agent run that hits `maxBudgetUsd` stops only its ticket (#52); a usage limit that resets before the `deadline` is waited out (#8).
+- Prep: the night's `label` from `.night-flow.json`, counts from a command, `maxBudgetUsd` explained per run, a quiet setup check (#53).
+- Prep marks tickets that must run alone (`night-flow:solo`), asks about tickets that change data outside the repo, and suggests the night's `cap` (#56).
+- Prep proposes a model and test writer per ticket (`night-flow:model-sonnet`, `night-flow:tests-off`); the report shows each ticket's setup (#62).
+- The ticket agent runs every check the repo and ticket ask for, and writes the PR body and evidence images; the script publishes them, images on `assetsBranch` (#57, #54).
+- A review per ticket before its push, with one fix round (`ticketReview`, on by default) (#7).
+- The night review installs dependencies, runs the tests and checks the spec's testing items (#60).
+- A live view per ticket in the terminal, waits on GitHub included (#63).
+
 ## Changes in 0.3.0
 
 - `deadline`: after this local time no new ticket starts; running ones finish (#15).
