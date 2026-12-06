@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.4.38
+
+- A ticket assigned only to the signed-in user runs: solo developers who assign issues to themselves no longer get a night where nothing starts. One assigned to someone else still waits, and the warning now says so: `#4 won't start: assigned to x`. Prep's final list shows each ticket's assignees (#182).
+
 ## 0.4.37
 
 - CI counts only workflow files under `.github/workflows/`, in `check`, `start` and prep. GitHub's own workflows (Dependabot updates, Pages, Copilot review) are listed by the API but never run a PR's checks, so a repo with only those and no test command now stops before any agent runs, and gets the short no-CI wait (#180).

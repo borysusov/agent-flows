@@ -211,14 +211,12 @@ def workflow_texts(ref, show):
 
 
 def assigned_elsewhere(issues, me):
-    """Lines for queued issues assigned to someone other than `me`."""
+    """Lines for queued issues assigned to someone other than `me`: they don't start (#182)."""
     out = []
     for i in issues:
         others = [a["login"] for a in i.get("assignees") or [] if a.get("login") != me]
         if others:
-            out.append(
-                f"#{i['number']} is assigned to {', '.join(others)}: night-flow builds it anyway"
-            )
+            out.append(f"#{i['number']} won't start: assigned to {', '.join(others)}")
     return out
 
 

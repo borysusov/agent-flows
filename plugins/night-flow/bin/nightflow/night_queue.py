@@ -48,8 +48,16 @@ class QueueMixin:
             i["labels"] = [x["name"] for x in i["labels"]]
             i["blockedBy"] = (i["blockedBy"] or {}).get("nodes", [])  # gh returns {nodes: [...]}
             i["has_branch"] = n in taken
+            if i["assignees"]:  # the signed-in user's own assignment doesn't hold it back (#182)
+                i["assignees"] = [a for a in i["assignees"] if a.get("login") != self.login()]
             out.append(i)
         return out
+
+    def login(self):
+        """The signed-in GitHub user, asked once."""
+        if not getattr(self, "me", None):
+            self.me = self.github.gh("api", "user", "--jq", ".login")
+        return self.me
 
     def run_queue(self):
         self.preflight()

@@ -107,7 +107,7 @@ The rest of the night goes on. A stopped ticket gets a comment (its reason, and 
 - GitHub doesn't say which is the repo's default branch, which each night starts from;
 - the repo has no CI and no test command (see above).
 
-It warns, one line each, and goes on when an earlier night branch isn't on the default branch yet (its PR unmerged, or none opened), no workflow runs on pull requests into `night/**`, a queued ticket is assigned to someone else, nothing keeps the machine awake, or `ANTHROPIC_API_KEY` is set.
+It warns, one line each, and goes on when an earlier night branch isn't on the default branch yet (its PR unmerged, or none opened), no workflow runs on pull requests into `night/**`, a queued ticket is assigned to someone else (it won't start; one assigned only to you does), nothing keeps the machine awake, or `ANTHROPIC_API_KEY` is set.
 
 Then it runs `setup` and the tests (`gates`, or the repo's own test command) once on the default branch, in a worktree of their own, for at most 15 minutes. If they already fail there, each agent gets their output in `.night-flow/already-failing.md` as not its own to fix, and the reviews don't count those failures as findings. A run cut off at 15 minutes, or a failing `setup`, is a warning.
 
