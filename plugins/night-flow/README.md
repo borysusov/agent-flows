@@ -60,7 +60,8 @@ Prep proposes these, and adds them once you agree.
 
 ## Commands
 
-- `night-flow start [--cap N] [--new]`: run tonight's night. If the latest night was cut off (a crash, a dead battery, a closed lid, Ctrl+C) and has no report yet, it continues that night instead, after midnight too, and runs the tickets that were in flight again from the start. `--new` starts a new night anyway. A night with a report is never continued.
+- `night-flow start [--cap N] [--resume]`: run a new night. Each start gets its own folder: the date, then `-2`, `-3` for later starts that day. If the latest night was cut off (a crash, a dead battery, a closed lid, Ctrl+C) and has no report, `start` names it and still starts a new night; `--resume` continues the cut-off one instead, after midnight too, and runs its tickets that were in flight again from the start. A night with a report is never continued.
+- `night-flow clean [night]`: after the morning, remove a finished night's worktrees, logs and status files; its `report.md` and `morning-risk.md` stay. The morning skill runs it last.
 - `night-flow config`: print each setting and its source.
 - `night-flow config set <key> <value>`: set one for this repo, in `~/.night-flow/<owner>-<repo>/config.json`.
 - `night-flow report [date]`: print a night's report.
