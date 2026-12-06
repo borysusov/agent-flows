@@ -6383,12 +6383,14 @@ class PreFlight(unittest.TestCase):
                 patch_all("repo_top", lambda: Path(tempfile.mkdtemp())),
                 patch_all("load_config", lambda *a, **k: ({**nf.DEFAULTS, "gates": ["t"]}, {})),
                 patch_all("awake_problem", lambda *a: None),
-                patch_all("baseline_stops", lambda *a: []),
                 contextlib.redirect_stdout(out),
             ):
                 self.assertEqual(nf.main(["night-flow", "check"]), code)
             lines = out.getvalue().splitlines()
             self.assertIn("WARNING: #4 won't start: assigned to x", lines)
+            # #181: the gates decide merges; they run at start, not in check
+            tests = "the tests run on master at start; if they fail there, the night stops "
+            self.assertIn(tests + "before any agent", lines)
             if blocked:
                 self.assertTrue(lines[0].startswith('STOP: the ruleset "protect all"'), lines)
             else:
@@ -6469,25 +6471,12 @@ class DefaultBranch(unittest.TestCase):
             self.assertEqual(n.stops, [reason])
             self.assertEqual(n.results["_night"]["stops"], [reason])
 
-    def test_check_runs_them_too_in_a_folder_of_its_own(self):
-        cfg = {**nf.DEFAULTS, "gates": ["echo 'FAIL test_old_bug'; exit 1"]}
-        stop = nf.baseline_failure(self.top, "master", cfg, cfg["gates"])
-        self.assertIn("fails on master, before any ticket", stop)
-        self.assertIn("FAIL test_old_bug", stop)
-        self.assertEqual(git("worktree", "list", cwd=self.top).count("\n"), 0)  # removed
-        self.assertIsNone(nf.baseline_failure(self.top, "master", cfg, ["true"]))
-        # check: a STOP line when the tests here decide merges; nothing run when CI decides
-        ran = []
-
-        def failure(*a):
-            ran.append(a)
-            return "x fails on master"
-
-        for gates, want in (([], []), (["make test"], ["x fails on master"])):
-            with patch_all("baseline_failure", failure):
-                got = nf.baseline_stops(self.top, "master", {**cfg, "gates": gates}, 1)
-            self.assertEqual(got, want)
-        self.assertEqual(len(ran), 1)
+    def test_check_only_says_they_run_at_start(self):
+        cfg = {**nf.DEFAULTS, "gates": ["make test"]}
+        self.assertIn("night stops before any agent", nf.baseline_line(self.top, "master", cfg, 1))
+        no_gates = {**cfg, "gates": []}
+        self.assertIsNone(nf.baseline_line(self.top, "master", no_gates, 1))  # CI decides
+        self.assertIsNone(nf.baseline_line(self.top, "master", no_gates, 0))  # nothing to run
 
     def test_a_failing_setup_stops_the_night_when_the_tests_here_decide_merges(self):
         n = self.night(gates=["true"], setup="echo 'no such package'; exit 1")
