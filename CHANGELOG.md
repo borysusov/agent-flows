@@ -2,6 +2,14 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.4.8
+
+- No setup beyond the install: the script merges each night PR itself once every check on its head commit has passed, by that commit's SHA. No auto-merge, no ruleset, no repo settings. If rebase merging is off, it squashes or makes a merge commit and says which. A PR with no CI merges after the gates pass locally, and the report says so (#93).
+- No files in your repo: per-repo settings live in `~/.night-flow/<owner>-<repo>/config.json`, written with `night-flow config set`. `requiredChecks` defaults to every check on the PR plus any a ruleset requires, `setup` comes from the lockfile, and `night-flow config` says where each setting came from (#92).
+- Prep proposes no repo file and no PR for night-flow's setup (#91).
+- Setup is one Claude run and one command: prep installs the short `night-flow` command itself, checks `gh`, CI and the login in one line each, and picks from all open issues when none is labelled `ready-for-agent` (#96).
+- A shorter README.
+
 ## 0.4.7
 
 - Prep never proposes steps night agents can't do, such as a push or reading a CI log (#89).

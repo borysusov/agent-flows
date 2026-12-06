@@ -2769,7 +2769,7 @@ GAPS = {  # kind -> Gap, in the order the report lists them
     ),
     "config": Gap(
         "A config or label problem",
-        "Check .night-flow.json and the tickets' labels against the README's config keys and "
+        "Check `night-flow config` and the tickets' labels against the README's config keys and "
         "label table.",
         "night-flow: check config and labels before the night",
     ),

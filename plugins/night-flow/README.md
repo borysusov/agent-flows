@@ -2,15 +2,34 @@
 
 Install and the nightly flow are in the [root README](../../README.md). This page lists every setting, label, command and stop rule.
 
+## Setup
+
+None beyond the install. `/night-flow:prep` installs the short `night-flow` command in `~/.local/bin` if it's missing, and `night-flow start` runs on a GitHub repo as it is: no ruleset, no repo setting, no file in the repo.
+
+## How a PR merges
+
+The script merges each night PR itself. It waits for every check that runs on the PR's head commit, plus any check a ruleset on `night/**` requires, and merges once they have all passed on two polls in a row. The merge names that commit (`gh pr merge --match-head-commit`), so a push in between makes it wait again. It uses rebase merging, or squash, then a merge commit, if the repo doesn't allow rebase, and says which in the log.
+
+A failing check is re-run once, then gets `maxFixTries` fix runs. A PR that shows no check at all for 5 minutes (1 minute in a repo with no GitHub Actions workflow) counts as having no CI: the `gates` run on this machine instead, and the PR merges if they pass. The report says so for each such ticket. Make sure your CI runs on pull requests into `night/**` if you want it to check the night's PRs.
+
 ## Config
 
-`.night-flow.json` in the repo holds the team's settings and may hold any key. `~/.night-flow/config.json` holds one machine's settings and may hold only `cap`, `model`, `models`, `maxBudgetUsd` and `deadline`. The last one that sets a key wins: default, then the repo file, then the machine file, then `night-flow start --cap N`. A machine file's `models` replaces the repo's `models` as a whole.
+You rarely need any. Each setting comes from the last place that sets it:
+
+1. the default;
+2. what night-flow finds itself: `requiredChecks` from a ruleset on `night/**`, `setup` from the lockfile at the repo's root (`pnpm-lock.yaml`: `pnpm install`, `package-lock.json`: `npm ci`, `yarn.lock`: `yarn install --frozen-lockfile`);
+3. `.night-flow.json` at the repo's root, if your team commits one. Nothing asks for it;
+4. `~/.night-flow/config.json`, this machine's settings for every repo. It may hold only `cap`, `model`, `models`, `maxBudgetUsd` and `deadline`;
+5. `~/.night-flow/<owner>-<repo>/config.json`, this repo's settings on this machine. Any key. `night-flow config set <key> <value>` writes it (the value as JSON, or a plain string; `null` removes the key);
+6. `night-flow start --cap N`.
+
+`night-flow config` prints each setting and where it came from. A later file's `models` replaces an earlier one's as a whole.
 
 ### Config keys
 
 | Key | Default | What it does |
 |---|---|---|
-| `requiredChecks` | required | CI check names a ruleset on `night/**` must require |
+| `requiredChecks` | every check on the PR | Checks a PR waits for. Set in a file, only these count. From a ruleset, they count on top of the rest |
 | `label` | `"night-flow:tonight"` | Marks tonight's tickets. Prep adds it |
 | `setup` | `""` | Run once in each new worktree. If it fails on a ticket, the night stops |
 | `gates` | `[]` | Commands that must pass after the code and after each CI fix |
@@ -24,7 +43,7 @@ Install and the nightly flow are in the [root README](../../README.md). This pag
 | `assetsBranch` | `"night-flow-assets"` | Where PR screenshots are pushed |
 | `deadline` | none | `"HH:MM"`. No new ticket starts after it; running ones finish |
 
-A bad value stops `night-flow start` with one line. An unknown key in `.night-flow.json` is ignored, so check the spelling.
+A bad value stops `night-flow start` with one line. An unknown key in a file is ignored, so check the spelling (`night-flow config set` refuses one).
 
 ## Ticket labels
 
@@ -41,9 +60,10 @@ Prep proposes these, and adds them once you agree.
 
 - `night-flow start [--cap N]`: run or continue tonight's night.
 - `night-flow config`: print each setting and its source.
+- `night-flow config set <key> <value>`: set one for this repo, in `~/.night-flow/<owner>-<repo>/config.json`.
 - `night-flow report [date]`: print a night's report.
 - `night-flow review [date]`: run the night's review and its fix again.
-- `night-flow setup`: install the short command in `~/.local/bin`.
+- `night-flow setup`: install the short command in `~/.local/bin`. Prep runs it for you.
 
 State, logs and reports go to `~/.night-flow/<owner>-<repo>/<date>/`, never into the repo. Ctrl+C stops every agent and prints how to retry the tickets that were in flight.
 
@@ -58,7 +78,8 @@ The rest of the night goes on. A stopped ticket gets a comment and the `night-fl
 - an agent changed the acceptance tests;
 - the issue was edited after the night started;
 - an agent run hit `maxBudgetUsd`;
-- CI takes over an hour, or a green PR stays unmerged for 12 minutes.
+- CI takes over an hour, or GitHub refuses to merge a green PR for 12 minutes (a ruleset that asks for a review, say);
+- a PR with no CI fails a gate after `maxFixTries`.
 
 ## When the night stops
 
@@ -74,6 +95,15 @@ No new ticket starts and running ones finish. The night stops when:
 Agents can't run `git push`, `gh pr merge`, `gh issue` or `gh api`. They read the ticket from a file the script writes, which only includes comments from people with write access. They start with the repo's own settings, not your personal skills, hooks or MCP servers.
 
 The guard hook blocks `gh pr merge --admin`, `git reset --hard`, merging main into a branch, and force pushes to main or `night/*`, in every session. In a session where you ran `/night-flow:prep`, it also blocks any push to the default branch: prep's repo changes go through a PR.
+
+## Requirements and limits
+
+- `gh` and `claude` signed in. For a full night, run `claude setup-token` and export `CLAUDE_CODE_OAUTH_TOKEN`: an interactive login can expire.
+- If `ANTHROPIC_API_KEY` is set, the runs bill the API instead of your subscription.
+- Python 3.9 or later, no packages.
+- It runs on your machine. On a Mac it keeps the machine awake with `caffeinate`; elsewhere, keep it awake yourself.
+- Nothing caps a whole night's cost. Ten tickets take 30 or more runs, each up to `maxBudgetUsd`.
+- Each PR's CI runs against the night branch as it was at push time. Add `night/**` to your CI's push trigger to test the merged result.
 
 ## Tests
 
