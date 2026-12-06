@@ -1,6 +1,6 @@
 ---
 name: morning
-description: Morning review of a night-flow night - the report (merged, stopped, cost), the night's diff split into risky lines and routine, and the review of the whole night branch. Use when the owner says "morning", "review the night", or runs /night-flow:morning [date].
+description: Morning review of a night-flow night - the report (merged, stopped, cost), the night's diff split into risky lines and routine, the review of the whole night branch, and a retro that proposes checks so the night's mistakes don't repeat. Use when the owner says "morning", "review the night", or runs /night-flow:morning [date].
 disable-model-invocation: true
 ---
 
@@ -14,5 +14,6 @@ The night's **state folder** is `~/.night-flow/<owner>-<repo>/<date>/` (`<owner>
 4. Say in one line: merged count, stopped count, total cost, worst finding per axis.
 5. **Risk.** Split the night's diff into "read these lines" and "routine" as [risk.md](risk.md) says. Show it, and save it as `morning-risk.md` in the state folder, so a problem found later can be checked against the bucket it was in. Done when every hunk of the diff is in exactly one bucket.
 6. Answer the owner's questions by reading the code at `origin/night/<date>`.
+7. **Retro.** When the owner is done reviewing, run a subagent on [retro.md](retro.md) (give it that file's path, the state folder, and what the owner found or asked this morning), so the night's logs stay out of this session. Show its proposals. File only the ones the owner OKs, as issues in this repo: the lesson and its evidence, the change, and when it is done. Create the first, show its link, then the rest. Apply none of them yourself.
 
 Then offer to open the PR `night/<date>` → `main`. Never merge it: the owner does.
