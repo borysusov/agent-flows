@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.4.32
+
+- Agents list what they find outside their ticket (a bug elsewhere, a missing test, a cleanup) as `followUps`, each a title and one line, instead of doing it. The report and the end box list them, the same title once with every ticket that found it, and `/night-flow:morning` offers to file each as an issue (#118).
+
 ## 0.4.31
 
 - Every comment and PR body night-flow posts says it is from night-flow and ends with the repo's attribution line: from its `AGENTS.md` or `CLAUDE.md` when they ask agents to sign with a line, else the new `attribution` setting, else night-flow's own. Prep checks it. The ticket review checks `.night-flow/pr.md` against the repo's PR template and rules, and a missing required section is a finding (#119).

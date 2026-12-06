@@ -16,7 +16,44 @@ Run = collections.namedtuple("Run", "name key kind when cost data")
 
 
 # the night's files as the report reads them; `took` is spans() of the log
-Tonight = collections.namedtuple("Tonight", "results night snap runs log took fix review")
+Tonight = collections.namedtuple(
+    "Tonight", "results night snap runs log took fix review follow", defaults=((),)
+)
+
+
+FOLLOW_UPS = "follow-ups.json"  # in the night's folder: what agents found outside their ticket
+
+
+def follow_ups(answer):
+    """The well-formed follow-ups in an agent's answer: [{title, why}], each cut short. A
+    missing or malformed list gives none; it never stops a ticket (#118)."""
+    items = (answer or {}).get("followUps") if isinstance(answer, dict) else None
+    out = []
+    for x in items if isinstance(items, list) else []:
+        title = x.get("title") if isinstance(x, dict) else None
+        if isinstance(title, str) and title.strip():
+            why = x.get("why") if isinstance(x.get("why"), str) else ""
+            out.append({"title": " ".join(title.split())[:120], "why": " ".join(why.split())[:300]})
+    return out
+
+
+def merged_follow_ups(found):
+    """Follow-ups from every agent, the same title (case, spaces and end punctuation aside)
+    once: [{title, why, tickets}], in the order first found."""
+    merged = {}
+    for f in found:
+        key = re.sub(r"[\s.:;!]+$", "", " ".join(f["title"].lower().split()))
+        m = merged.setdefault(key, {"title": f["title"], "why": f["why"], "tickets": []})
+        if f["ticket"] not in m["tickets"]:
+            m["tickets"].append(f["ticket"])
+        m["why"] = m["why"] or f["why"]
+    return list(merged.values())
+
+
+def follow_up_line(f):
+    """One follow-up as the report and the end box show it."""
+    where = ", ".join(f"#{t}" if str(t).isdigit() else f"the {t} review" for t in f["tickets"])
+    return f"{f['title']} ({where})" + (f": {f['why']}" if f["why"] else "")
 
 
 # seconds from the log's first day, HH:MM:SS, the text, and its kind tag (None: untagged)
@@ -62,6 +99,7 @@ def read_night(state):
         took=spans(log),
         fix=json.loads(fix) if fix else None,
         review=text("review.md"),
+        follow=tuple(json.loads(text(FOLLOW_UPS) or "[]")),
     )
 
 

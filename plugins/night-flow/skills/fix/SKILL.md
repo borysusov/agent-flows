@@ -26,3 +26,5 @@ Finish with status `done` and:
 - `danger`: what could go wrong once this merges, in one or two lines.
 
 The script writes the PR body from these. If you fixed none, commit nothing and put them all in `left`. Return `blocked` only if you can't work at all (the tests don't run, the checkout is broken), and say why. If an acceptance test contradicts the ticket it came with, return `test-wrong`: change nothing, and name the test and the criterion.
+
+**Follow-ups.** Worth doing but outside the review's findings (a bug in code the ticket doesn't touch, a missing test elsewhere, a cleanup)? Don't do it: put it in `followUps`, each with `title` (a short issue title) and `why` (one line). The morning review offers to file each one.

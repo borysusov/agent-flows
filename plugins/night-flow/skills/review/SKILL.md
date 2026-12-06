@@ -23,3 +23,5 @@ Finish with status `done` and:
 - `findings`: the same findings as a list, most severe first, one line each that stands on its own: `file:line`, the axis, the ticket number, what is wrong and why it matters. No findings: an empty list. An acceptance test that contradicts its ticket (the test is wrong, not the code) is a finding: name the test and the ticket criterion.
 
 Your test run may rewrite tracked files (a snapshot, a lockfile): the script undoes that, but a commit of yours stops the review.
+
+**Follow-ups.** A problem in code the night didn't change is not a finding: put it in `followUps`, each with `title` (a short issue title) and `why` (one line). The morning review offers to file each one.

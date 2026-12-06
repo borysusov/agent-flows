@@ -23,3 +23,5 @@ Finish with status `done` and:
 - `findings`: the findings, most severe first, one line each that stands on its own: `file:line`, the axis, what is wrong and why it matters. No findings: an empty list.
 
 Return `blocked` only if you can't review at all (the diff is empty, the checkout is broken), and say why. If an acceptance test contradicts the ticket, return `test-wrong`, naming the test and the ticket criterion: the ticket stops for the owner. Your test run may rewrite tracked files (a snapshot, a lockfile): the script undoes that, but a commit of yours stops the ticket.
+
+**Follow-ups.** A problem in code the ticket didn't change is not a finding: put it in `followUps`, each with `title` (a short issue title) and `why` (one line). The morning review offers to file each one.

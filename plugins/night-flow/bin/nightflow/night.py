@@ -39,7 +39,7 @@ from .night_build import BuildMixin
 from .night_end import EndMixin
 from .night_queue import QueueMixin
 from .night_ship import ShipMixin
-from .nightfiles import read_runs
+from .nightfiles import follow_up_line, merged_follow_ups, read_night, read_runs
 from .preflight import (
     assigned_elsewhere,
     branch_line,
@@ -466,12 +466,14 @@ class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):
         if self.view.fancy:  # on a terminal, only the night in a box: the report is in its file
             width = shutil.get_terminal_size().columns - 1
             branch = (self.results.get(NIGHT) or {}).get("nightBranch")
+            follow = [follow_up_line(f) for f in merged_follow_ups(read_night(self.state).follow)]
             box = summary_box(
                 self.board(),
                 self.state / "report.md",
                 self.view.style,
                 width,
                 branch_line(branch) if branch else None,
+                follow,
             )
             self.view.print("\n" + "\n".join(box) + "\nNext: `/night-flow:morning`")
         else:  # piped or logged: the whole report, as before

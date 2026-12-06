@@ -1,7 +1,7 @@
 """The morning report, and the review fix's PR body and findings."""
 
 from .core import REVIEW_FINDINGS, cut, elapsed
-from .nightfiles import read_night
+from .nightfiles import follow_up_line, merged_follow_ups, read_night
 from .preflight import branch_line
 from .report_gaps import gap_lines, gaps
 from .settings import setup_text
@@ -86,6 +86,15 @@ def render_report(state):
         ]
     for s in night.get("stops", []):
         lines += [f"Night stopped: {s}", ""]
+    follow = merged_follow_ups(t.follow)
+    if follow:
+        lines += [f"## Follow-ups ({len(follow)})", ""]
+        lines += [f"- {follow_up_line(f)}" for f in follow]
+        lines += [
+            "",
+            "Things agents found outside their tickets; `/night-flow:morning` offers to file each.",
+            "",
+        ]
     opened = night.get("openedDuringNight") or {}
     if opened:
         lines += [f"## Opened during the night ({len(opened)})"]
