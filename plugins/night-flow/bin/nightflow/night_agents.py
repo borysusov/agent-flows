@@ -1,6 +1,7 @@
 """A night's agent runs: the process, its temp folder, usage-limit waits."""
 
 import datetime
+import json
 import os
 import subprocess
 import threading
@@ -18,8 +19,10 @@ from .core import (
     pause,
     role,
     who,
+    write_json,
 )
 from .kinds import Reason
+from .nightfiles import FOLLOW_UPS, follow_ups
 from .workspace import (
     PORT_LOCK,
     RUN_MARK,
@@ -40,8 +43,17 @@ class AgentsMixin:
         return runner.ask(n, wt, prompt, kind, schema, cfg)
 
     def role(self, role, n, wt, prompt, **kw):
-        """One agent run for `role`, checked as run_role() says; return Outcome."""
-        return run_role(self.claude, role, n, wt, prompt, guard=self.broken, **kw)
+        """One agent run for `role`, checked as run_role() says; return Outcome. The
+        follow-ups in its answer are kept for the report (#118)."""
+        outcome = run_role(self.claude, role, n, wt, prompt, guard=self.broken, **kw)
+        found = follow_ups(outcome.answer)
+        if found:
+            with self.lock:
+                path = self.state / FOLLOW_UPS
+                kept = json.loads(path.read_text()) if path.exists() else []
+                kept += [{"ticket": n, "role": role, **f} for f in found]
+                write_json(path, kept)
+        return outcome
 
     def wait_for_usage(self, label, at):
         """A run hit the subscription's usage limit: wait for the reset (no new ticket starts

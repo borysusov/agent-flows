@@ -69,7 +69,7 @@ Prep proposes these, and adds them once you agree. When a night ends (not after 
 - `night-flow check`: what would stop a night in this repo, or might hurt it, without starting one. Prep runs it.
 - `night-flow config`: print each setting and its source.
 - `night-flow config set <key> <value>`: set one for this repo, in `~/.night-flow/<owner>-<repo>/config.json`.
-- `night-flow report [date]`: print a night's report.
+- `night-flow report [date]`: print a night's report. Its `## Follow-ups` section lists what agents found outside their tickets, each title once with the tickets that found it; `/night-flow:morning` offers to file each as an issue.
 - `night-flow review [date]`: run the night's review and its fix again.
 - `night-flow setup`: install the short command in `~/.local/bin`. Prep runs it for you.
 

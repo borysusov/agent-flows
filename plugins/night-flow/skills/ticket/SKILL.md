@@ -41,3 +41,5 @@ Stop early, without guessing, and report it:
 - `test-wrong`: an acceptance test contradicts the ticket. Change nothing, and name the test and the ticket criterion it contradicts. The ticket stops for the owner, who decides which one is right.
 
 Finish with status `done` and a one-line summary of what you built.
+
+**Follow-ups.** Worth doing but outside this ticket (a bug in code the ticket doesn't touch, a missing test elsewhere, a cleanup)? Don't do it: put it in `followUps`, each with `title` (a short issue title) and `why` (one line). The morning review offers to file each one.

@@ -14,6 +14,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -6739,6 +6740,83 @@ class Attribution(unittest.TestCase):
             self.assertEqual(n.reviewed(3, wt), ["PR body lacks ## Test plan"])
         prompt = n.role.call_args[0][3]
         self.assertEqual(prompt, "/night-flow:ticket-review 3")  # the skill above is its prompt
+
+
+class FollowUps(unittest.TestCase):
+    """#118: agents list what they found outside their ticket; the report and the end box show
+    it once per title, and the morning offers to file each."""
+
+    def answer(self, *items):
+        return {"status": "done", "message": "ok", "followUps": [dict(i) for i in items]}
+
+    def test_followups_is_optional_and_validated(self):
+        props = nf.STATUS_SCHEMA["properties"]
+        self.assertEqual(props["followUps"]["items"]["required"], ["title", "why"])
+        for schema in (nf.REVIEW_SCHEMA, nf.FIX_SCHEMA, nf.TESTS_SCHEMA, nf.STATUS_SCHEMA):
+            self.assertIn("followUps", schema["properties"])
+            self.assertNotIn("followUps", schema["required"])
+        self.assertEqual(nf.follow_ups({"status": "done"}), [])
+        bad = {"followUps": ["text", {"why": "no title"}, {"title": " "}, {"title": 3}]}
+        self.assertEqual(nf.follow_ups(bad), [])
+        self.assertEqual(nf.follow_ups({"followUps": "one"}), [])
+        self.assertEqual(
+            nf.follow_ups({"followUps": [{"title": "  Fix   flaky test ", "why": 4}]}),
+            [{"title": "Fix flaky test", "why": ""}],
+        )
+
+    def test_the_same_follow_up_from_two_agents_shows_once_naming_both_tickets(self):
+        found = [
+            {"ticket": 3, "role": "build", "title": "Fix the flaky login test", "why": "times out"},
+            {
+                "ticket": 5,
+                "role": "ticket-review",
+                "title": "fix the flaky  login test.",
+                "why": "x",
+            },
+            {"ticket": "night", "role": "night-review", "title": "Add a lint step", "why": ""},
+        ]
+        state = night_state({"3": {"title": "a"}, "5": {"title": "b"}})
+        (state / nf.FOLLOW_UPS).write_text(json.dumps(found))
+        report = nf.render_report(state)
+        self.assertIn("## Follow-ups (2)", report)
+        self.assertIn("- Fix the flaky login test (#3, #5): times out\n", report)
+        self.assertIn("- Add a lint step (the night review)\n", report)
+        self.assertEqual(report.lower().count("flaky login test"), 1)
+        self.assertNotIn("## Follow-ups", nf.render_report(night_state({"3": {"title": "a"}})))
+
+    def test_each_agent_run_keeps_its_follow_ups(self):
+        n = types.SimpleNamespace(
+            claude=None, broken=None, lock=threading.Lock(), state=Path(tempfile.mkdtemp())
+        )
+        answers = [
+            self.answer({"title": "Fix A", "why": "a"}),
+            {"status": "done"},
+            self.answer({"title": "Fix B", "why": "b"}),
+        ]
+        with patch_all("run_role", side_effect=[nf.Outcome(a, None) for a in answers]):
+            for t, role in ((3, "build"), (4, "build"), ("night", "night-review")):
+                nf.Night.role(n, role, t, n.state, "prompt")
+        self.assertEqual(
+            [(f["ticket"], f["role"], f["title"]) for f in nf.read_night(n.state).follow],
+            [(3, "build", "Fix A"), ("night", "night-review", "Fix B")],
+        )
+
+    def test_the_end_box_shows_a_few_and_counts_the_rest(self):
+        b = fake_board()._replace(tickets=())
+        follow = [f"Fix {i} (#{i})" for i in range(1, 8)]
+        box = "\n".join(nf.summary_box(b, "/r.md", nf.Style(), 100, follow=follow))
+        self.assertIn("→ follow-up: Fix 5 (#5)", box)
+        self.assertNotIn("Fix 6", box)
+        self.assertIn("→ and 2 more follow-ups in the report", box)
+
+    def test_the_skills_ask_for_follow_ups_and_the_morning_offers_to_file_them(self):
+        skills = HERE.parent / "skills"
+        for s in ("ticket", "tests", "fix", "ticket-review", "review"):
+            self.assertIn("put it in `followUps`", (skills / s / "SKILL.md").read_text(), s)
+        morning = (skills / "morning" / "SKILL.md").read_text()
+        self.assertIn("`## Follow-ups`", morning)
+        self.assertIn("offer to file it", morning)
+        self.assertIn("Create the first, show its link, then the rest", morning)
 
 
 if __name__ == "__main__":

@@ -27,3 +27,5 @@ Stop early, without guessing, and report it:
 - `question`: the answer to a question would change the tests. Ask it in one or two sentences.
 
 Finish with status `done` and one line: which criterion each test covers.
+
+**Follow-ups.** Worth doing but outside this ticket (a bug in code the ticket doesn't touch, a missing test elsewhere, a cleanup)? Don't do it: put it in `followUps`, each with `title` (a short issue title) and `why` (one line). The morning review offers to file each one.

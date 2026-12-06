@@ -89,6 +89,15 @@ STATUS_SCHEMA = {
     "properties": {
         "status": {"type": "string", "enum": ["done", "question", "blocked", TEST_WRONG]},
         "message": {"type": "string"},
+        # optional: what the agent found outside its ticket, worth a ticket of its own (#118)
+        "followUps": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"title": {"type": "string"}, "why": {"type": "string"}},
+                "required": ["title", "why"],
+            },
+        },
     },
     "required": ["status", "message"],
 }
