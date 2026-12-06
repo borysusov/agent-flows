@@ -142,8 +142,8 @@ State (worktrees, logs, per-run JSON with cost, report) goes to `~/.night-flow/<
 
 In a Claude session in the target repo: `/night-flow:prep`. It is the gate: only what it labels runs tonight.
 
-- It reads the `ready-for-agent` tickets, the specs they belong to and the code they touch.
-- It checks every ticket: atomic, checkable acceptance criteria, the interface to test, nothing left open, no one-way door (architecture, ADRs, hard-to-revert migrations go to `ready-for-human`), and new code that several tickets share. Shared code with behaviour of its own gets a prefactor ticket the others are blocked by; one with none (an error class, a type) goes into the first ticket that uses it.
+- It reads every `ready-for-agent` ticket (and says how many), the specs they belong to and the code they touch.
+- It checks every ticket: atomic, checkable acceptance criteria, the interface to test, nothing left open, no one-way door (architecture, ADRs, hard-to-revert migrations go to `ready-for-human`), no duplicate of another ticket (you pick the one to keep; it closes the other), and new code that several tickets share. Shared code with behaviour of its own gets a prefactor ticket the others are blocked by; one with none (an error class, a type) goes into the first ticket that uses it.
 - It grills you on everything open (Matt Pocock's `grilling` skill if you have it) and posts your answers as issue comments, which the night's agents read.
 - It posts the shared decisions (conventions, shared errors, what a missing record returns, where shared lookups live) as a short comment on the spec issue whose first line is `## night-flow notes`. The script writes the latest such comment from someone with write access to `.night-flow/notes.md` for every agent of a ticket under that spec. The review and its fix agent get the spec and notes of the night's first spec.
 - It sets lanes by the files each ticket will likely edit: tickets that share a file share a lane and run one after another, the rest run in parallel, with one line of why per lane.
