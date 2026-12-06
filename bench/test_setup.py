@@ -179,6 +179,97 @@ def cli(*argv, src=None, dst=None, gh=None):
     return gh, out.getvalue()
 
 
+def plain_snapshot(**over):
+    """What snapshot() returns for a plain bench repo made from TICKETS (T3 blocked by T2)."""
+    s = {
+        "main": "a" * 40,
+        "settings": {"allow_auto_merge": False, "allow_rebase_merge": True, "visibility": "public"},
+        "required_checks": [],
+        "config_file": False,
+        "issues": [
+            {"number": 1, "title": "Spec", "labels": ["spec"], "blockedBy": []},
+            {"number": 2, "title": "T1", "labels": ["ready-for-agent"], "blockedBy": []},
+            {"number": 3, "title": "T2", "labels": ["ready-for-agent"], "blockedBy": []},
+            {"number": 4, "title": "T3", "labels": ["ready-for-agent"], "blockedBy": [3]},
+        ],
+    }
+    s.update(over)
+    return s
+
+
+PLAIN_TICKETS = [
+    {"key": "T1", "title": "T1", "body": "b", "blockedBy": []},
+    {"key": "T2", "title": "T2", "body": "b", "blockedBy": []},
+    {"key": "T3", "title": "T3", "body": "b", "blockedBy": ["T2"]},
+]
+
+
+class Verify(unittest.TestCase):
+    def verify(self, snap):
+        out = io.StringIO()
+        with (
+            mock.patch.object(setup, "snapshot", return_value=snap),
+            mock.patch.object(setup, "plan", return_value=(SPEC, PLAIN_TICKETS)),
+            contextlib.redirect_stdout(out),
+        ):
+            setup.verify("me/repo")
+        return out.getvalue()
+
+    def test_a_plain_repo_passes(self):
+        out = self.verify(plain_snapshot())
+        self.assertIn("auto-merge off", out)
+        self.assertIn("night/**: none", out)
+        self.assertIn(".night-flow.json: none", out)
+        self.assertTrue(out.rstrip().endswith("OK"))
+
+    def test_fails_on_auto_merge(self):
+        settings = {"allow_auto_merge": True, "allow_rebase_merge": True, "visibility": "public"}
+        with self.assertRaises(SystemExit) as e:
+            self.verify(plain_snapshot(settings=settings))
+        self.assertIn("auto-merge is on", str(e.exception))
+
+    def test_fails_on_a_ruleset(self):
+        with self.assertRaises(SystemExit) as e:
+            self.verify(plain_snapshot(required_checks=["test"]))
+        self.assertIn("a ruleset requires ['test']", str(e.exception))
+
+    def test_fails_on_a_config_file(self):
+        with self.assertRaises(SystemExit) as e:
+            self.verify(plain_snapshot(config_file=True))
+        self.assertIn(".night-flow.json is committed", str(e.exception))
+
+
+class Create(unittest.TestCase):
+    def test_makes_a_plain_repo(self):
+        calls = []
+
+        def run(*cmd, **_):
+            calls.append(cmd)
+            if cmd[:3] == ("gh", "issue", "create"):
+                return f"https://github.com/me/repo/issues/{sum(c[:3] == cmd[:3] for c in calls)}"
+            return "a" * 40 if cmd[:2] == ("git", "rev-parse") else ""
+
+        absent = mock.Mock(returncode=1)
+        spec = {"title": "Spec", "bodyFile": "spec.md", "labels": ["spec"]}
+        with (
+            mock.patch.object(setup, "run", run),
+            mock.patch.object(setup, "api", return_value={"id": 7}) as api,
+            mock.patch.object(setup, "verify") as verify,
+            mock.patch.object(setup.subprocess, "run", return_value=absent),
+            mock.patch.object(setup, "plan", return_value=(spec, PLAIN_TICKETS)),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            setup.create("me/repo")
+        paths = [c.args[0] for c in api.call_args_list]
+        self.assertFalse([x for x in paths if "rulesets" in x or x == "repos/me/repo"], paths)
+        flat = [str(a) for c in api.call_args_list for a in c.args]
+        self.assertFalse([a for a in flat if "allow_auto_merge" in a])
+        verify.assert_called_once_with("me/repo")
+
+    def test_the_seed_has_no_config_file(self):
+        self.assertFalse((setup.SEED / setup.CONFIG_FILE).exists())
+
+
 class CopyPrep(unittest.TestCase):
     def test_without_yes_prints_every_write_and_writes_nothing(self):
         gh, out = cli("copy-prep", "me/src", "me/dst")
