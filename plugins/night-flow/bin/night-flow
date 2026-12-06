@@ -31,6 +31,7 @@ DEFAULTS = {
     "requiredChecks": None,
     "gates": [],
     "setup": "",
+    "testWriter": True,  # false: no /night-flow:tests; the code writer writes the acceptance tests
 }
 STATUS_SCHEMA = {
     "type": "object",
@@ -69,6 +70,7 @@ STOP_LABEL = "night-flow-stopped"  # own label, so it never mixes with a repo's 
 CI_TIMEOUT = 3600  # seconds a PR may wait for checks before the night stops
 TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}  # comment authors with write access
 TICKET_FILE = ".night-flow/ticket.md"  # in each worktree, git-ignored via info/exclude
+NO_TEST_WRITER = ".night-flow/no-test-writer.md"  # tells /night-flow:ticket to write the tests
 NOTES_MARKER = "## night-flow notes"  # first line of prep's notes comment on the spec issue
 GIT_LOCK = threading.Lock()  # one git command at a time: worktrees share refs
 
@@ -118,6 +120,8 @@ def config_error(cfg):
     tries = cfg["maxFixTries"]
     if type(tries) is not int or tries < 0:  # not isinstance: True is an int too
         return '"maxFixTries" must be a whole number, 0 or more'
+    if not isinstance(cfg["testWriter"], bool):
+        return '"testWriter" must be true or false'
     return models_error(cfg)
 
 
@@ -344,7 +348,7 @@ class Night:
                 n, reason, f"night-flow stopped the night ({self.base}) on this ticket:\n\n{reason}"
             )
         with self.lock:
-            self.results.setdefault("_night", {"stops": []})["stops"].append(reason)
+            self.results.setdefault("_night", {}).setdefault("stops", []).append(reason)
             (self.state / "results.json").write_text(json.dumps(self.results, indent=2))
         self.log(f"NIGHT STOPPED: {reason}")
 
@@ -470,6 +474,7 @@ class Night:
     def run(self):
         self.preflight()
         snap = self.open_night()
+        self.record("_night", testWriter=self.cfg["testWriter"])
         self.log(
             f"queue: {snap['tickets']}, cap {self.cfg['cap']}, model {self.cfg['model']}"
             + (f", models {json.dumps(self.cfg['models'])}" if self.cfg["models"] else "")
@@ -650,16 +655,23 @@ class Night:
             r = try_run(self.cfg["setup"], cwd=wt)
             if r.returncode:
                 return self.stop_night(f"#{n} setup failed: {r.stdout[-500:]}{r.stderr[-500:]}", n)
-        # 1. a test writer commits failing acceptance tests from the ticket alone (no code exists yet)
-        start = run("git", "rev-parse", "HEAD", cwd=wt)
-        out = self.claude(n, wt, f"/night-flow:tests {n}", "tests")
-        if out["status"] != "done":
-            return self.skip(n, f"test writer says {out['status']}: {out['message']}")
-        tests = run("git", "diff", "--name-only", f"{start}..HEAD", cwd=wt).splitlines()
-        if not tests:
-            return self.skip(n, "test writer reported done but committed no tests")
-        self.record(n, tests=tests)  # the review fix agent may not touch them either
-        # 2. a separate implementer makes them pass, and may not touch them
+        if self.cfg["testWriter"]:
+            # 1. a test writer commits failing acceptance tests from the ticket alone (no code yet)
+            start = run("git", "rev-parse", "HEAD", cwd=wt)
+            out = self.claude(n, wt, f"/night-flow:tests {n}", "tests")
+            if out["status"] != "done":
+                return self.skip(n, f"test writer says {out['status']}: {out['message']}")
+            tests = run("git", "diff", "--name-only", f"{start}..HEAD", cwd=wt).splitlines()
+            if not tests:
+                return self.skip(n, "test writer reported done but committed no tests")
+            self.record(n, tests=tests)  # the review fix agent may not touch them either
+        else:
+            # the code writer writes the acceptance tests itself, so there are none to guard
+            (wt / NO_TEST_WRITER).write_text(
+                "No test writer ran tonight: write this ticket's acceptance tests yourself first.\n"
+            )
+            tests = []
+        # 2. the code writer makes them pass, and may not touch the test writer's tests
         tests_head = run("git", "rev-parse", "HEAD", cwd=wt)
         out = self.claude(n, wt, f"/night-flow:ticket {n}", "build")
         if out["status"] != "done":
@@ -934,7 +946,7 @@ class Night:
 def render_report(state):
     p = state / "results.json"
     results = json.loads(p.read_text()) if p.exists() else {}
-    night = results.pop("_night", {"stops": []})
+    night = results.pop("_night", {})
     snap = (
         json.loads((state / "snapshot.json").read_text())
         if (state / "snapshot.json").exists()
@@ -949,6 +961,14 @@ def render_report(state):
         costs.setdefault(f.name.split("-")[0], []).append((f.stem.split("-")[1], c))
     date = state.name
     lines = [f"# night-flow report {date}", ""]
+    if "testWriter" in night:
+        lines += [
+            "Test writer: on"
+            if night["testWriter"]
+            else "Test writer: off (`testWriter: false`): the code writer wrote the acceptance "
+            "tests, and no check kept later agents off them",
+            "",
+        ]
     for status in ("merged", "stopped", "running"):
         rows = {k: v for k, v in results.items() if v.get("status") == status}
         if rows:
@@ -961,7 +981,7 @@ def render_report(state):
     rest = [n for n in snap["tickets"] if str(n) not in results]
     if rest:
         lines += [f"## Not started ({len(rest)})", "- " + ", ".join(f"#{n}" for n in rest), ""]
-    for s in night["stops"]:
+    for s in night.get("stops", []):
         lines += [f"Night stopped: {s}", ""]
     total = sum(c for runs in costs.values() for _, c in runs)
     lines += [
