@@ -1,4 +1,5 @@
 line-length = 100
+extend-include = ["plugins/night-flow/bin/night-flow"]  # a .py file without the ending
 target-version = "py39"  # README: "Python 3, no packages"; macOS ships 3.9
 
 [lint]
