@@ -49,7 +49,7 @@ A bad value stops `night-flow start` with one line. An unknown key in a file is 
 
 ## Ticket labels
 
-Prep proposes these, and adds them once you agree.
+Prep proposes these, and adds them once you agree. When a night ends (not after Ctrl+C, which `--resume` continues), the script removes the night's label and these from every ticket in its queue, merged, stopped or not run, and deletes each it made (the night's label, `night-flow:*`, and a `lane:*` prep created) from the repo once no open issue uses it. The report says which. Your own labels and `night-flow-stopped` stay. Prep adds them again for the next night.
 
 | Label | Effect |
 |---|---|
