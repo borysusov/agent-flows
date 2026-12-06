@@ -1,0 +1,278 @@
+"""Tests for bench/smoke.py. No network: `gh` is faked; the gate runs in a real git repo.
+Run: python3 -m unittest discover -s bench"""
+
+import contextlib
+import importlib.machinery
+import importlib.util
+import io
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import setup  # noqa: E402
+import smoke  # noqa: E402
+
+
+def load(name, path):
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    loader.exec_module(mod)
+    return mod
+
+
+nf = load("night_flow", smoke.NIGHT_FLOW)
+
+
+def arg(cmd, flag):
+    return cmd[cmd.index(flag) + 1]
+
+
+def args(cmd, flag):
+    return [cmd[k + 1] for k, x in enumerate(cmd) if x == flag]
+
+
+class FakeGh:
+    """Stands in for setup.run: one new repo in memory. Applies writes, answers the reads
+    `verify` makes, records every call and the seed files at commit time."""
+
+    def __init__(self):
+        self.calls, self.issues, self.labels, self.seed = [], {}, set(), {}
+
+    def __call__(self, *cmd, cwd=None, **_):
+        self.calls.append(cmd)
+        if cmd[:2] == ("git", "commit"):
+            self.seed = {p: (Path(cwd) / p).read_text() for p in smoke.FILES}
+            self.seed["package.json"] = (Path(cwd) / "package.json").exists()
+        if cmd[0] == "git":
+            return "abc1234" if "rev-parse" in cmd else ""
+        if cmd[:2] == ("gh", "api"):
+            return self.api(cmd)
+        if cmd[:3] == ("gh", "label", "create"):
+            self.labels.add(cmd[3])
+        elif cmd[:3] == ("gh", "issue", "create"):
+            n = len(self.issues) + 1
+            self.issues[n] = {"title": arg(cmd, "--title"), "labels": args(cmd, "--label")}
+            self.issues[n]["blockedBy"] = []
+            return f"https://github.com/{arg(cmd, '-R')}/issues/{n}"
+        elif cmd[:3] == ("gh", "issue", "edit"):
+            for label in args(cmd, "--add-label"):
+                assert label in self.labels, f"no label {label}"
+                self.issues[int(cmd[3])]["labels"].append(label)
+        elif cmd[:3] == ("gh", "issue", "list"):
+            return json.dumps(
+                [
+                    {"number": n, "title": i["title"], "body": "", "state": "OPEN"}
+                    | {"labels": [{"name": x} for x in i["labels"]]}
+                    for n, i in self.issues.items()
+                ]
+            )
+        elif cmd[:3] == ("gh", "issue", "view"):
+            blocked_by = self.issues[int(cmd[3])]["blockedBy"]
+            return json.dumps({"blockedBy": {"nodes": [{"number": b} for b in blocked_by]}})
+        return ""
+
+    def api(self, cmd):
+        path = cmd[2]
+        if path.endswith("/rules/branches/night/check"):
+            checks = [{"context": "test"}]
+            return json.dumps(
+                [
+                    {
+                        "type": "required_status_checks",
+                        "parameters": {"required_status_checks": checks},
+                    }
+                ]
+            )
+        if path.endswith("/commits/main"):
+            return json.dumps({"sha": "abc1234def"})
+        if path.endswith("/dependencies/blocked_by"):
+            n = int(path.split("/")[-3])
+            self.issues[n]["blockedBy"].append(int(arg(cmd, "-F").split("=")[1]) - 1000)
+            return ""
+        if "/issues/" in path:
+            return json.dumps({"id": 1000 + int(path.rsplit("/", 1)[1])})
+        if "-X" not in cmd:  # the repo itself
+            return json.dumps(
+                {"allow_auto_merge": True, "allow_rebase_merge": True, "visibility": "public"}
+            )
+        return ""
+
+    def writes(self):
+        reads = (("gh", "issue", "list"), ("gh", "issue", "view"))
+        return [
+            c
+            for c in self.calls
+            if c[0] == "gh"
+            and c[:3] not in reads
+            and not (c[:2] == ("gh", "api") and "-X" not in c)
+        ]
+
+
+def cli(*argv):
+    """Run smoke.py's command line with a fake gh and no existing repo; return (fake, stdout)."""
+    gh, out = FakeGh(), io.StringIO()
+    absent = mock.Mock(return_value=mock.Mock(returncode=1))  # `gh repo view`: no such repo
+    with mock.patch.object(setup, "run", gh), mock.patch.object(setup.subprocess, "run", absent):  # noqa: SIM117
+        with contextlib.redirect_stdout(out):
+            smoke.main(list(argv))
+    return gh, out.getvalue()
+
+
+class Smoke(unittest.TestCase):
+    def test_without_yes_prints_the_plan_and_writes_nothing(self):
+        gh, out = cli("me/nf-smoke")
+        self.assertEqual(gh.calls, [])
+        for line in (
+            "me/nf-smoke: a new public repo",
+            '"model": "claude-sonnet-5-5"',
+            "T2 API: filter the bookmark list by tag: night-flow:tonight, lane:api",
+            "T3 CLI: search bookmarks by text: night-flow:tonight, lane:cli, night-flow:tests-off",
+            "blocked by T2",
+            "--yes",
+        ):
+            self.assertIn(line, out)
+
+    def test_with_yes_creates_the_repo_and_labels_tonights_tickets(self):
+        gh, out = cli("me/nf-smoke", "--yes")
+        self.assertIn(("gh", "repo", "create", "me/nf-smoke"), [c[:4] for c in gh.calls])
+        self.assertEqual(gh.seed[".night-flow.json"], smoke.FILES[".night-flow.json"])
+        self.assertEqual(gh.seed["CHANGES.md"], "# Changes\n")
+        self.assertTrue(gh.seed["package.json"])  # the rest of the seed is there
+        titles = {t["key"]: t["title"] for t in setup.plan()[1]}
+        self.assertEqual(
+            gh.issues,
+            {
+                1: {"title": setup.plan()[0]["title"], "labels": ["spec"], "blockedBy": []},
+                2: {
+                    "title": titles["T2"],
+                    "labels": ["ready-for-agent", "night-flow:tonight", "lane:api"],
+                    "blockedBy": [],
+                },
+                3: {
+                    "title": titles["T3"],
+                    "labels": [
+                        "ready-for-agent",
+                        "night-flow:tonight",
+                        "lane:cli",
+                        "night-flow:tests-off",
+                    ],
+                    "blockedBy": [],
+                },
+                4: {
+                    "title": titles["T10"],
+                    "labels": ["ready-for-agent", "night-flow:tonight", "night-flow:tests-off"],
+                    "blockedBy": [2],
+                },
+            },
+        )
+        self.assertIn("\nOK\n", out)  # verify passed on the three tickets
+        self.assertIn("labelled #2, #3, #4 for tonight", out)
+
+    def test_prints_this_checkouts_night_flow_and_its_version(self):
+        _, out = cli("me/nf-smoke", "--yes")
+        version = json.loads(smoke.PLUGIN_JSON.read_text())["version"]
+        self.assertIn(f"The night runs night-flow {version} at abc1234.", out)
+        self.assertIn(
+            f"gh repo clone me/nf-smoke ~/bench/nf-smoke && cd ~/bench/nf-smoke && {smoke.NIGHT_FLOW} start",
+            out,
+        )
+        self.assertIn(f"cd ~/bench/nf-smoke && {smoke.NIGHT_FLOW} report", out)
+
+    def test_says_when_the_plugin_has_uncommitted_changes(self):
+        def git(*cmd, **_):
+            return " M plugins/night-flow/bin/night-flow" if "status" in cmd else "abc1234"
+
+        with mock.patch.object(setup, "run", side_effect=git):
+            self.assertIn("plus uncommitted changes", smoke.commands("me/nf-smoke"))
+
+    def test_an_existing_repo_stops_before_any_write(self):
+        gh, there = FakeGh(), mock.Mock(return_value=mock.Mock(returncode=0))
+        with mock.patch.object(setup, "run", gh), mock.patch.object(setup.subprocess, "run", there):  # noqa: SIM117
+            with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as e:
+                smoke.main(["me/nf-smoke", "--yes"])
+        self.assertIn("already exists", str(e.exception.code))
+        self.assertEqual(gh.writes(), [])
+
+    def test_bad_arguments_print_usage(self):
+        for argv in ([], ["nf-smoke"], ["me/a", "me/b"], ["--yes"]):
+            with self.assertRaises(SystemExit) as e:
+                cli(*argv)
+            self.assertIn("bench/smoke.py <owner>/<name>", str(e.exception.code))
+
+
+class Config(unittest.TestCase):
+    """The smoke config must pass night-flow's own checks: a wrong key is ignored silently."""
+
+    def test_every_key_is_one_night_flow_reads(self):
+        self.assertEqual(set(smoke.CONFIG) - set(nf.DEFAULTS), set())
+
+    def test_night_flow_accepts_it(self):
+        self.assertIsNone(nf.config_error({**nf.DEFAULTS, **smoke.CONFIG}))
+
+    def test_labels_are_the_ones_night_flow_reads(self):
+        self.assertEqual(smoke.LABEL, nf.DEFAULTS["label"])
+        self.assertIn(nf.TESTS_OFF, smoke.LABELS)
+
+    def test_every_ticket_label_has_a_color(self):
+        used = {x for t in smoke.TICKETS.values() for x in t["labels"]}
+        self.assertEqual(used - set(smoke.LABELS), set())
+
+    def test_tickets_run_side_by_side_until_the_blocked_one(self):
+        """T2 and T3 start together (so one must rebase), T10 waits for T2."""
+        issues = [
+            {
+                "number": n,
+                "state": "OPEN",
+                "labels": [smoke.LABEL, *t["labels"]],
+                "assignees": [],
+                "has_branch": False,
+                "blockedBy": [{"state": "OPEN"}] if t["blockedBy"] else [],
+                "body": "",
+                "title": key,
+            }
+            for n, (key, t) in enumerate(smoke.TICKETS.items(), 2)
+        ]
+        self.assertEqual(nf.pick(issues, {}, smoke.CONFIG["cap"], smoke.LABEL), [2, 3])
+
+
+class Gate(unittest.TestCase):
+    """The gate in a real git repo, through the shell, as night-flow runs it."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = Path(tmp.name)
+        self.git("init", "-q", "-b", "main")
+        (self.repo / "CHANGES.md").write_text("# Changes\n")
+
+    def git(self, *cmd):
+        subprocess.run(["git", *cmd], cwd=self.repo, check=True, capture_output=True)
+
+    def gate(self):
+        return subprocess.run(
+            smoke.GATE, shell=True, cwd=self.repo, capture_output=True, text=True, check=False
+        )
+
+    def test_a_ticket_fails_until_changes_has_its_line(self):
+        self.git("checkout", "-q", "-b", "ticket/12-filter-by-tag")
+        r = self.gate()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("- #12 <what changed>", r.stdout)
+        (self.repo / "CHANGES.md").write_text("# Changes\n\n- #1 something else\n")
+        self.assertNotEqual(self.gate().returncode, 0)
+        (self.repo / "CHANGES.md").write_text("# Changes\n\n- #12 filter by tag\n")
+        self.assertEqual(self.gate().returncode, 0)
+
+    def test_other_branches_pass(self):
+        self.git("checkout", "-q", "-b", "review-fix/2026-12-06-0700")
+        self.assertEqual(self.gate().returncode, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

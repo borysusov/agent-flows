@@ -19,6 +19,18 @@ ruff check && ruff format --check
 python3 .github/scripts/check_limit.py plugins
 ```
 
+## Releasing night-flow
+
+Every PR that changes shipped `plugins/night-flow/` files bumps a patch version (CI checks it); those PRs don't need a real night. Before a 0.x.0 release PR, run the smoke night and paste its report into that PR: fake-`gh` tests miss what only a real night shows. From the root of the release PR's checkout:
+
+```bash
+bench/smoke.py <owner>/nf-smoke-<version> --yes
+```
+
+It creates a public repo from the bench seed with three tickets and a cheap `.night-flow.json` (Sonnet, `cap` 2, one fix try), then prints the commands that start the night and print its report, both with this checkout's `night-flow`. Without `--yes` it only prints what it would create. The night takes a merge, a rebase conflict, a gate fix, each ticket's review, a blocked ticket, a stop on a question, and the night's review with its fix; the docstring of `bench/smoke.py` says how, and which paths can be skipped. Say in the PR which paths the report shows. Expected: a few dollars and under 15 minutes, until a first real run gives numbers (each agent run is capped at $2).
+
+A 0.x.0 release PR without the report isn't ready to merge. The smoke night needs a signed-in `claude` and `gh`; if you can't run it, say so in the PR.
+
 ## Bench
 
-For anything about the bench (night-flow against another workflow on the same tickets), work on the `bench` branch; `main` doesn't have it. Start with `git show origin/bench:bench/README.md`.
+For anything about the bench (night-flow against another workflow on the same tickets), work on the `bench` branch. `main` has an older copy of `bench/`, plus `bench/smoke.py`. Start with `git show origin/bench:bench/README.md`.
