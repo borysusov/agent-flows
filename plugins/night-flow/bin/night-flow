@@ -10,11 +10,13 @@ The script decides (next ticket, how many, rebase, push, merge, stop); a fresh
 `claude -p` per ticket writes the code. See the plugin README.
 """
 
+import contextlib
 import datetime
 import hashlib
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -75,6 +77,12 @@ TICKET_FILE = ".night-flow/ticket.md"  # in each worktree, git-ignored via info/
 NO_TEST_WRITER = ".night-flow/no-test-writer.md"  # tells /night-flow:ticket to write the tests
 NOTES_MARKER = "## night-flow notes"  # first line of prep's notes comment on the spec issue
 GIT_LOCK = threading.Lock()  # one git command at a time: worktrees share refs
+HEARTBEAT = 240  # seconds between "agent running" lines, so the terminal never looks stuck
+
+
+class Stopped(BaseException):
+    """The owner pressed Ctrl+C: a ticket's thread ends quietly. Not an Exception, so the
+    handlers that stop a ticket or the night on any error don't catch it."""
 
 
 def _exec(cmd, cwd, shell):
@@ -288,6 +296,32 @@ def run_ids(checks):
     return sorted({m for c in checks for m in re.findall(r"/runs/(\d+)", c["link"])})
 
 
+def heartbeat_lines(agents, now):
+    """One line per running agent: agents are (label, start, process), times in seconds."""
+    return [
+        f"{label} agent running ({int(now - start) // 60} min)"
+        for label, start, _ in sorted(agents, key=lambda a: a[1])
+    ]
+
+
+def stop_agent(p):
+    """Stop an agent and everything it started: it runs in a process group of its own."""
+    try:
+        os.killpg(p.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        p.wait(5)
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(p.pid, signal.SIGKILL)  # whatever ignored SIGTERM
+
+
+def need_repo(cmd):
+    """Outside a git repo, one line and exit 1, not a traceback."""
+    if try_run("git", "rev-parse", "--show-toplevel").returncode:
+        sys.exit(f"Run night-flow {cmd} from the root of the repo you want to build")
+
+
 def state_root():
     repo = gh_json("repo", "view", "--json", "nameWithOwner")["nameWithOwner"]
     return Path.home() / ".night-flow" / repo.replace("/", "-")
@@ -327,6 +361,8 @@ class Night:
         self.results = self._load_results()
         self.stops = []  # night-level stops: once non-empty, no new tickets start
         self.gate_fixes = {}  # worktree -> gate-fix runs so far
+        self.agents = {}  # pid -> (label, start, process) of each running claude -p
+        self.stopping = False  # Ctrl+C: no new agent starts
 
     # -- bookkeeping ---------------------------------------------------------
     def log(self, msg):
@@ -493,6 +529,70 @@ class Night:
         return out
 
     def run(self):
+        """Run tonight's queue, then the review and the report. Ctrl+C stops it cleanly."""
+        self.log(f"log: {self.state / 'night.log'}; state and report in {self.state}")
+        self.log("Ctrl+C stops the night")
+        done = threading.Event()
+        threading.Thread(target=self.heartbeat, args=(done,), daemon=True).start()
+        try:
+            return self.run_queue()
+        except KeyboardInterrupt:
+            return self.stopped_by_you()
+        finally:
+            done.set()
+
+    def heartbeat(self, done):
+        while not done.wait(HEARTBEAT):
+            with self.lock:
+                agents = list(self.agents.values())
+            for line in heartbeat_lines(agents, time.monotonic()):
+                self.log(line)
+
+    def stopped_by_you(self):
+        """After Ctrl+C: stop the agents, mark the tickets in flight stopped, say what's next."""
+        old = signal.signal(signal.SIGINT, signal.SIG_IGN)  # a second Ctrl+C can't cut this short
+        try:
+            with self.lock:
+                self.stopping = True
+                agents = list(self.agents.values())
+                flight = sorted(self.running)
+            for _, _, p in agents:
+                stop_agent(p)
+            self.log("Stopped by you")
+            for n in flight:
+                self.record(n, status="stopped", reason="stopped by you")
+            print("\n".join(self.stop_lines(flight, agents)))
+        finally:
+            signal.signal(signal.SIGINT, old)
+        return 130
+
+    def stop_lines(self, flight, agents):
+        if not flight:
+            lines = ["No ticket was in flight."]
+        else:
+            lines = [
+                f"In flight, now stopped (assigned to you, worktrees under {self.state / 'wt'}):"
+            ]
+            for n in flight:
+                r = self.results.get(str(n), {})
+                lines.append(f"- #{n} {r.get('title', '')}".rstrip())
+            lines.append(
+                "To build one in a later night, unassign it and delete its branch if it was pushed:"
+            )
+            for n in flight:
+                branch = self.results.get(str(n), {}).get("branch", f"ticket/{n}-*")
+                lines.append(
+                    f"  gh issue edit {n} --remove-assignee @me; git push origin --delete {branch}"
+                )
+        lines.append(
+            "Next: `night-flow start` continues tonight's queue without them; "
+            "`night-flow report` shows the night so far."
+        )
+        if any(label.startswith("night ") for label, _, _ in agents):
+            lines.append("The review was running: `night-flow review` runs it again.")
+        return lines
+
+    def run_queue(self):
         self.preflight()
         snap = self.open_night()
         self.record("_night", testWriter=self.cfg["testWriter"])
@@ -661,6 +761,8 @@ class Night:
         n = issue["number"]
         try:
             self.build_ticket(issue)
+        except Stopped:
+            pass  # Ctrl+C: stopped_by_you reports it
         except Exception as e:  # any surprise stops the night, never silently skips
             self.stop_night(f"#{n} error: {e}", n)
         finally:
@@ -890,7 +992,28 @@ class Night:
 
     def claude(self, n, wt, prompt, kind, schema=STATUS_SCHEMA):
         cmd = agent_cmd(self.cfg, prompt, kind, wt, schema)
-        r = subprocess.run(cmd, check=False, cwd=wt, capture_output=True, text=True)  # noqa: S603
+        label = f"#{n} {kind}" if isinstance(n, int) else f"{n} {kind}"
+        with self.lock:  # with the check, so Ctrl+C sees every agent that starts
+            if self.stopping:
+                raise Stopped
+            # its own process group: Ctrl+C reaches only the script, which stops the whole group
+            p = subprocess.Popen(  # noqa: S603
+                cmd,
+                cwd=wt,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                start_new_session=True,
+            )
+            self.agents[p.pid] = (label, time.monotonic(), p)
+        try:
+            stdout, stderr = p.communicate()
+        finally:
+            with self.lock:
+                self.agents.pop(p.pid, None)
+        if self.stopping:
+            raise Stopped
+        r = subprocess.CompletedProcess(cmd, p.returncode, stdout, stderr)
         stamp = datetime.datetime.now().strftime("%H%M%S")
         (self.state / "runs" / f"{n}-{kind}-{stamp}.json").write_text(r.stdout or r.stderr)
         # claude -p itself failing (signed out, usage limit, crash) is a night problem: raise,
@@ -1104,17 +1227,31 @@ def keep_awake(platform=sys.platform, popen=subprocess.Popen):
 
 
 def main(argv):
-    if len(argv) >= 2 and argv[1] == "setup":
+    try:
+        return command(argv)
+    except KeyboardInterrupt:  # outside a night's own handler: before it starts, or a report
+        print("\nStopped by you.")
+        return 130
+
+
+def command(argv):
+    cmd = argv[1] if len(argv) >= 2 else None
+    if cmd == "setup":
         return setup(PLUGIN, Path.home(), os.environ.get("PATH", ""))
-    if len(argv) >= 2 and argv[1] == "start":
+    if cmd in ("start", "review", "report"):
+        need_repo(cmd)
+    if cmd == "start":
         keep_awake()
         return Night().run()
-    if len(argv) >= 2 and argv[1] == "review":
+    if cmd == "review":
         night = Night(latest_night(argv[2] if len(argv) > 2 else None))
-        night.review()
+        try:
+            night.review()
+        except KeyboardInterrupt:
+            return night.stopped_by_you()
         print(render_report(night.state))
         return 0
-    if len(argv) >= 2 and argv[1] == "report":
+    if cmd == "report":
         date = latest_night(argv[2] if len(argv) > 2 else None)
         print(render_report(state_root() / date))
         return 0
