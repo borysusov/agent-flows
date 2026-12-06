@@ -3,7 +3,7 @@
 import hashlib
 import re
 
-from .core import EVIDENCE, IMAGE_TYPES, MAX_IMAGE, NOTES_MARKER, TRUSTED
+from .core import ATTRIBUTION, EVIDENCE, IMAGE_TYPES, MAX_IMAGE, NOTES_MARKER, TRUSTED
 
 
 def body_hash(body):
@@ -112,6 +112,18 @@ def link_evidence(text, urls):
             text,
         )
     return text
+
+
+def signed(text, attribution=None):
+    """`text` as night-flow posts it on GitHub: it says it is from night-flow, and its last
+    line is the repo's attribution line (`attribution`), or night-flow's own (#119)."""
+    line = attribution or ATTRIBUTION
+    body = text.rstrip()
+    if body.splitlines()[-1:] == [line]:
+        return body
+    if "night-flow" not in body:
+        body += "\n\n— night-flow"
+    return f"{body}\n\n{line}"
 
 
 def ticket_body(n, base, text, left=(), changed=(), timing=""):

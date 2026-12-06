@@ -68,6 +68,9 @@ def config_error(cfg):
         return '"copyFiles" must be a list of paths, like [".env"]'
     if any(Path(c).is_absolute() or ".." in Path(c).parts for c in copy):
         return '"copyFiles" paths must be inside the repo, like [".env"], not absolute or with ..'
+    line = cfg["attribution"]
+    if line is not None and not (isinstance(line, str) and line.strip() and "\n" not in line):
+        return '"attribution" must be one line of text, or null for night-flow\'s own'
     names = cfg["portEnv"]
     if not (
         isinstance(names, list)
@@ -155,6 +158,37 @@ def lockfile_setup(top):
     return None
 
 
+RULE_FILES = ("AGENTS.md", "CLAUDE.md")  # where a repo asks agents to sign what they write
+THINGS = r"\b(comment|pr|pull request|issue|body|bodies|message)s?\b"
+SIGN_RULE = re.compile(  # "end every comment with ...", "a PR body ends with ...", "Attribution:"
+    rf"attribution|\b(end|sign|finish)\w*\b[^\n]*{THINGS}[^\n]*\bwith\b"
+    rf"|{THINGS}[^\n]*\b(end|sign|finish)\w*\s+with\b",
+    re.I,
+)
+
+
+def attribution_rule(top):
+    """The attribution line the repo's AGENTS.md or CLAUDE.md asks agents to end what they
+    write with: the code span on the line that asks, or the first line of the code block
+    right after it. Return (line, file), or None."""
+    for name in RULE_FILES:
+        path = Path(top) / name
+        if not path.is_file():
+            continue
+        lines = path.read_text(errors="replace").splitlines()
+        for i, line in enumerate(lines):
+            if not SIGN_RULE.search(line):
+                continue
+            after_with = re.split(r"\bwith\b", line, flags=re.I)[-1]
+            spans = re.findall(r"`([^`]+)`", after_with)
+            if spans:
+                return spans[-1].strip(), name
+            after = [x for x in lines[i + 1 : i + 4] if x.strip()]
+            if after and after[0].strip().startswith("```") and len(after) > 1:
+                return after[1].strip(), name
+    return None
+
+
 def config_files(top, home, repo=None):
     """The files a night's settings come from, by source, the later winning."""
     files = {"repo": top / REPO_CONFIG, "laptop": home / LAPTOP_CONFIG}
@@ -175,6 +209,9 @@ def load_config(top, home, cap=None, repo=None, ruleset=()):
     lock = lockfile_setup(top)
     if lock:
         found[lock[1]] = {"setup": lock[0]}
+    rule = attribution_rule(top)
+    if rule:
+        found.setdefault(rule[1], {})["attribution"] = rule[0]
     layers = {**found, **{name: read_config(path) for name, path in files.items()}}
     extra = sorted(set(layers["laptop"]) - set(LAPTOP_KEYS))
     if extra:

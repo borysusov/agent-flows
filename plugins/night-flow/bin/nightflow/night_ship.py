@@ -69,7 +69,7 @@ class ShipMixin:
                     "--title",
                     title,
                     "--body",
-                    body,
+                    self.signed(body),
                     retry=False,
                 )
                 on_pr(pr)

@@ -151,7 +151,12 @@ class BuildMixin:
             self.log(f"#{n} merged into {self.base}, but it stays {BY_YOU}")
             return
         self.github.gh(
-            "issue", "close", str(n), "--comment", f"Merged into {self.base} by {pr}.", retry=False
+            "issue",
+            "close",
+            str(n),
+            "--comment",
+            self.signed(f"Merged into {self.base} by {pr}."),
+            retry=False,
         )
         self.log(f"#{n} merged")
 

@@ -52,7 +52,7 @@ class EndMixin:
                     "close",
                     k,
                     "--comment",
-                    f"Merged into {self.base} by {r['pr']}.",
+                    self.signed(f"Merged into {self.base} by {r['pr']}."),
                     retry=False,
                 )
                 self.tickets.merged(n, cut_off=True)
