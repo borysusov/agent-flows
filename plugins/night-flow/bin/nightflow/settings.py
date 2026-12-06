@@ -3,6 +3,7 @@
 import json
 import re
 import sys
+from pathlib import Path
 
 from .core import (
     DEFAULTS,
@@ -62,6 +63,11 @@ def config_error(cfg):
         return '"requiredChecks" must be a list of check names, like ["test"], or null'
     if not (isinstance(cfg["gates"], list) and all(isinstance(g, str) for g in cfg["gates"])):
         return '"gates" must be a list of commands, like ["npm run lint"]'
+    copy = cfg["copyFiles"]
+    if not (isinstance(copy, list) and all(isinstance(c, str) and c for c in copy)):
+        return '"copyFiles" must be a list of paths, like [".env"]'
+    if any(Path(c).is_absolute() or ".." in Path(c).parts for c in copy):
+        return '"copyFiles" paths must be inside the repo, like [".env"], not absolute or with ..'
     for key in ("setup", "label"):
         if not isinstance(cfg[key], str) or (key == "label" and not cfg[key]):
             return f'"{key}" must be a string'
@@ -133,8 +139,14 @@ def test_command(top):
 
 
 def lockfile_setup(top):
-    """`setup` from the first lockfile at the repo's root: (command, lockfile), or None."""
-    return next(((cmd, name) for name, cmd in LOCKFILES if (top / name).is_file()), None)
+    """`setup` from the first lockfile at the repo's root: (command, lockfile), or None.
+    Every requirements*.txt there goes into one install."""
+    for pattern, cmd in LOCKFILES:
+        found = sorted(p.name for p in Path(top).glob(pattern) if p.is_file())
+        if found:
+            requirements = " ".join(f"-r {name}" for name in found)
+            return cmd.replace("{requirements}", requirements), ", ".join(found)
+    return None
 
 
 def config_files(top, home, repo=None):

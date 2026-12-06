@@ -20,7 +20,7 @@ from .core import (
     who,
 )
 from .kinds import Reason
-from .workspace import RUN_MARK, stop_agent, stop_marked
+from .workspace import RUN_MARK, stop_agent, stop_marked, worktree_env
 
 
 class AgentsMixin:
@@ -73,6 +73,8 @@ class AgentsMixin:
         mark = f"{self.mark(n)}{kind}-{stamp}-{threading.get_ident()}"
         # its own temp folder, and a mark every process it starts inherits (#109)
         env = {**os.environ, "TMPDIR": str(tmp), "TMP": str(tmp), "TEMP": str(tmp), RUN_MARK: mark}
+        # the worktree's own venv, never the owner's (#116)
+        env = {k: v for k, v in {**env, **worktree_env(wt)}.items() if v is not None}
         # its output goes to files, not pipes: a server the run leaves behind would hold a
         # pipe open, and the wait for the run's end would never end
         out, err = tmp / f".{kind}-{stamp}.out", tmp / f".{kind}-{stamp}.err"

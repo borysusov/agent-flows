@@ -643,7 +643,7 @@ class ReviewFix(unittest.TestCase):
         if fix_review:
             n.fix_review = mock.Mock()
 
-        def try_run(*cmd, cwd=None):
+        def try_run(*cmd, cwd=None, env=None):
             if cmd == ("npm ci",):
                 n.events.append(("setup", cwd))
                 return mock.Mock(returncode=setup_code, stdout="", stderr="npm ERR! 404")
@@ -2640,7 +2640,7 @@ class LiveView(unittest.TestCase):
         self.assertEqual(v.lines([]), ["#3 waiting for CI on PR 9 (10 min)"])
 
     def fake_gh(self, answers, reset):
-        def try_run(*cmd, cwd=None):
+        def try_run(*cmd, cwd=None, env=None):
             if cmd[1:] == ("api", "rate_limit"):
                 core = {"remaining": 0, "reset": reset}
                 return subprocess.CompletedProcess(
@@ -6339,6 +6339,135 @@ class DefaultBranch(unittest.TestCase):
         n.baseline()
         self.assertEqual(n.warned, [])
         self.assertFalse((n.state / "already-failing.md").exists())
+
+
+class WorktreeFiles(unittest.TestCase):
+    """#116: a worktree gets the git-ignored files its tests need, and a Python repo's worktree
+    runs with its own venv and its own code, never the owner's."""
+
+    def setUp(self):
+        identity(self)
+        root = Path(tempfile.mkdtemp())
+        self.top, self.wt = root / "app", root / "wt"
+        git("init", "-q", "-b", "main", str(self.top), cwd=root)
+        commit(self.top, {".gitignore": ".env\nlocal.json\n", "app.py": "x = 1\n"}, "base")
+        git("worktree", "add", "-q", "--detach", str(self.wt), cwd=self.top)
+        (self.top / ".env").write_text("TOKEN=test\n")
+        (self.top / "local.json").write_text("{}\n")
+        (self.top / "notes.txt").write_text("untracked, not ignored\n")
+
+    def night(self, **cfg):
+        n = fix_night(**cfg)
+        n.warned = []
+        n.warn = lambda line, *a, **k: n.warned.append(line)
+        top = patch_all("repo_top", lambda: self.top)
+        top.start()
+        self.addCleanup(top.stop)
+        return n
+
+    def test_a_listed_env_file_is_in_a_new_worktree_and_an_unlisted_one_is_not(self):
+        n = self.night(copyFiles=[".env"])
+        self.assertIsNone(n.run_setup(self.wt))
+        self.assertEqual((self.wt / ".env").read_text(), "TOKEN=test\n")
+        self.assertFalse((self.wt / "local.json").exists())
+        self.assertEqual(git("status", "--porcelain", cwd=self.wt), "")  # nothing to commit
+        self.assertEqual(n.warned, [])
+
+    def test_a_path_git_does_not_ignore_or_that_is_missing_is_not_copied_and_warns_once(self):
+        n = self.night(copyFiles=["notes.txt", "gone.env"])
+        n.run_setup(self.wt)
+        n.run_setup(self.wt)  # the next ticket's worktree: no second warning
+        self.assertFalse((self.wt / "notes.txt").exists())
+        self.assertEqual(
+            n.warned,
+            [
+                "WARNING: copyFiles: not copied: notes.txt (git doesn't ignore it)",
+                "WARNING: copyFiles: not copied: gone.env (not in the checkout)",
+            ],
+        )
+
+    def test_copy_files_must_be_paths_inside_the_repo(self):
+        for bad in ("x", [""], [1], ["/etc/passwd"], ["../up.env"]):
+            self.assertIn("copyFiles", nf.config_error({**nf.DEFAULTS, "copyFiles": bad}), bad)
+        self.assertIsNone(nf.config_error({**nf.DEFAULTS, "copyFiles": [".env", "conf/a.json"]}))
+
+    def test_python_setup_from_its_lockfile(self):
+        venv = "python3 -m venv .venv && .venv/bin/pip install"
+        cases = [
+            ({"uv.lock": ""}, ("uv sync", "uv.lock")),
+            ({"poetry.lock": ""}, ("poetry install", "poetry.lock")),
+            ({"requirements.txt": ""}, (f"{venv} -r requirements.txt", "requirements.txt")),
+            (
+                {"requirements.txt": "", "requirements-dev.txt": ""},
+                (
+                    f"{venv} -r requirements-dev.txt -r requirements.txt",
+                    "requirements-dev.txt, requirements.txt",
+                ),
+            ),
+            ({"pyproject.toml": ""}, (f"{venv} -e .", "pyproject.toml")),
+            ({"package-lock.json": "", "uv.lock": ""}, ("npm ci", "package-lock.json")),
+            ({"setup.cfg": ""}, None),
+        ]
+        for files, want in cases:
+            top = Path(tempfile.mkdtemp())
+            for name, text in files.items():
+                (top / name).write_text(text)
+            self.assertEqual(nf.lockfile_setup(top), want, files)
+
+    def test_config_shows_copy_files_and_the_python_setup_with_their_sources(self):
+        top, home = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp())
+        (top / "requirements.txt").write_text("")
+        mine = nf.repo_dir(home, "o/app") / nf.REPO_SETTINGS
+        mine.parent.mkdir(parents=True)
+        mine.write_text(json.dumps({"copyFiles": [".env"]}))
+        cfg, sources = nf.load_config(top, home, None, "o/app")
+        lines = nf.settings_lines(cfg, sources, "o/app")
+        self.assertTrue(any(re.search(r'copyFiles +\[".env"\] +\(per-repo\)', x) for x in lines))
+        setup = [x for x in lines if x.strip().startswith("setup ")]
+        self.assertIn(".venv/bin/pip install -r requirements.txt", setup[0])
+        self.assertTrue(setup[0].endswith("(requirements.txt)"), setup)
+
+    def test_a_python_worktree_imports_its_own_code_not_the_checkout_s(self):
+        commit(
+            self.top, {"requirements.txt": "", "tests/show.py": "import app\nprint(app.x)\n"}, "py"
+        )
+        git("checkout", "-q", "--detach", git("rev-parse", "HEAD", cwd=self.top), cwd=self.wt)
+        (self.wt / "app.py").write_text("x = 'worktree'\n")
+        # the owner's venv has the main checkout installed, as `pip install -e .` leaves it
+        owner = Path(tempfile.mkdtemp()) / "owner"
+        subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(owner)], check=True)
+        site = next(owner.glob("lib/python*/site-packages"))
+        (site / "checkout.pth").write_text(f"{self.top}\n")
+        path = os.pathsep.join([str(owner / "bin"), os.environ["PATH"]])
+        mine = {"VIRTUAL_ENV": str(owner), "PATH": path}
+
+        def show(env):
+            env = {k: v for k, v in {**os.environ, **env}.items() if v is not None}
+            cmd = ["python", "tests/show.py"]
+            r = subprocess.run(
+                cmd, check=False, cwd=self.wt, env=env, capture_output=True, text=True
+            )
+            return r.stdout.strip() or r.stderr.strip()[-200:]
+
+        self.assertEqual(show(mine), "1")  # the bug: the owner's venv imports the checkout
+        here = os.getcwd()
+        os.chdir(self.top)
+        self.addCleanup(os.chdir, here)
+        nf.exclude_night_folder()  # as every night does: .night-flow/ and .venv/ stay out of git
+        n = self.night()
+        n.cfg["setup"] = nf.lockfile_setup(self.top)[0]
+        with mock.patch.dict(os.environ, mine):
+            self.assertIsNone(n.run_setup(self.wt))
+            env = nf.worktree_env(self.wt)
+        self.assertTrue((self.wt / ".venv" / "bin" / "python").exists())
+        self.assertEqual(env["VIRTUAL_ENV"], str(self.wt / ".venv"))
+        self.assertNotIn(str(owner / "bin"), env["PATH"].split(os.pathsep))
+        self.assertEqual(show({**mine, **env}), "worktree")
+        self.assertEqual(git("status", "--porcelain", cwd=self.wt), "M app.py")  # .venv ignored
+
+    def test_without_a_venv_the_owner_s_is_still_left_out(self):
+        env = nf.worktree_env(self.wt, {"VIRTUAL_ENV": "/o/venv", "PATH": "/o/venv/bin:/usr/bin"})
+        self.assertEqual(env, {"VIRTUAL_ENV": None, "PATH": "/usr/bin"})
 
 
 if __name__ == "__main__":

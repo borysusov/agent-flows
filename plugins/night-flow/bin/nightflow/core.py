@@ -26,6 +26,7 @@ DEFAULTS = {
     "requiredChecks": None,
     "gates": [],
     "setup": "",
+    "copyFiles": [],  # git-ignored files (.env) copied from the checkout into each worktree
     "testWriter": True,  # false: no /night-flow:tests; the implementer writes the tests
     "ticketReview": True,  # false: no /night-flow:ticket-review before each ticket's push
     "deadline": None,  # "07:00": no new ticket starts after this local time
@@ -56,10 +57,17 @@ FILE_SOURCES = ("repo", "per-repo")  # the config files `requiredChecks` may com
 
 
 # `setup` when no file sets it: the first lockfile at the repo's root decides
-LOCKFILES = (
+VENV = ".venv"  # a Python worktree's own environment, which its setup makes
+
+
+LOCKFILES = (  # the first one at the repo's root gives `setup`; Python's go into the worktree's VENV
     ("pnpm-lock.yaml", "pnpm install"),
     ("package-lock.json", "npm ci"),
     ("yarn.lock", "yarn install --frozen-lockfile"),
+    ("uv.lock", "uv sync"),
+    ("poetry.lock", "poetry install"),
+    ("requirements*.txt", f"python3 -m venv {VENV} && {VENV}/bin/pip install {{requirements}}"),
+    ("pyproject.toml", f"python3 -m venv {VENV} && {VENV}/bin/pip install -e ."),
 )
 
 
@@ -357,7 +365,8 @@ Agent = collections.namedtuple("Agent", "ticket kind start process")
 
 
 def _exec(cmd, cwd, shell, env=None):
-    env = {**os.environ, **env} if env else None
+    # `env` adds to the environment; a None value takes that variable out
+    env = {k: v for k, v in {**os.environ, **env}.items() if v is not None} if env else None
     if not shell and cmd[0] == "git":
         with GIT_LOCK:
             r = subprocess.run(cmd, check=False, cwd=cwd, capture_output=True, text=True, env=env)  # noqa: S603
@@ -389,11 +398,11 @@ def run(*cmd, cwd=None, env=None):
     return r.stdout.strip()
 
 
-def try_run(*cmd, cwd=None):
+def try_run(*cmd, cwd=None, env=None):
     """Run a command; never throw. Return the result (.returncode, .stdout, .stderr).
     One string argument (e.g. a gate from the config) runs through the shell."""
     shell = len(cmd) == 1
-    return _exec(cmd[0] if shell else cmd, cwd, shell)
+    return _exec(cmd[0] if shell else cmd, cwd, shell, env)
 
 
 # the roles a config's `models` may name; "review" covers both reviews unless one has its own
