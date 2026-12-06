@@ -39,6 +39,7 @@ def bare_night():
     n.view = nf.View(live=False)
     n.repo, n.methods, n.no_ci_wait = "o/r", list(nf.MERGE_METHODS), nf.NO_CI_WAIT
     n.sources = dict.fromkeys(nf.DEFAULTS, "default")  # where each of n.cfg's settings came from
+    n.github = nf.GitHub(log=lambda msg: n.log(msg, kind="github"))  # n.log: each test's own
     return n
 
 
@@ -145,7 +146,7 @@ class Pick(unittest.TestCase):
         n.build_ticket = build_ticket
         with (
             mock.patch.object(nf, "POLL", 0.01),
-            mock.patch.object(nf, "gh_json", lambda *a: []),
+            mock.patch.object(nf, "gh_json", lambda *a, **k: []),
             mock.patch.object(nf, "render_report", lambda state: ""),
         ):
             n.run()
@@ -184,7 +185,7 @@ class Pick(unittest.TestCase):
         with (
             mock.patch.object(nf, "POLL", 0.01),
             mock.patch.object(nf, "ISSUE_POLL", 0),
-            mock.patch.object(nf, "gh_json", lambda *a: []),
+            mock.patch.object(nf, "gh_json", lambda *a, **k: []),
             mock.patch.object(nf, "render_report", lambda state: ""),
         ):
             n.run()
@@ -242,7 +243,7 @@ class SpecAndTonight(unittest.TestCase):
         }
         wt = Path(tempfile.mkdtemp())
         (wt / ".night-flow").mkdir()
-        with mock.patch.object(nf, "gh_json", lambda *a: spec):
+        with mock.patch.object(nf, "gh_json", lambda *a, **k: spec):
             bare_night().write_spec(wt, 1)
         self.spec_md = (wt / ".night-flow" / "spec.md").read_text()
         notes = wt / ".night-flow" / "notes.md"
@@ -365,7 +366,7 @@ class Waiting(unittest.TestCase):
         n = self.night([1, 2])
         with (
             mock.patch.object(nf, "POLL", 5),
-            mock.patch.object(nf, "gh_json", lambda *a: []),
+            mock.patch.object(nf, "gh_json", lambda *a, **k: []),
             mock.patch.object(nf, "render_report", lambda state: ""),
         ):
             t0 = time.time()
@@ -392,7 +393,10 @@ GIT_DIR = Path(tempfile.mkdtemp())  # fake_git's .git: its info/exclude
 
 
 def fake_git(*cmd, cwd=None):
-    """`run` for the review-fix tests: one commit since `before`, any other git command is fine."""
+    """`run` for the review-fix tests: one commit since `before`, any other git command is fine
+    (`git worktree add` makes the folder)."""
+    if cmd[1:3] == ("worktree", "add"):
+        Path(cmd[-2]).mkdir(parents=True, exist_ok=True)
     if "--git-path" in cmd:
         return str(GIT_DIR / cmd[-1])
     return "1" if "rev-list" in cmd else "abc"
@@ -569,6 +573,8 @@ class ReviewFix(unittest.TestCase):
 
         def agent(num, wt, prompt, *a):
             n.events.append(("agent", prompt, wt))
+            failed = wt / nf.SETUP_FAILED  # what the agent reads: the worktree goes at the end
+            n.setup_failed = failed.read_text() if failed.exists() else None
             return fixed if prompt.startswith("/night-flow:fix") else review
 
         n.claude.side_effect = agent
@@ -585,7 +591,7 @@ class ReviewFix(unittest.TestCase):
         with (
             mock.patch.object(nf, "run", fake_git),
             mock.patch.object(nf, "try_run", try_run),
-            mock.patch.object(nf, "gh_json", lambda *a: issue),
+            mock.patch.object(nf, "gh_json", lambda *a, **k: issue),
         ):
             n.review()
         self.assertEqual(n.claude.call_args_list[0].args[4], nf.REVIEW_SCHEMA)
@@ -600,13 +606,13 @@ class ReviewFix(unittest.TestCase):
         self.assertEqual(
             n.events, [("setup", n.wt), ("agent", "/night-flow:review 2026-12-05", n.wt)]
         )
-        self.assertFalse((n.wt / nf.SETUP_FAILED).exists())
+        self.assertIsNone(n.setup_failed)
         self.assertEqual((n.state / "review.md").read_text(), "# Review")
 
     def test_a_failed_setup_reviews_by_reading_and_says_so(self):
         n = self.review([], setup_code=1)
         self.assertEqual([e[0] for e in n.events], ["setup", "agent"])
-        self.assertIn("npm ERR! 404", (n.wt / nf.SETUP_FAILED).read_text())  # the agent knows
+        self.assertIn("npm ERR! 404", n.setup_failed)  # the agent knows
         review = (n.state / "review.md").read_text()
         self.assertTrue(review.startswith("The review read the code without running the tests"))
         self.assertIn("npm ERR! 404", review)
@@ -635,7 +641,7 @@ class ReviewFix(unittest.TestCase):
         with (
             mock.patch.object(nf, "run", fake_git),
             mock.patch.object(nf, "try_run", failed),
-            mock.patch.object(nf, "gh_json", lambda *a: issue),
+            mock.patch.object(nf, "gh_json", lambda *a, **k: issue),
         ):
             n.review()
         review = (n.state / "review.md").read_text()
@@ -1237,7 +1243,7 @@ class TestWriterSwitch(unittest.TestCase):
         for on, text in ((True, "Test writer: on by default"), (False, "Test writer: off")):
             n = Waiting.night(Waiting(), [])
             n.cfg["testWriter"] = on
-            with mock.patch.object(nf, "gh_json", lambda *a: []):
+            with mock.patch.object(nf, "gh_json", lambda *a, **k: []):
                 n.run()
             results = json.loads((n.state / "results.json").read_text())
             self.assertIs(results["_night"]["testWriter"], on)
@@ -1398,7 +1404,7 @@ class Cap(unittest.TestCase):
         with (
             mock.patch.object(nf, "need_repo"),
             mock.patch.object(nf, "keep_awake"),
-            mock.patch.object(nf, "Night") as night,
+            mock.patch.object(nf, "start_night") as night,
         ):
             night.return_value.run.return_value = 0
             nf.main(["night-flow", "start"])
@@ -1542,7 +1548,7 @@ class LaptopConfig(unittest.TestCase):
         logged = []
         n.log = lambda msg, terminal=True, kind=None: logged.append(msg)
         with (
-            mock.patch.object(nf, "gh_json", lambda *a: []),
+            mock.patch.object(nf, "gh_json", lambda *a, **k: []),
             mock.patch.object(nf, "render_report", lambda state: ""),
         ):
             n.run()
@@ -1925,7 +1931,7 @@ class Deadline(unittest.TestCase):
         n.build_ticket = build_ticket
         with (
             mock.patch.object(nf, "now", lambda: clock[0]),
-            mock.patch.object(nf, "gh_json", lambda *a: []),
+            mock.patch.object(nf, "gh_json", lambda *a, **k: []),
             mock.patch.object(nf, "POLL", 0.05),
         ):
             n.run()
@@ -2028,7 +2034,7 @@ class KeepAwake(unittest.TestCase):
         with (
             mock.patch.object(nf, "need_repo"),
             mock.patch.object(nf, "keep_awake") as awake,
-            mock.patch.object(nf, "Night") as night,
+            mock.patch.object(nf, "start_night") as night,
         ):
             night.return_value.run.return_value = 0
             self.assertEqual(nf.main(["night-flow", "start"]), 0)
@@ -2078,7 +2084,7 @@ class Terminal(unittest.TestCase):
 
     def test_the_first_lines_say_where_the_log_and_state_are_and_how_to_stop(self):
         n = self.night(())
-        with mock.patch.object(nf, "gh_json", lambda *a: []):
+        with mock.patch.object(nf, "gh_json", lambda *a, **k: []):
             n.run()
         first = "\n".join(n.lines[:2])
         self.assertIn(str(n.state / "night.log"), first)
@@ -2101,7 +2107,7 @@ class Terminal(unittest.TestCase):
         printed = []
         n.view.print = printed.append
         with (
-            mock.patch.object(nf, "gh_json", lambda *a: []),
+            mock.patch.object(nf, "gh_json", lambda *a, **k: []),
             contextlib.redirect_stdout(io.StringIO()),
         ):
             n.run()
@@ -2125,7 +2131,7 @@ class Terminal(unittest.TestCase):
         printed = []
         n.view.print = printed.append
         with (
-            mock.patch.object(nf, "gh_json", lambda *a: []),
+            mock.patch.object(nf, "gh_json", lambda *a, **k: []),
             contextlib.redirect_stdout(io.StringIO()),
         ):
             n.run()
@@ -2151,7 +2157,7 @@ class Terminal(unittest.TestCase):
         with (
             mock.patch.object(nf, "agent_cmd", agent_that(code)),
             mock.patch.object(nf, "HEARTBEAT", 0.1),
-            mock.patch.object(nf, "gh_json", lambda *a: []),
+            mock.patch.object(nf, "gh_json", lambda *a, **k: []),
         ):
             n.run()
         beats = [x for x in n.lines if x.startswith("#1 build agent running (0 s)")]
@@ -2176,7 +2182,7 @@ class Terminal(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         with (
             mock.patch.object(nf, "agent_cmd", agent_that("import time; time.sleep(60)")),
-            mock.patch.object(nf, "gh_json", lambda *a: []),
+            mock.patch.object(nf, "gh_json", lambda *a, **k: []),
             contextlib.redirect_stdout(out),
             contextlib.redirect_stderr(err),
         ):
@@ -2219,7 +2225,7 @@ class Terminal(unittest.TestCase):
         out = io.StringIO()
         with (
             mock.patch.object(nf, "agent_cmd", agent_that("import time; time.sleep(60)")),
-            mock.patch.object(nf, "gh_json", lambda *a: []),
+            mock.patch.object(nf, "gh_json", lambda *a, **k: []),
             contextlib.redirect_stdout(out),
         ):
             self.assertEqual(n.run(), 130)
@@ -2352,9 +2358,8 @@ class LiveView(unittest.TestCase):
             mock.patch.object(nf, "try_run", self.fake_gh(answers, reset)),
             mock.patch.object(nf, "pause", pause),
             mock.patch.object(nf, "now", lambda: datetime.datetime(2030, 1, 1, 4, 0)),
-            mock.patch.dict(nf.GH_WAIT, log=lambda m: None, waiting=v.waiting),
         ):
-            nf.gh("pr", "view", "9")
+            nf.gh("pr", "view", "9", github=nf.GitHub(log=lambda m: None, waiting=v.waiting))
         self.assertEqual(seen, ["#3 GitHub rate limit, retrying at 04:10 (10 min)"])
         self.assertEqual(v.lines([]), ["#3 waiting for CI on PR 9 (10 min)"])
 
@@ -2379,7 +2384,7 @@ class LiveView(unittest.TestCase):
         pending = {**GREEN, "status": "IN_PROGRESS", "conclusion": None}
         polls = iter([[pending], [pending], [GREEN], [GREEN], "MERGED"])
 
-        def view(*a):
+        def view(*a, **k):
             rollup = next(polls)
             state = "MERGED" if rollup == "MERGED" else "OPEN"
             return {
@@ -2945,7 +2950,7 @@ class FakeGh(unittest.TestCase):
             ),
             mock.patch.object(nf, "pause", pause),
             mock.patch.object(nf, "now", lambda: self.clock[0]),
-            mock.patch.dict(nf.GH_WAIT, log=self.lines.append, too_late=lambda at: None),
+            mock.patch.object(nf.PLAIN, "log", self.lines.append),
         ):
             p.start()
             self.addCleanup(p.stop)
@@ -3008,9 +3013,8 @@ class GitHubErrors(FakeGh):
         self.answers({"code": 1, "stderr": LIMITED}, reset_in=90)
         night = bare_night()
         night.cfg, night.deadline = {"deadline": "05:00"}, self.T0 + datetime.timedelta(hours=1)
-        nf.GH_WAIT["too_late"] = night.too_late
         with self.assertRaises(nf.NightStop) as e:
-            nf.gh("issue", "list", "--limit", "5")
+            nf.gh("issue", "list", "--limit", "5", github=nf.GitHub(too_late=night.too_late))
         self.assertEqual(
             str(e.exception), "GitHub rate limit, resets at 05:30, after the deadline 05:00"
         )
@@ -3051,7 +3055,7 @@ class NeverDieSilently(unittest.TestCase):
         gh = mock.Mock(return_value="")
         out, err = io.StringIO(), io.StringIO()
         with (
-            mock.patch.object(nf, "gh_json", lambda *a: []),
+            mock.patch.object(nf, "gh_json", lambda *a, **k: []),
             mock.patch.object(nf, "gh", gh),
             mock.patch.object(nf, "ISSUE_POLL", 0),
             mock.patch.object(nf, "POLL", 0.01),
@@ -3186,7 +3190,7 @@ class Kinds(unittest.TestCase):
         n = fix_night()
         n.view, n.sources = mock.Mock(), {}
         closed = {"state": "CLOSED", "mergeStateStatus": "UNKNOWN", "statusCheckRollup": []}
-        with mock.patch.object(nf, "gh_json", lambda *a: closed):
+        with mock.patch.object(nf, "gh_json", lambda *a, **k: closed):
             result, reason = n.wait("https://github.com/o/r/pull/7")
         self.assertEqual(result, "stop")
         gaps = gaps_of(stopped_on(n, reason))
@@ -3529,7 +3533,7 @@ class Gaps(unittest.TestCase):
         ]
         with (
             mock.patch.object(nf, "POLL", 0.05),
-            mock.patch.object(nf, "gh_json", lambda *a: []),
+            mock.patch.object(nf, "gh_json", lambda *a, **k: []),
             mock.patch.object(nf, "render_report", lambda state: ""),
         ):
             n.run()
@@ -3544,7 +3548,7 @@ class FewerGitHubCalls(unittest.TestCase):
         candidates = n.candidates
         n.candidates = lambda ts: reads.append(1) or candidates(ts)
 
-        def gh_json(*a):
+        def gh_json(*a, **k):
             lists.append(a)
             return []
 
@@ -3557,7 +3561,7 @@ class FewerGitHubCalls(unittest.TestCase):
         n = Waiting.night(Waiting(), [1])
         lists = []
 
-        def gh_json(*a):
+        def gh_json(*a, **k):
             lists.append(a)
             return []
 
@@ -3651,7 +3655,7 @@ class StuckPr(unittest.TestCase):
         n.log = lambda msg, *a, **k: lines.append(msg)
         merged = []
 
-        def view(*a):
+        def view(*a, **k):
             state = "MERGED" if merged else "OPEN"
             return {
                 "state": state,
@@ -3679,7 +3683,14 @@ class StuckPr(unittest.TestCase):
         result, lines, gh, _ = self.wait(refuse=None)
         self.assertEqual(result, ("merged", None))
         gh.assert_called_once_with(
-            "pr", "merge", self.PR, "--rebase", "--match-head-commit", "abc1234", retry=False
+            "pr",
+            "merge",
+            self.PR,
+            "--rebase",
+            "--match-head-commit",
+            "abc1234",
+            retry=False,
+            github=mock.ANY,
         )
         self.assertEqual(lines, [])
 
@@ -3723,7 +3734,7 @@ class StuckPr(unittest.TestCase):
         with (
             mock.patch.object(nf, "run", lambda *c, cwd=None: ""),
             mock.patch.object(nf, "gh", gh),
-            mock.patch.object(nf, "gh_json", lambda *a: view),
+            mock.patch.object(nf, "gh_json", lambda *a, **k: view),
             mock.patch.object(nf, "clock", lambda: t[0]),
             mock.patch.object(nf, "pause", lambda s: t.__setitem__(0, t[0] + s)),
         ):
@@ -3738,7 +3749,7 @@ class StuckPr(unittest.TestCase):
         running = dict(GREEN, status="IN_PROGRESS", conclusion="")
         view = {"state": "OPEN", "mergeStateStatus": "BLOCKED", "statusCheckRollup": [running]}
         with (
-            mock.patch.object(nf, "gh_json", lambda *a: view),
+            mock.patch.object(nf, "gh_json", lambda *a, **k: view),
             mock.patch.object(nf, "clock", lambda: t[0]),
             mock.patch.object(nf, "pause", lambda s: t.__setitem__(0, t[0] + s)),
         ):
@@ -3949,7 +3960,7 @@ class MergeAfterGreen(GhClock):
 
     def test_rebase_not_allowed_merges_with_the_next_method(self):
         self.n.methods = nf.merge_methods(
-            {"allow_rebase_merge": False, "allow_squash_merge": True, "allow_merge_commit": True}
+            {"rebaseMergeAllowed": False, "squashMergeAllowed": True, "mergeCommitAllowed": True}
         )
         self.answers(pr_view("aaa", check("t")), pr_view("aaa", check("t")), {}, MERGED)
         self.assertEqual(self.n.wait(self.PR), ("merged", None))
@@ -3978,7 +3989,7 @@ class MergeAfterGreen(GhClock):
     def test_merge_methods_from_the_repo(self):
         self.assertEqual(nf.merge_methods({}), ["rebase", "squash", "merge"])
         self.assertEqual(
-            nf.merge_methods({"allow_rebase_merge": False, "allow_squash_merge": False}),
+            nf.merge_methods({"rebaseMergeAllowed": False, "squashMergeAllowed": False}),
             ["merge"],
         )
 
@@ -4012,16 +4023,15 @@ class FreshRepo(RepoAndHome):
     into the repo."""
 
     def test_start_needs_no_setup_and_merges_after_green(self):
-        settings = {
-            "allow_auto_merge": False,
-            "allow_rebase_merge": True,
-            "allow_squash_merge": True,
-            "allow_merge_commit": True,
+        repo = {
+            "nameWithOwner": "o/app",
+            "rebaseMergeAllowed": True,
+            "squashMergeAllowed": True,
+            "mergeCommitAllowed": True,
         }
         self.answers(
-            {"stdout": '{"nameWithOwner": "o/app"}'},  # gh repo view
+            {"stdout": json.dumps(repo)},  # gh repo view: the name and the merge methods at once
             {"stdout": "[]"},  # no ruleset on night/**
-            {"stdout": json.dumps(settings)},
             {"stdout": "1"},  # one GitHub Actions workflow
             {},  # the stop label
             {},  # tonight's label
@@ -4032,7 +4042,8 @@ class FreshRepo(RepoAndHome):
             {},  # the merge
             MERGED,
         )
-        n = nf.Night(date="2026-12-06")
+        n = nf.start_night(date="2026-12-06")
+        self.assertEqual(len(self.calls()), 2)  # building the night itself read nothing
         n.log = lambda msg, *a, **k: self.logged.append(msg)
         n.preflight()
         self.assertIsNone(n.cfg["requiredChecks"])
@@ -4053,7 +4064,6 @@ class FreshRepo(RepoAndHome):
         self.answers(
             {"stdout": '{"nameWithOwner": "o/app"}'},
             {"stdout": "[]"},
-            {"stdout": "{}"},
             {"stdout": "0"},  # no workflow
             {},
             {},
@@ -4061,7 +4071,7 @@ class FreshRepo(RepoAndHome):
             *[pr_view("abc")] * 3,
             {},  # the merge
         )
-        n = nf.Night(date="2026-12-06")
+        n = nf.start_night(date="2026-12-06")
         n.log = lambda msg, *a, **k: self.logged.append(msg)
         n.cfg["gates"] = ["true"]
         n.preflight()
@@ -4194,7 +4204,7 @@ class NeverUntested(GhClock):
         n.repo = "o/app"
         with (
             mock.patch.object(nf, "run", lambda *c, cwd=None: '{"loggedIn": true}'),
-            mock.patch.object(nf, "gh_json", lambda *a: 0),
+            mock.patch.object(nf, "gh_json", lambda *a, **k: 0),
             mock.patch.object(nf, "repo_top", lambda: self.wt),
             self.assertRaises(SystemExit) as e,
         ):
@@ -4264,12 +4274,11 @@ class Resume(RepoAndHome):
 
     def start(self, new=False):
         self.answers(
-            {"stdout": '{"nameWithOwner": "o/app"}'},
+            {"stdout": '{"nameWithOwner": "o/app"}'},  # with the repo's merge settings
             {"stdout": "[]"},  # the ruleset for the night's branch
-            {"stdout": "{}"},  # the repo's merge settings
         )
         with mock.patch.object(nf, "night_running", lambda results: None):
-            return nf.Night(new=new)
+            return nf.start_night(new=new)
 
     def test_after_midnight_start_continues_the_cut_off_night(self):
         folder = self.night_folder()
@@ -4308,7 +4317,7 @@ class Resume(RepoAndHome):
 
     def test_a_night_still_running_in_another_terminal_is_refused(self):
         self.night_folder(results={"_night": {"pid": 4242}})
-        self.answers({"stdout": '{"nameWithOwner": "o/app"}'}, {"stdout": "[]"}, {"stdout": "{}"})
+        self.answers({"stdout": '{"nameWithOwner": "o/app"}'}, {"stdout": "[]"})
         ps = subprocess.CompletedProcess([], 0, "python3 /x/bin/night-flow start\n", "")
         real = nf.try_run
         with (
@@ -4316,7 +4325,7 @@ class Resume(RepoAndHome):
             mock.patch.object(nf, "try_run", lambda *a, **k: ps if a[0] == "ps" else real(*a)),
             self.assertRaises(SystemExit) as e,
         ):
-            nf.Night()
+            nf.start_night()
         self.assertEqual(
             str(e.exception.code),
             "night-flow: the night of 2026-12-06 is still running (pid 4242)",
@@ -4453,7 +4462,7 @@ class BudgetCap(unittest.TestCase):
         gh = mock.Mock(return_value="")
         with (
             mock.patch.object(nf, "agent_cmd", agent_printing(BUDGET)),
-            mock.patch.object(nf, "gh_json", lambda *a: []),
+            mock.patch.object(nf, "gh_json", lambda *a, **k: []),
             mock.patch.object(nf, "gh", gh),
         ):
             n.run()
@@ -4472,7 +4481,7 @@ class BudgetCap(unittest.TestCase):
         with (
             mock.patch.object(nf, "run", fake_git),
             mock.patch.object(nf, "try_run", mock.Mock()),
-            mock.patch.object(nf, "gh_json", lambda *a: issue),
+            mock.patch.object(nf, "gh_json", lambda *a, **k: issue),
         ):
             n.review()
         report = nf.render_report(n.state)
@@ -4607,7 +4616,7 @@ class UsageLimit(unittest.TestCase):
 
         n.build_ticket = build_ticket
         with (
-            mock.patch.object(nf, "gh_json", lambda *a: []),
+            mock.patch.object(nf, "gh_json", lambda *a, **k: []),
             mock.patch.object(nf, "POLL", 0.02),
         ):
             n.run()
@@ -4770,6 +4779,63 @@ class ConfigKeysInReadme(unittest.TestCase):
         body = [line for line in table.splitlines() if line.startswith("|")][2:]
         rows = {line.split("|")[1].strip().strip("`") for line in body}
         self.assertEqual(rows, set(nf.DEFAULTS), "README Config keys table vs DEFAULTS")
+
+
+class BuiltFromFacts(RepoAndHome):
+    """#142: a night is built from what start_night() read; building it reads nothing."""
+
+    def test_building_a_night_makes_no_github_call(self):
+        self.answers()
+        cfg, sources = dict(nf.DEFAULTS), dict.fromkeys(nf.DEFAULTS, "default")
+        n = nf.Night("o/app", "2026-12-06", cfg, sources, ["squash"])
+        self.assertFalse((self.dir / "calls").exists())
+        self.assertEqual((n.repo, n.base, n.methods), ("o/app", "night/2026-12-06", ["squash"]))
+
+    def test_each_night_has_its_own_rate_limit_hooks(self):
+        self.assertFalse(hasattr(nf, "GH_WAIT"))
+        self.answers({"code": 1, "stderr": LIMITED}, {"stdout": "[]"}, reset_in=10)
+        mine = []
+        nf.GitHub(log=mine.append).json("issue", "list", "--limit", "5")
+        self.assertEqual(mine, ["GitHub rate limit, retrying at 04:10"])
+        self.assertEqual(self.lines, [])  # the plain transport saw nothing
+
+
+class Workspace(unittest.TestCase):
+    """#142: one list of handoff files; one open and one close for worktrees."""
+
+    def test_every_handoff_file_a_skill_names_is_in_the_list(self):
+        named = set()
+        for skill in (HERE.parent / "skills").rglob("*.md"):
+            # a worktree's .night-flow/<file>; ~/.night-flow/ is the home folder, not a handoff
+            named |= set(re.findall(r"(?<![~\w/])\.night-flow/([\w.-]+)", skill.read_text()))
+        self.assertGreater(len(named), 10)
+        self.assertEqual(named - set(nf.HANDOFF.values()), set())
+
+    def test_a_leftover_folder_doesnt_stop_a_ticket_or_the_review_worktree(self):
+        identity(self)
+        repo = Path(tempfile.mkdtemp()) / "app"
+        repo.mkdir()
+        git("init", "-q", "-b", "main", cwd=repo)
+        commit(repo, {"a.txt": "a\n"}, "base")
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(repo)
+        state = Path(tempfile.mkdtemp())
+        for name, add in (("7", ("-B", "ticket/7-x", "main")), ("review", ("--detach", "main"))):
+            wt = state / "wt" / name
+            (wt / "node_modules").mkdir(parents=True)  # an earlier run's, unknown to git
+            nf.open_worktree(wt, *add)
+            self.assertEqual((wt / "a.txt").read_text(), "a\n")
+            self.assertFalse((wt / "node_modules").exists())
+            nf.close_worktree(wt)
+            self.assertFalse(wt.exists())
+
+    def test_closing_never_deletes_a_folder_outside_a_nights_wt(self):
+        checkout = Path(tempfile.mkdtemp()) / "app"
+        (checkout / "src").mkdir(parents=True)
+        with mock.patch.object(nf, "try_run", mock.Mock()):
+            nf.close_worktree(checkout)
+            nf.close_worktree(Path("."))
+        self.assertTrue((checkout / "src").is_dir())
 
 
 class StatusFile(unittest.TestCase):

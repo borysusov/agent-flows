@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.4.19
+
+- Building a night reads nothing from GitHub: `start` reads the repo's name and merge methods in one `gh repo view` (and the ruleset), then builds it. The rate-limit hooks belong to a `GitHub` transport each night has, not to a global the night overwrote. The issue field lists and the agents' handoff file names are each defined once; a test fails if a skill names a handoff file the list doesn't have. A worktree is opened and closed one way: a leftover folder from an earlier run no longer stops a ticket's or the review's worktree, and only a folder inside a night's `wt/` is ever deleted. The night review reads only the first spec, on purpose, and says so (#142).
+
 ## 0.4.18
 
 - Every stop and notable event carries its kind from where it happens, and the report's Gaps read the kind instead of guessing from the words: `results.json` keeps a stop's `kind` next to its `reason`, and the night's stops a `kinds` map; a `night.log` line is the time, an optional `[kind]` tag, then the text. A fix or rebase agent that changes the acceptance tests now shows as "tests changed" (it showed as CI, gate or rebase), and a PR closed without merging as "PR closed by a person". The old word tables stay only for older nights, per line and per reason, so a night with mixed versions renders right. The morning retro reads the kinds, with the same fallback. The Gaps text for a test-guard stop names both cases, a wrong guard and a weakened test, and blames neither (#141, #123).
