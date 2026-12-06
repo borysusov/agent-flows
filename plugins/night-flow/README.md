@@ -114,7 +114,7 @@ now:
   #7 GitHub rate limit, retrying at 04:10 (3 min)
 ```
 
-A running ticket shows its agent (`tests`, `build`, `review`, `fix`, `rebase`), else its step (setup, a gate, the rebase, the push) or its wait, each with how long. A ticket that is ready but not started says what it waits for: a lane, a free slot, or a solo ticket. The review shows as `night`, and a GitHub wait between tickets as `queue`.
+A running ticket shows its agent (`tests`, `build`, `ticket review`, `fix`, `rebase`), else its step (setup, a gate, the rebase, the push) or its wait, each with how long. A ticket that is ready but not started says what it waits for: a lane, a free slot, or a solo ticket. The night's review and its fix show as `night`; a wait between tickets (a GitHub rate limit, or a usage limit: `queue usage limit: no ticket starts before 05:00`) as `queue`. The view takes at most half the terminal's height (`... and 4 more`). Making the window narrower while it runs can leave a stale copy of it in the scrollback.
 
 When the output is not a terminal (piped to a file), there is no live view: every 4 minutes the same lines come out as plain heartbeat lines, waits on GitHub included: `20:16:02 #4 waiting for CI on PR 12 (6 min)`. `night.log` always gets the plain lines, never the live view. Outside a git repo `night-flow start` prints one line and exits 1.
 

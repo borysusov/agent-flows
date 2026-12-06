@@ -1491,15 +1491,21 @@ class LiveView(unittest.TestCase):
     """#63: what each ticket is doing now and for how long, waits on GitHub included."""
 
     def test_the_line_for_each_ticket_from_a_fake_state(self):
-        agents = [nf.Agent(3, "build", 100.0, None), nf.Agent(4, "fix", 0.0, None)]
+        agents = [
+            nf.Agent(3, "build", 100.0, None),
+            nf.Agent(4, "fix", 0.0, None),
+            nf.Agent(8, "review", 520.0, None),
+            nf.Agent("night", "review", 400.0, None),
+        ]
+        S = nf.Step
         steps = {
-            4: ("rebasing onto night/2026-12-06", 600.0),  # its fix agent runs: that line wins
-            12: ("waiting for CI on PR 31", 520.0),
-            5: ("CI green, waiting for GitHub to merge PR 30", 600.0),
-            "night": ("setting up the review", 620.0),
-            "queue": ("GitHub rate limit, retrying at 04:10", 580.0),
+            4: S("rebasing onto night/2026-12-06", 600.0),  # its fix agent runs: that line wins
+            12: S("waiting for CI on PR 31", 520.0),
+            5: S("CI green, waiting for GitHub to merge PR 30", 600.0),
+            "night": S("setting up the review", 620.0),  # its agent runs
+            "queue": S("GitHub rate limit, retrying at 04:10", 580.0),
         }
-        waits = {7: ("waiting for a lane (lane:math)", 0.0), 5: ("waiting for a free slot", 0.0)}
+        waits = {7: S("waiting for a lane (lane:math)", 0.0), 5: S("waiting for a free slot", 0.0)}
         self.assertEqual(
             nf.view_lines(agents, steps, waits, 640.0),
             [
@@ -1507,8 +1513,9 @@ class LiveView(unittest.TestCase):
                 "#4 fix agent running (10 min)",
                 "#5 CI green, waiting for GitHub to merge PR 30 (40 s)",
                 "#7 waiting for a lane (lane:math) (10 min)",
+                "#8 ticket review agent running (2 min)",
                 "#12 waiting for CI on PR 31 (2 min)",
-                "night setting up the review (20 s)",
+                "night review agent running (4 min)",
                 "queue GitHub rate limit, retrying at 04:10 (1 min)",
             ],
         )
@@ -1546,11 +1553,13 @@ class LiveView(unittest.TestCase):
 
     def test_a_step_keeps_its_time_until_it_changes_and_each_thread_has_its_own(self):
         v, t = self.view()
-        v.mine(3)
+        v.thread.key = 3
         v.step("waiting for CI on PR 9")
         t[0] = 160.0
         v.step("waiting for CI on PR 9")
-        other = threading.Thread(target=lambda: (v.mine(4), v.step("running setup")))
+        other = threading.Thread(
+            target=lambda: (setattr(v.thread, "key", 4), v.step("running setup"))
+        )
         other.start()
         other.join()
         t[0] = 220.0
@@ -1562,9 +1571,16 @@ class LiveView(unittest.TestCase):
         v.done()
         self.assertEqual(v.lines([]), ["#4 running setup (1 min)"])
 
+    def test_a_tickets_line_goes_when_its_thread_ends_it(self):
+        v, _ = self.view()
+        with v.owner(3):
+            v.step("running setup")
+            self.assertEqual(v.lines([]), ["#3 running setup (0 s)"])
+        self.assertEqual((v.lines([]), v.key()), ([], "queue"))
+
     def test_a_github_wait_shows_on_its_ticket_then_the_step_comes_back(self):
         v, t = self.view()
-        v.mine(3)
+        v.thread.key = 3
         v.step("waiting for CI on PR 9")
         seen = []
 
@@ -1600,7 +1616,7 @@ class LiveView(unittest.TestCase):
 
     def test_the_pr_wait_says_ci_running_then_green_and_not_merged(self):
         n = fix_night(requiredChecks=["test"])
-        n.view.mine(3)
+        n.view.thread.key = 3
         t, seen = [0.0], []
         pending = {**GREEN, "status": "IN_PROGRESS", "conclusion": None}
         polls = iter([[pending], [pending], [GREEN], [GREEN], "MERGED"])
@@ -1634,7 +1650,7 @@ class LiveView(unittest.TestCase):
     def test_a_usage_limit_wait_shows_on_its_ticket(self):
         n = fix_night()
         n.lock, n.paused_until, n.deadline = threading.Lock(), None, None
-        n.view.mine(2)
+        n.view.thread.key = 2
         clock = [datetime.datetime(2026, 12, 7, 4, 0)]
         seen = []
 
@@ -1674,6 +1690,35 @@ class LiveView(unittest.TestCase):
             v.draw(["#1 " + "x" * 60])
         self.assertEqual(out.getvalue().splitlines(), ["now:", "  #1 " + "x" * 24])
 
+    def test_a_long_view_takes_at_most_half_the_terminal(self):
+        v, out = nf.View(live=True), io.StringIO()
+        size = os.terminal_size((80, 10))
+        with (
+            contextlib.redirect_stdout(out),
+            mock.patch.object(nf.shutil, "get_terminal_size", lambda: size),
+        ):
+            v.draw([f"#{i} waiting for a free slot (1 min)" for i in range(1, 21)])
+        self.assertEqual(
+            out.getvalue().splitlines(),
+            [
+                "now:",
+                *(f"  #{i} waiting for a free slot (1 min)" for i in (1, 2, 3)),
+                "  ... and 17 more",
+            ],
+        )
+
+    def test_once_closed_the_view_is_gone_and_lines_are_plain(self):
+        v, out = nf.View(live=True), io.StringIO()
+        with contextlib.redirect_stdout(out):
+            v.draw(["#1 build agent running (2 min)"])
+            v.close()
+            v.draw(["#1 build agent running (2 min)"])
+            v.print("Stopped by you")
+        self.assertEqual(
+            out.getvalue(),
+            "now:\n  #1 build agent running (2 min)\n\r\x1b[2A\x1b[JStopped by you\n",
+        )
+
     def test_piped_output_gets_plain_lines_only(self):
         self.assertFalse(nf.on_tty(io.StringIO()))
         v, out = nf.View(live=False), io.StringIO()
@@ -1686,12 +1731,13 @@ class LiveView(unittest.TestCase):
         n = Terminal.night(Terminal(), ())
         del n.log  # the real one: night.log and the terminal
         n.view = nf.View(live=live)
-        n.view.mine(5)
+        n.view.thread.key = 5
         n.view.step("waiting for CI on PR 9")
         return n
 
-    def beat(self, n, seconds):
-        done, out = threading.Event(), io.StringIO()
+    def beat(self, n):
+        """Run the heartbeat until night.log has a line and the terminal shows one."""
+        done, out, log = threading.Event(), io.StringIO(), n.state / "night.log"
         with (
             contextlib.redirect_stdout(out),
             mock.patch.object(nf, "HEARTBEAT", 0.05),
@@ -1699,21 +1745,23 @@ class LiveView(unittest.TestCase):
         ):
             beat = threading.Thread(target=n.heartbeat, args=(done,))
             beat.start()
-            time.sleep(seconds)
+            end = time.time() + 10
+            while not (log.exists() and "#5" in out.getvalue()) and time.time() < end:
+                time.sleep(0.01)
             done.set()
             beat.join()
-        return out.getvalue(), (n.state / "night.log").read_text()
+        return out.getvalue(), log.read_text()
 
     def test_piped_a_github_wait_gets_heartbeat_lines_like_an_agent(self):
-        out, log = self.beat(self.night(live=False), 0.2)
-        self.assertIn("#5 waiting for CI on PR 9 (0 s)", out)
+        out, log = self.beat(self.night(live=False))
+        self.assertRegex(out, r"\d\d #5 waiting for CI on PR 9 \(\d+ s\)\n")
         self.assertEqual(out, log)  # the terminal and night.log: the same plain lines
 
     def test_on_a_terminal_night_log_keeps_plain_lines_only(self):
-        out, log = self.beat(self.night(live=True), 0.2)
-        self.assertIn("now:\n  #5 waiting for CI on PR 9 (0 s)\n", out)
+        out, log = self.beat(self.night(live=True))
+        self.assertRegex(out, r"now:\n  #5 waiting for CI on PR 9 \(\d+ s\)\n")
         self.assertTrue(out.endswith("\x1b[J"))  # cleared at the end
-        self.assertIn("#5 waiting for CI on PR 9 (0 s)", log)
+        self.assertRegex(log, r"\d\d #5 waiting for CI on PR 9 \(\d+ s\)\n")
         self.assertNotIn("\x1b", log)
         self.assertNotIn("now:", log)
 

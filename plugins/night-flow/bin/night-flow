@@ -140,6 +140,8 @@ class TicketStop(RuntimeError):
     that hit maxBudgetUsd: one expensive ticket is not a problem with the night."""
 
 
+# what a ticket is doing, or waits for, and since when (a clock() time)
+Step = collections.namedtuple("Step", "text since")
 # one running claude -p: `ticket` is its number, or "night" for the review and its fix;
 # `kind` its role (tests, build, review, fix, rebase); `start` a clock() time
 Agent = collections.namedtuple("Agent", "ticket kind start process")
@@ -371,8 +373,9 @@ def gh(*args, retry=True):
             late = GH_WAIT["too_late"](until)
             if late:
                 raise NightStop(f"GitHub rate limit, resets at {until:%H:%M}{late}")
-            GH_WAIT["log"](f"GitHub rate limit, retrying at {until:%H:%M}")
-            with GH_WAIT["waiting"](f"GitHub rate limit, retrying at {until:%H:%M}"):
+            wait = f"GitHub rate limit, retrying at {until:%H:%M}"
+            GH_WAIT["log"](wait)
+            with GH_WAIT["waiting"](wait):
                 pause(seconds)
             continue
         tries += 1
@@ -649,19 +652,26 @@ def elapsed(seconds):
 
 
 def view_lines(agents, steps, waits, now):
-    """One line per ticket: its running Agent, else its step or wait in `steps`, else what it
-    waits for in the queue in `waits` (both {key: (text, since)}). A key is a ticket number,
-    "night" (the review and its fix) or "queue" (the loop between tickets). Tickets in number
-    order, then the others. Times in seconds, from clock()."""
+    """One line per ticket: its running Agent, else its Step in `steps`, else what it waits
+    for in the queue in `waits` (both {key: Step}). A key is a ticket number, "night" (the
+    review and its fix) or "queue" (the loop between tickets). Tickets in number order, then
+    the others. Times in seconds, from clock()."""
     doing = {**waits, **steps}
     for a in sorted(agents, key=lambda a: a.start):
-        doing[a.ticket] = (f"{a.kind} agent running", a.start)
+        doing[a.ticket] = Step(f"{role(a.ticket, a.kind)} agent running", a.start)
     keys = sorted(doing, key=lambda k: (0, k, "") if isinstance(k, int) else (1, 0, k))
-    return [f"{who(k)} {doing[k][0]} ({elapsed(now - doing[k][1])})" for k in keys]
+    return [f"{who(k)} {doing[k].text} ({elapsed(now - doing[k].since)})" for k in keys]
 
 
 def who(key):
+    """A view key or agent's ticket as the terminal names it: "#3", "night", "queue"."""
     return f"#{key}" if isinstance(key, int) else key
+
+
+def role(ticket, kind):
+    """An agent's role for the terminal: a ticket's own review is "ticket review", so it
+    never reads like the night's."""
+    return "ticket review" if kind == "review" and isinstance(ticket, int) else kind
 
 
 def on_tty(out):
@@ -671,30 +681,40 @@ def on_tty(out):
 
 class View:
     """What each ticket is doing now and since when, and the terminal it shows on. A ticket's
-    thread names its ticket once (mine()); its steps and waits then go to that ticket. Log
-    lines scroll; on a terminal the live view sits below them and is redrawn in place.
-    Piped to a file: plain lines only."""
+    thread works inside owner(n), so its steps and waits go to that ticket. Log lines scroll;
+    on a terminal the live view sits below them and is redrawn in place. Piped to a file:
+    plain lines only."""
 
     def __init__(self, live=None):
         self.live = on_tty(sys.stdout) if live is None else live
         self.lock = threading.Lock()
-        self.steps = {}  # key -> (text, clock() since)
-        self.waits = {}  # ticket number -> (text, since): ready, but not started yet
-        self.here = threading.local()  # .key: whose steps this thread sets
-        self.shown = []  # the live view's lines on the terminal now
+        self.steps = {}  # key -> Step
+        self.waits = {}  # ticket number -> Step: ready, but not started yet
+        self.thread = threading.local()  # .key: whose steps this thread sets
+        self.drawn = []  # the live view's lines on the terminal now
 
-    def mine(self, key):
-        self.here.key = key
+    @contextlib.contextmanager
+    def owner(self, key):
+        """This thread's steps go to `key` (a ticket number, or "night"); when the block ends,
+        so does its line."""
+        was = self.key()
+        self.thread.key = key
+        try:
+            yield
+        finally:
+            with self.lock:
+                self.steps.pop(key, None)
+            self.thread.key = was
 
     def key(self):
-        return getattr(self.here, "key", "queue")
+        return getattr(self.thread, "key", "queue")
 
     def step(self, text):
         """This thread's ticket now does `text`; the same text again keeps its time."""
         key = self.key()
         with self.lock:
-            if self.steps.get(key, ("",))[0] != text:
-                self.steps[key] = (text, clock())
+            if key not in self.steps or self.steps[key].text != text:
+                self.steps[key] = Step(text, clock())
 
     def done(self):
         with self.lock:
@@ -707,7 +727,7 @@ class View:
         key = self.key()
         with self.lock:
             was = self.steps.get(key)
-            self.steps[key] = (text, clock())
+            self.steps[key] = Step(text, clock())
         try:
             yield
         finally:
@@ -722,7 +742,7 @@ class View:
         with self.lock:
             old = self.waits
             self.waits = {
-                n: old[n] if n in old and old[n][0] == text else (text, clock())
+                n: old[n] if n in old and old[n].text == text else Step(text, clock())
                 for n, text in waits.items()
             }
 
@@ -735,19 +755,32 @@ class View:
         with self.lock:
             self._erase()
             sys.stdout.write(text + "\n")
-            self._draw(self.shown)
+            self._draw(self.drawn)
 
     def draw(self, lines):
-        """Redraw the live view in place: these lines under a "now:" line, nothing if none."""
+        """Redraw the live view in place: these lines under a "now:" line, nothing if none.
+        At most half the terminal's height, so the log lines above stay in sight."""
         if not self.live:
             return
+        size = shutil.get_terminal_size()
+        block = ["now:", *(f"  {x}" for x in lines)] if lines else []
+        rows = max(size.lines // 2, 3)
+        if len(block) > rows:
+            block = [*block[: rows - 1], f"  ... and {len(block) - rows + 1} more"]
         with self.lock:
             self._erase()
-            self._draw(["now:", *(f"  {x}" for x in lines)] if lines else [])
+            self._draw(block)
+
+    def close(self):
+        """Clear the live view for good; from now on, plain lines only."""
+        with self.lock:
+            self._erase()
+            self.live, self.drawn = False, []
+            sys.stdout.flush()
 
     def _erase(self):
-        if self.live and self.shown:
-            sys.stdout.write(f"\r\x1b[{len(self.shown)}A\x1b[J")  # up, then clear to the end
+        if self.live and self.drawn:
+            sys.stdout.write(f"\r\x1b[{len(self.drawn)}A\x1b[J")  # up, then clear to the end
 
     def _draw(self, lines):
         # cut to the width: a wrapped line would take two rows, and _erase would miss one
@@ -755,7 +788,7 @@ class View:
         if self.live:
             for line in lines:
                 sys.stdout.write(line[:width] + "\n")
-        self.shown = lines if self.live else []
+        self.drawn = lines if self.live else []
         sys.stdout.flush()
 
 
@@ -1049,7 +1082,7 @@ class Night:
                 last = clock()
                 for line in lines:
                     self.log(line, terminal=not live)
-        self.view.draw([])
+        self.view.close()
 
     def halt(self):
         """Start no new agent and stop the running ones; return them and the tickets in flight."""
@@ -1066,6 +1099,7 @@ class Night:
         old = signal.signal(signal.SIGINT, signal.SIG_IGN)  # a second Ctrl+C can't cut this short
         try:
             agents, flight = self.halt()
+            self.view.close()  # the tickets in flight are stopping: their lines would be stale
             self.log("Stopped by you")
             for n in flight:
                 self.record(n, status="stopped", reason="stopped by you")
@@ -1134,6 +1168,10 @@ class Night:
             started, may_start = [], not self.stops and not late
             if not may_start:
                 self.view.queue({})  # nothing more starts: no ticket is waiting for a slot
+            if may_start and self.paused():
+                self.view.step(f"usage limit: no ticket starts before {self.paused_until:%H:%M}")
+            else:
+                self.view.done()
             if may_start and not self.paused():
                 try:
                     started = self.start_ready(snap, woke, checked)
@@ -1213,53 +1251,52 @@ class Night:
 
     def review(self):
         """Review the whole night branch while the owner sleeps; the report shows it in the morning."""
-        merged = [k for k, v in self.results.items() if v.get("status") == "merged"]
-        self.view.mine("night")
-        self.view.step("setting up the review")
-        run("git", "fetch", "origin", "--tags", self.base)
-        wt = self.state / "wt" / "review"
-        try_run("git", "worktree", "remove", "--force", str(wt))
-        run("git", "worktree", "prune")
-        run("git", "worktree", "add", "--detach", str(wt), f"origin/{self.base}")
-        (wt / ".night-flow").mkdir(exist_ok=True)
-        tickets = [
-            gh_json("issue", "view", k, "--json", "number,title,body,comments,parent")
-            for k in sorted(merged, key=int)
-        ]
-        (wt / ".night-flow" / "tickets.md").write_text(
-            "\n".join(ticket_markdown(t) for t in tickets)
-        )
-        for spec in sorted({parent_number(t) for t in tickets} - {None})[:1]:
-            self.write_spec(wt, spec)
-        # the review runs the tests, so it needs the project's dependencies
-        setup_error = self.run_setup(wt)
-        note = ""
-        if setup_error:
-            self.log(f"review: {setup_error}; reviewing by reading only")
-            (wt / SETUP_FAILED).write_text(setup_error + "\n")
-            note = f"The review read the code without running the tests: {setup_error}\n\n"
-        self.log(f"reviewing {self.base} ({len(merged)} merged tickets)")
-        try:
-            out = self.claude(
-                "night", wt, f"/night-flow:review {self.date}", "review", REVIEW_SCHEMA
-            )
-            done = out["status"] == "done"
-            text = out["message"] if done else f"Review {out['status']}: {out['message']}"
-            (self.state / "review.md").write_text(note + text)
-            if (self.state / "fix.json").exists():
-                (self.state / "fix.json").unlink()  # a re-run's findings replace the last ones
-            if done and out.get("findings"):
-                self.fix_review(wt, out["findings"], setup_error)
-        except (TicketStop, NightStop) as e:  # the cap, or a usage limit past the deadline
-            if isinstance(e, NightStop):
-                self.stop_night(str(e))
-            (self.state / "review.md").write_text(f"{note}Review stopped: {e}")
-            self.log(f"review stopped: {e}")
-        except RuntimeError as e:  # a failed review must not lose the night's report
-            self.log(f"review failed: {e}")
-        finally:
+        with self.view.owner("night"):
+            merged = [k for k, v in self.results.items() if v.get("status") == "merged"]
+            self.view.step("setting up the review")
+            run("git", "fetch", "origin", "--tags", self.base)
+            wt = self.state / "wt" / "review"
             try_run("git", "worktree", "remove", "--force", str(wt))
-            self.view.done()
+            run("git", "worktree", "prune")
+            run("git", "worktree", "add", "--detach", str(wt), f"origin/{self.base}")
+            (wt / ".night-flow").mkdir(exist_ok=True)
+            tickets = [
+                gh_json("issue", "view", k, "--json", "number,title,body,comments,parent")
+                for k in sorted(merged, key=int)
+            ]
+            (wt / ".night-flow" / "tickets.md").write_text(
+                "\n".join(ticket_markdown(t) for t in tickets)
+            )
+            for spec in sorted({parent_number(t) for t in tickets} - {None})[:1]:
+                self.write_spec(wt, spec)
+            # the review runs the tests, so it needs the project's dependencies
+            setup_error = self.run_setup(wt)
+            note = ""
+            if setup_error:
+                self.log(f"review: {setup_error}; reviewing by reading only")
+                (wt / SETUP_FAILED).write_text(setup_error + "\n")
+                note = f"The review read the code without running the tests: {setup_error}\n\n"
+            self.log(f"reviewing {self.base} ({len(merged)} merged tickets)")
+            try:
+                out = self.claude(
+                    "night", wt, f"/night-flow:review {self.date}", "review", REVIEW_SCHEMA
+                )
+                done = out["status"] == "done"
+                text = out["message"] if done else f"Review {out['status']}: {out['message']}"
+                (self.state / "review.md").write_text(note + text)
+                if (self.state / "fix.json").exists():
+                    (self.state / "fix.json").unlink()  # a re-run's findings replace the last ones
+                if done and out.get("findings"):
+                    self.fix_review(wt, out["findings"], setup_error)
+            except (TicketStop, NightStop) as e:  # the cap, or a usage limit past the deadline
+                if isinstance(e, NightStop):
+                    self.stop_night(str(e))
+                (self.state / "review.md").write_text(f"{note}Review stopped: {e}")
+                self.log(f"review stopped: {e}")
+            except RuntimeError as e:  # a failed review must not lose the night's report
+                self.log(f"review failed: {e}")
+            finally:
+                try_run("git", "worktree", "remove", "--force", str(wt))
 
     def fix_review(self, wt, findings, setup_error=None):
         """One agent fixes what it safely can of the review's findings, on a branch from the night
@@ -1329,25 +1366,24 @@ class Night:
     # -- one ticket ----------------------------------------------------------
     def work(self, issue):
         n = issue["number"]
-        self.view.mine(n)
-        try:
-            self.build_ticket(issue)
-        except Stopped:
-            pass  # Ctrl+C: stopped_by_you reports it
-        except TicketStop as e:  # e.g. an agent run hit maxBudgetUsd
-            if not self.stopping:
-                self.skip(n, str(e))
-        except NightStop as e:  # a plain reason, e.g. a limit that resets after the deadline
-            if not self.stopping:
-                self.stop_night(str(e), n)
-        except Exception as e:  # any surprise stops the night, never silently skips
-            if not self.stopping:  # after Ctrl+C an error is its echo, not the ticket's
-                self.stop_night(f"#{n} error: {e}", n)
-        finally:
-            self.view.done()
-            with self.lock:
-                self.running.pop(n, None)
-            self.wake.set()
+        with self.view.owner(n):
+            try:
+                self.build_ticket(issue)
+            except Stopped:
+                pass  # Ctrl+C: stopped_by_you reports it
+            except TicketStop as e:  # e.g. an agent run hit maxBudgetUsd
+                if not self.stopping:
+                    self.skip(n, str(e))
+            except NightStop as e:  # a plain reason, e.g. a limit that resets after the deadline
+                if not self.stopping:
+                    self.stop_night(str(e), n)
+            except Exception as e:  # any surprise stops the night, never silently skips
+                if not self.stopping:  # after Ctrl+C an error is its echo, not the ticket's
+                    self.stop_night(f"#{n} error: {e}", n)
+            finally:
+                with self.lock:
+                    self.running.pop(n, None)
+                self.wake.set()
 
     def build_ticket(self, issue):
         n = issue["number"]
@@ -1711,7 +1747,7 @@ class Night:
         - the usage limit: wait for its reset and run it again, or NightStop if that's too late;
         - anything else (signed out, a crash): RuntimeError, and work() stops the night."""
         cmd = agent_cmd(cfg or self.cfg, prompt, kind, wt, schema)
-        label = f"#{n} {kind}" if isinstance(n, int) else f"{n} {kind}"
+        label = f"{who(n)} {kind}"
         for _ in range(USAGE_WAITS):
             r = self.agent_run(n, kind, wt, cmd)
             try:
@@ -1780,7 +1816,7 @@ class Night:
             self.agents.pop(p.pid, None)
         if self.stopping:
             raise Stopped
-        self.view.step(f"checking the {kind} agent's work")
+        self.view.step(f"checking the {role(n, kind)} agent's work")
         stamp = datetime.datetime.now().strftime("%H%M%S")
         (self.state / "runs" / f"{n}-{kind}-{stamp}.json").write_text(stdout or stderr)
         return subprocess.CompletedProcess(cmd, p.returncode, stdout, stderr)
