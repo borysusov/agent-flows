@@ -2,6 +2,11 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.4.36
+
+- The night's own rebase-merged commits no longer show as a person's: a rebase merge makes the merging user the committer, so commits whose author time and subject match a commit of a merged ticket PR or the review's fix PR count as the night's own. A person's push still shows (#179).
+- Undoing a stopped ticket closes its PR without `--delete-branch` (gh failed deleting the local branch the ticket's worktree still had checked out, and the report filed it as a GitHub error); the remote branch is deleted with git, then the worktree is closed, then the local branch (#179).
+
 ## 0.4.35
 
 - A PR conflict takes one rebase try, not two: the rebase agent's own run is the try, and only a conflict the local rebase clears without the agent takes one on its own. With `maxFixTries` 1 the rebase agent now runs (#178).

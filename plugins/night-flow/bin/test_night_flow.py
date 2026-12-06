@@ -3566,7 +3566,7 @@ class CleanStopped(unittest.TestCase):
         with patch_all("try_run", git):
             n.clean_stopped()
         calls = [c.args for c in n.github.quiet.call_args_list]
-        self.assertIn(("pr", "close", "https://pr/9", "--delete-branch"), calls)
+        self.assertIn(("pr", "close", "https://pr/9"), calls)
         for k in ("4", "5"):
             self.assertIn(("issue", "edit", k, "--remove-assignee", "@me"), calls)
             self.assertFalse((n.state / "wt" / k).exists())
@@ -3588,6 +3588,29 @@ class CleanStopped(unittest.TestCase):
             "has_branch": False,
         }
         self.assertIsNone(nf.not_ready(c, {}, "night"))
+
+    def test_a_stop_closes_its_worktree_before_its_branch_is_deleted(self):
+        # #179: gh's --delete-branch failed on the branch the worktree still had checked out
+        n = self.night(
+            {"4": {"status": "stopped", "reason": "x", "pr": "https://pr/9", "branch": "t/4"}}
+        )
+        order = []
+        n.github.quiet = lambda *a, **k: order.append(("gh", *a[:3]))
+        with (
+            patch_all("try_run", lambda *a, **k: order.append(a)),
+            patch_all("close_worktree", lambda *a: order.append(("close_worktree",))),
+        ):
+            n.clean_stopped()
+        self.assertEqual(
+            order[:4],
+            [
+                ("gh", "pr", "close", "https://pr/9"),
+                ("git", "push", "origin", "--delete", "t/4"),
+                ("close_worktree",),
+                ("git", "branch", "-D", "t/4"),
+            ],
+        )
+        self.assertFalse(any("--delete-branch" in c for c in order))
 
     def test_a_ticket_stopped_by_you_is_kept_for_resume(self):
         n = self.night({"4": {"status": "stopped", "reason": nf.BY_YOU, "branch": "ticket/4-a"}})
@@ -4724,6 +4747,31 @@ class PersonDuringNight(unittest.TestCase):
         state = night_state({"_night": {"personCommits": found}})
         self.assertIn("The night branch got commits from a person", nf.render_report(state))
 
+    def test_the_nights_own_rebase_merged_commits_are_not_a_persons(self):
+        # #179: a rebase merge makes the merging user the committer, not GitHub
+        origin, _ = self.repo()
+        when = "2026-12-06T22:41:00Z"
+        with mock.patch.dict(os.environ, {"GIT_AUTHOR_DATE": when}):
+            commit(origin, {"app.js": "x = 2\n"}, "Sum the list")  # ticket 1, rebase-merged
+        commit(origin, {"notes.md": "by hand\n"}, "Sum the list")  # a person, same subject
+        n = fix_night()
+        n.state = Path(tempfile.mkdtemp())
+        n.results, n.lock = {"1": {"status": "merged", "pr": "https://pr/1"}}, threading.Lock()
+        pr = {"commits": [{"authoredDate": when, "messageHeadline": "Sum the list"}]}
+        n.github = mock.Mock()
+        n.github.json = mock.Mock(return_value=pr)
+        n.person_commits()
+        found = n.results["_night"]["personCommits"]
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0].split(" ", 1)[0], git("rev-parse", "--short", "HEAD", cwd=origin))
+        n.github.json.assert_called_once_with("pr", "view", "https://pr/1", "--json", "commits")
+        # the review's fix PR counts as the night's own too
+        (n.state / "fix.json").write_text(json.dumps({"pr": "https://pr/2"}))
+        n.results = {}
+        n.github.json = mock.Mock(side_effect=[pr, {"commits": []}])
+        n.person_commits()
+        self.assertEqual(len(n.results["_night"]["personCommits"]), 1)
+
     def new_issues(self, new):
         n = fix_night(cap=1)
         n.state = Path(tempfile.mkdtemp())
@@ -5370,7 +5418,7 @@ class Resume(RepoAndHome):
             self.calls(),
             [
                 f"pr view {pr2} --json state",
-                f"pr close {pr2} --delete-branch",
+                f"pr close {pr2}",
                 "issue edit 2 --remove-assignee @me",
                 "issue edit 3 --remove-assignee @me",
                 f"pr view {pr5} --json state",
