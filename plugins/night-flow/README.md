@@ -79,7 +79,7 @@ The **Kind** column says what does each step:
 |---|---|---|
 | `night-flow report [date]` | Prints a night's report. | deterministic |
 | `night-flow review [date]` | Runs the review and its fix again, or for the first time. | deterministic; starts the `review` and `fix` agents |
-| `/night-flow:morning [date]` | Shows the report (runs the review if it's missing), says what each stopped ticket needs from you, answers questions, offers the PR `night/<date>` → `main`. | LLM, with you |
+| `/night-flow:morning [date]` | Shows the report (runs the review if it's missing), says what each stopped ticket needs from you, splits the night's diff into "read these lines" (risky hunks, one line of reason each: auth, money, data, concurrency, weakened tests, public APIs, untested or out-of-scope code, review findings) and "routine", answers questions, offers the PR `night/<date>` → `main`. | LLM, with you |
 | Merge into `main` | You review and merge the night. | you |
 
 ### Always
@@ -313,6 +313,13 @@ In a Claude session in the target repo: `/night-flow:prep`. It is the gate: only
 ## Morning
 
 In a Claude session in the target repo: `/night-flow:morning` (or `/night-flow:morning <date>`). It shows the report (merged, stopped, not started, cost per run from `total_cost_usd`, each ticket's setup such as `[tests claude-opus-5-5, build claude-opus-5-5]` or `[no test writer, build claude-sonnet-5-5]`) with the night's review of `night-start-<date>..night/<date>`, says what each stopped ticket needs from you, answers questions about the findings, and offers to open the PR `night/<date>` → `main`. You merge it.
+
+Then it splits the night's diff into two buckets, so you read closely only where it matters:
+
+- **Read these lines**: each risky hunk with one line of reason: a review finding points at it, a test was deleted or weakened, it touches data, auth, money, concurrency, a public API or a dependency, no test covers it, or the ticket didn't ask for it. In doubt, a hunk goes here.
+- **Routine**: one line per file for the rest; skim it.
+
+It builds the split from what the night recorded (each ticket's PR and acceptance tests, the reviews' findings and "no test" items) and saves it as `morning-risk.md` in the night's state folder, so a problem found later can be checked against its bucket.
 
 `night-flow report [date]` prints the report alone. `night-flow review [date]` runs the review again, and the fix agent on its findings (or both for the first time, if the night ended before them).
 
