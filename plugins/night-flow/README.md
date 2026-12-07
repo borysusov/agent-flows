@@ -57,7 +57,7 @@ Prep proposes these, and adds them once you agree. When a night ends (not after 
 ## Commands
 
 - `night-flow start [--cap N] [--resume]`: run a new night. Each start gets its own folder: the date, then `-2`, `-3` for later starts that day. If the latest night was cut off (a crash, a dead battery, Ctrl+C) and has no report, `start` names it and still starts a new night; `--resume` continues the cut-off one instead, after midnight too, and runs its tickets that were in flight again from the start. A night with a report is never continued.
-- `night-flow clean [night]`: after the morning, remove a finished night's worktrees, logs and status files; its `report.md`, `report.html` and the morning's `morning.md` and `morning-risk.md` stay. The morning skill runs it last.
+- `night-flow clean [night]`: by hand, remove a finished night's worktrees, logs and status files; its `report.md`, `report.html` and the morning's `morning.md` and `morning-risk.md` stay. You rarely need it: a new `start` deletes the finished nights beyond the 5 most recent, but never one whose morning hasn't run (no `morning.md`), one still running or one that can be resumed.
 - `night-flow check`: what would stop a night in this repo, or might hurt it, without starting one. Prep runs it. When the tests here decide merges (the `gates`, or the test command of a repo with no CI), it says they run on the default branch at start, and that a failure there stops the night before any agent; it doesn't run them.
 - `night-flow config`: print each setting and its source.
 - `night-flow config set <key> <value>`: set one for this repo, in `~/.night-flow/<owner>-<repo>/config.json`.

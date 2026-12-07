@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.5.9
+
+- `night-flow start` deletes old nights itself: before a new night, the finished nights beyond the 5 most recent go, but never one with no report (running or resumable), one a night-flow runs now, or one whose morning hasn't run. The morning skill no longer runs `night-flow clean`; it still works by hand (#207).
+
 ## 0.5.8
 
 - One preflight for `night-flow check` and `night-flow start`: both print the same `STOP:` and `WARNING:` lines for the same repo, and `start` exits on any stop before a ticket runs. The assigned-to-someone-else warning comes once, from there, and `start` now also warns about an ignored settings file (#205).

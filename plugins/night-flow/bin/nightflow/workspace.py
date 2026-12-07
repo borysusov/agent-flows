@@ -1,6 +1,7 @@
 """Worktrees, the night's folders, the test guard on the test writer's lines, and the processes an agent run leaves."""
 
 import contextlib
+import json
 import os
 import re
 import shutil
@@ -395,11 +396,29 @@ def night_running(results):
 KEPT = ("report.md", "report.html", IMAGES, "morning.md", "morning-risk.md")
 
 
+def kept_because(state, reviewed=False):
+    """Why a night's folder must stay as it is, or None: it has no report yet (still running,
+    or cut off and resumable), or a night-flow runs it now (a review). With `reviewed`, also
+    when its morning hasn't run (no morning.md)."""
+    if not (state / "report.md").exists():
+        return "it has no report yet; it isn't finished"
+    results = {}
+    with contextlib.suppress(OSError, ValueError):
+        results = json.loads((state / "results.json").read_text())
+    pid = night_running(results)
+    if pid:
+        return f"a night-flow runs it now (pid {pid})"
+    if reviewed and not (state / "morning.md").exists():
+        return "its morning hasn't run"
+    return None
+
+
 def clean_night(state):
     """After the morning: a night's folder keeps only its report (and the morning's risk split).
     Its worktrees go through git first (inside its own wt/ only); a stopped ticket's local branch stays."""
-    if not (state / "report.md").exists():
-        sys.exit(f"night-flow: {state} has no report yet; it isn't finished, so nothing is removed")
+    why = kept_because(state)
+    if why:
+        sys.exit(f"night-flow: {state}: {why}, so nothing is removed")
     folder = state / "wt"
     if folder.is_dir():
         for wt in sorted(folder.iterdir()):
@@ -409,6 +428,23 @@ def clean_night(state):
         if f.name not in KEPT:
             shutil.rmtree(f) if f.is_dir() else f.unlink()
     return f"removed the night's files from {state}; kept {', '.join(k for k in KEPT if (state / k).exists())}"
+
+
+KEEP_NIGHTS = 5  # the nights `start` keeps, to compare or replay
+
+
+def drop_old_nights(root):
+    """`night-flow start`: delete the nights beyond the KEEP_NIGHTS most recent that
+    `night-flow clean` would clean and whose morning has run (#207); return their ids."""
+    gone = []
+    for name in nights(root)[:-KEEP_NIGHTS]:
+        state = root / name
+        if kept_because(state, reviewed=True):
+            continue
+        clean_night(state)  # its worktrees go through git
+        shutil.rmtree(state)
+        gone.append(name)
+    return gone
 
 
 def latest_night(date=None):
