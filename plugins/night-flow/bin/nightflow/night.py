@@ -302,7 +302,7 @@ class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):
             return self.crashed(e)
         finally:
             done.set()
-            beat.join(5)  # it clears the live view, so the terminal ends on the report
+            beat.join(5)  # it gives the old screen back, if nothing did yet
 
     def cut_off_by(self, e):
         """A network error outlasted its tries outside any ticket (#237): stop the agents and
@@ -449,6 +449,7 @@ class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):
         (self.state / "report.md").write_text(render_report(self.state))
         page = write_html(self.state) or self.state / "report.md"
         paths = f"Page: {page}\nMarkdown: {self.state / 'report.md'}"
+        self.view.close()  # the old screen back: the summary goes below its output (#245)
         # never the full report, piped too: it is in its files (#110)
         if self.view.fancy:  # on a terminal, the night in a box
             width = shutil.get_terminal_size().columns - 1

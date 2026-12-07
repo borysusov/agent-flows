@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.7.25
+
+- In a terminal the live board takes the whole screen, as an app does: it switches to the terminal's alternate screen and draws from the top, with the lines from before the night started (baseline tests, warnings) at its top and the latest log lines under them. Night end and Ctrl+C give the old screen back and print the end summary below the old output. Piped output is unchanged (#245).
+
 ## 0.7.24
 
 - A Python repo with only `requirements*.txt` and a `tests/` (or `test/`) folder holding `test_*.py` or `*_test.py` files gets pytest in its detected venv setup, so build agents can run its fast tests without a pytest config (#240).
