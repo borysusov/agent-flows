@@ -1,4 +1,4 @@
-"""The shared runner: run any step's agent the same way and check its work."""
+"""The shared runner: run one step, from its brief to the problem its work shows, if any."""
 
 import collections
 
@@ -10,9 +10,10 @@ from .protected_lines import broken
 from .text import cut
 from .worktrees import head
 
-# what a step's agent is given: `skill`, the night-flow skill it runs on the ticket; `task`,
-# one line after it (or ""); `handoffs`, {handoff name: text} written in the worktree first
-Brief = collections.namedtuple("Brief", "skill task handoffs")
+# what a step's agent is given: `skill`, the night-flow skill it runs on the ticket; `line`,
+# one more line of instructions after it (or ""); `handoffs`, {handoff name: text} the script
+# writes in the worktree first
+Brief = collections.namedtuple("Brief", "skill line handoffs")
 
 
 def run_step(ask, step, n, wt, *, cfg=None, tests=None, guard=broken, known=""):  # noqa: PLR0913
@@ -26,7 +27,7 @@ def run_step(ask, step, n, wt, *, cfg=None, tests=None, guard=broken, known=""):
     brief = step.brief(n)
     for name, text in brief.handoffs.items():
         (wt / handoff(name)).write_text(text)
-    prompt = f"/night-flow:{brief.skill} {n}" + (f"\n\n{brief.task}" if brief.task else "")
+    prompt = f"/night-flow:{brief.skill} {n}" + (f"\n\n{brief.line}" if brief.line else "")
     answer = ask(
         n,
         wt,
@@ -40,10 +41,10 @@ def run_step(ask, step, n, wt, *, cfg=None, tests=None, guard=broken, known=""):
 
 
 def shared_problem(step, wt, answer, changed):
-    """The checks every step shares, after its agent ran in `wt`: the test writer's lines
-    are intact (`changed` names the files whose lines aren't), the agent didn't stop, and it
-    left nothing uncommitted. A problem (a Reason), or None. No push needs no check here: the
-    agent's command line and the guard hook refuse it before it happens."""
+    """The checks every step shares, after its agent ran in `wt`, in this order: the test
+    writer's lines are intact (`changed` names the files whose lines aren't), the agent didn't
+    stop, and it left no change to a tracked file uncommitted. A problem (a Reason), or None.
+    No push needs no check: the agent's command line and the guard hook refuse it first."""
     status, message = answer.get("status"), answer.get("message", "")
     if changed:
         return Reason("tests-changed", f"the {step.NAME} changed the acceptance tests: {changed}")
