@@ -16,21 +16,24 @@ class BuildVerify(unittest.TestCase):
     def setUp(self):
         identity(self)
         self.wt = Path(tempfile.mkdtemp())
+        self.ticket = nf.Ticket(1, self.wt, "ticket/1-x", None)
         git("init", "-q", cwd=self.wt)
         commit(self.wt, {"app.js": "x = 1\n", TEST: OLD_TEST}, "base")
         self.before = git("rev-parse", "HEAD", cwd=self.wt)
 
     def test_done_with_committed_code_is_no_problem(self):
         commit(self.wt, {"app.js": "x = 2\n"}, "build (#1)")
-        self.assertIsNone(build.verify(self.wt, self.before, {"status": "done", "message": "ok"}))
+        self.assertIsNone(
+            build.verify(self.ticket, self.before, {"status": "done", "message": "ok"})
+        )
 
     def test_done_without_a_commit_is_a_no_change_problem(self):
-        problem = build.verify(self.wt, self.before, {"status": "done", "message": "ok"})
+        problem = build.verify(self.ticket, self.before, {"status": "done", "message": "ok"})
         self.assertEqual(problem.kind, "no-change")
         self.assertEqual(str(problem), "the implementer said done but made no commits")
 
     def test_its_brief_runs_the_ticket_skill(self):
-        self.assertEqual(build.brief(4), nf.Brief("ticket", "", {}))
+        self.assertEqual(build.brief(self.ticket), nf.Brief("ticket", "", {}))
 
 
 class BuildThroughTheRunner(unittest.TestCase):
@@ -39,6 +42,7 @@ class BuildThroughTheRunner(unittest.TestCase):
     def setUp(self):
         identity(self)
         self.wt = Path(tempfile.mkdtemp())
+        self.ticket = nf.Ticket(1, self.wt, "ticket/1-x", None)
         git("init", "-q", cwd=self.wt)
         commit(self.wt, {"app.js": "x = 1\n", TEST: OLD_TEST}, "base")
         start = git("rev-parse", "HEAD", cwd=self.wt)
@@ -52,7 +56,7 @@ class BuildThroughTheRunner(unittest.TestCase):
                 edit(wt)
             return answer or {"status": "done", "message": "ok"}
 
-        return nf.run_step(ask, build, 1, self.wt, tests=self.tests)
+        return nf.run_step(ask, build, self.ticket, tests=self.tests)
 
     def test_a_test_moved_unchanged_passes(self):
         def move(wt):

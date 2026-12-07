@@ -27,27 +27,27 @@ DONE = ("done", NO_TESTS)  # the statuses that say its job is done; any other is
 tidy = untouched  # nothing to put back after its agent, before the checks
 
 
-def brief(n):
-    """Ticket `n`'s test writer runs its skill on the ticket files the script already wrote."""
+def brief(ticket):
+    """The `ticket`'s test writer runs its skill on the ticket files the script already wrote."""
     return Brief(skill="tests", line="", handoffs={})
 
 
-def verify(wt, before, answer):
-    """The facts behind the test writer's answer, in the ticket's worktree `wt`, where HEAD was
+def verify(ticket, before, answer):
+    """The facts behind the test writer's answer, in the ticket's worktree, where HEAD was
     at `before`: a problem (a Reason), or None. Either way it leaves no change to a tracked
     file uncommitted; done means it committed tests; no tests is believed only for a ticket
     whose every criterion is checked by hand."""
-    left = run("git", "status", "--porcelain", "--untracked-files=no", cwd=wt)
+    left = run("git", "status", "--porcelain", "--untracked-files=no", cwd=ticket.worktree)
     if left:
         return Reason("no-change", f"the {NAME} left changes it didn't commit: {cut(left, 200)}")
     if answer["status"] == NO_TESTS:
-        if all_by_hand((wt / handoff("ticket")).read_text()):
+        if all_by_hand((ticket.worktree / handoff("ticket")).read_text()):
             return None
         return Reason(
             "question",
             f"{NAME} says blocked: it found nothing to test, but not every acceptance "
             f"criterion is marked by hand: {answer['message']}",
         )
-    if not committed(wt, before):
+    if not committed(ticket.worktree, before):
         return Reason("no-change", f"the {NAME} said done but made no commits")
     return None

@@ -9,6 +9,11 @@ from .process import run
 from .protected_lines import broken
 from .worktrees import head
 
+# what every step runs on: the ticket's `number` ("night" for the night's steps), its
+# `worktree`, its `branch` (None for the night review, which reads the night branch detached)
+# and its `pr` once open (else None)
+Ticket = collections.namedtuple("Ticket", "number worktree branch pr")
+
 # what a step's agent is given: `skill`, the night-flow skill it runs; `line`, one more line of
 # instructions after it (or ""); `handoffs`, {handoff name: text} the script writes in the
 # worktree first; `on`, what the skill runs on: the ticket's number when None, the night's
@@ -20,41 +25,42 @@ Brief = collections.namedtuple("Brief", "skill line handoffs on", defaults=(None
 Outcome = collections.namedtuple("Outcome", "answer problem")
 
 
-def run_step(ask, step, n, wt, *, cfg=None, tests=None, guard=broken, known="", facts=None):  # noqa: PLR0913
-    """Run `step`'s agent for ticket `n` ("night" for the night's steps) in its worktree `wt`,
-    then check its work: first the checks every step shares, then the step's own verify.
-    Return Outcome(answer, problem): problem is a Reason, or None. `ask` makes the one
-    `claude -p` call (Night.claude); `cfg` is the ticket's settings; `tests` the test writer's
-    lines no agent may change; `known` the checks already failing on the default branch;
-    `facts` what the step's brief takes besides `n`, as {name: value}. A budget hit, a usage
-    limit, Ctrl+C or a crash still raises from `ask`."""
+def run_step(ask, step, ticket, *, cfg=None, tests=None, guard=broken, known="", facts=None):  # noqa: PLR0913
+    """Run `step`'s agent on `ticket` (a Ticket) in its worktree, then check its work: first
+    the checks every step shares, then the step's own verify. Return Outcome(answer, problem):
+    problem is a Reason, or None. `ask` makes the one `claude -p` call (AgentRunner.claude);
+    `cfg` is the ticket's settings; `tests` the test writer's lines no agent may change;
+    `known` the checks already failing on the default branch; `facts` what the step's brief
+    takes besides the ticket, as {name: value}. A budget hit, a usage limit, Ctrl+C or a crash
+    still raises from `ask`."""
+    wt = ticket.worktree
     before = head(wt)
-    brief = step.brief(n, **(facts or {}))
+    brief = step.brief(ticket, **(facts or {}))
     for name, text in brief.handoffs.items():
         (wt / handoff(name)).write_text(text)
-    on = n if brief.on is None else brief.on
+    on = ticket.number if brief.on is None else brief.on
     prompt = f"/night-flow:{brief.skill} {on}" + (f"\n\n{brief.line}" if brief.line else "")
     answer = ask(
-        n,
+        ticket.number,
         wt,
         with_rules(prompt, known),
         step.ROLE,
         schema=step.SCHEMA,
         **({"cfg": cfg} if cfg else {}),
     )
-    step.tidy(wt)
-    problem = shared_problem(step, wt, answer, guard(wt, before, tests or {}))
-    return Outcome(answer, problem or step.verify(wt, before, answer))
+    step.tidy(ticket)
+    problem = shared_problem(step, answer, guard(wt, before, tests or {}))
+    return Outcome(answer, problem or step.verify(ticket, before, answer))
 
 
-def untouched(wt):
-    """The tidy(wt) of a step whose agent leaves nothing to put back in its worktree `wt`.
+def untouched(ticket):
+    """The tidy(ticket) of a step whose agent leaves nothing to put back in its worktree.
     Every step has a tidy, run right after its agent, before any check (the rebase's aborts a
     rebase its agent left unfinished)."""
 
 
-def shared_problem(step, wt, answer, changed):
-    """The checks every step shares, after its agent ran in `wt`, in this order: the test
+def shared_problem(step, answer, changed):
+    """The checks every step shares, after its agent ran, in this order: the test
     writer's lines are intact (`changed` names the files whose lines aren't), and the agent
     didn't stop (a stop is of the step's KIND). A problem (a Reason), or None. No push needs
     no check: the agent's command line and the guard hook refuse it first."""

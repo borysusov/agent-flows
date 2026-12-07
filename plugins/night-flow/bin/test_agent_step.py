@@ -13,6 +13,7 @@ class SharedRunner(unittest.TestCase):
     def setUp(self):
         identity(self)
         self.wt = Path(tempfile.mkdtemp())
+        self.ticket = nf.Ticket(1, self.wt, "ticket/1-x", None)
         git("init", "-q", cwd=self.wt)
         commit(self.wt, {"app.js": "x = 1\n"}, "base")
         (self.wt / ".night-flow").mkdir()
@@ -25,7 +26,7 @@ class SharedRunner(unittest.TestCase):
                 edit(wt)
             return answer or {"status": "done", "message": "ok"}
 
-        return nf.run_step(ask, nf.test_writer, 1, self.wt, **kw)
+        return nf.run_step(ask, nf.test_writer, self.ticket, **kw)
 
     def test_the_agent_gets_its_skill_the_shared_rules_and_its_answer_schema(self):
         self.run_step(lambda wt: commit(wt, {"t.test.js": "it()\n"}, "test"), known="- e2e\n")
@@ -39,9 +40,9 @@ class SharedRunner(unittest.TestCase):
             NAME="reviewer",
             SCHEMA=nf.STATUS_SCHEMA,
             DONE=("done",),
-            brief=lambda n: nf.Brief("ticket-review", "Check the diff.", {"diff": "+x = 2\n"}),
+            brief=lambda ticket: nf.Brief("ticket-review", "Check the diff.", {"diff": "+x = 2\n"}),
             tidy=nf.untouched,
-            verify=lambda wt, before, answer: None,
+            verify=lambda ticket, before, answer: None,
         )
         seen = []
 
@@ -49,7 +50,7 @@ class SharedRunner(unittest.TestCase):
             seen.append(((wt / nf.handoff("diff")).read_text(), prompt.split("\n\n")[:2]))
             return {"status": "done", "message": "ok"}
 
-        self.assertIsNone(nf.run_step(ask, step, 2, self.wt).problem)
+        self.assertIsNone(nf.run_step(ask, step, self.ticket._replace(number=2)).problem)
         self.assertEqual(seen, [("+x = 2\n", ["/night-flow:ticket-review 2", "Check the diff."])])
 
     def test_its_work_passes_the_shared_checks_then_its_verify(self):

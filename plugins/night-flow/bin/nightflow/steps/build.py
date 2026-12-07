@@ -20,14 +20,14 @@ DONE = ("done",)  # the statuses that say its job is done; any other is the agen
 tidy = untouched  # nothing to put back after its agent, before the checks
 
 
-def brief(n):
-    """Ticket `n`'s implementer runs its skill on the ticket files the script already wrote."""
+def brief(ticket):
+    """The `ticket`'s implementer runs its skill on the ticket files the script already wrote."""
     return Brief(skill="ticket", line="", handoffs={})
 
 
-def verify(wt, before, answer):
-    """The facts behind the implementer's answer, in the ticket's worktree `wt`, where HEAD
+def verify(ticket, before, answer):
+    """The facts behind the implementer's answer, in the ticket's worktree, where HEAD
     was at `before`: a problem (a Reason), or None. Done means it committed code."""
-    if not committed(wt, before):
+    if not committed(ticket.worktree, before):
         return Reason("no-change", f"the {NAME} said done but made no commits")
     return None

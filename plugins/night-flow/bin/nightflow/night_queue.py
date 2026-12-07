@@ -13,17 +13,26 @@ from .process import clock, run
 from .queue import fits, lane, not_ready, pick, queue_waits, slot
 
 
-class QueueMixin:
+class Queue:
     """The night's queue: starting tickets, a ticket's thread, and the machine slot a ticket gives up while its PR waits on CI."""
+
+    def __init__(self, night):
+        self.night = night  # its snapshot, records, stops and the parts a ticket runs on
+        self.running = {}  # number -> slot(): its lane, or SOLO
+        self.lanes = {}  # number -> lane(): a parked solo ticket still holds its lane
+        self.parked = set()  # tickets whose PR waits on CI: their machine slot is free (#115)
+        self.wanting = set()  # parked tickets waiting to take their slot back: they go first
+        self.wake = threading.Event()  # a ticket thread ended: the loop need not sleep out its poll
+        self.me = None  # the signed-in GitHub user, once asked (login)
 
     def candidates(self, tickets):
         branches = run("git", "ls-remote", "--heads", "origin", "ticket/*")
         taken = {int(m) for m in re.findall(r"refs/heads/ticket/(\d+)-", branches)}
         out = []
         for n in tickets:
-            if str(n) in self.results or n in self.running:
+            if str(n) in self.night.results or n in self.running:
                 continue
-            i = self.github.json(
+            i = self.night.github.json(
                 "issue",
                 "view",
                 str(n),
@@ -40,65 +49,69 @@ class QueueMixin:
 
     def login(self):
         """The signed-in GitHub user, asked once."""
-        if not getattr(self, "me", None):
-            self.me = self.github.gh("api", "user", "--jq", ".login")
+        if not self.me:
+            self.me = self.night.github.gh("api", "user", "--jq", ".login")
         return self.me
 
     def run_queue(self):
-        self.preflight()
-        snap = self.open_night()
-        self.protection()
-        self.clear_tmp()
-        self.retry_cut_off()
+        self.night.preflight()
+        snap = self.night.open_night()
+        self.night.protection()
+        self.night.runner.clear_tmp()
+        self.night.end.retry_cut_off()
         self.record_known_failures()
         # the pid tells a later report whether a ticket still `running` lost its night
-        self.record(NIGHT, pid=os.getpid(), repo=self.repo)
-        self.log(
-            f"queue: {snap['tickets']}, cap {self.cap}, model {self.cfg['model']}",
-            not self.view.live,
+        self.night.record(NIGHT, pid=os.getpid(), repo=self.night.repo)
+        self.night.log(
+            f"queue: {snap['tickets']}, cap {self.night.cap}, model {self.night.cfg['model']}",
+            not self.night.view.live,
         )
         woke = True
         checked = {}  # clock() of the last new-issue check and queue read: both cost GitHub calls
         while True:
             self.wake.clear()  # before reading state, so an end after this point is not missed
-            started, may_start = [], not self.stops
+            started, may_start = [], not self.night.stops
             if not may_start:
-                self.view.queue({})  # nothing more starts: no ticket is waiting for a slot
-            if may_start and self.paused():
-                self.view.doing(f"usage limit: no ticket starts before {self.paused_until:%H:%M}")
+                self.night.view.queue({})  # nothing more starts: no ticket is waiting for a slot
+            if may_start and self.night.runner.paused():
+                self.night.view.doing(
+                    f"usage limit: no ticket starts before {self.night.runner.paused_until:%H:%M}"
+                )
             else:
-                self.view.done()
+                self.night.view.done()
             # idle before the queue read: a ticket that ends during it may free a waiting one
             # (a solo ticket), so the night ends only if nothing ran while the queue was read
-            with self.lock:
+            with self.night.lock:
                 idle = not self.running
-            if may_start and not self.paused():
+            if may_start and not self.night.runner.paused():
                 try:
                     started = self.start_ready(snap, woke, checked)
                 except NightStop as e:  # GitHub's rate limit resets too late
-                    self.stop_night(reason_of(e))
+                    self.night.stop_night(reason_of(e))
                 except NetworkError as e:  # #237: with nothing running the night is cut off
                     if idle:
                         raise
-                    self.log(f"queue read failed, trying again later: {e}", kind="github")
-            if idle and not started and not (may_start and self.paused()):
+                    self.night.log(f"queue read failed, trying again later: {e}", kind="github")
+            if idle and not started and not (may_start and self.night.runner.paused()):
                 break
             woke = self.wake.wait(POLL)
-        return self.finish()
+        return self.night.finish()
 
     def record_known_failures(self):
         """What already fails on the default branch, from its last CI run (no tests run
         here, #262), into the night's folder: each agent's prompt and worktree get it (#254).
         GitHub not answering lists nothing."""
-        path = self.state / ALREADY_FAILING
+        path = self.night.state / ALREADY_FAILING
         try:
-            text = known_failures(self.default, self.github)
+            text = known_failures(self.night.default, self.night.github)
         except RuntimeError as e:
-            self.log(f"the last CI run on {self.default} is unknown: {e}", kind="github")
+            self.night.log(
+                f"the last CI run on {self.night.default} is unknown: {e}", kind="github"
+            )
             text = ""
         if text:
             path.write_text(text)
-            self.log(text.strip(), not self.view.live)
+            self.night.log(text.strip(), not self.night.view.live)
         elif path.exists():
             path.unlink()
 
@@ -115,7 +128,7 @@ class QueueMixin:
         is read only with a free slot, and then when a ticket just ended (`woke`), nothing runs,
         or every ISSUE_POLL (an owner may unblock one by hand). Return the started numbers."""
         if self.due(checked, "issues"):
-            new = self.github.json(
+            new = self.night.github.json(
                 "issue",
                 "list",
                 "--state",
@@ -131,10 +144,10 @@ class QueueMixin:
             # blocker of a queued ticket keeps that ticket from starting anyway (not_ready)
             ours = [i for i in new if TONIGHT in [x["name"] for x in i.get("labels") or []]]
             others = {str(i["number"]): i.get("title", "") for i in new if i not in ours}
-            if others and others != self.tickets.night.get("openedDuringNight"):
-                self.record(NIGHT, openedDuringNight=others)
+            if others and others != self.night.tickets.night.get("openedDuringNight"):
+                self.night.record(NIGHT, openedDuringNight=others)
             if ours:
-                self.stop_night(
+                self.night.stop_night(
                     Reason(
                         "new-issues",
                         f"new issue(s) with the night's label {TONIGHT}, review them "
@@ -142,15 +155,11 @@ class QueueMixin:
                     )
                 )
                 return []
-        with self.lock:
+        with self.night.lock:
             active, held = self.on_machine()
             # a running solo ticket leaves no free slot, so the queue isn't read for nothing;
             # a ticket back from its CI wait goes before any new one
-            free = (
-                len(active) < self.cap
-                and SOLO not in active.values()
-                and not getattr(self, "wanting", None)
-            )
+            free = len(active) < self.night.cap and SOLO not in active.values() and not self.wanting
             idle = not self.running
         if not free or not (woke or idle or self.due(checked, "queue")):
             return []
@@ -158,58 +167,56 @@ class QueueMixin:
         cands = self.candidates(snap["tickets"])
         # why the others can't start: the report lists a ticket that never did, and why
         waiting = {str(c["number"]): not_ready(c, {}, TONIGHT) for c in cands}
-        self.record(NIGHT, notReady={k: v for k, v in waiting.items() if v})
-        with self.lock:
+        self.night.record(NIGHT, notReady={k: v for k, v in waiting.items() if v})
+        with self.night.lock:
             active, held = self.on_machine()
-            started = pick(cands, active, self.cap, TONIGHT, held)
+            started = pick(cands, active, self.night.cap, TONIGHT, held)
             waits = queue_waits(cands, active, started, TONIGHT, held)
             for c in cands:
                 if c["number"] in started:
                     self.running[c["number"]] = slot(c)
                     self.lanes[c["number"]] = lane(c)
-        self.view.queue(waits)
+        self.night.view.queue(waits)
         for c in cands:
             if c["number"] in started:
                 solo = ", solo" if slot(c) == SOLO else ""
-                self.log(f"start #{c['number']} {c['title']} [{lane(c)}{solo}]")
+                self.night.log(f"start #{c['number']} {c['title']} [{lane(c)}{solo}]")
                 threading.Thread(target=self.work, args=(c,), daemon=True).start()
         return started
 
     def on_machine(self):
         """Under the lock: ({number: slot} of the tickets on the machine, the lanes of those
         whose PR waits on CI)."""
-        parked = getattr(self, "parked", set())
-        if not hasattr(self, "lanes"):
-            self.lanes = {}
+        parked = self.parked
         active = {k: v for k, v in self.running.items() if k not in parked}
         return active, {self.lanes.get(k, self.running[k]) for k in parked if k in self.running}
 
     # -- one ticket ----------------------------------------------------------
     def work(self, issue):
         n = issue["number"]
-        with self.view.owner(n):
+        with self.night.view.owner(n):
             try:
-                self.open_tmp(n)
-                self.build_ticket(issue)
+                self.night.runner.open_tmp(n)
+                self.night.builder.build_ticket(issue)
             except Stopped:
                 pass  # Ctrl+C: stopped_by_you reports it
             except TicketStop as e:  # e.g. an agent run hit maxBudgetUsd
-                if not self.stopping:
-                    self.skip(n, reason_of(e))
+                if not self.night.stopping:
+                    self.night.skip(n, reason_of(e))
             except NightStop as e:  # a plain reason, e.g. a limit that resets too late
-                if not self.stopping:
-                    self.stop_night(reason_of(e), n)
+                if not self.night.stopping:
+                    self.night.stop_night(reason_of(e), n)
             except NetworkError as e:  # it outlasted its tries: this ticket only (#237)
-                if not self.stopping:
-                    self.skip(n, Reason("github", f"network error: {e}"))
+                if not self.night.stopping:
+                    self.night.skip(n, Reason("github", f"network error: {e}"))
             except Exception as e:  # any surprise stops the night, never silently skips
-                if not self.stopping:  # after Ctrl+C an error is its echo, not the ticket's
-                    self.stop_night(crash(f"#{n} error: {e}"), n)
+                if not self.night.stopping:  # after Ctrl+C an error is its echo, not the ticket's
+                    self.night.stop_night(crash(f"#{n} error: {e}"), n)
             finally:
-                self.close_tmp(n)
-                with self.lock:
+                self.night.runner.close_tmp(n)
+                with self.night.lock:
                     self.running.pop(n, None)
-                    getattr(self, "parked", set()).discard(n)
+                    self.parked.discard(n)
                 self.wake.set()
 
     @contextlib.contextmanager
@@ -217,16 +224,16 @@ class QueueMixin:
         """While a ticket's PR waits on CI its machine slot is free: the next ticket's agents
         run (#115). It stays parked after: only a fix or a rebase takes a slot back (take_slot);
         a merge or a stop is recorded at once, with no wait for the machine (#246)."""
-        if not isinstance(n, int) or not hasattr(self, "parked"):
+        if not isinstance(n, int):
             yield
             return
-        with self.lock:
+        with self.night.lock:
             self.parked.add(n)
         self.wake.set()  # the queue may start a ticket in the freed slot
         try:
             yield
         except BaseException:  # it ends here: no slot to take back
-            with self.lock:
+            with self.night.lock:
                 self.parked.discard(n)
             raise
 
@@ -234,19 +241,19 @@ class QueueMixin:
         """Wait until ticket `n`, parked, fits on the machine again as the queue would start it,
         keeping the solo rule; then it holds its slot. It goes ahead of any ticket not started
         yet. A ticket that isn't parked (the night's review fix) holds its place already."""
-        if n not in getattr(self, "parked", ()):
+        if n not in self.parked:
             return
-        with self.lock:
-            self.wanting = getattr(self, "wanting", set()) | {n}
+        with self.night.lock:
+            self.wanting.add(n)
         try:
             while True:
-                with self.lock:
-                    if fits(n, self.running, self.parked, self.cap):
+                with self.night.lock:
+                    if fits(n, self.running, self.parked, self.night.cap):
                         self.parked.discard(n)
                         return
-                if self.stopping:
+                if self.night.stopping:
                     raise Stopped
                 self.wake.wait(1)
         finally:
-            with self.lock:
+            with self.night.lock:
                 self.wanting.discard(n)

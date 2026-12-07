@@ -15,8 +15,8 @@ DONE = ("done",)  # the statuses that say its job is done; any other is the agen
 tidy = untouched  # nothing to put back after its agent, before the checks
 
 
-def brief(n, checks, log):
-    """The fix agent for `n` (a ticket, or "night" for the night review's fix) runs its skill on
+def brief(ticket, checks, log):
+    """The fix agent on `ticket` (one ticket's, or the night review's fix) runs its skill on
     the red `checks` (their names), with their failing `log` handed over."""
     return Brief(
         skill="ci-fix",
@@ -26,9 +26,9 @@ def brief(n, checks, log):
     )
 
 
-def verify(wt, before, answer):
-    """The facts behind the fix agent's answer, in the branch's worktree `wt`, where HEAD was
+def verify(ticket, before, answer):
+    """The facts behind the fix agent's answer, in the branch's worktree, where HEAD was
     at `before`: a problem (a Reason), or None. Done means it committed a fix to push."""
-    if not committed(wt, before):
+    if not committed(ticket.worktree, before):
         return Reason(KIND, f"the {NAME} said done but made no commits")
     return None

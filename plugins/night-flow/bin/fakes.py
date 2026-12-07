@@ -7,7 +7,6 @@ import os
 import subprocess
 import sys
 import tempfile
-import threading
 from pathlib import Path
 from unittest import mock
 
@@ -58,15 +57,14 @@ class patch_all:
 
 
 def bare_night():
-    """A Night without __init__ (no repo, no GitHub); each test sets what it needs. Its view
-    prints plain lines, as when piped."""
-    n = nf.Night.__new__(nf.Night)
+    """A Night of "o/r" with its folder in a new temp home (no network); each test sets what
+    else it needs. Its view prints plain lines, as when piped."""
+    home = Path(tempfile.mkdtemp())
+    sources = dict.fromkeys(nf.DEFAULTS, "default")  # where each of n.cfg's settings came from
+    with mock.patch.object(nf.Path, "home", lambda: home):
+        n = nf.Night("o/r", "2026-12-06", dict(nf.DEFAULTS), sources, list(nf.MERGE_METHODS))
     n.view = nf.View(live=False)
-    n.repo, n.methods, n.no_ci_wait = "o/r", list(nf.MERGE_METHODS), nf.NO_CI_WAIT
-    n.default = "main"
-    n.sources = dict.fromkeys(nf.DEFAULTS, "default")  # where each of n.cfg's settings came from
     n.github = nf.GitHub(log=lambda msg: n.log(msg, kind="github"))  # n.log: each test's own
-    n.lock = threading.Lock()
     return n
 
 
@@ -93,7 +91,6 @@ def fix_night(cap=nf.CAP, **cfg):
     n.cfg, n.cap = {**nf.DEFAULTS, **cfg}, cap
     n.date, n.base = "2026-12-06", "night/2026-12-06"
     n.log = lambda msg, *a, **k: None
-    n.gate_fixes, n.stopping = {}, False
     n.state = Path(tempfile.mkdtemp())
     return n
 

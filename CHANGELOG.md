@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.8.9
+
+- `Night` has no mixins: it keeps the night's state (log, notes, records, stops, Ctrl+C, a crash) and holds its parts as plain objects, each with every field set in its constructor: `runner` (AgentRunner: each `claude -p`, its temp folder, usage-limit waits), `queue` (Queue: which tickets start, their machine slots), `shipper` (Shipper: push, CI wait, fixes, merge), `builder` (TicketBuilder: one ticket to its PR) and `end` (NightEnd: the night's review, its fix and cleanup). No field is asked for with `hasattr` or `getattr` any more. Every step, and the shared runner, takes a `Ticket` record (number, worktree, branch, PR) instead of loose arguments; the live view's ticket row is now `BoardTicket`. No behaviour change (#308).
+
 ## 0.8.8
 
 - The night review and night fix agents are steps in `steps/` (`night_review`, `night_fix`), each with its brief, its answer schema and its verify, out of the role if-chain and the night-end code. Every agent now runs as a step, so the role if-chain (`run_role`, `role_problem`, `Night.role`) is gone. A brief can name what its skill runs on (`on`): the night's steps run theirs on the night's date. Each verify has direct tests. No behaviour change (#307).

@@ -274,7 +274,7 @@ def command(argv):  # noqa: C901, PLR0912
         night = start_night(latest_night(argv[2] if len(argv) > 2 else None))
         try:
             night.protection()
-            night.review()
+            night.end.review()
         except (KeyboardInterrupt, Stopped):
             return night.stopped_by_you()
         print(render_report(night.state))

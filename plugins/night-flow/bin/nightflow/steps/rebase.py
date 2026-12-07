@@ -13,22 +13,24 @@ SCHEMA = STATUS_SCHEMA  # its answer: a status and a message
 DONE = ("done",)  # the statuses that say its job is done; any other is the agent stopping
 
 
-def brief(n, branch, onto):
-    """The rebase agent for `n` (a ticket, or "night" for the night review's fix) runs its
-    skill to rebase `branch` onto `onto`."""
-    return Brief(skill="rebase", line=f"Rebase this branch ({branch}) onto {onto}.", handoffs={})
+def brief(ticket, onto):
+    """The rebase agent on `ticket` (one ticket's, or the night review's fix) runs its skill
+    to rebase the ticket's branch onto `onto`."""
+    line = f"Rebase this branch ({ticket.branch}) onto {onto}."
+    return Brief(skill="rebase", line=line, handoffs={})
 
 
-def tidy(wt):
-    """Right after the agent, before any check: a rebase it left unfinished in `wt` is aborted,
-    so the checks see the branch as it was and the next try starts clean."""
+def tidy(ticket):
+    """Right after the agent, before any check: a rebase it left unfinished in the ticket's
+    worktree is aborted, so the checks see the branch as it was and the next try starts clean."""
+    wt = ticket.worktree
     for d in ("rebase-merge", "rebase-apply"):
         if (wt / run("git", "rev-parse", "--git-path", d, cwd=wt)).exists():
             try_run("git", "rebase", "--abort", cwd=wt)
             return
 
 
-def verify(wt, before, answer):
+def verify(ticket, before, answer):
     """The facts behind the rebase agent's answer: none to check here. Whether the branch now
     sits on the night branch decides another try, in the ship code."""
     return None

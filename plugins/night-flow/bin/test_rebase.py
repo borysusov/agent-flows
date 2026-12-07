@@ -18,6 +18,7 @@ class RebaseVerify(unittest.TestCase):
     def setUp(self):
         identity(self)
         self.wt = Path(tempfile.mkdtemp())
+        self.ticket = nf.Ticket(1, self.wt, "ticket/1-x", None)
         git("init", "-q", cwd=self.wt)
         commit(self.wt, {"app.js": "x = 1\n", TEST: OLD_TEST}, "base")
         start = git("rev-parse", "HEAD", cwd=self.wt)
@@ -31,10 +32,10 @@ class RebaseVerify(unittest.TestCase):
 
     def test_its_answer_has_nothing_more_to_check(self):
         # whether the branch now sits on the night branch decides another try, in the ship
-        self.assertIsNone(rebase.verify(self.wt, self.before, DONE))
+        self.assertIsNone(rebase.verify(self.ticket, self.before, DONE))
 
     def test_its_brief_names_the_branch_and_what_it_goes_onto(self):
-        brief = rebase.brief(4, branch="ticket/4-x", onto="origin/night/x")
+        brief = rebase.brief(nf.Ticket(4, self.wt, "ticket/4-x", None), onto="origin/night/x")
         self.assertEqual(
             brief, nf.Brief("rebase", "Rebase this branch (ticket/4-x) onto origin/night/x.", {})
         )
@@ -55,8 +56,8 @@ class RebaseVerify(unittest.TestCase):
                 edit(wt)
             return answer or DONE
 
-        facts = {"branch": "ticket/1-x", "onto": "other"}
-        return nf.run_step(ask, rebase, 1, self.wt, tests=self.tests, facts=facts)
+        facts = {"onto": "other"}
+        return nf.run_step(ask, rebase, self.ticket, tests=self.tests, facts=facts)
 
     def conflict(self, wt):
         subprocess.run(["git", "rebase", "other"], cwd=wt, capture_output=True, check=False)

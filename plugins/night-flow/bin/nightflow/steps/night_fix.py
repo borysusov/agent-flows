@@ -17,7 +17,7 @@ DONE = ("done",)  # the statuses that say its job is done; any other is the agen
 tidy = untouched  # nothing to put back after its agent, before the checks
 
 
-def brief(n, date, base, findings, tests):
+def brief(ticket, date, base, findings, tests):
     """The night fix runs its skill on the night of `date`, with the review's `findings` of the
     night branch `base` numbered in a handoff, and the test writers' lines of tonight's tickets
     (`tests`), if any, that it may not change."""
@@ -27,9 +27,9 @@ def brief(n, date, base, findings, tests):
     return Brief(skill="fix", line="", handoffs=handoffs, on=date)
 
 
-def verify(wt, before, answer):
-    """The facts behind the fix agent's answer, in its branch's worktree `wt`, where HEAD was
+def verify(ticket, before, answer):
+    """The facts behind the fix agent's answer, in its branch's worktree, where HEAD was
     at `before`: a problem (a Reason), or None. Done means it committed a fix to ship."""
-    if not committed(wt, before):
+    if not committed(ticket.worktree, before):
         return Reason(KIND, f"the {NAME} said done but made no commits")
     return None

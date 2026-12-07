@@ -3,6 +3,7 @@
 import re
 import shutil
 
+from .agent_step import Ticket
 from .core import IMAGES, MAX_BODY, SPEC_FIELDS, TICKET_FIELDS, handoff
 from .errors import TicketStop
 from .issues import (
@@ -31,47 +32,51 @@ from .view import TAGS
 from .worktrees import copy_env_files, head, open_worktree, repo_top
 
 
-class BuildMixin:
+class TicketBuilder:
     """Building one ticket: its worktree, the test writer, the implementer, the ticket review, and its PR body."""
+
+    def __init__(self, night):
+        self.night = night  # its records, its GitHub and the parts a ticket runs on
 
     def build_ticket(self, issue):  # noqa: C901, PLR0915
         n = issue["number"]
         slug = re.sub(r"[^a-z0-9]+", "-", issue["title"].lower()).strip("-")[:40]
         branch = f"ticket/{n}-{slug}"
-        wt = self.state / "wt" / str(n)
-        cfg = ticket_cfg(self.cfg, issue["labels"])
+        wt = self.night.state / "wt" / str(n)
+        ticket = Ticket(n, wt, branch, None)
+        cfg = ticket_cfg(self.night.cfg, issue["labels"])
         setup = ticket_setup(cfg, issue["labels"])
         # recorded before it's assigned: a crash in between leaves a trace a resumed night clears
-        self.tickets.start(n, title=issue["title"], branch=branch, setup=setup)
-        self.view.doing("setting up its worktree")
-        self.github.gh("issue", "edit", str(n), "--add-assignee", "@me")
-        run("git", "fetch", "origin", self.base)
-        open_worktree(wt, self.state / "wt", "-B", branch, f"origin/{self.base}")
+        self.night.tickets.start(n, title=issue["title"], branch=branch, setup=setup)
+        self.night.view.doing("setting up its worktree")
+        self.night.github.gh("issue", "edit", str(n), "--add-assignee", "@me")
+        run("git", "fetch", "origin", self.night.base)
+        open_worktree(wt, self.night.state / "wt", "-B", branch, f"origin/{self.night.base}")
         unknown = unknown_labels(issue["labels"])
         if unknown:
-            self.note(
+            self.night.note(
                 f"#{n} ignoring unknown label(s): {', '.join(unknown)}", warn=True, kind="config"
             )
-        with self.view.lock:
-            self.view.tags[n] = [TAGS[x] for x in issue["labels"] if x in TAGS]
-        self.log(f"#{n} {setup_text(setup)}")
+        with self.night.view.lock:
+            self.night.view.tags[n] = [TAGS[x] for x in issue["labels"] if x in TAGS]
+        self.night.log(f"#{n} {setup_text(setup)}")
         changed = self.write_ticket(n, wt)
         if changed:
-            return self.skip(n, changed)
+            return self.night.skip(n, changed)
         setup_error = self.run_setup(wt)
         if setup_error:
-            return self.stop_night(Reason("setup", f"#{n} {setup_error}"), n)
+            return self.night.stop_night(Reason("setup", f"#{n} {setup_error}"), n)
         start = head(wt)
         if setup["tests"]:
             # 1. a test writer commits failing acceptance tests from the ticket alone (no code yet)
-            answer, problem = self.run_step(test_writer, n, wt, cfg=cfg)
+            answer, problem = self.night.runner.run_step(test_writer, ticket, cfg=cfg)
             if problem:
-                return self.skip(n, problem)
+                return self.night.skip(n, problem)
             if answer["status"] == test_writer.NO_TESTS:
                 # nothing a test can check, and the ticket marks every criterion by hand (its
                 # verify checked): the builder still runs, as with tests-off
-                self.note(f"#{n} no automated tests: criteria are by hand")
-                self.record(n, noTests=True)
+                self.night.note(f"#{n} no automated tests: criteria are by hand")
+                self.night.record(n, noTests=True)
                 (wt / handoff("no-test-writer")).write_text(
                     "The test writer found no criterion a test can check: every acceptance "
                     "criterion is by hand. Write no acceptance tests.\n"
@@ -82,7 +87,7 @@ class BuildMixin:
                 # its own lines, exactly: the only ones later agents may not change (#101)
                 tests = added_lines(wt, start)
                 # the review fix agent may not touch them either
-                self.record(n, tests=files, protected=tests)
+                self.night.record(n, tests=files, protected=tests)
                 (wt / handoff("protected-tests")).write_text(protected_md(tests))
         else:
             # the implementer writes the acceptance tests itself, so there are none to guard
@@ -92,17 +97,17 @@ class BuildMixin:
             tests = {}
         # 2. a separate implementer makes them pass, and may not touch the test writer's lines
         tests_head = head(wt)
-        out, problem = self.run_step(build, n, wt, cfg=cfg, tests=tests)
+        out, problem = self.night.runner.run_step(build, ticket, cfg=cfg, tests=tests)
         if problem:
-            return self.skip(n, problem)
+            return self.night.skip(n, problem)
         partial = (out.get("partial") or "").strip()
         if partial:
-            self.record(n, partial=partial)
+            self.night.record(n, partial=partial)
         self.changed_tests(n, wt, tests_head, tests, start)
-        reason = self.ticket_review(n, wt, tests)
+        reason = self.ticket_review(ticket, tests)
         if reason:
-            return self.skip(n, reason)
-        pr, reason = self.ship(
+            return self.night.skip(n, reason)
+        pr, reason = self.night.shipper.ship(
             n,
             wt,
             branch,
@@ -111,52 +116,53 @@ class BuildMixin:
                 n, wt, out["message"], self.changed_tests(n, wt, tests_head, tests, start), partial
             ),
             tests,
-            lambda pr: self.record(n, pr=pr),
+            lambda pr: self.night.record(n, pr=pr),
         )
         if reason:
-            return self.skip(n, reason)
+            return self.night.skip(n, reason)
         self.close_merged(n, pr, partial)
 
     def close_merged(self, n, pr, partial):
         """Ticket `n`'s PR merged: record it, log it, and close its issue (a partial one's
         stays open, with why)."""
-        if not self.tickets.merged(n):  # Ctrl+C stopped it first: a resumed night closes it
-            self.log(f"#{n} merged into {self.base}, but it stays {BY_YOU}")
+        if not self.night.tickets.merged(n):  # Ctrl+C stopped it first: a resumed night closes it
+            self.night.log(f"#{n} merged into {self.night.base}, but it stays {BY_YOU}")
             return
-        comment = self.signed(merged_comment(self.base, pr, partial))
+        comment = self.night.signed(merged_comment(self.night.base, pr, partial))
         if partial:  # its issue stays open, with why (#251)
-            self.github.gh("issue", "comment", str(n), "--body", comment, retry=False)
-            self.log(f"#{n} merged; partial, so its issue stays open")
+            self.night.github.gh("issue", "comment", str(n), "--body", comment, retry=False)
+            self.night.log(f"#{n} merged; partial, so its issue stays open")
             return
-        self.github.gh("issue", "close", str(n), "--comment", comment, retry=False)
-        self.log(f"#{n} merged")
+        self.night.github.gh("issue", "close", str(n), "--comment", comment, retry=False)
+        self.night.log(f"#{n} merged")
 
-    def ticket_review(self, n, wt, tests):
+    def ticket_review(self, ticket, tests):
         """A fresh review agent reads only this ticket's change. Its findings get one fix-agent
         run (none with maxFixTries 0), then a second review of those findings.
         Return a reason to stop the ticket (the findings that still stand), or None to ship."""
-        findings = self.reviewed(n, wt)
-        self.record(n, review=findings)
+        n, wt = ticket.number, ticket.worktree
+        findings = self.reviewed(ticket)
+        self.night.record(n, review=findings)
         if not findings:
             return None
-        if self.cfg["maxFixTries"] == 0:
+        if self.night.cfg["maxFixTries"] == 0:
             return Reason(
                 "review",
                 f"the ticket review found (no fix tries with maxFixTries 0): {numbered(findings)}",
             )
         (wt / handoff("review-findings")).write_text(findings_md(f"#{n}", findings))
-        self.note(
+        self.night.note(
             f"#{n} ticket review: {len(findings)} findings, one fix try; worst: "
             f"{cut(findings[0], 100)}"
         )
         what = "ticket review findings"
-        self.view.thread.trying = what  # the board shows "fix agent running (<what>)"
-        _, reason = self.run_step(review_fix, n, wt, tests=tests)
+        self.night.view.thread.trying = what  # the board shows "fix agent running (<what>)"
+        _, reason = self.night.runner.run_step(review_fix, ticket, tests=tests)
         if reason:
             return Reason(reason.kind, f"{what}; {reason}. The review found: {numbered(findings)}")
-        still = self.reviewed(n, wt)
+        still = self.reviewed(ticket)
         # kept: a later fix agent (CI, rebase) reads them as context for its own problem
-        self.record(n, reviewAfterFix=still)
+        self.night.record(n, reviewAfterFix=still)
         if still:
             return Reason(
                 "review",
@@ -164,17 +170,18 @@ class BuildMixin:
             )
         return None
 
-    def reviewed(self, n, wt):
+    def reviewed(self, ticket):
         """One /night-flow:ticket-review run on this ticket's diff; return its findings. With
         handoff("review-findings") in the worktree, it checks only whether those still stand."""
-        diff = run("git", "diff", f"origin/{self.base}...HEAD", cwd=wt)
+        wt = ticket.worktree
+        diff = run("git", "diff", f"origin/{self.night.base}...HEAD", cwd=wt)
         (wt / handoff("diff")).write_text(diff + "\n")
         stale, found = wt / handoff("stale-docs"), stale_docs(wt, diff)
         if found:
             stale.write_text(found)
         elif stale.exists():
             stale.unlink()
-        out, problem = self.run_step(ticket_review, n, wt)
+        out, problem = self.night.runner.run_step(ticket_review, ticket)
         if problem:
             raise TicketStop(problem)
         return out["findings"]
@@ -183,11 +190,13 @@ class BuildMixin:
         """Copy the git-ignored .env* files into a new worktree and run the config's `setup`
         there; return why it failed, or None."""
         copy_env_files(repo_top(), wt)
-        if not self.cfg["setup"]:
+        if not self.night.cfg["setup"]:
             return None
-        self.view.doing("running setup")
-        setup = self.cfg["setup"]
-        code, output = run_command(setup, wt, self.env(wt, setup=True), stopping=self.halted)
+        self.night.view.doing("running setup")
+        setup = self.night.cfg["setup"]
+        code, output = run_command(
+            setup, wt, self.night.runner.env(wt, setup=True), stopping=self.night.halted
+        )
         if code is None:  # it may hang on this ticket only: the night goes on (#223)
             raise TicketStop(Reason("setup", f"setup `{setup}` {ran_over()}"))
         if not code:
@@ -203,7 +212,7 @@ class BuildMixin:
         text = pr.read_text() if pr.is_file() else summary
         if len(text) > MAX_BODY:
             text = text[:MAX_BODY] + f"\n\n(cut at {MAX_BODY} characters)"
-        return ticket_body(n, self.base, text, images, changed, bool(partial))
+        return ticket_body(n, self.night.base, text, images, changed, bool(partial))
 
     def keep_images(self, n, wt):
         """Copy the agent's evidence files to the night folder (IMAGES/<n>/), where the report
@@ -216,7 +225,7 @@ class BuildMixin:
             else []
         )
         if files:
-            kept = self.state / IMAGES / str(n)
+            kept = self.night.state / IMAGES / str(n)
             kept.mkdir(parents=True, exist_ok=True)
             for f in files:
                 shutil.copyfile(f, kept / f.name)
@@ -239,9 +248,9 @@ class BuildMixin:
 
         extended = changed(start, since) if start and start != since else []
         files = extended + [f for f in changed(since, "HEAD") if f not in extended]
-        if files and files != self.results.get(str(n), {}).get("changedTests"):
-            self.note(f"#{n} changed existing tests: {', '.join(files)}")
-        self.record(n, changedTests=files)
+        if files and files != self.night.results.get(str(n), {}).get("changedTests"):
+            self.night.note(f"#{n} changed existing tests: {', '.join(files)}")
+        self.night.record(n, changedTests=files)
         note = wt / handoff("changed-tests")
         if files:
             note.write_text(
@@ -259,8 +268,8 @@ class BuildMixin:
     def write_ticket(self, n, wt):
         """Write the ticket for the agent into the worktree. Return a reason to stop if the
         issue text changed after tonight's snapshot (it was reviewed before, not after)."""
-        issue = self.github.json("issue", "view", str(n), "--json", TICKET_FIELDS)
-        was = self.snap.get("bodies", {}).get(str(n))
+        issue = self.night.github.json("issue", "view", str(n), "--json", TICKET_FIELDS)
+        was = self.night.snap.get("bodies", {}).get(str(n))
         if was and was != body_hash(issue["body"]):
             return Reason(
                 "edited", "the issue text changed after the night started; review it again"
@@ -268,13 +277,13 @@ class BuildMixin:
         (wt / handoff("ticket")).parent.mkdir(exist_ok=True)
         (wt / handoff("ticket")).write_text(ticket_markdown(issue))
         self.write_spec(wt, parent_number(issue))
-        (wt / handoff("tonight")).write_text(tonight_markdown(self.snap, n))
+        (wt / handoff("tonight")).write_text(tonight_markdown(self.night.snap, n))
         self.give_baseline(wt)
         return None
 
     def give_baseline(self, wt):
         """The default branch's failures before tonight, if any, into the worktree `wt`."""
-        found = self.state / ALREADY_FAILING
+        found = self.night.state / ALREADY_FAILING
         if found.is_file():
             (wt / handoff("already-failing")).parent.mkdir(exist_ok=True)
             (wt / handoff("already-failing")).write_text(found.read_text())
@@ -284,7 +293,7 @@ class BuildMixin:
         shared decisions (its latest trusted comment starting with NOTES_MARKER) as .night-flow/notes.md."""
         if not spec:
             return
-        issue = self.github.json("issue", "view", str(spec), "--json", SPEC_FIELDS)
+        issue = self.night.github.json("issue", "view", str(spec), "--json", SPEC_FIELDS)
         (wt / handoff("spec")).write_text(ticket_markdown(issue))
         notes = [c["body"] for c in trusted(issue) if is_notes(c)]
         if notes:
