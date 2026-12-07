@@ -65,7 +65,7 @@ class QueueMixin:
             if not may_start:
                 self.view.queue({})  # nothing more starts: no ticket is waiting for a slot
             if may_start and self.paused():
-                self.view.step(f"usage limit: no ticket starts before {self.paused_until:%H:%M}")
+                self.view.doing(f"usage limit: no ticket starts before {self.paused_until:%H:%M}")
             else:
                 self.view.done()
             # idle before the queue read: a ticket that ends during it may free a waiting one

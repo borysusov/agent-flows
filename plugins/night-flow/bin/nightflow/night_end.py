@@ -231,7 +231,7 @@ class EndMixin:
         with self.view.owner("night"):
             self.open_tmp("night")
             merged = self.tickets.numbers("merged")
-            self.view.step("setting up the review")
+            self.view.doing("setting up the review")
             run("git", "fetch", "origin", "--tags", self.base)
             exclude_night_folder()  # `review` on a clone where `start` never ran
             wt = self.state / "wt" / "review"

@@ -9,6 +9,7 @@ import threading
 import time
 
 from .agent_processes import RUN_MARK, stop_agent, stop_marked
+from .agent_step import run_step
 from .agents import Runner, run_role
 from .core import POLL, STATUS_SCHEMA, USAGE_MARGIN, handoff
 from .errors import NightStop, Stopped
@@ -39,27 +40,20 @@ class AgentsMixin:
         runner = Runner(self.cfg, self.agent_run, self.wait_for_usage, self.log, self.view.spend)
         return runner.ask(n, wt, prompt, kind, schema, cfg)
 
+    def run_step(self, step, n, wt, **kw):
+        """One agent run for `step` through the shared runner (see run_step()); return Outcome.
+        The follow-ups in its answer are kept for the report (#118)."""
+        known = before_run(self.state, self.lock, wt)
+        outcome = run_step(self.claude, step, n, wt, guard=self.broken, known=known, **kw)
+        keep_follow_ups(self.state, self.lock, n, step.ROLE, outcome.answer)
+        return outcome
+
     def role(self, role, n, wt, prompt, **kw):
         """One agent run for `role`, checked as run_role() says; return Outcome. The
         follow-ups in its answer are kept for the report (#118)."""
-        path = self.state / FOLLOW_UPS
-        md = wt / handoff("follow-ups")
-        with self.lock:
-            open_ = merged_follow_ups(json.loads(path.read_text()) if path.exists() else [])
-        if open_:  # the agent names in `resolved` those its change addressed (#249)
-            md.parent.mkdir(parents=True, exist_ok=True)
-            md.write_text("".join(f"- {follow_up_line(f)}\n" for f in open_))
-        elif md.exists():
-            md.unlink()
-        known = self.state / ALREADY_FAILING
-        known = known.read_text() if known.is_file() else ""
+        known = before_run(self.state, self.lock, wt)
         outcome = run_role(self.claude, role, n, wt, prompt, guard=self.broken, known=known, **kw)
-        found = [{"ticket": n, "role": role, "resolved": t} for t in resolved(outcome.answer)]
-        found += [{"ticket": n, "role": role, **f} for f in follow_ups(outcome.answer)]
-        if found:
-            with self.lock:
-                kept = json.loads(path.read_text()) if path.exists() else []
-                write_json(path, kept + found)
+        keep_follow_ups(self.state, self.lock, n, role, outcome.answer)
         return outcome
 
     def wait_for_usage(self, label, at):
@@ -98,7 +92,7 @@ class AgentsMixin:
         # the view's history keeps its time; a fix or rebase run says which try, for what
         trying = getattr(self.view.thread, "trying", None)
         self.view.thread.trying = None
-        self.view.step(f"{role(n, kind)} agent running" + (f" ({trying})" if trying else ""))
+        self.view.doing(f"{role(n, kind)} agent running" + (f" ({trying})" if trying else ""))
         tmp = self.tmp(n)
         tmp.mkdir(parents=True, exist_ok=True)
         stamp = datetime.datetime.now().strftime("%H%M%S")
@@ -135,11 +129,39 @@ class AgentsMixin:
             self.note(f"{who(n)} {kind} run left {left} process(es) running: stopped them")
         if self.stopping:
             raise Stopped
-        self.view.step(f"checking the {role(n, kind)} agent's work")
+        self.view.doing(f"checking the {role(n, kind)} agent's work")
         (self.state / "runs" / f"{n}-{kind}-{stamp}.json").write_text(
             with_wall_time(stdout or stderr, wall_ms)
         )
         return subprocess.CompletedProcess(cmd, p.returncode, stdout, stderr)
+
+
+def before_run(state, lock, wt):
+    """Before any agent run of the night in `state`: its open follow-ups into the worktree
+    `wt`, for the agent to name those its change addressed (#249). Return the checks already
+    failing on the default branch, for its prompt (#254)."""
+    path, md = state / FOLLOW_UPS, wt / handoff("follow-ups")
+    with lock:
+        open_ = merged_follow_ups(json.loads(path.read_text()) if path.exists() else [])
+    if open_:
+        md.parent.mkdir(parents=True, exist_ok=True)
+        md.write_text("".join(f"- {follow_up_line(f)}\n" for f in open_))
+    elif md.exists():
+        md.unlink()
+    known = state / ALREADY_FAILING
+    return known.read_text() if known.is_file() else ""
+
+
+def keep_follow_ups(state, lock, n, role, answer):
+    """The follow-ups an agent run for `role` on ticket `n` noted, and those it resolved, kept
+    in the night's `state` for the report (#118)."""
+    path = state / FOLLOW_UPS
+    found = [{"ticket": n, "role": role, "resolved": t} for t in resolved(answer)]
+    found += [{"ticket": n, "role": role, **f} for f in follow_ups(answer)]
+    if found:
+        with lock:
+            kept = json.loads(path.read_text()) if path.exists() else []
+            write_json(path, kept + found)
 
 
 def with_wall_time(text, wall_ms):

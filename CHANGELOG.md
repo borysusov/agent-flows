@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.8.5
+
+- The step shape, on the test writer: a shared runner (`agent_step.py`) runs a step's agent and checks its work, and the test writer is the first step in the new `steps/` folder, with its brief, its answer schema and its verify, out of the role if-chain. Its verify has direct tests. The board's `Step` is now `Doing`, so "step" means one thing. No behaviour change (#304).
+
 ## 0.8.4
 
 - The core module holds only the shared constants; errors, running commands and short text each have their own module. The workspace module is split into worktrees, the test guard (`protected_lines`), the night folders and the agent processes. Their tests moved out of the big test file into a test file per module, beside a small `fakes.py` of shared test helpers. No behaviour change (#303).

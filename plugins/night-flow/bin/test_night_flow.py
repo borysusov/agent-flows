@@ -895,15 +895,6 @@ class Roles(unittest.TestCase):
         self.assertEqual(problem.kind, "review")
         self.assertIn("the night review committed; it may only read the code", str(problem))
 
-    def test_a_test_writer_that_leaves_edits_uncommitted_stops(self):
-        def edit(wt):
-            commit(wt, {"test/b.test.js": "it('b')\n"}, "test: more")
-            (wt / "app.js").write_text("x = 9\n")
-
-        problem = self.role("tests", edit).problem
-        self.assertIn("the test writer left changes it didn't commit", str(problem))
-        self.assertIn("app.js", str(problem))
-
     def test_a_test_moved_unchanged_passes(self):
         def move(wt):
             (wt / self.TEST).write_text(OLD_TEST)
@@ -2650,7 +2641,7 @@ class LiveView(unittest.TestCase):
             nf.Agent(8, "review", 520.0, None),
             nf.Agent("night", "review", 400.0, None),
         ]
-        S = nf.Step
+        S = nf.Doing
         steps = {
             4: S("rebasing onto night/2026-12-06", 600.0),  # its fix agent runs: that line wins
             12: S("waiting for CI on PR 31", 520.0),
@@ -2707,11 +2698,11 @@ class LiveView(unittest.TestCase):
     def test_a_step_keeps_its_time_until_it_changes_and_each_thread_has_its_own(self):
         v, t = self.view()
         v.thread.key = 3
-        v.step("waiting for CI on PR 9")
+        v.doing("waiting for CI on PR 9")
         t[0] = 160.0
-        v.step("waiting for CI on PR 9")
+        v.doing("waiting for CI on PR 9")
         other = threading.Thread(
-            target=lambda: (setattr(v.thread, "key", 4), v.step("running setup"))
+            target=lambda: (setattr(v.thread, "key", 4), v.doing("running setup"))
         )
         other.start()
         other.join()
@@ -2719,7 +2710,7 @@ class LiveView(unittest.TestCase):
         self.assertEqual(
             v.lines([]), ["#3 waiting for CI on PR 9 (2 min)", "#4 running setup (1 min)"]
         )
-        v.step("merging PR 9")
+        v.doing("merging PR 9")
         self.assertEqual(v.lines([])[0], "#3 merging PR 9 (0 s)")
         v.done()
         self.assertEqual(v.lines([]), ["#4 running setup (1 min)"])
@@ -2727,14 +2718,14 @@ class LiveView(unittest.TestCase):
     def test_a_tickets_line_goes_when_its_thread_ends_it(self):
         v, _ = self.view()
         with v.owner(3):
-            v.step("running setup")
+            v.doing("running setup")
             self.assertEqual(v.lines([]), ["#3 running setup (0 s)"])
         self.assertEqual((v.lines([]), v.key()), ([], "queue"))
 
     def test_a_github_wait_shows_on_its_ticket_then_the_step_comes_back(self):
         v, t = self.view()
         v.thread.key = 3
-        v.step("waiting for CI on PR 9")
+        v.doing("waiting for CI on PR 9")
         seen = []
 
         def pause(seconds):
@@ -2881,7 +2872,7 @@ class LiveView(unittest.TestCase):
         n.view = nf.View(live=live, style=nf.Style())
         n.snap = {"tickets": [5], "titles": {"5": "Search"}}
         n.view.thread.key = 5
-        n.view.step("waiting for CI on PR 9")
+        n.view.doing("waiting for CI on PR 9")
         return n
 
     def beat(self, n):
@@ -2921,7 +2912,7 @@ PR = "https://github.com/o/app/pull/"
 
 def fake_board(others=(), stops=()):
     """A night with a ticket in each state, listed out of order."""
-    S, T = nf.Step, nf.Ticket
+    S, T = nf.Doing, nf.Ticket
     tickets = (
         T(12, "Fix totals", "stopped", took=540, cost=0.8, reason="agent says question:\nWhich?"),
         T(16, "Weekly goals", "queued"),
@@ -2937,7 +2928,7 @@ def fake_board(others=(), stops=()):
                 ("checking the tests agent's work", 2),
                 ("tests agent running", 220),
             ),
-            step=S("build agent running", 655.0),
+            doing=S("build agent running", 655.0),
         ),
         T(11, "Login page", "merged", pr=PR + "31", took=840, cost=2.1),
         T(15, "Dark mode", "waiting", wait=S("waiting for a lane (lane:ui)", 300.0)),
@@ -2947,7 +2938,7 @@ def fake_board(others=(), stops=()):
             "running",
             pr=PR + "41",
             started=0.0,
-            step=S("merging PR 41", 690.0),
+            doing=S("merging PR 41", 690.0),
         ),
     )
     return nf.Board(
@@ -2995,7 +2986,7 @@ class Board(unittest.TestCase):
 
     def test_the_night_review_and_a_night_stop_show_under_the_header(self):
         b = fake_board(
-            others=(("night", nf.Step("review agent running", 690.0)),),
+            others=(("night", nf.Doing("review agent running", 690.0)),),
             stops=("new issue(s) created during the night: #20",),
         )
         rows = nf.board_rows(b, 720.0, nf.Style(), 100)
@@ -3124,9 +3115,9 @@ class Board(unittest.TestCase):
             n.agents = {7: nf.Agent(3, "build", 50.0, None)}
             n.view.queue({4: "waiting for a free slot"})
             with n.view.owner(3):
-                n.view.step("running setup")
+                n.view.doing("running setup")
                 t[0] = 40.0
-                n.view.step("tests agent running")
+                n.view.doing("tests agent running")
                 n.view.spend(3, 1.5)
                 n.view.spend(3, "n/a")
                 t[0] = 100.0
@@ -3138,15 +3129,15 @@ class Board(unittest.TestCase):
         )
         three = b.tickets[2]
         self.assertEqual(
-            (three.step, three.done, three.cost, three.started),
-            (nf.Step("build agent running", 50.0), (("running setup", 40.0),), 1.5, 0.0),
+            (three.doing, three.done, three.cost, three.started),
+            (nf.Doing("build agent running", 50.0), (("running setup", 40.0),), 1.5, 0.0),
         )
         self.assertEqual((b.tickets[0].title, b.cost, b.took, b.total), ("One", 1.5, 100.0, 6))
 
     def test_step_names_in_the_view(self):
         self.assertEqual(
             [
-                nf.short_step(x)
+                nf.short_name(x)
                 for x in (
                     "ticket review agent running",
                     "review agent running",
@@ -3224,13 +3215,13 @@ class EveryStateOnTheBoard(unittest.TestCase):
         self.assertIn("⊘ #16 Goals  won't run tonight: #12 stopped", self.board((t,)))
 
     def test_waits_fix_tries_and_notes_under_a_running_ticket(self):
-        step = nf.Step("fix agent running (1/2: CI red (e2e))", 700.0)
+        step = nf.Doing("fix agent running (1/2: CI red (e2e))", 700.0)
         notes = (
             ("ticket review: 3 findings, one fix try; worst: sum.js:3 off by one", False),
             ("CI red (e2e), fix try 1/2", False),
             ("merge refused: Required approving review", True),
         )
-        t = nf.Ticket(14, "Search", "running", started=0.0, step=step, notes=notes)
+        t = nf.Ticket(14, "Search", "running", started=0.0, doing=step, notes=notes)
         rows = self.board((t,))
         self.assertIn("    ⠋ fix 1/2: CI red (e2e)        20s", rows)
         self.assertEqual(
@@ -3241,7 +3232,7 @@ class EveryStateOnTheBoard(unittest.TestCase):
             "usage limit, retrying at 05:00",
             "GitHub rate limit, retrying at 04:10",
         ):
-            t = nf.Ticket(14, "Search", "running", started=0.0, step=nf.Step(text, 700.0))
+            t = nf.Ticket(14, "Search", "running", started=0.0, doing=nf.Doing(text, 700.0))
             self.assertIn(text, "\n".join(self.board((t,))))
 
     def test_a_merged_ticket_keeps_its_warnings(self):
@@ -3278,7 +3269,7 @@ class EveryStateOnTheBoard(unittest.TestCase):
         n.log = lambda *a, **k: None
         with n.view.owner(3):
             n.note("#3 CI red (lint), fix try 1/2")
-            n.view.step("running setup")
+            n.view.doing("running setup")
             n.running = {3: "default"}
             board = n.board()
         self.assertEqual(board.tickets[0].notes, (("CI red (lint), fix try 1/2", False),))
@@ -7476,7 +7467,7 @@ class FollowUps(unittest.TestCase):
     def test_followups_is_optional_and_validated(self):
         props = nf.STATUS_SCHEMA["properties"]
         self.assertEqual(props["followUps"]["items"]["required"], ["title", "why"])
-        schemas = (nf.REVIEW_SCHEMA, nf.NIGHT_REVIEW_SCHEMA, nf.FIX_SCHEMA, nf.TESTS_SCHEMA)
+        schemas = (nf.REVIEW_SCHEMA, nf.NIGHT_REVIEW_SCHEMA, nf.FIX_SCHEMA, nf.test_writer.SCHEMA)
         for schema in (*schemas, nf.STATUS_SCHEMA):
             self.assertIn("followUps", schema["properties"])
             self.assertNotIn("followUps", schema["required"])

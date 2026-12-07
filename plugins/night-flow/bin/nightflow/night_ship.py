@@ -47,7 +47,7 @@ class ShipMixin:
             reason = self.foreign_push(branch, pr, own)
             if reason:
                 return pr, reason
-            self.view.step("pushing" if pr else "pushing and opening its PR")
+            self.view.doing("pushing" if pr else "pushing and opening its PR")
             run("git", "push", "--force-with-lease", "origin", f"HEAD:refs/heads/{branch}", cwd=wt)
             pushed = run("git", "rev-parse", "HEAD", cwd=wt)
             if pushed:
@@ -209,7 +209,7 @@ class ShipMixin:
         budget (maxFixTries rebase tries, twice maxFixTries in all), each checked like a fix agent:
         a changed line of the test writer's stops at once. Return a reason to stop the ticket,
         or None once the branch sits on the night branch."""
-        self.view.step(f"rebasing onto {self.base}")
+        self.view.doing(f"rebasing onto {self.base}")
         run("git", "fetch", "origin", self.base)
         onto = f"origin/{self.base}"
         if try_run("git", "rebase", onto, cwd=wt).returncode == 0:
@@ -293,5 +293,5 @@ class ShipMixin:
                 if action[0] == "done":
                     return action[1], action[2]
             outside = ", ".join(f"{c} {b}" for c, b in shown)
-            self.view.step(state["step"] + (f" (not gating: {outside})" if outside else ""))
+            self.view.doing(state["doing"] + (f" (not gating: {outside})" if outside else ""))
             pause(POLL)

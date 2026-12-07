@@ -8,7 +8,6 @@ import re
 from .core import (
     MONTHS,
     NO_CREDIT,
-    NO_TESTS,
     PLUGIN,
     STATUS_SCHEMA,
     TEST_WRONG,
@@ -47,6 +46,12 @@ elsewhere, a cleanup)? Don't do it, and don't make it a finding: put it in `foll
 with `title` (a short issue title) and `why` (one line). The morning review offers to file \
 each one. If your commits addressed one listed in `.night-flow/follow-ups.md`, put its title \
 in `resolved`."""
+
+
+def with_rules(prompt, known=""):
+    """An agent's prompt with the rules every night agent shares, then `known`: the checks
+    already failing on the default branch (#254), if any."""
+    return f"{prompt}\n\n{NIGHT_RULES}" + (f"\n\n{known.strip()}" if known else "")
 
 
 def agent_cmd(cfg, prompt, kind, wt, schema=STATUS_SCHEMA):
@@ -143,7 +148,6 @@ REVIEWERS = ("ticket-review", "night-review")  # roles that may only read the co
 
 
 ROLE_NAMES = {
-    "tests": "test writer",
     "build": "implementer",
     "fix": "fix agent",
     "rebase": "rebase agent",
@@ -184,8 +188,9 @@ def run_role(  # noqa: PLR0913
     limit, Ctrl+C or a crash still raises from `ask`. `known` lists the checks already failing
     on the default branch (#254), after the rules."""
     before = head(wt)
-    prompt = f"{prompt}\n\n{NIGHT_RULES}" + (f"\n\n{known.strip()}" if known else "")
-    answer = ask(n, wt, prompt, role, schema=schema, **({"cfg": cfg} if cfg else {}))
+    answer = ask(
+        n, wt, with_rules(prompt, known), role, schema=schema, **({"cfg": cfg} if cfg else {})
+    )
     problem = role_problem(role, wt, before, answer, tests or {}, what, kind, may_skip, guard)
     return Outcome(answer, problem)
 
@@ -210,22 +215,15 @@ def role_problem(role, wt, before, answer, tests, what, kind, may_skip, guard): 
         return Reason("tests-changed", f"{lead}the {name} changed the acceptance tests: {changed}")
     if status == TEST_WRONG:
         return Reason("test-wrong", f"{lead}the {name} says a test is wrong: {message}")
-    if status != "done" and not (role == "tests" and status == NO_TESTS):
+    if status != "done":
         return Reason(kind, f"{lead}the {name} says {status}: {message}")
-    if status == "done" and role in ("tests", "build", "fix") and not committed(wt, before):
+    if role in ("build", "fix") and not committed(wt, before):
         if role == "fix" and may_skip:
             return None
         return Reason(
             kind if role == "fix" else "no-change",
             f"{lead}the {name} said done but made no commits",
         )
-    if role == "tests":
-        left = run("git", "status", "--porcelain", "--untracked-files=no", cwd=wt)
-        if left:
-            return Reason(
-                "no-change",
-                f"{lead}the test writer left changes it didn't commit: {cut(left, 200)}",
-            )
     return None
 
 

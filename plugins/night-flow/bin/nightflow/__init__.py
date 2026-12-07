@@ -1,6 +1,7 @@
 """The night-flow modules, lowest first; `bin/night-flow` runs nightflow.cli.main."""
 
 from .agent_processes import *  # noqa: F403
+from .agent_step import *  # noqa: F403
 from .agents import *  # noqa: F403
 from .cli import *  # noqa: F403
 from .core import *  # noqa: F403
@@ -26,6 +27,7 @@ from .report_html import *  # noqa: F403
 from .settings import *  # noqa: F403
 from .shipping import *  # noqa: F403
 from .stale_docs import *  # noqa: F403
+from .steps import test_writer as test_writer  # each step is a module: nf.test_writer.verify
 from .text import *  # noqa: F403
 from .tickets import *  # noqa: F403
 from .view import *  # noqa: F403
