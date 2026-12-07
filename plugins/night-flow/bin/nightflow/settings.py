@@ -92,11 +92,13 @@ def lockfile_setup(top):
 
 
 def with_pytest(cmd, top):
-    """A Python install plus pytest when pytest runs the repo's tests (a Python config and a
-    tests folder): a project's requirements or package often leave it out (#181, #224)."""
+    """A Python install plus pytest when pytest runs the repo's tests (a tests folder, and a
+    Python config or test_*.py / *_test.py files in it): a project's requirements or package
+    often leave it out (#181, #224, #240)."""
     py = any((top / f).is_file() for f in PY_CONFIGS)
-    tests = any((top / d).is_dir() for d in ("tests", "test"))
-    return cmd + " pytest" if py and tests else cmd
+    dirs = [top / d for d in ("tests", "test") if (top / d).is_dir()]
+    named = any(next(d.rglob(g), None) for d in dirs for g in ("test_*.py", "*_test.py"))
+    return cmd + " pytest" if dirs and (py or named) else cmd
 
 
 def pyproject_install(cmd, top):
