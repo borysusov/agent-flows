@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.7.7
+
+- The night's report no longer lists the night's own commits with a subject over 70 characters as a person's: their full subject is rebuilt from GitHub's cut headline and body (#247).
+
 ## 0.7.6
 
 - The ticket skill has two rules: a removal also updates the docs and tests that name it and tests that it's gone; a bug that won't reproduce is still traced in the code, not only instrumented (#261).
