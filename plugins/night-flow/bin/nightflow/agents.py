@@ -7,6 +7,7 @@ import re
 
 from .core import (
     MONTHS,
+    NO_CREDIT,
     NO_TESTS,
     PLUGIN,
     STATUS_SCHEMA,
@@ -272,6 +273,7 @@ class Runner:
         to handle. claude -p itself failing:
         - maxBudgetUsd hit: TicketStop, only this ticket (or the review, or its fix) stops;
         - the usage limit: wait for its reset and run it again, or NightStop if that's too late;
+        - out of credit (#241): NightStop at once;
         - anything else (a crash, the network, an API error): run once more after AGENT_RETRY;
           a second failure is a TicketStop, or a NightStop when claude is signed out (#183)."""
         cmd = agent_cmd(cfg or self.cfg, prompt, kind, wt, schema)
@@ -304,6 +306,14 @@ class Runner:
                     )
                 if not hit_usage_limit(data):
                     error = f"claude -p failed: {run_text(data).strip()[-500:]}"
+            if NO_CREDIT.search(run_text(data)):  # no second try: credit won't come back
+                raise NightStop(
+                    Reason(
+                        "agent-error",
+                        "claude -p is out of credit: add credit to the API key's organization "
+                        f"(Billing in the Claude Console), then start again ({cut(run_text(data).strip(), 200)})",
+                    )
+                )
             if error:
                 self.failed(n, kind, error, failed)
                 failed = True

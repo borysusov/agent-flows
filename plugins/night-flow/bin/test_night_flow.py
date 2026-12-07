@@ -5751,6 +5751,15 @@ BUDGET = {
     "total_cost_usd": 0.0079602,
 }
 
+# an API key with no credit left: Claude Code's message for the API's billing error (2.1)
+NO_CREDIT = {
+    "type": "result",
+    "subtype": "success",
+    "is_error": True,
+    "result": "Credit balance is too low",
+    "total_cost_usd": 0,
+}
+
 
 def agent_printing(*outputs, code=1):
     """A fake claude -p that prints the next of `outputs` (as JSON) on each run."""
@@ -5827,6 +5836,36 @@ class BudgetCap(unittest.TestCase):
         self.assertEqual(paused, [nf.AGENT_RETRY])  # it ran once more first
         self.assertIn("Not logged in", str(e.exception))
         self.assertEqual(nf.reason_of(e.exception).kind, "agent-error")
+
+    def test_out_of_credit_stops_the_night_after_the_first_ticket(self):
+        # #241: the API key has no credit left, so no ticket can run: one stop, not one per ticket
+        n = Terminal.night(Terminal(), [1, 2, 3])
+        n.base = "night/2026-12-07"
+        started = []
+        build = n.build_ticket
+
+        def build_ticket(i):  # the real one records the ticket as started before any agent runs
+            started.append(i["number"])
+            n.tickets.start(i["number"])
+            build(i)
+
+        n.build_ticket = build_ticket
+        paused = []
+        with (
+            patch_all("agent_cmd", agent_printing(NO_CREDIT)),
+            patch_all("pause", paused.append),
+            patch_all("gh", mock.Mock(return_value="")),
+            patch_all("gh_json", lambda *a, **k: []),
+            patch_all("render_report", lambda state: ""),
+            patch_all("POLL", 0.02),
+        ):
+            n.run()
+        self.assertEqual(started, [1])
+        self.assertEqual(paused, [])  # no second try: credit doesn't come back by itself
+        self.assertEqual(len(n.stops), 1)
+        self.assertIn("out of credit", n.stops[0])
+        self.assertIn("Credit balance is too low", n.stops[0])
+        self.assertEqual(n.results["1"]["status"], "stopped")
 
 
 # a usage-limit refusal, in the shape claude -p 2.1 documents: api_error and rate_limit_info
