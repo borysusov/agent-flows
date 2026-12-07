@@ -442,6 +442,10 @@ def warning_lines(base, default, workflows, run_cmd, platform=sys.platform, whic
     return out
 
 
+# advice for the owner, not a problem: the report lists no gap for it (#227)
+LAPTOP = "a laptop: keep the lid open and the charger in (a closed lid sleeps it all night)"
+
+
 def laptop_problem(platform, run_cmd):
     """A Mac with a battery (`pmset -g batt`): caffeinate can't stop a closed lid's sleep, and
     a night cut off by it doesn't continue on its own (#185)."""
@@ -453,7 +457,7 @@ def laptop_problem(platform, run_cmd):
         return None
     if "InternalBattery" not in batt:
         return None
-    return "a laptop: keep the lid open and the charger in (a closed lid sleeps it all night)"
+    return LAPTOP
 
 
 def night_prs(default, github=PLAIN):

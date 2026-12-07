@@ -40,6 +40,7 @@ from .night_queue import QueueMixin
 from .night_ship import ShipMixin
 from .nightfiles import follow_up_line, merged_follow_ups, read_night, read_runs
 from .preflight import (
+    LAPTOP,
     branch_line,
     branch_state,
     night_prs,
@@ -197,7 +198,7 @@ class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):
             run,
         )
         for line in found.warnings:
-            self.warn(f"WARNING: {line}", kind="config")
+            self.warn(f"WARNING: {line}", kind=None if line == LAPTOP else "config")
         if found.stops:
             sys.exit("\n".join(f"STOP: {line}" for line in found.stops))
         self.ci = bool(found.workflows or self.cfg["requiredChecks"])  # else the tests here decide

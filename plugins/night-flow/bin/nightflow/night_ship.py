@@ -182,7 +182,7 @@ class ShipMixin:
             if not error:
                 return "merged", None
             tries += 1
-            self.note(f"{pr} merge refused: {error}", warn=True, kind="unmerged")
+            self.merge_refused(pr, error)
             if UNMERGEABLE.search(error):
                 return "conflict", None
             if not MOVED.search(error) or tries >= MERGE_TRIES or clock() - start >= STALL_LIMIT:
@@ -190,6 +190,12 @@ class ShipMixin:
                     "unmerged", f"{pr} not merged: GitHub refused the merge: {error}"
                 )
             pause(POLL)
+
+    def merge_refused(self, pr, error):
+        """Log GitHub's refusal. One that calls the PR not mergeable is a conflict, which the
+        rebase that follows logs and handles: no gap of its own (#227)."""
+        kind = None if UNMERGEABLE.search(error) else "unmerged"
+        self.note(f"{pr} merge refused: {error}", warn=True, kind=kind)
 
     def merge(self, pr, sha):
         """Merge the PR, only if its head is still `sha`, by the first method the repo allows
@@ -388,7 +394,7 @@ class ShipMixin:
                     return "stop", edited
                 refused = self.merge(pr, action[1])
                 if refused:
-                    self.note(f"{pr} merge refused: {refused}", warn=True, kind="unmerged")
+                    self.merge_refused(pr, refused)
                 state, action = merge_result(state, refused, pr)
                 if action[0] == "done":
                     return action[1], action[2]
