@@ -2,7 +2,6 @@
 
 import re
 
-from .core import handoff
 from .nightfiles import follow_up_line, merged_follow_ups, read_night
 from .preflight import branch_line
 from .report_gaps import gap_lines, gaps
@@ -123,16 +122,6 @@ def render_report(state):  # noqa: C901, PLR0912, PLR0915
 def cell(text, n=120):
     """A table cell: one line, no pipe, at most `n` characters."""
     return cut(str(text), n).replace("|", "\\|") or "-"
-
-
-def seen_review(wt):
-    """For a fix or rebase agent's prompt: where the ticket review's findings are, if it ran."""
-    if not (wt / handoff("review-findings")).exists():
-        return ""
-    return (
-        f" The ticket review's findings are in {handoff('review-findings')}, for context: the branch "
-        "already passed a second review of them."
-    )
 
 
 PROOF = re.compile(r"\S+:\d+")  # a file and line, as in `config.js:42`
