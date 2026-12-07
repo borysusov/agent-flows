@@ -2032,6 +2032,29 @@ class LaptopConfig(unittest.TestCase):
             out,
         )
 
+    def test_a_requirements_repo_with_only_pytest_style_tests_gets_pytest_in_its_venv(self):
+        # #240: no pytest config, but tests/test_*.py files mean pytest runs them
+        (self.top / "requirements.txt").write_text("requests\n")
+        (self.top / "tests").mkdir()
+        (self.top / "tests" / "test_x.py").write_text("def test_x():\n    pass\n")
+        out = self.config("config")
+        self.assertIn(
+            'setup           "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt '
+            'pytest"  (requirements.txt)',
+            out,
+        )
+
+    def test_a_requirements_repo_with_an_empty_tests_folder_gets_no_pytest(self):
+        (self.top / "requirements.txt").write_text("requests\n")
+        (self.top / "test").mkdir()
+        (self.top / "test" / "helpers.py").write_text("")
+        out = self.config("config")
+        self.assertIn(
+            'setup           "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt"'
+            "  (requirements.txt)",
+            out,
+        )
+
     def config(self, *args, rules=("test",)):
         """`night-flow <args>` on the fake repo and home, GitHub's ruleset requiring `rules`;
         return what it prints."""

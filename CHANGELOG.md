@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.7.24
+
+- A Python repo with only `requirements*.txt` and a `tests/` (or `test/`) folder holding `test_*.py` or `*_test.py` files gets pytest in its detected venv setup, so build agents can run its fast tests without a pytest config (#240).
+
 ## 0.7.22
 
 - A ticket's merge is recorded when its CI wait sees it: the merge is logged, its issue closed and the board updated at once, not after a machine slot frees (up to a solo ticket's whole build). Only a CI fix or a rebase waits for the machine, and the report times the ticket to its merge (#246).
