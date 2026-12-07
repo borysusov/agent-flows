@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.7.5
+
+- The test writer extends an existing test that covers a criterion's area instead of adding a near-copy; the PR lists it under "Changed existing tests", and the guard protects only the lines it added (#253).
+
 ## 0.7.4
 
 - The ticket review reviews the code only; the build agent writes the PR text by the repo's PR rules (#255).
