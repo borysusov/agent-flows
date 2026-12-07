@@ -96,8 +96,7 @@ def queue_gaps(t):
     tonight's that didn't merge (its own gap says why) or the night ended early."""
     tonight = set(t.snap["tickets"])
     reasons = t.night.get("notReady", {})
-    early = t.night.get("stops") or t.night.get("deadlinePassed")
-    early = early or any(v.get("status") == "running" for v in t.results.values())
+    early = t.night.get("stops") or any(v.get("status") == "running" for v in t.results.values())
     for n in t.snap["tickets"]:
         why = reasons.get(str(n))
         blockers = {int(b) for b in re.findall(r"#(\d+)", why or "")}

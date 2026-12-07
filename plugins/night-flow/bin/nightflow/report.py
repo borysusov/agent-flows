@@ -58,10 +58,9 @@ def render_report(state):
             lines.append("")
     rest = [n for n in snap["tickets"] if str(n) not in results]
     if rest:
-        why = ": deadline" if night.get("deadlinePassed") else ""
         reasons = night.get("notReady", {})
         lines += [
-            f"## Not started{why} ({len(rest)})",
+            f"## Not started ({len(rest)})",
             "- "
             + ", ".join(
                 f"#{n}" + (f" ({reasons[str(n)]})" if str(n) in reasons else "") for n in rest

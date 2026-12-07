@@ -18,6 +18,7 @@ from .core import (
     SONNET,
     STOP_LABEL,
     TESTS_OFF,
+    TONIGHT,
 )
 
 
@@ -34,9 +35,6 @@ def config_error(cfg):
     for key in DROPPED:
         if key in cfg:
             return dropped_error(key)
-    cap = cfg["cap"]
-    if type(cap) is not int or cap < 1:
-        return '"cap" must be a whole number, 1 or more'
     if not (isinstance(cfg["model"], str) and cfg["model"]):
         return '"model" must be a model name, like "claude-opus-5-5"'
     budget = cfg["maxBudgetUsd"]
@@ -45,35 +43,13 @@ def config_error(cfg):
     tries = cfg["maxFixTries"]
     if type(tries) is not int or tries < 0:  # not isinstance: True is an int too
         return '"maxFixTries" must be a whole number, 0 or more'
-    if not isinstance(cfg["ticketReview"], bool):
-        return '"ticketReview" must be true or false'
     checks = cfg["requiredChecks"]
     if checks is not None and not (
         isinstance(checks, list) and all(isinstance(c, str) and c for c in checks)
     ):
         return '"requiredChecks" must be a list of check names, like ["test"], or null'
-    copy = cfg["copyFiles"]
-    if not (isinstance(copy, list) and all(isinstance(c, str) and c for c in copy)):
-        return '"copyFiles" must be a list of paths, like [".env"]'
-    if any(Path(c).is_absolute() or ".." in Path(c).parts for c in copy):
-        return '"copyFiles" paths must be inside the repo, like [".env"], not absolute or with ..'
-    line = cfg["attribution"]
-    if line is not None and not (isinstance(line, str) and line.strip() and "\n" not in line):
-        return '"attribution" must be one line of text, or null for night-flow\'s own'
-    names = cfg["portEnv"]
-    if not (
-        isinstance(names, list)
-        and all(isinstance(x, str) and re.fullmatch(r"[A-Z_][A-Z0-9_]*", x) for x in names)
-    ):
-        return '"portEnv" must be a list of variable names, like ["PORT"]'
-    for key in ("setup", "label"):
-        if not isinstance(cfg[key], str) or (key == "label" and not cfg[key]):
-            return f'"{key}" must be a string'
-    deadline = cfg["deadline"]
-    if deadline is not None and not (
-        isinstance(deadline, str) and re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", deadline)
-    ):
-        return '"deadline" must be a time like "07:00"'
+    if not isinstance(cfg["setup"], str):
+        return '"setup" must be a string'
     return None
 
 
@@ -86,7 +62,7 @@ def read_config(path):
     except (OSError, ValueError) as e:  # a folder, not UTF-8, not JSON
         sys.exit(f"night-flow: {path}: can't read it as JSON: {e}")
     if not isinstance(data, dict):
-        sys.exit(f'night-flow: {path}: must be a JSON object, like {{"cap": 2}}')
+        sys.exit(f'night-flow: {path}: must be a JSON object, like {{"maxFixTries": 1}}')
     return data
 
 
@@ -96,30 +72,6 @@ def repo_dir(home, repo):
 
 
 PY_CONFIGS = ("pyproject.toml", "pytest.ini", "setup.cfg", "setup.py", "tox.ini")
-
-
-E2E_CONFIGS = ("playwright.config.", "cypress.config.")  # at the repo's root, any extension
-FIXED_PORT = re.compile(
-    r"(?:localhost|127\.0\.0\.1|0\.0\.0\.0):(\d{2,5})\b|\bport\s*[:=]\s*(\d{2,5})\b"
-)
-
-
-def e2e_ports(top):
-    """The fixed ports in the repo's e2e config (#226): (port, file name) for each literal
-    port, like `localhost:3000` or `port: 3000`, on a line that doesn't read the environment.
-    A port from an environment variable or another file isn't found."""
-    found = []
-    top = Path(top)
-    names = sorted(p.name for p in top.iterdir() if p.is_file()) if top.is_dir() else []
-    for name in (n for n in names if n.startswith(E2E_CONFIGS)):
-        for line in (top / name).read_text(errors="replace").splitlines():
-            if "process.env" in line or "environ" in line:
-                continue
-            for m in FIXED_PORT.finditer(line):
-                port = (int(m.group(1) or m.group(2)), name)
-                if port not in found:
-                    found.append(port)
-    return found
 
 
 def lockfile_setup(top):
@@ -157,37 +109,6 @@ def pyproject_install(cmd, top):
     return with_pytest(cmd, top)
 
 
-RULE_FILES = ("AGENTS.md", "CLAUDE.md")  # where a repo asks agents to sign what they write
-THINGS = r"\b(comment|pr|pull request|issue|body|bodies|message)s?\b"
-SIGN_RULE = re.compile(  # "end every comment with ...", "a PR body ends with ...", "Attribution:"
-    rf"attribution|\b(end|sign|finish)\w*\b[^\n]*{THINGS}[^\n]*\bwith\b"
-    rf"|{THINGS}[^\n]*\b(end|sign|finish)\w*\s+with\b",
-    re.I,
-)
-
-
-def attribution_rule(top):
-    """The attribution line the repo's AGENTS.md or CLAUDE.md asks agents to end what they
-    write with: the code span on the line that asks, or the first line of the code block
-    right after it. Return (line, file), or None."""
-    for name in RULE_FILES:
-        path = Path(top) / name
-        if not path.is_file():
-            continue
-        lines = path.read_text(errors="replace").splitlines()
-        for i, line in enumerate(lines):
-            if not SIGN_RULE.search(line):
-                continue
-            after_with = re.split(r"\bwith\b", line, flags=re.I)[-1]
-            spans = re.findall(r"`([^`]+)`", after_with)
-            if spans:
-                return spans[-1].strip(), name
-            after = [x for x in lines[i + 1 : i + 4] if x.strip()]
-            if after and after[0].strip().startswith("```") and len(after) > 1:
-                return after[1].strip(), name
-    return None
-
-
 def settings_file(home, repo):
     """This repo's settings file: ~/.night-flow/<owner>-<repo>/config.json."""
     return repo_dir(home, repo) / REPO_SETTINGS
@@ -205,27 +126,22 @@ def ignored_files(top, home, repo):
     ]
 
 
-def load_config(top, home, cap=None, repo=None, ruleset=()):
+def load_config(top, home, repo=None, ruleset=()):
     """The settings a night runs on, and where each came from: the default, then what
-    night-flow detects (the checks a ruleset requires, `setup` from the lockfile, the
-    attribution line its rules ask for), then this repo's file under ~/.night-flow, then
-    `start --cap N`. Exit with one line on a wrong file."""
+    night-flow detects (the checks a ruleset requires, `setup` from the lockfile), then this
+    repo's file under ~/.night-flow. Exit with one line on a wrong file."""
     layers = {}
     if ruleset:
         layers["ruleset"] = {"requiredChecks": sorted(ruleset)}
     lock = lockfile_setup(top)
     if lock:
         layers[lock[1]] = {"setup": lock[0]}
-    rule = attribution_rule(top)
-    if rule:
-        layers.setdefault(rule[1], {})["attribution"] = rule[0]
     if repo:
         path = settings_file(home, repo)
         layers["per-repo"] = read_config(path)
         error = config_error({**DEFAULTS, **layers["per-repo"]})
         if error:
             sys.exit(f"night-flow: {path}: {error}")
-    layers["flag"] = {} if cap is None else {"cap": cap}  # the value the owner confirmed in prep
     cfg, sources = dict(DEFAULTS), dict.fromkeys(DEFAULTS, "default")
     for name, layer in layers.items():
         known = {k: v for k, v in layer.items() if k in DEFAULTS}  # an unknown key is ignored
@@ -239,15 +155,14 @@ def settings_lines(cfg, sources, repo=None):
     width = max(map(len, DEFAULTS))
     mine = f"~/{HOME_DIR}/{repo.replace('/', '-') if repo else '<owner>-<repo>'}/{REPO_SETTINGS}"
     return [
-        "settings, each from the last of: default < detected (ruleset, lockfile, AGENTS.md or "
-        f"CLAUDE.md) < per-repo {mine} < flag --cap",
+        f"settings, each from the last of: default < detected (ruleset, lockfile) < per-repo {mine}",
         *(f"  {k:<{width}}  {json.dumps(cfg[k])}  ({sources[k]})" for k in DEFAULTS),
     ]
 
 
 def settings_short(cfg, sources):
     """The settings that aren't defaults, in one short line for the board's header, e.g.
-    `cap 1 (flag) · requiredChecks check, e2e (ruleset)`; "" when all are defaults."""
+    `model m (per-repo) · requiredChecks check, e2e (ruleset)`; "" when all are defaults."""
 
     def value(v):
         if isinstance(v, list):
@@ -292,30 +207,30 @@ def ticket_cfg(cfg, labels):
     return {**cfg, "model": SONNET} if MODEL_SONNET in labels else dict(cfg)
 
 
-def unknown_labels(cfg, labels):
+def unknown_labels(labels):
     """A ticket's night-flow: labels that mean nothing to the script, e.g. a typo."""
-    known = {cfg["label"], SOLO, MODEL_SONNET, TESTS_OFF, STOP_LABEL}
+    known = {TONIGHT, SOLO, MODEL_SONNET, TESTS_OFF, STOP_LABEL}
     return sorted(x for x in labels if x.startswith("night-flow:") and x not in known)
 
 
-def night_labels(cfg, labels):
+def night_labels(labels):
     """The labels on a ticket that are the night's: its label, lanes and night-flow: settings.
     The stop label isn't one: it stays for the morning."""
     return sorted(
         x
         for x in labels
-        if x != STOP_LABEL and (x == cfg["label"] or x.startswith(("lane:", "night-flow:")))
+        if x != STOP_LABEL and (x == TONIGHT or x.startswith(("lane:", "night-flow:")))
     )
 
 
 LANE_MARK = "night-flow lane"  # prep's description on each lane:* label it creates
 
 
-def made_by_night(cfg, name, description):
+def made_by_night(name, description):
     """A repo label night-flow made, so the night may delete it: its label, a night-flow:
     setting, or a lane:* label prep created (its description says so). Never a team's own."""
     return name != STOP_LABEL and (
-        name == cfg["label"]
+        name == TONIGHT
         or name.startswith("night-flow:")
         or (name.startswith("lane:") and (description or "").startswith(LANE_MARK))
     )

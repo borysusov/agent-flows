@@ -87,10 +87,10 @@ def tonight_markdown(snap, n):
     return "\n".join(lines) + "\n"
 
 
-def signed(text, attribution=None):
+def signed(text):
     """`text` as night-flow posts it on GitHub: it says it is from night-flow, and its last
-    line is the repo's attribution line (`attribution`), or night-flow's own (#119)."""
-    line = attribution or ATTRIBUTION
+    line is night-flow's own (#119, #263), never twice."""
+    line = ATTRIBUTION
     body = text.rstrip()
     if body.splitlines()[-1:] == [line]:
         return body

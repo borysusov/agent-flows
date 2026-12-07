@@ -69,12 +69,6 @@ GAPS = {  # kind -> Gap, in the order the report lists them
         "Run the config's `setup` in a fresh worktree of the night branch.",
         "night-flow: check `setup` before the first ticket starts",
     ),
-    "port": Gap(
-        "A fixed e2e port was in use",
-        "Find what listened on the port the stop names (`lsof -i :<port>`): your own dev "
-        "server, or a run left behind?",
-        "night-flow: e2e configs with a fixed port",
-    ),
     "question": Gap(
         "Prep let through a ticket that stopped on a question or a blocker",
         "Run /night-flow:prep on this ticket alone: if it doesn't ask what the agent asked, "

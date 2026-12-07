@@ -12,15 +12,16 @@ import traceback
 from pathlib import Path
 
 from .core import (
+    CAP,
     DEFAULTS,
     HEARTBEAT,
-    LIMIT_GRACE,
     MAX_WAIT,
     NIGHT,
     NO_CI_WAIT,
     QUEUE_FIELDS,
     QUEUE_LIMIT,
     STOP_LABEL,
+    TONIGHT,
     VIEW_EVERY,
     Stopped,
     clip,
@@ -56,20 +57,19 @@ from .workspace import exclude_night_folder, night_running, repo_top, stop_agent
 
 
 class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):
-    def __init__(self, repo, date, cfg, sources, methods, continued=None, default="main"):
+    def __init__(self, repo, date, cfg, sources, methods, continued=None, default="main", cap=CAP):
         """A night of `repo` from facts start_night() read: no network here. `continued`: the
         date of the cut-off night this start continues, if any. `default`: the repo's default
-        branch, which each night starts from."""
+        branch, which each night starts from. `cap`: tickets at once on the machine."""
         self.repo, self.date, self.continued, self.default = repo, date, continued, default
         self.base = f"night/{self.date}"
-        self.cfg, self.sources = cfg, sources
+        self.cfg, self.sources, self.cap = cfg, sources, cap
         # the script merges each PR itself once its checks pass: no auto-merge, no ruleset
         self.methods = MergeMethods(methods)
         self.no_ci_wait = NO_CI_WAIT  # a PR with no check by then stops (#262)
         self.state = repo_dir(Path.home(), self.repo) / self.date
         (self.state / "runs").mkdir(parents=True, exist_ok=True)
         self.lock = threading.Lock()
-        self.deadline = None  # the datetime of cfg["deadline"], once the night starts
         self.paused_until = None  # a usage limit's reset: no new ticket starts before it
         self.view = View()  # what each ticket is doing now, and the terminal
         for r in read_runs(self.state):  # an earlier start of this night's runs
@@ -132,8 +132,8 @@ class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):
             self.tickets.note(n, **fields)
 
     def signed(self, text):
-        """`text` as night-flow posts it: marked as night-flow's, the repo's attribution last."""
-        return signed(text, self.cfg.get("attribution"))
+        """`text` as night-flow posts it: marked as night-flow's, its own line last."""
+        return signed(text)
 
     def skip(self, n, reason, comment=None):
         """A problem with one ticket: stop that ticket, the rest of the night goes on.
@@ -172,12 +172,7 @@ class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):
 
     def too_late(self, at):
         """Why waiting until `at` for a limit to reset would end the night instead (the tail of
-        a reason), or None. With no deadline, a wait of up to MAX_WAIT is fine; a wait of up to
-        LIMIT_GRACE always is, so a running ticket can still finish after the deadline."""
-        if at - now() <= LIMIT_GRACE:
-            return None
-        if self.deadline:
-            return f", after the deadline {self.cfg['deadline']}" if at > self.deadline else None
+        a reason), or None. A wait of up to MAX_WAIT is fine."""
         hours = int(MAX_WAIT.total_seconds() // 3600)
         return f", more than {hours} h away" if at - now() > MAX_WAIT else None
 
@@ -246,7 +241,7 @@ class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):
                 "--state",
                 "open",
                 "--label",
-                self.cfg["label"],
+                TONIGHT,
                 "--json",
                 QUEUE_FIELDS,
                 "--limit",
@@ -348,7 +343,8 @@ class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):
             results = {k: dict(v) for k, v in self.results.items()}
             running, agents = set(self.running), list(self.agents.values())
             stops = list(self.stops)
-        head = (getattr(self, "repo", ""), getattr(self, "date", ""), cfg["cap"], cfg["model"])
+        cap = getattr(self, "cap", CAP)
+        head = (getattr(self, "repo", ""), getattr(self, "date", ""), cap, cfg["model"])
         snap = getattr(self, "snap", None)
         sources = getattr(self, "sources", None)
         settings = settings_short(cfg, sources) if sources else ""

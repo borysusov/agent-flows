@@ -12,12 +12,11 @@ from .core import (
     QUEUE_LIMIT,
     READY_FIELDS,
     SOLO,
+    TONIGHT,
     NightStop,
     Stopped,
     TicketStop,
     clock,
-    deadline_at,
-    now,
     run,
 )
 from .kinds import Reason, crash, reason_of
@@ -64,23 +63,14 @@ class QueueMixin:
         # the pid tells a later report whether a ticket still `running` lost its night
         self.record(NIGHT, pid=os.getpid(), repo=self.repo)
         self.log(
-            f"queue: {snap['tickets']}, cap {self.cfg['cap']}, model {self.cfg['model']}",
+            f"queue: {snap['tickets']}, cap {self.cap}, model {self.cfg['model']}",
             not self.view.live,
         )
-        if self.cfg["deadline"]:
-            self.deadline = deadline_at(self.cfg["deadline"], now())
-            self.log(f"deadline {self.deadline:%Y-%m-%d %H:%M}: no new ticket starts after it")
-        late, woke = False, True
+        woke = True
         checked = {}  # clock() of the last new-issue check and queue read: both cost GitHub calls
         while True:
             self.wake.clear()  # before reading state, so an end after this point is not missed
-            if self.deadline and not late and not self.stops and now() >= self.deadline:
-                late = True
-                self.record(NIGHT, deadlinePassed=self.cfg["deadline"])
-                self.log(
-                    f"deadline {self.cfg['deadline']} passed: no new tickets, running ones finish"
-                )
-            started, may_start = [], not self.stops and not late
+            started, may_start = [], not self.stops
             if not may_start:
                 self.view.queue({})  # nothing more starts: no ticket is waiting for a slot
             if may_start and self.paused():
@@ -128,9 +118,7 @@ class QueueMixin:
             )
             # only a new issue with the night's label stops it (#114); a new sub-issue or
             # blocker of a queued ticket keeps that ticket from starting anyway (not_ready)
-            ours = [
-                i for i in new if self.cfg["label"] in [x["name"] for x in i.get("labels") or []]
-            ]
+            ours = [i for i in new if TONIGHT in [x["name"] for x in i.get("labels") or []]]
             others = {str(i["number"]): i.get("title", "") for i in new if i not in ours}
             if others and others != self.tickets.night.get("openedDuringNight"):
                 self.record(NIGHT, openedDuringNight=others)
@@ -138,7 +126,7 @@ class QueueMixin:
                 self.stop_night(
                     Reason(
                         "new-issues",
-                        f"new issue(s) with the night's label {self.cfg['label']}, review them "
+                        f"new issue(s) with the night's label {TONIGHT}, review them "
                         "first: " + ", ".join(f"#{i['number']}" for i in ours),
                     )
                 )
@@ -148,7 +136,7 @@ class QueueMixin:
             # a running solo ticket leaves no free slot, so the queue isn't read for nothing;
             # a ticket back from its CI wait goes before any new one
             free = (
-                len(active) < self.cfg["cap"]
+                len(active) < self.cap
                 and SOLO not in active.values()
                 and not getattr(self, "wanting", None)
             )
@@ -158,12 +146,12 @@ class QueueMixin:
         checked["queue"] = clock()
         cands = self.candidates(snap["tickets"])
         # why the others can't start: the report lists a ticket that never did, and why
-        waiting = {str(c["number"]): not_ready(c, {}, self.cfg["label"]) for c in cands}
+        waiting = {str(c["number"]): not_ready(c, {}, TONIGHT) for c in cands}
         self.record(NIGHT, notReady={k: v for k, v in waiting.items() if v})
         with self.lock:
             active, held = self.on_machine()
-            started = pick(cands, active, self.cfg["cap"], self.cfg["label"], held)
-            waits = queue_waits(cands, active, started, self.cfg["label"], held)
+            started = pick(cands, active, self.cap, TONIGHT, held)
+            waits = queue_waits(cands, active, started, TONIGHT, held)
             for c in cands:
                 if c["number"] in started:
                     self.running[c["number"]] = slot(c)
@@ -197,7 +185,7 @@ class QueueMixin:
             except TicketStop as e:  # e.g. an agent run hit maxBudgetUsd
                 if not self.stopping:
                     self.skip(n, reason_of(e))
-            except NightStop as e:  # a plain reason, e.g. a limit that resets after the deadline
+            except NightStop as e:  # a plain reason, e.g. a limit that resets too late
                 if not self.stopping:
                     self.stop_night(reason_of(e), n)
             except Exception as e:  # any surprise stops the night, never silently skips
@@ -235,7 +223,7 @@ class QueueMixin:
         try:
             while True:
                 with self.lock:
-                    if fits(n, self.running, self.parked, self.cfg["cap"]):
+                    if fits(n, self.running, self.parked, self.cap):
                         self.parked.discard(n)
                         return
                 if self.stopping:

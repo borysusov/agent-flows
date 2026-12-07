@@ -17,9 +17,8 @@ CI on GitHub is required: a night starts only when a GitHub Actions workflow run
 You rarely need any. Each setting comes from the last place that sets it:
 
 1. the default;
-2. what night-flow detects: `requiredChecks` from a ruleset or classic branch protection on the night branch, `setup` from the lockfile at the repo's root (`pnpm-lock.yaml`: `pnpm install`, `package-lock.json`: `npm ci`, `yarn.lock`: `yarn install --frozen-lockfile`, `uv.lock`: `uv sync`, `poetry.lock`: `poetry install`, `requirements*.txt` or `pyproject.toml`: a `.venv` and `pip install`), `attribution` from your AGENTS.md or CLAUDE.md;
-3. `~/.night-flow/<owner>-<repo>/config.json`, this repo's settings on this machine, the only settings file. Any key. prep and `night-flow config set <key> <value>` write it (the value as JSON, or a plain string; `null` removes the key);
-4. `night-flow start --cap N`.
+2. what night-flow detects: `requiredChecks` from a ruleset or classic branch protection on the night branch, `setup` from the lockfile at the repo's root (`pnpm-lock.yaml`: `pnpm install`, `package-lock.json`: `npm ci`, `yarn.lock`: `yarn install --frozen-lockfile`, `uv.lock`: `uv sync`, `poetry.lock`: `poetry install`, `requirements*.txt` or `pyproject.toml`: a `.venv` and `pip install`);
+3. `~/.night-flow/<owner>-<repo>/config.json`, this repo's settings on this machine, the only settings file. Any key. prep and `night-flow config set <key> <value>` write it (the value as JSON, or a plain string; `null` removes the key).
 
 `night-flow config` prints each setting and where it came from.
 
@@ -28,19 +27,21 @@ You rarely need any. Each setting comes from the last place that sets it:
 | Key | Default | What it does |
 |---|---|---|
 | `requiredChecks` | every GitHub Actions check on the PR | Checks a PR waits for. Set in the per-repo file, only these count, from any app. From a ruleset or branch protection, they count on top of the Actions checks. Other apps' checks (Codecov, Vercel) are shown on the board and in the report but don't hold a merge or get a fix run |
-| `label` | `"night-flow:tonight"` | Marks tonight's tickets. Prep adds it |
 | `setup` | `""` | Run once in each new worktree. Found from a lockfile at the repo's root: pnpm, npm or yarn; `uv.lock` (`uv sync`), `poetry.lock` (`poetry install`), `requirements*.txt` or `pyproject.toml` (a venv and `pip install`). A Python setup makes the worktree its own `.venv`, and the agents and tests run with it, never with your own venv. If it fails on a ticket, the night stops; if it runs over 30 minutes, only that ticket stops. It runs with no stdin, and it and the agent runs get `CI=1`, so test tools skip watch modes and prompts |
-| `portEnv` | `["PORT"]` | Variables that carry each ticket's own free ports, one per variable (`WEB_PORT` and `API_PORT` get two): every agent run and gate in its worktree gets the same ones, and two tickets at once never share one. Your e2e config must read it for parallel e2e runs to stay apart; prep checks. A port written into `playwright.config.*` or `cypress.config.*` is checked before each ticket: while something listens on it, the ticket stops before its agents run |
-| `copyFiles` | `[]` | Git-ignored files the tests need (`[".env"]`), copied from your checkout into each new worktree. A path git doesn't ignore isn't copied, with a warning |
-| `attribution` | none | The last line of every comment and PR body night-flow writes on GitHub, which also say they're from night-flow. Found in your `AGENTS.md` or `CLAUDE.md` when it asks agents to sign with a line in backticks (or a code block); with none, `🤖 Written by night-flow, an AI agent workflow` |
-| `cap` | `2` | Tickets at once on the machine. A ticket whose PR waits on CI doesn't count |
 | `model` | `"claude-opus-5-5"` | Model for every agent. The `night-flow:model-sonnet` label runs one ticket's test writer and implementer on Sonnet |
 | `maxBudgetUsd` | `5` | Cap per agent run. A run that hits it stops its ticket |
 | `maxFixTries` | `2` | Fix runs per kind of problem on a ticket, and twice that in all (its CI, review and rebase fixes together; each rebase for a conflict also counts as a rebase try). `0` stops at the first one |
-| `ticketReview` | `true` | `false`: no review of each ticket before its push |
-| `deadline` | none | `"HH:MM"`. No new ticket starts after it; running ones finish |
 
-A bad value stops `night-flow start` with one line, and so does a setting night-flow dropped (`testWriter`, `maxTicketFixes`, `models`, `assetsBranch`, `calmCheck`, `calmWaitMinutes`): the line says what to do instead. Any other unknown key in the per-repo file is ignored, so check the spelling (`night-flow config set` refuses one).
+A bad value stops `night-flow config`, `check` and `start` with one line, and so does a setting night-flow dropped (`testWriter`, `maxTicketFixes`, `models`, `assetsBranch`, `calmCheck`, `calmWaitMinutes`, `gates`, `attribution`, `label`, `portEnv`, `ticketReview`, `copyFiles`, `deadline`, `cap`): the line says what to do instead. Any other unknown key in the per-repo file is ignored, so check the spelling (`night-flow config set` refuses one).
+
+What used to be settings is fixed:
+
+- tickets run 3 at once; a ticket whose PR waits on CI doesn't count. `night-flow start --cap N` changes it for one night;
+- the night's label is `night-flow:tonight`. Prep adds it;
+- every ticket gets a review before its push;
+- every git-ignored `.env*` file in your checkout (`.env`, `.env.local`, `web/.env`) is copied into each new worktree; a file git doesn't ignore isn't, so it can't be committed;
+- every comment and PR body night-flow writes on GitHub says it's from night-flow and ends with `🤖 Written by night-flow, an AI agent workflow`, once;
+- agents start no servers and get no ports of their own: e2e and the full suite run in CI.
 
 ## Ticket labels
 
@@ -49,7 +50,7 @@ Prep proposes these, and adds them once you agree. When a night ends (not after 
 | Label | Effect |
 |---|---|
 | `lane:<name>` | Tickets in one lane run one after another |
-| `night-flow:solo` | Runs with nothing beside it: it starts as soon as the tickets in flight finish. For timing tests or a shared port or database |
+| `night-flow:solo` | Runs with nothing beside it: it starts as soon as the tickets in flight finish. For timing tests, a shared database, or a check CI can't run |
 | `night-flow:model-sonnet` | Sonnet for this ticket's test writer and implementer |
 | `night-flow:tests-off` | No separate test writer for this ticket. Prep sets it when every acceptance criterion is by hand |
 
@@ -101,7 +102,7 @@ No new ticket starts and running ones finish. The night stops when:
 - a new issue with the night's label is opened during the night. Other new issues don't stop it: the report lists them under "Opened during the night";
 - `setup` fails;
 - `claude -p` fails twice in a row and `claude auth status` says it is signed out;
-- a usage limit or GitHub rate limit resets after the `deadline` (or more than 5 hours away if no `deadline` is set).
+- a usage limit or GitHub rate limit resets more than 5 hours away.
 
 ## When someone changes things during a night
 

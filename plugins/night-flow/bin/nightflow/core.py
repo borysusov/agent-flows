@@ -16,24 +16,22 @@ PLUGIN = Path(__file__).resolve().parents[2]  # bin/nightflow/core.py
 
 
 DEFAULTS = {
-    "label": "night-flow:tonight",  # set by /night-flow:prep on the tickets it checked with the owner
-    "cap": 2,
     "model": "claude-opus-5-5",  # every agent's; the model-sonnet label: a ticket's on SONNET
     "maxBudgetUsd": 5,
     "maxFixTries": 2,  # agent runs per problem on one ticket: a rebase conflict, red CI
     # None: every GitHub Actions check on the PR, and any a ruleset or branch protection requires
     "requiredChecks": None,
     "setup": "",
-    "copyFiles": [],  # git-ignored files (.env) copied from the checkout into each worktree
-    "portEnv": ["PORT"],  # the variables that carry each ticket's own free port (#130)
-    # the last line of every comment and PR body night-flow writes; null: night-flow's own
-    "attribution": None,
-    "ticketReview": True,  # false: no /night-flow:ticket-review before each ticket's push
-    "deadline": None,  # "07:00": no new ticket starts after this local time
 }
 
 
-DROPPED = {  # settings no longer read (#197), and what to do instead
+TONIGHT = "night-flow:tonight"  # the night's label: prep adds it to the tickets it checked
+
+
+CAP = 3  # tickets at once on the machine; `start --cap N` changes it for one night
+
+
+DROPPED = {  # settings no longer read (#197, #263), and what to do instead
     "testWriter": 'the test writer always runs; the "night-flow:tests-off" label skips it '
     "for one ticket",
     "maxTicketFixes": "a ticket's fix runs in all are twice maxFixTries",
@@ -43,6 +41,15 @@ DROPPED = {  # settings no longer read (#197), and what to do instead
     "calmCheck": "a solo ticket starts as soon as no other ticket is in flight",
     "calmWaitMinutes": "a solo ticket starts as soon as no other ticket is in flight",
     "gates": "put the check in CI: a night merges only what CI checked (#262)",
+    "attribution": "what night-flow posts ends with night-flow's own line",
+    "label": f'the night\'s label is always "{TONIGHT}"',
+    "portEnv": "agents start no servers, so no ticket gets its own port; e2e runs in CI",
+    "ticketReview": "every ticket is reviewed before its push",
+    "copyFiles": "git-ignored .env* files are copied into each ticket's worktree by themselves",
+    "deadline": "tickets start until the queue is empty; Ctrl+C stops a night, and running "
+    "ones finish",
+    "cap": f"a night runs {CAP} tickets at once; `night-flow start --cap N` changes it for "
+    "one night",
 }
 
 
@@ -59,7 +66,7 @@ REPO_SETTINGS = "config.json"  # in ~/.night-flow/<owner>-<repo>/: one repo's se
 
 
 # `setup` when no file sets it: the first lockfile at the repo's root decides
-ATTRIBUTION = "🤖 Written by night-flow, an AI agent workflow"  # without an `attribution`
+ATTRIBUTION = "🤖 Written by night-flow, an AI agent workflow"  # the last line of what it posts
 
 
 VENV = ".venv"  # a Python worktree's own environment, which its setup makes
@@ -273,13 +280,10 @@ LIMIT_WAITS = 5  # rate-limit waits for one gh command before the night stops
 USAGE_WAITS = 3  # usage-limit waits for one agent run before the night stops
 
 
-LIMIT_GRACE = datetime.timedelta(minutes=5)  # a wait this short is fine even past the deadline
-
-
 SECONDARY_WAIT = 60  # seconds to wait out a secondary rate limit, which has no reset time
 
 
-MAX_WAIT = datetime.timedelta(hours=5)  # with no `deadline`, the longest wait for a limit to reset
+MAX_WAIT = datetime.timedelta(hours=5)  # the longest wait for a limit to reset
 
 
 USAGE_MARGIN = datetime.timedelta(minutes=1)  # after a usage limit's reset, before the run again
@@ -339,7 +343,7 @@ class Stopped(BaseException):
 
 
 class NightStop(RuntimeError):
-    """Stop the night with this plain reason, e.g. a limit that resets after the deadline."""
+    """Stop the night with this plain reason, e.g. a limit that resets too late."""
 
 
 class TicketStop(RuntimeError):
@@ -468,14 +472,6 @@ def clock():
 def pause(seconds):
     """Sleep; tests replace it so a wait takes no time."""
     time.sleep(seconds)
-
-
-def deadline_at(hhmm, start):
-    """The first time `hhmm` (local, "07:00") comes after `start`: a night started at 22:00
-    ends the next morning, one started at 01:00 the same morning."""
-    h, m = map(int, hhmm.split(":"))
-    at = start.replace(hour=h, minute=m, second=0, microsecond=0)
-    return at if at > start else at + datetime.timedelta(days=1)
 
 
 def names(checks):
