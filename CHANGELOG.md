@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.5.6
+
+- The rules every night agent shares (read the ticket from `.night-flow/`, never GitHub; tests already failing before tonight aren't yours; `$TMPDIR` and cleanup; follow-ups) are added once by the script to each agent's prompt. The five night skills no longer repeat them (#208).
+
 ## 0.5.5
 
 - No more code for nights from before 0.4.18: the report no longer guesses a stop's or a log line's kind from its words, reads no integer `noCi`, and `start --new` gets no special message. An old night still renders: a stop without a kind goes under "stop", an untagged log line is no gap (#200).
