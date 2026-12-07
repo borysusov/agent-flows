@@ -23,11 +23,11 @@ Outcome = collections.namedtuple("Outcome", "answer problem")
 def run_step(ask, step, n, wt, *, cfg=None, tests=None, guard=broken, known="", facts=None):  # noqa: PLR0913
     """Run `step`'s agent for ticket `n` ("night" for the night's steps) in its worktree `wt`,
     then check its work: first the checks every step shares, then the step's own verify.
-    Return Outcome(answer, problem): problem is a Reason, or None. `ask` makes the one `claude -p` call (Night.claude); `cfg` is
-    the ticket's settings; `tests` the test writer's lines no agent may change; `known` the
-    checks already failing on the default branch; `facts` what the step's brief takes besides
-    `n`, as {name: value}. A budget hit, a usage limit, Ctrl+C or a crash still raises from
-    `ask`."""
+    Return Outcome(answer, problem): problem is a Reason, or None. `ask` makes the one
+    `claude -p` call (Night.claude); `cfg` is the ticket's settings; `tests` the test writer's
+    lines no agent may change; `known` the checks already failing on the default branch;
+    `facts` what the step's brief takes besides `n`, as {name: value}. A budget hit, a usage
+    limit, Ctrl+C or a crash still raises from `ask`."""
     before = head(wt)
     brief = step.brief(n, **(facts or {}))
     for name, text in brief.handoffs.items():

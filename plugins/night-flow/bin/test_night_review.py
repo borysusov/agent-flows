@@ -23,10 +23,15 @@ class NightReviewVerify(unittest.TestCase):
     def test_a_review_that_only_read_the_code_is_no_problem(self):
         self.assertIsNone(night_review.verify(self.wt, self.before, DONE))
 
-    def test_a_review_whose_test_run_rewrites_a_snapshot_passes_and_is_undone(self):
+    def test_a_snapshot_its_test_run_rewrote_is_undone_whatever_it_answers(self):
         (self.wt / "snap.txt").write_text("new\n")
-        self.assertIsNone(night_review.verify(self.wt, self.before, DONE))
+        problem = self.run_step({"status": "blocked", "message": "no diff"}).problem
+        self.assertEqual(problem.kind, "review")
         self.assertEqual((self.wt / "snap.txt").read_text(), "old\n")
+
+    def test_a_rewritten_snapshot_is_no_problem(self):
+        (self.wt / "snap.txt").write_text("new\n")
+        self.assertEqual(self.run_step(DONE), nf.Outcome(DONE, None))
 
     def test_a_review_that_commits_is_a_review_problem(self):
         commit(self.wt, {"app.js": "x = 2\n"}, "review")

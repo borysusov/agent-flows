@@ -300,7 +300,7 @@ class EndMixin:
     def fix_findings(self, wt, findings, save):
         """Return a reason the fix stopped, or None once its PR merged."""
         branch = f"review-fix/{self.date}-{datetime.datetime.now():%H%M%S}"
-        # the night review's verify already undid what its test run rewrote
+        # the night review's tidy already undid what its test run rewrote
         run("git", "switch", "-C", branch, cwd=wt)
         tests = merge_protected(*(v.get("protected") for k, v in self.tickets.items()))
         before = head(wt)
