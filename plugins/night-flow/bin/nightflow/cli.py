@@ -9,6 +9,7 @@
   night-flow check            what would stop a night here, or might hurt it, without starting one
   night-flow config           print the settings a night would run on, each with its source
   night-flow config set K V   set one for this repo, in ~/.night-flow/<owner>-<repo>/config.json
+  night-flow cost             what this repo's last 3 finished nights cost; nothing if none
   night-flow review [night]   review a night's branch again and fix what it finds (default: the latest night)
   night-flow report [night]   print a night's report (default: the latest night)
   night-flow clean [night]    by hand: delete a finished night's files but its report
@@ -28,6 +29,7 @@ from pathlib import Path
 from .core import CAP, PLUGIN, Stopped, now, run
 from .github import PLAIN, gh_json, merge_methods, ruleset_checks
 from .night import Night
+from .nightfiles import read_night
 from .preflight import run_preflight
 from .report import render_report
 from .report_html import write_html
@@ -45,6 +47,7 @@ from .workspace import (
     latest_night,
     need_repo,
     new_night_id,
+    nights,
     repo_name,
     repo_top,
     state_root,
@@ -232,11 +235,23 @@ def check():
     return 1 if stops else 0
 
 
+def past_costs(root, last=3):
+    """`night-flow cost`: one line per finished night (it has report.md), the last `last`:
+    its date, the cost of all its agent runs and its ticket count. Prep's likely cost (#264)."""
+    done = [n for n in nights(root) if (root / n / "report.md").exists()][-last:]
+    lines = []
+    for name in done:
+        t = read_night(root / name)
+        total, count = sum(r.cost for r in t.runs), len(t.results)
+        lines.append(f"{name}: ${total:.2f} for {count} ticket{'' if count == 1 else 's'}")
+    return lines
+
+
 def command(argv):
     cmd = argv[1] if len(argv) >= 2 else None
     if cmd == "setup":
         return setup(PLUGIN, Path.home(), os.environ.get("PATH", ""))
-    if cmd in ("start", "review", "report", "config", "clean", "check"):
+    if cmd in ("start", "review", "report", "config", "clean", "check", "cost"):
         need_repo(cmd)
     if cmd == "start":
         cap, resume = start_args(argv[2:])
@@ -250,6 +265,10 @@ def command(argv):
         return config(argv[2:])
     if cmd == "check":
         return check()
+    if cmd == "cost":
+        for line in past_costs(state_root()):
+            print(line)
+        return 0
     if cmd == "review":
         night = start_night(latest_night(argv[2] if len(argv) > 2 else None))
         try:

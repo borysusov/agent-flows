@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.7.14
+
+- Prep decides no `cap` and shows no worst-case cost: its start line is plain `night-flow start`, and its cost line is the likely cost from `night-flow cost`, a new command printing what this repo's last 3 finished nights cost (nothing when there are none, and then prep gives no cost line). With no CI on night PRs, prep stops and shows one short workflow to add instead of planning a night. Prep no longer mentions ports (#264).
+
 ## 0.7.13
 
 - A follow-up a later agent's change addressed the same night is no longer listed: each agent sees the open follow-ups in `.night-flow/follow-ups.md` and names those it resolved in `resolved` (#249).
