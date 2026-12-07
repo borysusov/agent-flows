@@ -1,7 +1,6 @@
 """Taking a ticket's branch to merged or to a stop: rebase, push, the CI wait, fixes, gates, and a person's changes."""
 
 from .core import (
-    FILE_SOURCES,
     HANDOFF,
     MERGE_TRIES,
     METHOD_REFUSED,
@@ -349,15 +348,15 @@ class ShipMixin:
         """Wait for the checks on the PR's head commit, with one GitHub call per poll, and merge
         it once they pass; wait_step() decides each look, this performs it. The checks: every
         GitHub Actions check, each check a ruleset or branch protection requires, and with
-        requiredChecks set in a file only those (#117). Only a head commit seen green on
+        requiredChecks set in the per-repo file only those (#117). Only a head commit seen green on
         GREEN_POLLS polls in a row merges, by its SHA, so a push in between waits again.
         `settle`: a poll first (after a rebase for a conflict, GitHub may still say dirty).
         Returns (result, detail): ("merged", None), ("conflict", None), ("red", failed checks
         after one re-run), ("no-ci", head SHA) when no check showed on the head commit within
         no_ci_wait and none is required, or ("stop", reason)."""
         required = self.cfg["requiredChecks"] or []
-        # names set in a file narrow the list; from GitHub's rules they only add to it
-        only = required if self.sources.get("requiredChecks") in FILE_SOURCES else None
+        # names set in the per-repo file narrow the list; from GitHub's rules they only add to it
+        only = required if self.sources.get("requiredChecks") == "per-repo" else None
         state = wait_start(clock())
         shown = []
         if settle:

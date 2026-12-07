@@ -24,7 +24,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .core import PLUGIN, QUEUE_LIMIT, REPO_SETTINGS, Stopped, now, run, try_run
+from .core import PLUGIN, QUEUE_LIMIT, Stopped, now, run, try_run
 from .github import PLAIN, ci_workflows, gh, gh_json, merge_methods, ruleset_checks
 from .night import Night
 from .preflight import (
@@ -38,9 +38,11 @@ from .preflight import (
 from .report import render_report
 from .report_html import write_html
 from .settings import (
+    ignored_files,
     load_config,
     repo_dir,
     set_setting,
+    settings_file,
     settings_lines,
     test_command,
 )
@@ -196,13 +198,15 @@ def config(args):
     if args[:1] == ["set"]:
         if len(args) != 3:
             sys.exit("night-flow: usage: night-flow config set KEY VALUE (null removes KEY)")
-        print(set_setting(repo_dir(home, repo) / REPO_SETTINGS, args[1], args[2]))
+        print(set_setting(settings_file(home, repo), args[1], args[2]))
         return 0
     if args:
         sys.exit("night-flow: usage: night-flow config [set KEY VALUE]")
     base = f"night/{datetime.date.today().isoformat()}"
     cfg, sources = load_config(top, home, None, repo, ruleset_checks(repo, base))
     print("\n".join(settings_lines(cfg, sources, repo)))
+    for line in ignored_files(top, home, repo):
+        print(f"WARNING: {line}")
     found = test_command(top)
     if cfg["gates"]:
         tests = f"the gates: {', '.join(cfg['gates'])}"
@@ -235,6 +239,7 @@ def check():
     try_run("git", "fetch", "origin")  # the default branch and the earlier night branches
     warnings = warning_lines(base, default, workflows, run) + ([no_ci] if no_ci else [])
     warnings += unmerged_nights(default, base, PLAIN, run)
+    warnings += ignored_files(top, Path.home(), repo)
     queue = gh_json(
         "issue",
         "list",

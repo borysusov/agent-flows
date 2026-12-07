@@ -8,11 +8,10 @@ from pathlib import Path
 from .core import (
     DEFAULTS,
     HOME_DIR,
+    IGNORED_CONFIG,
     LAPTOP_CONFIG,
-    LAPTOP_KEYS,
     LOCKFILES,
     MODEL_SONNET,
-    REPO_CONFIG,
     REPO_SETTINGS,
     ROLES,
     SOLO,
@@ -200,39 +199,41 @@ def attribution_rule(top):
     return None
 
 
-def config_files(top, home, repo=None):
-    """The files a night's settings come from, by source, the later winning."""
-    files = {"repo": top / REPO_CONFIG, "laptop": home / LAPTOP_CONFIG}
-    if repo:
-        files["per-repo"] = repo_dir(home, repo) / REPO_SETTINGS
-    return files
+def settings_file(home, repo):
+    """This repo's settings file: ~/.night-flow/<owner>-<repo>/config.json."""
+    return repo_dir(home, repo) / REPO_SETTINGS
+
+
+def ignored_files(top, home, repo):
+    """A warning for each settings file night-flow no longer reads (#203): a committed
+    .night-flow.json and the laptop-wide ~/.night-flow/config.json."""
+    mine = settings_file(home, repo)
+    return [
+        f"{path} is ignored: settings come only from {mine}; move each key there with "
+        "`night-flow config set <key> <value>`"
+        for path in (top / IGNORED_CONFIG, home / LAPTOP_CONFIG)
+        if path.is_file()
+    ]
 
 
 def load_config(top, home, cap=None, repo=None, ruleset=()):
     """The settings a night runs on, and where each came from: the default, then what
-    night-flow finds itself (the checks a ruleset requires, `setup` from the lockfile), then a
-    committed .night-flow.json, this laptop's file, this repo's file under ~/.night-flow, and
+    night-flow detects (the checks a ruleset requires, `setup` from the lockfile, the
+    attribution line its rules ask for), then this repo's file under ~/.night-flow, then
     `start --cap N`. Exit with one line on a wrong file."""
-    files = config_files(top, home, repo)
-    found = {}
+    layers = {}
     if ruleset:
-        found["ruleset"] = {"requiredChecks": sorted(ruleset)}
+        layers["ruleset"] = {"requiredChecks": sorted(ruleset)}
     lock = lockfile_setup(top)
     if lock:
-        found[lock[1]] = {"setup": lock[0]}
+        layers[lock[1]] = {"setup": lock[0]}
     rule = attribution_rule(top)
     if rule:
-        found.setdefault(rule[1], {})["attribution"] = rule[0]
-    layers = {**found, **{name: read_config(path) for name, path in files.items()}}
-    extra = sorted(set(layers["laptop"]) - set(LAPTOP_KEYS))
-    if extra:
-        where = files.get("per-repo", f"~/{HOME_DIR}/<owner>-<repo>/{REPO_SETTINGS}")
-        sys.exit(
-            f"night-flow: {files['laptop']}: {', '.join(extra)} can't go here; it holds only "
-            f"{', '.join(LAPTOP_KEYS)}. The rest goes in {where}"
-        )
-    for name, path in files.items():  # each file on its own, so the error names the right one
-        error = config_error({**DEFAULTS, **layers[name]})
+        layers.setdefault(rule[1], {})["attribution"] = rule[0]
+    if repo:
+        path = settings_file(home, repo)
+        layers["per-repo"] = read_config(path)
+        error = config_error({**DEFAULTS, **layers["per-repo"]})
         if error:
             sys.exit(f"night-flow: {path}: {error}")
     layers["flag"] = {} if cap is None else {"cap": cap}  # the value the owner confirmed in prep
@@ -249,8 +250,8 @@ def settings_lines(cfg, sources, repo=None):
     width = max(map(len, DEFAULTS))
     mine = f"~/{HOME_DIR}/{repo.replace('/', '-') if repo else '<owner>-<repo>'}/{REPO_SETTINGS}"
     return [
-        f"settings, each from the last of: default < ruleset or lockfile < repo {REPO_CONFIG} "
-        f"< laptop ~/{LAPTOP_CONFIG} < per-repo {mine} < flag --cap",
+        "settings, each from the last of: default < detected (ruleset, lockfile, AGENTS.md or "
+        f"CLAUDE.md) < per-repo {mine} < flag --cap",
         *(f"  {k:<{width}}  {json.dumps(cfg[k])}  ({sources[k]})" for k in DEFAULTS),
     ]
 

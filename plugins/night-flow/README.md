@@ -17,19 +17,17 @@ CI on GitHub is optional: a PR merges when its checks pass, and a PR with no CI 
 You rarely need any. Each setting comes from the last place that sets it:
 
 1. the default;
-2. what night-flow finds itself: `requiredChecks` from a ruleset or classic branch protection on the night branch, `setup` from the lockfile at the repo's root (`pnpm-lock.yaml`: `pnpm install`, `package-lock.json`: `npm ci`, `yarn.lock`: `yarn install --frozen-lockfile`, `uv.lock`: `uv sync`, `poetry.lock`: `poetry install`, `requirements*.txt` or `pyproject.toml`: a `.venv` and `pip install`);
-3. `.night-flow.json` at the repo's root, if your team commits one. Nothing asks for it;
-4. `~/.night-flow/config.json`, this machine's settings for every repo. It may hold only `cap`, `model`, `models`, `maxBudgetUsd` and `deadline`;
-5. `~/.night-flow/<owner>-<repo>/config.json`, this repo's settings on this machine. Any key. `night-flow config set <key> <value>` writes it (the value as JSON, or a plain string; `null` removes the key);
-6. `night-flow start --cap N`.
+2. what night-flow detects: `requiredChecks` from a ruleset or classic branch protection on the night branch, `setup` from the lockfile at the repo's root (`pnpm-lock.yaml`: `pnpm install`, `package-lock.json`: `npm ci`, `yarn.lock`: `yarn install --frozen-lockfile`, `uv.lock`: `uv sync`, `poetry.lock`: `poetry install`, `requirements*.txt` or `pyproject.toml`: a `.venv` and `pip install`), `attribution` from your AGENTS.md or CLAUDE.md;
+3. `~/.night-flow/<owner>-<repo>/config.json`, this repo's settings on this machine, the only settings file. Any key. prep and `night-flow config set <key> <value>` write it (the value as JSON, or a plain string; `null` removes the key);
+4. `night-flow start --cap N`.
 
-`night-flow config` prints each setting and where it came from. A later file's `models` replaces an earlier one's as a whole.
+`night-flow config` prints each setting and where it came from.
 
 ### Config keys
 
 | Key | Default | What it does |
 |---|---|---|
-| `requiredChecks` | every GitHub Actions check on the PR | Checks a PR waits for. Set in a file, only these count, from any app. From a ruleset or branch protection, they count on top of the Actions checks. Other apps' checks (Codecov, Vercel) are shown on the board and in the report but don't hold a merge or get a fix run |
+| `requiredChecks` | every GitHub Actions check on the PR | Checks a PR waits for. Set in the per-repo file, only these count, from any app. From a ruleset or branch protection, they count on top of the Actions checks. Other apps' checks (Codecov, Vercel) are shown on the board and in the report but don't hold a merge or get a fix run |
 | `label` | `"night-flow:tonight"` | Marks tonight's tickets. Prep adds it |
 | `setup` | `""` | Run once in each new worktree. Found from a lockfile at the repo's root: pnpm, npm or yarn; `uv.lock` (`uv sync`), `poetry.lock` (`poetry install`), `requirements*.txt` or `pyproject.toml` (a venv and `pip install`). A Python setup makes the worktree its own `.venv`, and the agents, gates and tests run with it, never with your own venv. If it fails on a ticket, the night stops |
 | `portEnv` | `["PORT"]` | Variables that carry each ticket's own free ports, one per variable (`WEB_PORT` and `API_PORT` get two): every agent run and gate in its worktree gets the same ones, and two tickets at once never share one. Your e2e config must read it for parallel e2e runs to stay apart; prep checks |
@@ -46,7 +44,7 @@ You rarely need any. Each setting comes from the last place that sets it:
 | `ticketReview` | `true` | `false`: no review of each ticket before its push |
 | `deadline` | none | `"HH:MM"`. No new ticket starts after it; running ones finish |
 
-A bad value stops `night-flow start` with one line. An unknown key in a file is ignored, so check the spelling (`night-flow config set` refuses one).
+A bad value stops `night-flow start` with one line. An unknown key in the per-repo file is ignored, so check the spelling (`night-flow config set` refuses one).
 
 ## Ticket labels
 
@@ -105,7 +103,7 @@ The rest of the night goes on. A stopped ticket gets a comment (its reason, and 
 - GitHub doesn't say which is the repo's default branch, which each night starts from;
 - the repo has no CI and no test command (see above).
 
-It warns, one line each, and goes on when an earlier night branch isn't on the default branch yet (its PR unmerged, or none opened), no workflow runs on pull requests into `night/**`, a queued ticket is assigned to someone else (it won't start; one assigned only to you does), nothing keeps the machine awake, the machine is a Mac laptop (keep the lid open), or `ANTHROPIC_API_KEY` is set.
+It warns, one line each, and goes on when an earlier night branch isn't on the default branch yet (its PR unmerged, or none opened), no workflow runs on pull requests into `night/**`, a queued ticket is assigned to someone else (it won't start; one assigned only to you does), nothing keeps the machine awake, the machine is a Mac laptop (keep the lid open), `ANTHROPIC_API_KEY` is set, or a settings file night-flow no longer reads exists (a committed `.night-flow.json` or `~/.night-flow/config.json`; move its keys with `night-flow config set`).
 
 Then it runs `setup` and the tests (`gates`, or the repo's own test command) once on the default branch, in a worktree of their own, for at most 15 minutes. If they already fail there, each agent gets their output in `.night-flow/already-failing.md` as not its own to fix, and the reviews don't count those failures as findings. When those tests decide merges (the `gates`, or the repo's own test command in a repo with no CI), a failing `setup` or test stops the night before any agent runs, with the command and its last lines: no ticket could merge. Otherwise a failing `setup`, or a run cut off at 15 minutes, is a warning. For a `pyproject.toml` repo, `setup` installs its `dev` extra (`pip install -e '.[dev]'`), or adds `pytest` when pytest runs its tests.
 

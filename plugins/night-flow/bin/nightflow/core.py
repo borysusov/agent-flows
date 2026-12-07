@@ -36,24 +36,16 @@ DEFAULTS = {
 }
 
 
-REPO_CONFIG = (
-    ".night-flow.json"  # at the repo's root, if a team commits one: any key; never asked for
-)
+IGNORED_CONFIG = ".night-flow.json"  # a committed file at the repo's root: no longer read (#203)
 
 
-HOME_DIR = ".night-flow"  # in the home folder: this laptop's config and each repo's nights
+HOME_DIR = ".night-flow"  # in the home folder: each repo's settings and nights
 
 
-LAPTOP_CONFIG = Path(HOME_DIR) / "config.json"  # this laptop's settings
-
-
-LAPTOP_KEYS = ("cap", "model", "models", "maxBudgetUsd", "deadline")  # all it may hold
+LAPTOP_CONFIG = Path(HOME_DIR) / "config.json"  # the laptop-wide file: no longer read (#203)
 
 
 REPO_SETTINGS = "config.json"  # in ~/.night-flow/<owner>-<repo>/: one repo's settings, any key
-
-
-FILE_SOURCES = ("repo", "per-repo")  # the config files `requiredChecks` may come from
 
 
 # `setup` when no file sets it: the first lockfile at the repo's root decides
