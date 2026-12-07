@@ -5436,6 +5436,54 @@ class Resume(RepoAndHome):
         n.run()
         self.assertFalse((folder / "report.md").exists())
 
+    def report(self, *args, running=None):
+        """`night-flow report <args>`, a night-flow with pid `running` on this night: its output."""
+        out = io.StringIO()
+        with (
+            patch_all("need_repo"),
+            patch_all("repo_name", lambda: "o/app"),
+            patch_all("night_running", lambda results: running),
+            contextlib.redirect_stdout(out),
+        ):
+            self.assertEqual(nf.main(["night-flow", "report", *args]), 0)
+        return out.getvalue()
+
+    def test_the_report_of_a_night_still_running_says_to_wait(self):
+        # #225: the morning must not read a running night's report as its end
+        self.night_folder()
+        self.assertTrue(
+            self.report(running=4242).startswith(
+                "night-flow: the night of 2026-12-06 is still running (pid 4242); this report "
+                "is partial: wait for it to end.\n"
+            )
+        )
+
+    def test_the_report_of_a_cut_off_night_offers_resume(self):
+        # #225: a night with no end report and no night-flow running it was cut off
+        self.night_folder()
+        self.assertTrue(
+            self.report().startswith(
+                "night-flow: the night of 2026-12-06 was cut off before its end; "
+                "`night-flow start --resume` continues it.\n"
+            )
+        )
+
+    def test_a_cut_off_night_a_later_night_followed_is_not_offered_resume(self):
+        # `--resume` continues only the latest night
+        self.night_folder()
+        self.night_folder(date="2026-12-07", report=True)
+        self.assertTrue(
+            self.report("2026-12-06").startswith(
+                "night-flow: the night of 2026-12-06 was cut off before its end and can't be "
+                "continued: `night-flow start --resume` continues only the latest night, once it "
+                "got its queue.\n"
+            )
+        )
+
+    def test_the_report_of_a_finished_night_says_neither(self):
+        self.night_folder(report=True)
+        self.assertTrue(self.report().startswith("# night-flow report 2026-12-06"))
+
     def test_a_night_still_running_in_another_terminal_is_refused(self):
         self.night_folder(results={"_night": {"pid": 4242}})
         self.answers(
