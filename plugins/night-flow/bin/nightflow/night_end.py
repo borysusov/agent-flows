@@ -234,7 +234,7 @@ class EndMixin:
         with contextlib.suppress(OSError):
             folder.rmdir()  # only if no worktree of a ticket stopped by you is left
 
-    def review(self):
+    def review(self):  # noqa: PLR0915
         """Review the whole night branch while the owner sleeps; the report shows it in the morning."""
         with self.view.owner("night"):
             self.open_tmp("night")

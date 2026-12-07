@@ -58,7 +58,7 @@ from .workspace import exclude_night_folder, night_running, repo_top, stop_agent
 
 
 class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):
-    def __init__(self, repo, date, cfg, sources, methods, continued=None, default="main", cap=CAP):
+    def __init__(self, repo, date, cfg, sources, methods, continued=None, default="main", cap=CAP):  # noqa: PLR0913
         """A night of `repo` from facts start_night() read: no network here. `continued`: the
         date of the cut-off night this start continues, if any. `default`: the repo's default
         branch, which each night starts from. `cap`: tickets at once on the machine."""

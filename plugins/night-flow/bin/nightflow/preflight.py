@@ -382,7 +382,7 @@ def night_pr_ci(workflows, base, default, run_cmd):
 Preflight = collections.namedtuple("Preflight", "stops warnings workflows machine ci_names")
 
 
-def run_preflight(repo, day, default, cfg, methods, top, home, github=PLAIN, run_cmd=None):
+def run_preflight(repo, day, default, cfg, methods, top, home, github=PLAIN, run_cmd=None):  # noqa: PLR0913
     """The one check before a night (#112, #205): `night-flow check` prints it, and
     `night-flow start` prints it and exits on any stop. Return Preflight: the stops and the
     warnings, one line each, the repo's CI workflow count, and `check`'s lines for the

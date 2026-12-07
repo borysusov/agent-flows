@@ -71,7 +71,7 @@ def inline(text):
     return "".join(out) + esc(text[pos:])
 
 
-def md_html(text, shift=2):
+def md_html(text, shift=2):  # noqa: C901, PLR0915
     """The Markdown night-flow and its agents write (headings, lists, tables, code blocks) as
     escaped HTML, each heading `shift` levels down (an agent's `##` sits under the page's own).
     Anything else stays text."""
@@ -177,7 +177,7 @@ def header(t, date, repo):
     ]
 
 
-def card(t, k, v, steps, repo, labels, images=()):
+def card(t, k, v, steps, repo, labels, images=()):  # noqa: PLR0913
     """One ticket: status, title, labels, links, its steps, notes, its stop reason in full, its
     ticket review, what the fix did, and its images in the night folder."""
     status = v.get("status", "not run")

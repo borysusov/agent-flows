@@ -145,7 +145,7 @@ class View:
         with self.lock:
             return view_lines(agents, self.steps, self.waits, clock())
 
-    def board(self, head, snap, results, running, agents, stops, settings=""):
+    def board(self, head, snap, results, running, agents, stops, settings=""):  # noqa: PLR0913
         """The live view's state: head is (repo, date, cap, model); snap the night's snapshot
         (or None before it is read); results, running and agents as the Night holds them;
         settings the ones that aren't defaults, as settings_short() gives them."""

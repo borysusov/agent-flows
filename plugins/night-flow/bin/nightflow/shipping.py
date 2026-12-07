@@ -36,7 +36,7 @@ def wait_start(now):
     }
 
 
-def wait_step(state, v, now, took, pr, required=(), only=None, no_ci_wait=NO_CI_WAIT, own=None):
+def wait_step(state, v, now, took, pr, required=(), only=None, no_ci_wait=NO_CI_WAIT, own=None):  # noqa: C901, PLR0912, PLR0913
     """One look at the PR (`v`, `gh pr view` at `now`, which took `took` seconds), decided with
     no side effect. Return (state, action), action one of ("done", result, detail), ("rerun",
     failed checks), ("merge", sha) or ("poll",). Results as Night.wait returns them. `own`: the

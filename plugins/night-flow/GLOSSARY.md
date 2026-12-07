@@ -1,0 +1,65 @@
+# night-flow glossary
+
+The words night-flow's code, prompts, issues and reviews use. One word per idea: when two words could name the same thing, use the one here, not the ones under _Avoid_.
+
+## The night
+
+**Night**:
+One run of night-flow over a queue of tickets on one repo, from its start to its end report.
+_Avoid_: run, session, batch
+
+**Night branch**:
+The branch a night merges its tickets into, so the default branch stays untouched until the owner merges it.
+_Avoid_: base branch, target branch
+
+**Ticket**:
+One GitHub issue in the night's queue, built as one pull request into the night branch.
+_Avoid_: task, job
+
+**Lane**:
+A group of tickets that run one after another, never at the same time.
+_Avoid_: track, chain
+
+**Flow**:
+The order of steps a night takes, for each ticket and then for the night as a whole, with every decision between them.
+_Avoid_: pipeline, workflow
+
+## Steps
+
+**Step**:
+One agent role with one job and one answer, such as writing a ticket's tests or reviewing it.
+_Avoid_: stage, phase, agent (when meaning the role)
+
+**Brief**:
+What a step's agent is given: its instructions and the files it reads.
+_Avoid_: prompt (when meaning all of it), task
+
+**Answer**:
+What a step's agent returns, in a fixed shape the script reads.
+_Avoid_: result, output, response
+
+**Verify**:
+The script's own check of the facts after a step; it trusts no claim in the answer it can check itself.
+_Avoid_: validate, review (a review is a step)
+
+**Handoff**:
+The files passed between the script and a step's agent: the brief going in and the answer coming back.
+_Avoid_: context, payload
+
+## What a night finds
+
+**Stop**:
+The end of a ticket, or of the whole night, before it is done, with a reason the owner reads.
+_Avoid_: failure, abort, block
+
+**Gap**:
+Something that went wrong in night-flow itself during a night, as opposed to in the code it built.
+_Avoid_: bug, incident
+
+**Kind**:
+The category a stop or gap is filed under, set where it happens rather than guessed from its words.
+_Avoid_: type, category
+
+**Follow-up**:
+Something an agent noticed outside its ticket, kept for the owner to file as a new issue.
+_Avoid_: todo, finding, side issue

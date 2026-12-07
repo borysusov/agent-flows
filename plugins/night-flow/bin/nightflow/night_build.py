@@ -53,7 +53,7 @@ from .workspace import (
 class BuildMixin:
     """Building one ticket: its worktree, the test writer, the implementer, the ticket review, and its PR body."""
 
-    def build_ticket(self, issue):
+    def build_ticket(self, issue):  # noqa: C901, PLR0912, PLR0915
         n = issue["number"]
         slug = re.sub(r"[^a-z0-9]+", "-", issue["title"].lower()).strip("-")[:40]
         branch = f"ticket/{n}-{slug}"

@@ -3,8 +3,25 @@ extend-include = ["plugins/night-flow/bin/night-flow"]  # a .py file without the
 target-version = "py39"  # README: "Python 3, no packages"; macOS ships 3.9
 
 [lint]
-# E/F basics, B bugbear, UP old syntax, SIM simplify, I imports, S security, RUF, PLW warnings
-select = ["E4", "E7", "E9", "F", "B", "UP", "SIM", "I", "S", "RUF", "PLW"]
+# E/F basics, B bugbear, UP old syntax, SIM simplify, I imports, S security, RUF, PLW warnings.
+# Readability (plugins/night-flow/CODING-STANDARDS.md): D100 every module says what it's for;
+# C901 and PLR09xx cap a function's size, branches and arguments. A function over a cap today
+# carries a `# noqa: <rule>` on its def line: that is the exception list, and it only shrinks.
+select = [
+    "E4", "E7", "E9", "F", "B", "UP", "SIM", "I", "S", "RUF", "PLW",
+    "D100", "C901", "PLR0912", "PLR0913", "PLR0915",
+]
+
+[lint.mccabe]
+max-complexity = 10  # paths through one function
+
+[lint.pylint]
+max-branches = 12    # if/elif/for/while/try arms in one function
+max-statements = 40  # statements in one function: about a screen of code
+max-args = 6         # arguments of one function
 
 [lint.per-file-ignores]
-"**/test_*.py" = ["S"]  # tests run subprocesses and use assert-style data on purpose
+"**/test_*.py" = [
+    "S",        # tests run subprocesses and use assert-style data on purpose
+    "PLR0913",  # fake-night helpers take many keyword settings on purpose
+]
