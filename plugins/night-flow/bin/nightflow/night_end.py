@@ -8,8 +8,8 @@ import shutil
 from .core import (
     FIX_SCHEMA,
     NIGHT,
+    NIGHT_REVIEW_SCHEMA,
     OLD_STOP_LABEL,
-    REVIEW_SCHEMA,
     STOP_LABEL,
     TICKET_FIELDS,
     NightStop,
@@ -21,7 +21,7 @@ from .core import (
 )
 from .issues import merged_comment, parent_number, ticket_markdown
 from .kinds import reason_of
-from .report import findings_md, fix_body, verified
+from .report import findings_md, fix_body, proved, verified
 from .settings import made_by_night, night_labels
 from .shipping import GITHUB_COMMITTER
 from .tickets import BY_YOU
@@ -269,16 +269,17 @@ class EndMixin:
                     "night",
                     wt,
                     f"/night-flow:review {self.date}",
-                    schema=REVIEW_SCHEMA,
+                    schema=NIGHT_REVIEW_SCHEMA,
                     kind="review",
                 )
                 done = problem is None
-                text = out["message"] if done else f"Review stopped: {problem}"
+                findings, covered = proved(out) if done else ([], "")
+                text = out["message"] + covered if done else f"Review stopped: {problem}"
                 (self.state / "review.md").write_text(note + text)
                 if (self.state / "fix.json").exists():
                     (self.state / "fix.json").unlink()  # a re-run's findings replace the last ones
-                if done and out.get("findings"):
-                    self.fix_review(wt, out["findings"], setup_error)
+                if findings:
+                    self.fix_review(wt, findings, setup_error)
             except (TicketStop, NightStop) as e:  # the cap, or a usage limit that resets too late
                 if isinstance(e, NightStop):
                     self.stop_night(reason_of(e))

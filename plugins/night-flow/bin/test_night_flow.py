@@ -606,14 +606,20 @@ class ReviewFix(unittest.TestCase):
         n.claude.side_effect = RuntimeError("claude -p exit 1")
         self.assert_all_left(self.fix(n), "claude -p exit 1")
 
-    def review(self, findings, setup_code=None, fix_review=True, failing=None, **cfg):
+    def review(self, findings, setup_code=None, fix_review=True, failing=None, covered=(), **cfg):
         """Run review(); `setup_code` is the exit code of the config's `setup`, if it has one;
-        `failing` is the night's already-failing.md, if it has one."""
+        `failing` is the night's already-failing.md, if it has one; `covered` is what the
+        review marks covered or fixed."""
         n = self.night()
         if failing is not None:
             (n.state / "already-failing.md").write_text(failing)
         n.cfg.update(cfg, **({"setup": "npm ci"} if setup_code is not None else {}))
-        review = {"status": "done", "message": "# Review", "findings": findings}
+        review = {
+            "status": "done",
+            "message": "# Review",
+            "findings": findings,
+            "covered": list(covered),
+        }
         fixed = {"status": "done", "message": "fixed", "left": []}
         n.events = []  # the setup command and the agent runs, in order
         n.prompts = []  # each agent's whole prompt
@@ -645,8 +651,40 @@ class ReviewFix(unittest.TestCase):
             patch_all("gh_json", lambda *a, **k: issue),
         ):
             n.review()
-        self.assertEqual(n.claude.call_args_list[0].kwargs["schema"], nf.REVIEW_SCHEMA)
+        self.assertEqual(n.claude.call_args_list[0].kwargs["schema"], nf.NIGHT_REVIEW_SCHEMA)
         return n
+
+    def test_a_covered_item_shows_its_proof_in_the_report(self):
+        # #260: each item the review marks covered or fixed names the file and line showing it
+        proof = {"what": "config.js reads the stricter schema", "proof": "config.js:42"}
+        n = self.review([], covered=[proof])
+        n.fix_review.assert_not_called()
+        self.assertIn(
+            "- config.js reads the stricter schema: covered, config.js:42",
+            nf.render_report(n.state),
+        )
+
+    def test_a_covered_item_without_proof_is_an_open_finding(self):
+        # #260: the review marked a strict read covered while the file still read strictly
+        bare = {"what": "data.js reads the stricter schema", "proof": "handled"}
+        n = self.review(list(self.FINDINGS), covered=[bare])
+        open_one = (
+            "data.js reads the stricter schema: marked covered with no file:line that shows it,"
+            " so it is open (#260)"
+        )
+        n.fix_review.assert_called_once_with(n.wt, [*self.FINDINGS, open_one], None)
+        self.assertIn(
+            "- data.js reads the stricter schema: open, no file and line shows it",
+            nf.render_report(n.state),
+        )
+
+    def test_the_night_review_skill_asks_the_proof_line_of_each_covered_item(self):
+        text = (HERE.parent / "skills" / "review" / "SKILL.md").read_text()
+        self.assertIn(
+            "`covered`: each reader you marked covered and each finding you call fixed", text
+        )
+        self.assertIn("`proof`, the `file:line` you read that shows it handled", text)
+        self.assertIn("the script reports the item as an open finding", text)
 
     def test_findings_start_one_fix_agent(self):
         n = self.review(list(self.FINDINGS))
@@ -7814,7 +7852,8 @@ class FollowUps(unittest.TestCase):
     def test_followups_is_optional_and_validated(self):
         props = nf.STATUS_SCHEMA["properties"]
         self.assertEqual(props["followUps"]["items"]["required"], ["title", "why"])
-        for schema in (nf.REVIEW_SCHEMA, nf.FIX_SCHEMA, nf.TESTS_SCHEMA, nf.STATUS_SCHEMA):
+        schemas = (nf.REVIEW_SCHEMA, nf.NIGHT_REVIEW_SCHEMA, nf.FIX_SCHEMA, nf.TESTS_SCHEMA)
+        for schema in (*schemas, nf.STATUS_SCHEMA):
             self.assertIn("followUps", schema["properties"])
             self.assertNotIn("followUps", schema["required"])
         self.assertEqual(nf.follow_ups({"status": "done"}), [])
