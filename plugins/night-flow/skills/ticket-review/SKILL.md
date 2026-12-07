@@ -6,9 +6,9 @@ disable-model-invocation: true
 
 Review the change for ticket #$ARGUMENTS before it is pushed. The current directory is the ticket's worktree, with the config's `setup` already run. Another agent wrote the change; you see only its result, not its reasoning. You run unattended: nobody answers questions. Change no tracked files, commit nothing, push nothing.
 
-1. Your inputs: the change in `.night-flow/diff.patch`, the existing tests it changed in `.night-flow/changed-tests.md` (if it exists), the ticket in `.night-flow/ticket.md` (the issue plus comments from people with write access), the spec in `.night-flow/spec.md` and tonight's shared decisions in `.night-flow/notes.md` (each if it exists), and the project's AGENTS.md / CLAUDE.md. Read the code around the change as you need it. Don't fetch issues from GitHub.
+1. Your inputs: the change in `.night-flow/diff.patch`, the existing tests it changed in `.night-flow/changed-tests.md` (if it exists), the ticket in `.night-flow/ticket.md` (the issue plus comments from people with write access), the spec in `.night-flow/spec.md` and tonight's shared decisions in `.night-flow/notes.md` (each if it exists), and the project's AGENTS.md / CLAUDE.md. Read the code around the change as you need it.
 2. If `.night-flow/review-findings.md` exists, this is a second look after one fix try. Run the project's full test suite, check whether each finding listed there still stands in the current code, and finish: `message` is a `Tests:` line and one line per finding, `still stands` or `fixed`; `findings` lists only those that still stand, as written there.
-3. Otherwise, run the project's full test suite (and typecheck/lint if it has them). A failing test is a finding, except one that `.night-flow/already-failing.md` (if it exists) lists as already failing on the default branch before tonight: name it in the `Tests:` line as already failing, and it isn't a finding.
+3. Otherwise, run the project's full test suite (and typecheck/lint if it has them). A failing test is a finding, unless it already failed before tonight.
 4. Check each acceptance criterion of the ticket, one by one: the test that checks it (`file` and test name), "by hand" for one the ticket marks so (its text says "by hand" or "manual"), or "no test". Any other criterion with no test, or with a test that doesn't check what it says, is a spec finding, also when no test writer ran: a test could check it, and nobody wrote one.
 5. Review the diff on two separate axes:
    - **Standards**: the repo's documented rules (AGENTS.md, CLAUDE.md, coding standards, lint config) and `.night-flow/notes.md`.
@@ -24,4 +24,4 @@ Finish with status `done` and:
 
 Return `blocked` only if you can't review at all (the diff is empty, the checkout is broken), and say why. If an acceptance test contradicts the ticket, return `test-wrong`, naming the test and the ticket criterion: the ticket stops for the owner. Your test run may rewrite tracked files (a snapshot, a lockfile): the script undoes that, but a commit of yours stops the ticket.
 
-**Follow-ups.** A problem in code the ticket didn't change is not a finding: put it in `followUps`, each with `title` (a short issue title) and `why` (one line). The morning review offers to file each one.
+A problem in code the ticket didn't change is a follow-up, not a finding.

@@ -11,10 +11,8 @@ Write the acceptance tests for GitHub issue #$ARGUMENTS of the repo in the curre
    - A variant of the same rule or a matrix of boundary values gets its own test only when the ticket lists it.
    - Run the project's own modules for real, and mock only what lives outside the project (network, clock, third-party services). Never mock a project module.
    - Comments describe only this ticket's behaviour: other tickets change during the night.
-3. Run the suite. Your new tests must fail because the behaviour is missing (a failed assertion, or the named function or route doesn't exist yet), not because the test itself is broken. All existing tests must still pass, except those `.night-flow/already-failing.md` (if it exists) lists as already failing on the default branch before tonight: leave those as they are.
+3. Run the suite. Your new tests must fail because the behaviour is missing (a failed assertion, or the named function or route doesn't exist yet), not because the test itself is broken. All existing tests must still pass, except those already failing before tonight.
 4. Commit only test files, message `test: acceptance tests for #$ARGUMENTS`.
-
-Temporary files and copies go inside `$TMPDIR` (the script deletes it when the ticket ends); run each cleanup step as a command of its own, never chained to `git commit`.
 
 Never:
 - write or change code that isn't a test;
@@ -27,5 +25,3 @@ Stop early, without guessing, and report it:
 - `question`: the answer to a question would change the tests. Ask it in one or two sentences.
 
 Finish with status `done` and one line: which criterion each test covers.
-
-**Follow-ups.** Worth doing but outside this ticket (a bug in code the ticket doesn't touch, a missing test elsewhere, a cleanup)? Don't do it: put it in `followUps`, each with `title` (a short issue title) and `why` (one line). The morning review offers to file each one.

@@ -529,7 +529,7 @@ class ReviewFix(unittest.TestCase):
         _, _, prompt, kind = n.claude.call_args.args
         schema = n.claude.call_args.kwargs["schema"]
         self.assertEqual(
-            (prompt, kind, schema), ("/night-flow:fix 2026-12-05", "fix", nf.FIX_SCHEMA)
+            (bare(prompt), kind, schema), ("/night-flow:fix 2026-12-05", "fix", nf.FIX_SCHEMA)
         )
         findings = (n.wt / ".night-flow" / "findings.md").read_text()
         self.assertIn(f"1. {self.FINDINGS[0]}\n2. {self.FINDINGS[1]}\n", findings)
@@ -635,9 +635,11 @@ class ReviewFix(unittest.TestCase):
         review = {"status": "done", "message": "# Review", "findings": findings}
         fixed = {"status": "done", "message": "fixed", "left": []}
         n.events = []  # the setup command and the agent runs, in order
+        n.prompts = []  # each agent's whole prompt
 
         def agent(num, wt, prompt, *a, **k):
-            n.events.append(("agent", prompt, wt))
+            n.events.append(("agent", bare(prompt), wt))
+            n.prompts.append(prompt)
             failed = wt / nf.handoff(
                 "setup-failed"
             )  # what the agent reads: the worktree goes at the end
@@ -1422,8 +1424,58 @@ def build(reviews=((),), ship=("https://pr/1", None), dirty="", labels=(), claud
 PROTECTED = {"test/a.test.js": [["it('sums')"]]}  # the fake test writer's own lines
 
 
+def bare(prompt):
+    """An agent's prompt without the rules every night agent gets (#208)."""
+    return prompt.replace("\n\n" + nf.NIGHT_RULES, "")
+
+
 def agent_runs(n):
-    return [c.args[2:4] for c in n.claude.call_args_list]
+    return [(bare(c.args[2]), c.args[3]) for c in n.claude.call_args_list]
+
+
+class SharedRules(unittest.TestCase):
+    """#208: the rules every night agent shares (handoff files, already-failing tests, the
+    temp folder, follow-ups) are added once to each agent's prompt, not repeated in skills."""
+
+    SKILLS = ("tests", "ticket", "fix", "review", "ticket-review")
+
+    def assert_once(self, prompts):
+        self.assertTrue(prompts)
+        for prompt in prompts:
+            self.assertEqual(prompt.count(nf.NIGHT_RULES), 1, prompt)
+
+    def test_each_ticket_agent_gets_the_rules_once(self):
+        n = build(reviews=(["a.js:1 (spec): x"], []))  # a finding, its fix, a second look
+        runs = n.claude.call_args_list
+        self.assertEqual(
+            [c.args[3] for c in runs], ["tests", "build", "ticket-review", "fix", "ticket-review"]
+        )
+        self.assert_once([c.args[2] for c in runs])
+        self.assertTrue(runs[1].args[2].startswith("/night-flow:ticket 1\n"))
+
+    def test_the_night_review_and_its_fix_get_the_rules_once(self):
+        r = ReviewFix()
+        n = r.review(list(r.FINDINGS), fix_review=False)
+        self.assertEqual(len(n.prompts), 2)  # the review and its fix
+        self.assert_once(n.prompts)
+        n = r.night()
+        r.fix(n)
+        self.assert_once([n.claude.call_args.args[2]])
+
+    def test_the_rules_name_what_each_skill_no_longer_repeats(self):
+        for part in (
+            ".night-flow/ticket.md",
+            "Don't fetch issues from GitHub",
+            ".night-flow/already-failing.md",
+            "$TMPDIR",
+            "never chained",
+            "`followUps`",
+        ):
+            self.assertIn(part, nf.NIGHT_RULES)
+        for name in self.SKILLS:
+            text = (HERE.parent / "skills" / name / "SKILL.md").read_text()
+            for repeated in ("followUps", "$TMPDIR", "already-failing.md", "Don't fetch issues"):
+                self.assertNotIn(repeated, text, f"{name}: {repeated}")
 
 
 class TestWriterSwitch(unittest.TestCase):
@@ -5917,6 +5969,8 @@ class Workspace(unittest.TestCase):
         for skill in (HERE.parent / "skills").rglob("*.md"):
             # a worktree's .night-flow/<file>; ~/.night-flow/ is the home folder, not a handoff
             named |= set(re.findall(r"(?<![~\w/])\.night-flow/([\w.-]+)", skill.read_text()))
+        # and the rules the script adds to every night agent's prompt (#208)
+        named |= set(re.findall(r"\.night-flow/([\w.-]+)", nf.NIGHT_RULES))
         self.assertGreater(len(named), 10)
         self.assertEqual(named - set(nf.HANDOFF.values()), set())
 
@@ -6561,17 +6615,12 @@ class DefaultBranch(unittest.TestCase):
 
     def test_every_agent_and_review_is_told_those_failures_are_not_theirs(self):
         skills = HERE.parent / "skills"
-        for name in ("tests", "ticket", "fix", "ticket-review", "review"):
-            text = (skills / name / "SKILL.md").read_text()
-            self.assertIn(".night-flow/already-failing.md", text, name)
+        # every agent's prompt carries the rule (#208); each review says what it means there
+        self.assertIn(".night-flow/already-failing.md", nf.NIGHT_RULES)
+        self.assertIn("don't count them as findings", nf.NIGHT_RULES)
         for name in ("ticket-review", "review"):
             text = (skills / name / "SKILL.md").read_text()
-            self.assertIn("it isn't a finding", text, name)
-        n = fix_night()
-        n.view.thread.trying = None
-        n.role = mock.Mock(return_value=mock.Mock(problem=None))
-        n.fix(1, Path("."), "Red.", [], "red", "ci")
-        self.assertIn("already-failing.md", n.role.call_args[0][3])
+            self.assertIn("unless it already failed before tonight", text, name)
 
     def test_a_test_run_over_the_limit_is_cut_off_with_a_warning(self):
         n = self.night(gates=["sleep 30"])
@@ -7069,8 +7118,7 @@ class FollowUps(unittest.TestCase):
 
     def test_the_skills_ask_for_follow_ups_and_the_morning_offers_to_file_them(self):
         skills = HERE.parent / "skills"
-        for s in ("ticket", "tests", "fix", "ticket-review", "review"):
-            self.assertIn("put it in `followUps`", (skills / s / "SKILL.md").read_text(), s)
+        self.assertIn("put it in `followUps`", nf.NIGHT_RULES)  # every night agent's prompt
         morning = (skills / "morning" / "SKILL.md").read_text()
         self.assertIn("`## Follow-ups`", morning)
         self.assertIn("offer to file it", morning)

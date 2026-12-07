@@ -26,6 +26,24 @@ from .kinds import Reason
 from .settings import model_for
 from .workspace import broken, head
 
+# what every night agent shares, added once to each prompt (#208): its skill says the rest
+NIGHT_RULES = """Rules for every night-flow agent:
+- Read the ticket and its context from the files night-flow wrote in `.night-flow/` \
+(`.night-flow/ticket.md`, `.night-flow/spec.md`, `.night-flow/tonight.md`, \
+`.night-flow/notes.md`, `.night-flow/tickets.md`, each if it exists). Don't fetch issues from \
+GitHub.
+- `.night-flow/already-failing.md`, if it exists, lists what already fails on the default \
+branch before tonight. Those failures aren't yours: don't fix them, don't stop on them, and \
+don't count them as findings; name them as already failing where you give the test results.
+- Temporary files and copies (of data, of a build) go inside `$TMPDIR`: night-flow gives each \
+run its own, deletes it at the end, and stops any process your run leaves running. Run each \
+cleanup step (`rm`, `kill`) as a command of its own, never chained with `&&` or `;` to \
+`git add` or `git commit`.
+- Worth doing but outside your task (a bug in code it doesn't touch, a missing test \
+elsewhere, a cleanup)? Don't do it, and don't make it a finding: put it in `followUps`, each \
+with `title` (a short issue title) and `why` (one line). The morning review offers to file \
+each one."""
+
 
 def agent_cmd(cfg, prompt, kind, wt, schema=STATUS_SCHEMA):
     """The `claude -p` command line for one agent run in worktree `wt`."""
@@ -160,6 +178,7 @@ def run_role(
     for a fix, of no commit); a fix with `may_skip` may commit nothing. A budget hit, a usage
     limit, Ctrl+C or a crash still raises from `ask`."""
     before = head(wt)
+    prompt = f"{prompt}\n\n{NIGHT_RULES}"
     answer = ask(n, wt, prompt, role, schema=schema, **({"cfg": cfg} if cfg else {}))
     problem = role_problem(role, wt, before, answer, tests or {}, what, kind, may_skip, guard)
     return Outcome(answer, problem)
