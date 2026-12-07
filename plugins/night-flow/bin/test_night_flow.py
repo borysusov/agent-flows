@@ -1694,6 +1694,11 @@ class TicketLabels(unittest.TestCase):
             ["night-flow:tonight"],
         )
 
+    def test_a_stop_label_an_earlier_night_left_is_no_unknown_label(self):
+        # #228: night-flow:stopped is the script's own label
+        n = self.build(labels=["night-flow:tonight", "night-flow:stopped"])
+        self.assertFalse([x for x in n.lines if "unknown label" in x], n.lines)
+
     def test_the_report_shows_each_tickets_setup(self):
         n = self.build(labels=["night-flow:model-sonnet", "night-flow:tests-off"])
         report = nf.render_report(n.state)
@@ -3403,7 +3408,7 @@ class ClearWorktrees(unittest.TestCase):
 class ClearLabels(unittest.TestCase):
     """#137: at the night's end its labels leave every ticket of its queue, and the repo."""
 
-    def night(self, labels, used=()):
+    def night(self, labels, used=(), old_label=False):
         n = fix_night()
         n.state = Path(tempfile.mkdtemp())
         n.results, n.stops = {}, []
@@ -3435,6 +3440,7 @@ class ClearLabels(unittest.TestCase):
                             "night-flow:tests-off",
                         )
                     ),
+                    *([{"name": "night-flow-stopped", "description": ""}] if old_label else []),
                 ]
             if "--limit" in args:  # the open issues still using a label
                 label = args[args.index("--label") + 1]
@@ -3506,6 +3512,34 @@ class ClearLabels(unittest.TestCase):
         saved = json.loads((n.state / "results.json").read_text())["_night"]["labels"]
         self.assertEqual(saved["tickets"], [1, 2, 3, 5])
         self.assertEqual(saved["deleted"], deleted)
+
+    def test_the_stop_label_stays_and_the_old_one_moves_to_it(self):
+        # #228: the stop label is night-flow:stopped, like the other labels, yet stays for the
+        # morning; an issue an older night stopped trades night-flow-stopped for it
+        n = self.night(
+            {"2": ["night-flow:tonight", "night-flow:stopped"]},
+            used={"night-flow-stopped"},
+            old_label=True,
+        )
+        n.clear_labels()
+        quiet = [c.args for c in n.github.quiet.call_args_list]
+        self.assertEqual(
+            [c for c in quiet if c[:2] == ("issue", "edit")],
+            [
+                ("issue", "edit", "2", "--remove-label", "night-flow:tonight"),
+                (
+                    "issue",
+                    "edit",
+                    "99",
+                    "--remove-label",
+                    "night-flow-stopped",
+                    "--add-label",
+                    "night-flow:stopped",
+                ),
+            ],
+        )
+        deleted = [c[2] for c in quiet if c[:2] == ("label", "delete")]
+        self.assertEqual(deleted, ["night-flow:tonight", "night-flow-stopped"])
 
     def test_the_report_says_what_was_removed(self):
         state = night_state(

@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.6.7
+
+- The stop label is `night-flow:stopped`, like night-flow's other labels; a night's cleanup moves issues off the old `night-flow-stopped` and deletes it. The review fix branch keeps its name, outside `night/**` rulesets (#228).
+
 ## 0.6.6
 
 - A repo whose workflows don't run on pull requests into `night/**` takes the no-CI path from the start, like a repo with no workflow: the tests run on this machine decide merges, a PR doesn't wait 5 minutes for checks that never come, and with nothing to run `check` and `start` stop before any agent (#222).

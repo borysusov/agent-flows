@@ -8,7 +8,9 @@ import shutil
 from .core import (
     FIX_SCHEMA,
     NIGHT,
+    OLD_STOP_LABEL,
     REVIEW_SCHEMA,
+    STOP_LABEL,
     TICKET_FIELDS,
     NightStop,
     TicketStop,
@@ -174,11 +176,41 @@ class EndMixin:
             if not used:
                 self.github.quiet("label", "delete", label, "--yes")
                 deleted.append(label)
+        if any(x["name"] == OLD_STOP_LABEL for x in repo):
+            self.move_old_stop_label()
+            deleted.append(OLD_STOP_LABEL)
         self.tickets.note_night(labels={"tickets": tickets, "deleted": deleted})
         if tickets:
             self.log(
                 f"the night's labels removed from {len(tickets)} tickets; deleted {len(deleted)} from the repo"
             )
+
+    def move_old_stop_label(self):
+        """Issues an older night-flow stopped trade the stop label's old name for today's,
+        and the old one leaves the repo (#228)."""
+        old = self.github.json(
+            "issue",
+            "list",
+            "--state",
+            "all",
+            "--label",
+            OLD_STOP_LABEL,
+            "--json",
+            "number",
+            "--limit",
+            "1000",
+        )
+        for x in old or []:
+            self.github.quiet(
+                "issue",
+                "edit",
+                str(x["number"]),
+                "--remove-label",
+                OLD_STOP_LABEL,
+                "--add-label",
+                STOP_LABEL,
+            )
+        self.github.quiet("label", "delete", OLD_STOP_LABEL, "--yes")
 
     def clear_worktrees(self):
         """The night is over: remove every worktree in wt/ but a ticket's stopped by you (kept

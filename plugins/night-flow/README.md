@@ -45,7 +45,7 @@ A bad value stops `night-flow start` with one line, and so does a setting night-
 
 ## Ticket labels
 
-Prep proposes these, and adds them once you agree. When a night ends (not after Ctrl+C, which `--resume` continues), the script removes the night's label and these from every ticket in its queue, merged, stopped or not run, and deletes each it made (the night's label, `night-flow:*`, and a `lane:*` prep created) from the repo once no open issue uses it. The report says which. Your own labels and `night-flow-stopped` stay. Prep adds them again for the next night.
+Prep proposes these, and adds them once you agree. When a night ends (not after Ctrl+C, which `--resume` continues), the script removes the night's label and these from every ticket in its queue, merged, stopped or not run, and deletes each it made (the night's label, `night-flow:*`, and a `lane:*` prep created) from the repo once no open issue uses it. The report says which. Your own labels and the stop label `night-flow:stopped` stay; an issue still carrying `night-flow-stopped` (its old name) gets `night-flow:stopped` instead, and the old label leaves the repo. Prep adds them again for the next night.
 
 | Label | Effect |
 |---|---|
@@ -73,7 +73,7 @@ A ticket's issue closes when its PR merges into `night/<id>`, but its code reach
 
 ## When a ticket stops
 
-The rest of the night goes on. A stopped ticket gets a comment (its reason, and the question if an agent asked one) and the `night-flow-stopped` label. When the night ends, the script undoes it: it closes its PR, deletes its `ticket/*` branch and worktree, and unassigns it. The next night then redoes it from the start like any other ticket, and the next prep asks the owner any question it stopped on. A ticket stopped by you (Ctrl+C) is kept for `night-flow start --resume`. A ticket stops when:
+The rest of the night goes on. A stopped ticket gets a comment (its reason, and the question if an agent asked one) and the `night-flow:stopped` label. When the night ends, the script undoes it: it closes its PR, deletes its `ticket/*` branch and worktree, and unassigns it. The next night then redoes it from the start like any other ticket, and the next prep asks the owner any question it stopped on. A ticket stopped by you (Ctrl+C) is kept for `night-flow start --resume`. A ticket stops when:
 
 - the agent answers `blocked` or asks a question;
 - an agent answers `test-wrong`: an acceptance test contradicts the ticket. It names both and changes nothing; the report lists it on its own;

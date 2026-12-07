@@ -16,6 +16,7 @@ from .core import (
     REPO_SETTINGS,
     SOLO,
     SONNET,
+    STOP_LABEL,
     TESTS_OFF,
 )
 
@@ -341,14 +342,18 @@ def ticket_cfg(cfg, labels):
 
 def unknown_labels(cfg, labels):
     """A ticket's night-flow: labels that mean nothing to the script, e.g. a typo."""
-    known = {cfg["label"], SOLO, MODEL_SONNET, TESTS_OFF}
+    known = {cfg["label"], SOLO, MODEL_SONNET, TESTS_OFF, STOP_LABEL}
     return sorted(x for x in labels if x.startswith("night-flow:") and x not in known)
 
 
 def night_labels(cfg, labels):
     """The labels on a ticket that are the night's: its label, lanes and night-flow: settings.
-    The stop label (night-flow-stopped) isn't one: it stays for the morning."""
-    return sorted(x for x in labels if x == cfg["label"] or x.startswith(("lane:", "night-flow:")))
+    The stop label isn't one: it stays for the morning."""
+    return sorted(
+        x
+        for x in labels
+        if x != STOP_LABEL and (x == cfg["label"] or x.startswith(("lane:", "night-flow:")))
+    )
 
 
 LANE_MARK = "night-flow lane"  # prep's description on each lane:* label it creates
@@ -357,7 +362,7 @@ LANE_MARK = "night-flow lane"  # prep's description on each lane:* label it crea
 def made_by_night(cfg, name, description):
     """A repo label night-flow made, so the night may delete it: its label, a night-flow:
     setting, or a lane:* label prep created (its description says so). Never a team's own."""
-    return (
+    return name != STOP_LABEL and (
         name == cfg["label"]
         or name.startswith("night-flow:")
         or (name.startswith("lane:") and (description or "").startswith(LANE_MARK))
