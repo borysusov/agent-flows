@@ -2,6 +2,18 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.7.0
+
+Sums up 0.6.1–0.6.7, the fixes from 0.6.0's fresh-user review; each line's details are in its own entry below.
+
+- Gate, setup and test commands run with no stdin, stop after 30 minutes, and every command and agent run gets `CI=1`, so a watch-mode test runner can't hold the night (0.6.3).
+- A repo whose workflows skip PRs into `night/**` takes the no-CI path from the start (0.6.6).
+- A port fixed in the Playwright or Cypress config is checked before each ticket; while it is taken, the ticket stops before any agent (0.6.5).
+- A `requirements*.txt` repo that tests with pytest gets pytest in its venv (0.6.1).
+- `night-flow report` and the morning say whether an unfinished night is still running or was cut off (0.6.2).
+- The report's gaps leave out what the night handled: a not-mergeable refusal it rebased, and the laptop warning (0.6.4).
+- The stop label is `night-flow:stopped`; cleanup moves issues off the old `night-flow-stopped` (0.6.7).
+
 ## 0.6.7
 
 - The stop label is `night-flow:stopped`, like night-flow's other labels; a night's cleanup moves issues off the old `night-flow-stopped` and deletes it. The review fix branch keeps its name, outside `night/**` rulesets (#228).
