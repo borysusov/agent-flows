@@ -289,7 +289,8 @@ class ShipMixin:
             if action[0] == "rerun":
                 for run_id in run_ids(action[1]):
                     self.github.gh("run", "rerun", run_id, "--failed")
-                self.note(f"{pr} CI red ({names(action[1])}), re-running once", kind="ci")
+                # no gap yet: a red the re-run turns green was a flaky test (#248)
+                self.note(f"{pr} CI red ({names(action[1])}), re-running once")
             elif action[0] == "merge":
                 edited = self.issue_changed(n, pr)
                 if edited:

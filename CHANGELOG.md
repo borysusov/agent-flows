@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.7.11
+
+- A required check that failed once and passed on night-flow's automatic re-run is no longer a "CI went red" gap in the report; the re-run stays a note on its ticket. A red that stayed red, or needed a fix try, still is (#248).
+
 ## 0.7.9
 
 - Each run file under runs/ records `wall_ms`, the run's wall time night-flow measured, beside the agent's own `duration_ms`, which can be far off (#256).
