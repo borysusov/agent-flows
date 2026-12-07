@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.8.8
+
+- The night review and night fix agents are steps in `steps/` (`night_review`, `night_fix`), each with its brief, its answer schema and its verify, out of the role if-chain and the night-end code. Every agent now runs as a step, so the role if-chain (`run_role`, `role_problem`, `Night.role`) is gone. A brief can name what its skill runs on (`on`): the night's steps run theirs on the night's date. Each verify has direct tests. No behaviour change (#307).
+
 ## 0.8.7
 
 - The CI fix and rebase agents are steps in `steps/` (`ci_fix`, `rebase`), each with its brief, its answer schema and its verify, out of the role if-chain. Their prompts moved from Python into their own skills, `ci-fix` and `rebase`. The CI fix is its own step, apart from the review fix. Every step now has a `tidy`, run after its agent and before any check (in the glossary): only the rebase's does something, aborting a rebase its agent left unfinished. Each verify has direct tests. No behaviour change (#306).

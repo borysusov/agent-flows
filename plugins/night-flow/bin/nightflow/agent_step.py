@@ -2,22 +2,28 @@
 
 import collections
 
-from .agents import Outcome, with_rules
+from .agents import with_rules
 from .core import TEST_WRONG, handoff
 from .kinds import Reason
+from .process import run
 from .protected_lines import broken
 from .worktrees import head
 
-# what a step's agent is given: `skill`, the night-flow skill it runs on the ticket; `line`,
-# one more line of instructions after it (or ""); `handoffs`, {handoff name: text} the script
-# writes in the worktree first
-Brief = collections.namedtuple("Brief", "skill line handoffs")
+# what a step's agent is given: `skill`, the night-flow skill it runs; `line`, one more line of
+# instructions after it (or ""); `handoffs`, {handoff name: text} the script writes in the
+# worktree first; `on`, what the skill runs on: the ticket's number when None, the night's
+# date for the night's steps
+Brief = collections.namedtuple("Brief", "skill line handoffs on", defaults=(None,))
+
+# what a step's run gives back: its agent's `answer`, and the `problem` its work shows (a
+# Reason), or None
+Outcome = collections.namedtuple("Outcome", "answer problem")
 
 
 def run_step(ask, step, n, wt, *, cfg=None, tests=None, guard=broken, known="", facts=None):  # noqa: PLR0913
-    """Run `step`'s agent for ticket `n` in its worktree `wt`, then check its work: first the
-    checks every step shares, then the step's own verify. Return Outcome(answer, problem):
-    problem is a Reason, or None. `ask` makes the one `claude -p` call (Night.claude); `cfg` is
+    """Run `step`'s agent for ticket `n` ("night" for the night's steps) in its worktree `wt`,
+    then check its work: first the checks every step shares, then the step's own verify.
+    Return Outcome(answer, problem): problem is a Reason, or None. `ask` makes the one `claude -p` call (Night.claude); `cfg` is
     the ticket's settings; `tests` the test writer's lines no agent may change; `known` the
     checks already failing on the default branch; `facts` what the step's brief takes besides
     `n`, as {name: value}. A budget hit, a usage limit, Ctrl+C or a crash still raises from
@@ -26,7 +32,8 @@ def run_step(ask, step, n, wt, *, cfg=None, tests=None, guard=broken, known="", 
     brief = step.brief(n, **(facts or {}))
     for name, text in brief.handoffs.items():
         (wt / handoff(name)).write_text(text)
-    prompt = f"/night-flow:{brief.skill} {n}" + (f"\n\n{brief.line}" if brief.line else "")
+    on = n if brief.on is None else brief.on
+    prompt = f"/night-flow:{brief.skill} {on}" + (f"\n\n{brief.line}" if brief.line else "")
     answer = ask(
         n,
         wt,
@@ -59,3 +66,8 @@ def shared_problem(step, wt, answer, changed):
     if status not in step.DONE:
         return Reason(step.KIND, f"the {step.NAME} says {status}: {message}")
     return None
+
+
+def committed(wt, before):
+    """A step's agent made at least one commit in `wt` since `before`: a fact its verify checks."""
+    return run("git", "rev-list", "--count", f"{before}..HEAD", cwd=wt) != "0"

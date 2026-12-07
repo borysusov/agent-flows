@@ -6,23 +6,16 @@ import json
 import shutil
 
 from .agent_processes import stop_marked
-from .core import (
-    FIX_SCHEMA,
-    NIGHT,
-    NIGHT_REVIEW_SCHEMA,
-    OLD_STOP_LABEL,
-    STOP_LABEL,
-    TICKET_FIELDS,
-    handoff,
-)
+from .core import NIGHT, OLD_STOP_LABEL, STOP_LABEL, TICKET_FIELDS, handoff
 from .errors import NightStop, TicketStop
 from .issues import merged_comment, parent_number, ticket_markdown
 from .kinds import reason_of
 from .process import run, try_run
-from .protected_lines import merge_protected, protected_md
-from .report import findings_md, fix_body, proved, verified
+from .protected_lines import merge_protected
+from .report import fix_body, proved, verified
 from .settings import made_by_night, night_labels
 from .shipping import GITHUB_COMMITTER
+from .steps import night_fix, night_review
 from .text import who
 from .tickets import BY_YOU
 from .worktrees import close_worktree, exclude_night_folder, head, open_worktree
@@ -256,14 +249,7 @@ class EndMixin:
                 note = f"The review read the code without running the tests: {setup_error}\n\n"
             self.log(f"reviewing {self.base} ({len(merged)} merged tickets)")
             try:
-                out, problem = self.role(
-                    "night-review",
-                    "night",
-                    wt,
-                    f"/night-flow:review {self.date}",
-                    schema=NIGHT_REVIEW_SCHEMA,
-                    kind="review",
-                )
+                out, problem = self.run_step(night_review, "night", wt, facts={"date": self.date})
                 done = problem is None
                 findings, covered = proved(out) if done else ([], "")
                 text = out["message"] + covered if done else f"Review stopped: {problem}"
@@ -314,17 +300,13 @@ class EndMixin:
     def fix_findings(self, wt, findings, save):
         """Return a reason the fix stopped, or None once its PR merged."""
         branch = f"review-fix/{self.date}-{datetime.datetime.now():%H%M%S}"
-        # the night review's role check already undid what its test run rewrote
+        # the night review's verify already undid what its test run rewrote
         run("git", "switch", "-C", branch, cwd=wt)
-        (wt / handoff("findings")).write_text(findings_md(self.base, findings))
         tests = merge_protected(*(v.get("protected") for k, v in self.tickets.items()))
-        if tests:
-            (wt / handoff("protected-tests")).write_text(protected_md(tests))
         before = head(wt)
         self.log(f"fixing {len(findings)} review findings on {branch}")
-        out, problem = self.role(
-            "fix", "night", wt, f"/night-flow:fix {self.date}", schema=FIX_SCHEMA, tests=tests
-        )
+        facts = {"date": self.date, "base": self.base, "findings": findings, "tests": tests}
+        out, problem = self.run_step(night_fix, "night", wt, tests=tests, facts=facts)
         if out.get("status") == "done":
             save(left={str(x["finding"]): x["why"] for x in out["left"]})
         if problem:

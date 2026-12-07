@@ -1,0 +1,83 @@
+"""The night fix step's verify: given its branch's worktree, the state before and an answer,
+the problem it reports, or none; and its work through the shared runner."""
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from fakes import NEW_TEST, OLD_TEST, commit, git, identity, nf
+
+night_fix = nf.night_fix
+
+TEST = "test/app.test.js"
+DONE = {"status": "done", "message": "fixed 1", "left": []}
+FINDINGS = ["api.js:3 PATCH mutates before validating (#3)"]
+
+
+class NightFixVerify(unittest.TestCase):
+    def setUp(self):
+        identity(self)
+        self.wt = Path(tempfile.mkdtemp())
+        git("init", "-q", cwd=self.wt)
+        commit(self.wt, {"app.js": "x = 1\n", TEST: OLD_TEST}, "base")
+        start = git("rev-parse", "HEAD", cwd=self.wt)
+        commit(self.wt, {TEST: OLD_TEST + "\n" + NEW_TEST}, "test: acceptance tests for #1")
+        self.tests = nf.added_lines(self.wt, start)
+        self.before = git("rev-parse", "HEAD", cwd=self.wt)
+        (self.wt / ".night-flow").mkdir()
+        (self.wt / ".git" / "info" / "exclude").write_text(".night-flow/\n")  # as a night has it
+
+    def test_a_fix_commit_is_no_problem(self):
+        commit(self.wt, {"app.js": "x = 2\n"}, "review fix 1")
+        self.assertIsNone(night_fix.verify(self.wt, self.before, DONE))
+
+    def test_done_without_a_commit_is_a_question(self):
+        problem = night_fix.verify(self.wt, self.before, DONE)
+        self.assertEqual(
+            (problem.kind, str(problem)),
+            ("question", "the fix agent said done but made no commits"),
+        )
+
+    def test_its_brief_runs_the_fix_skill_on_the_numbered_findings_and_guarded_tests(self):
+        brief = night_fix.brief(
+            "night", date="2026-12-05", base="night/2026-12-05", findings=FINDINGS, tests={}
+        )
+        self.assertEqual((brief.skill, brief.line, brief.on), ("fix", "", "2026-12-05"))
+        self.assertEqual(list(brief.handoffs), ["findings"])
+        self.assertIn(f"1. {FINDINGS[0]}\n", brief.handoffs["findings"])
+        guarded = night_fix.brief(
+            "night", date="2026-12-05", base="night/2026-12-05", findings=FINDINGS, tests=self.tests
+        )
+        self.assertIn("expect(sum(1, 2)).toBe(3)", guarded.handoffs["protected-tests"])
+
+    def run_step(self, edit=None, answer=None):
+        def ask(n, wt, prompt, kind, schema=None, cfg=None):
+            self.assertEqual((n, kind, schema), ("night", "fix", nf.FIX_SCHEMA))
+            self.assertEqual(prompt.split("\n\n")[0], "/night-flow:fix 2026-12-05")
+            self.assertIn(FINDINGS[0], (wt / nf.handoff("findings")).read_text())
+            if edit:
+                edit(wt)
+            return answer or DONE
+
+        facts = {"date": "2026-12-05", "base": "night/2026-12-05", "findings": FINDINGS}
+        facts["tests"] = self.tests
+        return nf.run_step(ask, night_fix, "night", self.wt, tests=self.tests, facts=facts)
+
+    def test_a_fix_that_stops_is_a_question(self):
+        problem = self.run_step(answer={"status": "blocked", "message": "tests don't run"}).problem
+        self.assertEqual(
+            (problem.kind, str(problem)),
+            ("question", "the fix agent says blocked: tests don't run"),
+        )
+
+    def test_a_deleted_test_writer_line_stops_naming_the_file(self):
+        drop = NEW_TEST.replace("  expect(sum(1, 2)).toBe(3)\n", "")
+        problem = self.run_step(
+            lambda wt: commit(wt, {TEST: OLD_TEST + "\n" + drop}, "review fix 1")
+        ).problem
+        self.assertEqual(problem.kind, "tests-changed")
+        self.assertIn(f"the fix agent changed the acceptance tests: {TEST}", str(problem))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,25 +1,14 @@
-"""One agent run per role, with that role's checks inside, and the `claude -p` runner."""
+"""The `claude -p` runner: one agent run, with the rules every agent shares, to its answer."""
 
-import collections
 import datetime
 import json
 import re
 
-from .core import (
-    MONTHS,
-    NO_CREDIT,
-    PLUGIN,
-    STATUS_SCHEMA,
-    TEST_WRONG,
-    USAGE_LIMIT,
-    USAGE_WAITS,
-)
+from .core import MONTHS, NO_CREDIT, PLUGIN, STATUS_SCHEMA, USAGE_LIMIT, USAGE_WAITS
 from .errors import NightStop, TicketStop
 from .kinds import Reason
 from .process import now, pause, run
-from .protected_lines import broken
 from .text import cut, who
-from .worktrees import head
 
 # what every night agent shares, added once to each prompt (#208): its skill says the rest
 NIGHT_RULES = """Rules for every night-flow agent:
@@ -142,75 +131,6 @@ def usage_reset(data, at):
         return t if t > at else t.replace(year=t.year + 1)
     except ValueError:  # no such day
         return None
-
-
-REVIEWERS = ("night-review",)  # roles that may only read the code
-
-
-ROLE_NAMES = {
-    "fix": "fix agent",
-    "night-review": "night review",
-}
-
-
-Outcome = collections.namedtuple("Outcome", "answer problem")
-
-
-def committed(wt, before):
-    """The agent made at least one commit since `before`."""
-    return run("git", "rev-list", "--count", f"{before}..HEAD", cwd=wt) != "0"
-
-
-def run_role(  # noqa: PLR0913
-    ask,
-    role,
-    n,
-    wt,
-    prompt,
-    *,
-    schema=STATUS_SCHEMA,
-    cfg=None,
-    tests=None,
-    what="",
-    kind="question",
-    guard=broken,
-    known="",
-):
-    """Run the agent for `role` (the night review, its fix) in worktree `wt` and
-    check its work as that role's rules say; the other roles are steps (see run_step()). Return
-    Outcome(answer, problem): problem is a Reason to stop on, or None. `tests` are the test
-    writer's lines the agent may not change; `what` leads each problem's text; `kind` is the
-    kind of a not-done answer (and, for a fix, of no commit). A budget hit, a usage
-    limit, Ctrl+C or a crash still raises from `ask`. `known` lists the checks already failing
-    on the default branch (#254), after the rules."""
-    before = head(wt)
-    answer = ask(
-        n, wt, with_rules(prompt, known), role, schema=schema, **({"cfg": cfg} if cfg else {})
-    )
-    problem = role_problem(role, wt, before, answer, tests or {}, what, kind, guard)
-    return Outcome(answer, problem)
-
-
-def role_problem(role, wt, before, answer, tests, what, kind, guard):  # noqa: PLR0913
-    """Why the agent's work for `role` stops its ticket (or the review), or None."""
-    name = ROLE_NAMES.get(role, f"{role} agent")
-    lead = f"{what}; " if what else ""
-    status, message = answer.get("status"), answer.get("message", "")
-    if role in REVIEWERS:
-        if head(wt) != before:
-            return Reason("review", f"{lead}the {name} committed; it may only read the code")
-        # its test run may rewrite tracked files (a snapshot, a lockfile): undone, not a stop
-        run("git", "checkout", "--", ".", cwd=wt)
-    changed = guard(wt, before, tests)
-    if changed:
-        return Reason("tests-changed", f"{lead}the {name} changed the acceptance tests: {changed}")
-    if status == TEST_WRONG:
-        return Reason("test-wrong", f"{lead}the {name} says a test is wrong: {message}")
-    if status != "done":
-        return Reason(kind, f"{lead}the {name} says {status}: {message}")
-    if role == "fix" and not committed(wt, before):
-        return Reason(kind, f"{lead}the {name} said done but made no commits")
-    return None
 
 
 def claude_signed_in(run_cmd=run):
