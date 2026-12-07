@@ -46,8 +46,6 @@ You rarely need any. Each setting comes from the last place that sets it:
 | `ticketReview` | `true` | `false`: no review of each ticket before its push |
 | `assetsBranch` | `"night-flow-assets"` | Where PR screenshots are pushed |
 | `deadline` | none | `"HH:MM"`. No new ticket starts after it; running ones finish |
-| `calmCheck` | `true` | `false`: a `night-flow:solo` ticket starts without checking the machine |
-| `calmWaitMinutes` | `15` | The longest a solo ticket waits for a calm machine before it starts anyway, marked "measured while busy" |
 
 A bad value stops `night-flow start` with one line. An unknown key in a file is ignored, so check the spelling (`night-flow config set` refuses one).
 
@@ -58,7 +56,7 @@ Prep proposes these, and adds them once you agree. When a night ends (not after 
 | Label | Effect |
 |---|---|
 | `lane:<name>` | Tickets in one lane run one after another |
-| `night-flow:solo` | Runs with nothing beside it. For timing tests or a shared port or database. It first waits for a calm machine: low load and, on a Mac, no thermal throttling or low power mode. Its PR and the report say whether its timing ran on one |
+| `night-flow:solo` | Runs with nothing beside it: it starts as soon as the tickets in flight finish. For timing tests or a shared port or database |
 | `night-flow:model-sonnet` | Sonnet for this ticket's test writer and implementer |
 | `night-flow:tests-off` | No separate test writer for this ticket. Prep sets it when every acceptance criterion is by hand |
 

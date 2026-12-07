@@ -34,8 +34,6 @@ DEFAULTS = {
     "ticketReview": True,  # false: no /night-flow:ticket-review before each ticket's push
     "deadline": None,  # "07:00": no new ticket starts after this local time
     "assetsBranch": "night-flow-assets",  # where the script pushes the images a ticket PR shows
-    "calmCheck": True,  # false: a solo ticket starts at once, its machine unchecked (#102)
-    "calmWaitMinutes": 15,  # the longest a solo ticket waits for a calm machine
 }
 
 

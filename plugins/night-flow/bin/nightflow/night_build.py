@@ -47,7 +47,6 @@ from .view import TAGS
 from .workspace import (
     TEST_PATH,
     added_lines,
-    calm_text,
     close_worktree,
     copy_files,
     head,
@@ -236,9 +235,8 @@ class BuildMixin:
         """The PR body from the agent's pr.md, its images pushed to the assets branch and linked
         there; without pr.md, from its done summary. `changed`: existing tests it changed."""
         pr = wt / handoff("pr")
-        timing = calm_text(getattr(self, "results", {}).get(str(n), {}).get("calm"))
         if not pr.is_file():
-            return ticket_body(n, self.base, summary, changed=changed, timing=timing)
+            return ticket_body(n, self.base, summary, changed=changed)
         text = pr.read_text()
         if len(text) > MAX_BODY:  # cut before the links grow, so no URL is cut in half
             text = text[:MAX_BODY] + f"\n\n(cut at {MAX_BODY} characters)"
@@ -250,7 +248,7 @@ class BuildMixin:
             except RuntimeError as e:  # the PR still opens, without its images
                 self.note(f"#{n} images not published: {e}", warn=True, kind="images")
                 left = [f"{f.name} (push failed)" for f in images] + left
-        return ticket_body(n, self.base, link_evidence(text, urls), left, changed, timing)
+        return ticket_body(n, self.base, link_evidence(text, urls), left, changed)
 
     def publish(self, n, wt, images):
         """Push the images to the assets branch under <n>/: one commit on top of it, or an

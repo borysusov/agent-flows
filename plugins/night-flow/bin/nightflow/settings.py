@@ -50,10 +50,7 @@ def config_error(cfg):
     total = cfg["maxTicketFixes"]
     if type(total) is not int or total < 0:
         return '"maxTicketFixes" must be a whole number, 0 or more'
-    wait = cfg["calmWaitMinutes"]
-    if type(wait) not in (int, float) or wait < 0:
-        return '"calmWaitMinutes" must be a number of minutes, 0 or more'
-    for key in ("testWriter", "ticketReview", "calmCheck"):
+    for key in ("testWriter", "ticketReview"):
         if not isinstance(cfg[key], bool):
             return f'"{key}" must be true or false'
     checks = cfg["requiredChecks"]
