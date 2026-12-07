@@ -6,10 +6,11 @@ import html
 import re
 from urllib.parse import quote
 
-from .core import IMAGES, elapsed
+from .core import IMAGES
 from .nightfiles import FOLLOW_UPS, follow_up_line, merged_follow_ups, read_night, timeline
 from .report import fix_state, ticket_notes
 from .report_gaps import gap_lines, gaps
+from .text import elapsed
 
 PAGE = "report.html"
 MORNING = "morning.md"  # the morning's own notes, which /night-flow:morning writes

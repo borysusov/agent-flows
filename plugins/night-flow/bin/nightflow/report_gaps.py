@@ -2,12 +2,13 @@
 
 import re
 
-from .core import QUEUE_LIMIT, cut, elapsed
+from .agent_processes import alive
+from .core import QUEUE_LIMIT
 from .kinds import GAPS
 from .nightfiles import MAX_EVIDENCE, REVIEW_NOT_DONE
+from .text import cut, elapsed
 from .tickets import BY_YOU
 from .view import STOP_LINES
-from .workspace import alive
 
 
 def far_above(values, floor):

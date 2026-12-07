@@ -1,0 +1,129 @@
+"""The test guard: the lines the test writer wrote, which no later agent may change."""
+
+import re
+
+from .process import run, try_run
+
+
+def added_lines(wt, since, until="HEAD"):
+    """The test writer's own lines: what the commits `since..until` added, as {file: [block]},
+    a block being the lines one diff hunk added, in file order. Blank-only blocks are left out:
+    they guard nothing. The script, not an agent, protects exactly these lines (#101)."""
+    out = {}
+    names = run("git", "diff", "--name-only", "--no-renames", f"{since}..{until}", cwd=wt)
+    for name in names.splitlines():
+        diff = try_run(
+            "git",
+            "diff",
+            "-U0",
+            "--no-color",
+            "--no-renames",
+            f"{since}..{until}",
+            "--",
+            name,
+            cwd=wt,
+        ).stdout
+        blocks, block, hunks = [], None, False
+        for line in diff.splitlines():
+            if line.startswith("@@"):
+                hunks, block = True, []
+                blocks.append(block)
+            elif hunks and line.startswith("+"):
+                block.append(line[1:])
+        blocks = [trim(b) for b in blocks if any(x.strip() for x in b)]
+        if blocks:
+            out[name] = blocks
+    return out
+
+
+def trim(block):
+    """A block without its blank first and last lines: a reflow of blank lines changes no test."""
+    while not block[0].strip():
+        block = block[1:]
+    while not block[-1].strip():
+        block = block[:-1]
+    return block
+
+
+def intact(lines, blocks):
+    """Each block is still in `lines`, unchanged and in order: lines added around or between
+    them don't matter."""
+    at = 0
+    for block in blocks:
+        n = len(block)
+        at = next((i for i in range(at, len(lines) - n + 1) if lines[i : i + n] == block), -1)
+        if at < 0:
+            return False
+        at += n
+    return True
+
+
+def merge_protected(*protected):
+    """Several tickets' protected lines as one {file: [block]}."""
+    out = {}
+    for p in protected:
+        for name, blocks in (p or {}).items():
+            out.setdefault(name, []).extend(blocks)
+    return out
+
+
+# a file that holds tests, by its path: the report lists edits to such files (#101)
+TEST_PATH = re.compile(
+    r"(^|/)(tests?|specs?|__tests__|e2e)/|[._-](test|spec)\.\w+$|(^|/)test_[^/]*$", re.I
+)
+
+
+def missing(wt, ref, protected, elsewhere=()):
+    """The files whose protected blocks aren't all at commit `ref`, unchanged: each block in its
+    own file in order, or (a test moved unchanged, #135) every block found in one of the
+    `elsewhere` files."""
+    texts = {}
+
+    def lines(name):
+        if name not in texts:
+            r = try_run("git", "show", f"{ref}:{name}", cwd=wt)
+            texts[name] = None if r.returncode else r.stdout.splitlines()
+        return texts[name]
+
+    out = []
+    for name, kept in protected.items():
+        blocks = [list(b) for b in kept]
+        own = lines(name)
+        if own is not None and intact(own, blocks):
+            continue
+        if all(any(intact(lines(f) or [], [b]) for f in elsewhere) for b in blocks):
+            continue
+        out.append(name)
+    return out
+
+
+def broken(wt, since, protected):
+    """The one test-guard rule, for every role: the test writer's lines (`protected`, {file:
+    [block]}) that were intact at `since` and aren't at HEAD, as one phrase naming their files,
+    or "". A test moved unchanged to another file is intact; every other line, in those files
+    too, any agent may change (#101, #134, #135)."""
+    if not protected:
+        return ""
+    changed = run("git", "diff", "--name-only", "--no-renames", f"{since}..HEAD", cwd=wt)
+    elsewhere = [f for f in changed.splitlines() if f]
+    was = set(missing(wt, since, protected, elsewhere))
+    files = [f for f in missing(wt, "HEAD", protected, elsewhere) if f not in was]
+    if not files:
+        return ""
+    return f"{', '.join(files)} (lines the test writer wrote were changed or removed)"
+
+
+def protected_md(protected):
+    """.night-flow/protected-tests.md: the test writer's lines no other agent may change."""
+    lines = [
+        "# The test writer's lines",
+        "",
+        "Another agent wrote these acceptance tests. The script stops the ticket if any of",
+        "these lines is changed or removed. Every other line, in these files too, is yours",
+        "to change where the ticket asks for it.",
+    ]
+    for name, blocks in protected.items():
+        lines += ["", f"## {name}", ""]
+        for block in blocks:
+            lines += ["````", *block, "````"]
+    return "\n".join(lines) + "\n"

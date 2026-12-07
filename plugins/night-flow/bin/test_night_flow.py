@@ -3,8 +3,6 @@
 import contextlib
 import datetime
 import html
-import importlib.machinery
-import importlib.util
 import io
 import json
 import os
@@ -24,61 +22,24 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 
 
-def load(name, path):
-    loader = importlib.machinery.SourceFileLoader(name, str(path))
-    mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
-    loader.exec_module(mod)
-    return mod
-
-
 sys.path.insert(0, str(HERE))
-import nightflow as nf  # noqa: E402
+from fakes import (  # noqa: E402
+    MODULES,
+    NEW_TEST,
+    OLD_TEST,
+    FakeGitHub,
+    bare_night,
+    commit,
+    fix_night,
+    git,
+    identity,
+    load,
+    nf,
+    night_state,
+    patch_all,
+)
 
 guard = load("guard", HERE.parent / "hooks" / "guard.py")
-MODULES = [nf] + [m for k, m in sorted(sys.modules.items()) if k.startswith("nightflow.")]
-
-
-class patch_all:
-    """mock.patch.object for a name in every nightflow module that holds it: each module that
-    imported the name has its own reference, so the script's one global is now several. Raises
-    if no module has it."""
-
-    def __init__(self, name, new=mock.DEFAULT, **kwargs):
-        original = getattr(nf, name)
-        self.holders = [m for m in MODULES if m.__dict__.get(name, self) is original]
-        self.name, self.new, self.kwargs, self.patchers = name, new, kwargs, []
-
-    def start(self):
-        first = mock.patch.object(self.holders[0], self.name, self.new, **self.kwargs)
-        value = first.start()
-        rest = [mock.patch.object(m, self.name, value) for m in self.holders[1:]]
-        for p in rest:
-            p.start()
-        self.patchers = [first, *rest]
-        return value
-
-    def stop(self):
-        for p in reversed(self.patchers):
-            p.stop()
-
-    def __enter__(self):
-        return self.start()
-
-    def __exit__(self, *exc):
-        self.stop()
-
-
-def bare_night():
-    """A Night without __init__ (no repo, no GitHub); each test sets what it needs. Its view
-    prints plain lines, as when piped."""
-    n = nf.Night.__new__(nf.Night)
-    n.view = nf.View(live=False)
-    n.repo, n.methods, n.no_ci_wait = "o/r", list(nf.MERGE_METHODS), nf.NO_CI_WAIT
-    n.default = "main"
-    n.sources = dict.fromkeys(nf.DEFAULTS, "default")  # where each of n.cfg's settings came from
-    n.github = nf.GitHub(log=lambda msg: n.log(msg, kind="github"))  # n.log: each test's own
-    n.lock = threading.Lock()
-    return n
 
 
 def merged_now(n, number, **fields):
@@ -348,7 +309,8 @@ class AgentCmd(unittest.TestCase):
 
 class Package(unittest.TestCase):
     def test_every_patched_name_is_in_a_module(self):
-        names = set(re.findall(r'patch_all\(\s*"(\w+)"', Path(__file__).read_text()))
+        tests = "".join(f.read_text() for f in HERE.glob("test_*.py"))
+        names = set(re.findall(r'patch_all\(\s*"(\w+)"', tests))
         self.assertGreater(len(names), 20)
         own = {n for m in MODULES[1:] for n in vars(m)}
         self.assertEqual(names - own, set())
@@ -364,14 +326,6 @@ class Package(unittest.TestCase):
 
 
 class Waiting(unittest.TestCase):
-    def test_default_poll_is_10_and_env_overrides(self):
-        path = HERE / "nightflow" / "core.py"
-        with mock.patch.dict(os.environ):
-            os.environ.pop("NIGHT_FLOW_POLL", None)
-            self.assertEqual(load("nf_default", path).POLL, 10)
-            os.environ["NIGHT_FLOW_POLL"] = "3"
-            self.assertEqual(load("nf_env", path).POLL, 3)
-
     def night(self, tickets):
         n = bare_night()
         n.cfg, n.cap = dict(nf.DEFAULTS), 1
@@ -752,48 +706,7 @@ class ReviewFix(unittest.TestCase):
         try_run.assert_not_called()
 
 
-def git(*args, cwd):
-    return subprocess.run(
-        ["git", "-c", "core.editor=true", *args],
-        cwd=cwd,
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.strip()
-
-
-def commit(repo, files, msg):
-    for name, text in files.items():
-        (repo / name).parent.mkdir(parents=True, exist_ok=True)
-        (repo / name).write_text(text)
-    git("add", "-A", cwd=repo)
-    git("commit", "-qm", msg, cwd=repo)
-
-
-def fix_night(cap=nf.CAP, **cfg):
-    n = bare_night()
-    n.cfg, n.cap = {**nf.DEFAULTS, **cfg}, cap
-    n.date, n.base = "2026-12-06", "night/2026-12-06"
-    n.log = lambda msg, *a, **k: None
-    n.gate_fixes, n.stopping = {}, False
-    n.state = Path(tempfile.mkdtemp())
-    return n
-
-
 TEST_LINES = "".join(f"t{i}\n" for i in range(1, 11))
-
-
-def identity(test):
-    """A git author and committer for a test that commits: a CI runner has none (macOS git
-    makes one up, so such a test passes there without)."""
-    who = {
-        f"GIT_{r}_{k}": v
-        for r in ("AUTHOR", "COMMITTER")
-        for k, v in (("NAME", "t"), ("EMAIL", "t@t"))
-    }
-    env = mock.patch.dict(os.environ, who)
-    env.start()
-    test.addCleanup(env.stop)
 
 
 class RebaseTries(unittest.TestCase):
@@ -880,91 +793,6 @@ class RebaseTries(unittest.TestCase):
         n = fix_night()
         n.claude = self.agent()
         self.assertIsNone(n.rebase(1, self.wt, "ticket/1-x", {}))
-
-
-OLD_TEST = "it('caps the size', () => {\n  expect(size).toBeLessThan(500)\n})\n"
-NEW_TEST = "it('sums', () => {\n  expect(sum(1, 2)).toBe(3)\n})\n"
-
-
-class TestGuard(unittest.TestCase):
-    """#101: the guard protects exactly the lines the test writer's commit added; every other
-    line, in the same file too, the builder may change. A real repo in a temp dir."""
-
-    FILE = "test/app.test.js"
-
-    def setUp(self):
-        identity(self)
-        self.wt = Path(tempfile.mkdtemp())
-        git("init", "-q", cwd=self.wt)
-        (self.wt / ".git" / "info" / "exclude").write_text(".night-flow/\n")
-        (self.wt / ".night-flow").mkdir()
-        commit(self.wt, {"app.js": "x = 1\n", self.FILE: OLD_TEST}, "base")
-        start = git("rev-parse", "HEAD", cwd=self.wt)
-        commit(self.wt, {self.FILE: OLD_TEST + "\n" + NEW_TEST}, "test: acceptance tests for #1")
-        self.head = git("rev-parse", "HEAD", cwd=self.wt)
-        self.protected = nf.added_lines(self.wt, start)
-        self.n = fix_night()
-        self.n.state, self.n.lock, self.n.results = self.wt, threading.Lock(), {}
-
-    def build(self, text):
-        commit(self.wt, {self.FILE: text, "app.js": "x = 2\n"}, "build (#1)")
-        return self.n.broken(self.wt, self.head, self.protected)
-
-    def test_it_records_only_the_test_writers_own_lines(self):
-        self.assertEqual(self.protected, {self.FILE: [NEW_TEST.splitlines()]})
-
-    def test_an_older_test_tightened_in_the_same_file_carries_on_and_is_listed(self):
-        tightened = OLD_TEST.replace("500", "200")
-        self.assertEqual(self.build(tightened + "\n" + NEW_TEST), "")
-        self.assertEqual(self.n.changed_tests(1, self.wt, self.head, self.protected), [self.FILE])
-        self.assertEqual(self.n.results["1"]["changedTests"], [self.FILE])
-        self.assertIn(self.FILE, (self.wt / nf.handoff("changed-tests")).read_text())
-
-    def test_lines_added_around_and_inside_older_tests_carry_on(self):
-        text = "import { sum } from '../app'\n" + OLD_TEST + "\n" + NEW_TEST + "// more\n"
-        self.assertEqual(self.build(text), "")
-
-    def test_a_changed_test_writer_line_stops(self):
-        broken = self.build(OLD_TEST + "\n" + NEW_TEST.replace("toBe(3)", "toBeTruthy()"))
-        self.assertIn(self.FILE, broken)
-        self.assertIn("changed or removed", broken)
-
-    def test_a_deleted_test_writer_test_stops(self):
-        self.assertIn(self.FILE, self.build(OLD_TEST))
-
-    def test_a_deleted_test_file_stops(self):
-        git("rm", "-q", self.FILE, cwd=self.wt)
-        git("commit", "-qm", "build (#1)", cwd=self.wt)
-        self.assertIn(self.FILE, self.n.broken(self.wt, self.head, self.protected))
-
-    def test_lines_already_changed_before_an_agent_run_are_not_its_doing(self):
-        # e.g. a later ticket tightened an earlier one's test: the night's review fix isn't
-        # blamed for it
-        changed = self.build(OLD_TEST + "\n" + NEW_TEST.replace("3", "4"))
-        self.assertTrue(changed)
-        later = git("rev-parse", "HEAD", cwd=self.wt)
-        commit(self.wt, {"app.js": "x = 3\n"}, "review fix 1")
-        self.assertEqual(self.n.broken(self.wt, later, self.protected), "")
-
-    def test_the_builder_and_fix_agents_are_told_which_lines(self):
-        text = nf.protected_md(self.protected)
-        self.assertIn(f"## {self.FILE}", text)
-        self.assertIn("expect(sum(1, 2)).toBe(3)", text)
-        self.assertNotIn("toBeLessThan(500)", text)
-
-    def test_the_pr_body_and_report_name_changed_existing_tests(self):
-        body = nf.ticket_body(1, "night/x", "Adds sum.", changed=[self.FILE])
-        self.assertIn(f"Changed existing tests: {self.FILE}", body)
-        state = night_state(
-            {"1": {"title": "a", "status": "merged", "pr": "u", "changedTests": [self.FILE]}},
-            snapshot={"tickets": [1]},
-        )
-        self.assertIn(f"changed existing tests: {self.FILE}", nf.render_report(state))
-
-    def test_blank_lines_alone_guard_nothing(self):
-        self.assertTrue(nf.intact(["a", "b"], [["a"], ["b"]]))
-        self.assertFalse(nf.intact(["b", "a"], [["a"], ["b"]]))  # out of order
-        self.assertFalse(nf.intact(["a"], [["a", "b"]]))
 
 
 class TestWriterExtends(unittest.TestCase):
@@ -2805,16 +2633,6 @@ class Terminal(unittest.TestCase):
             os.kill(pids[0], 0)
         self.assertIn("`night-flow review` runs", out.getvalue())
 
-    def test_a_command_cut_by_ctrl_c_is_not_a_ticket_error(self):
-        # git or gh in a ticket's thread gets the terminal's Ctrl+C too: the ticket must not
-        # be stopped with a comment on the issue
-        kill = "import os, signal; os.kill(os.getpid(), signal.SIGINT)"
-        with self.assertRaises(nf.Stopped):
-            nf.try_run(sys.executable, "-c", kill)
-        with self.assertRaises(nf.Stopped):
-            nf.try_run("exit 130")
-        self.assertEqual(nf.try_run("exit 3").returncode, 3)
-
     def test_no_new_agent_starts_after_ctrl_c(self):
         n = self.night()
         n.stopping = True
@@ -3970,23 +3788,6 @@ class CleanStopped(unittest.TestCase):
         self.assertIn(f"{nf.BY_YOU}; `night-flow start --resume` runs it again", report)
 
 
-def night_state(results=None, log=(), runs=None, snapshot=None, fix=None):
-    """A night's state folder from fake files, as the report reads them."""
-    state = Path(tempfile.mkdtemp()) / "2026-12-06"
-    (state / "runs").mkdir(parents=True)
-    (state / "results.json").write_text(json.dumps(results or {}))
-    (state / "night.log").write_text("".join(line + "\n" for line in log))
-    tickets = sorted(int(k) for k in results or {} if k != "_night")
-    (state / "snapshot.json").write_text(json.dumps(snapshot or {"tickets": tickets}))
-    for i, (name, data) in enumerate((runs or {}).items()):
-        f = state / "runs" / name
-        f.write_text(json.dumps(data))
-        os.utime(f, (1000 + i, 1000 + i))  # oldest first, in the order given
-    if fix:
-        (state / "fix.json").write_text(json.dumps(fix))
-    return state
-
-
 def gaps_of(report):
     """The Gaps section: {heading: its text}."""
     section = report[report.index("## Gaps") :]
@@ -4994,31 +4795,6 @@ class NotMergeable(unittest.TestCase):
         self.assertTrue(set(error[1:].split()) <= set(words.split()))
 
 
-class Clip(unittest.TestCase):
-    """#196: a long text cut for a reason keeps its end, from a word or line boundary on."""
-
-    def test_short_text_is_kept(self):
-        self.assertEqual(nf.clip("a short reason"), "a short reason")
-
-    def test_a_cut_starts_at_a_whole_word_and_is_marked(self):
-        self.assertEqual(nf.clip("alpha beta gamma delta", 12), "…gamma delta")
-        self.assertEqual(nf.clip("alpha beta\ngamma delta", 13), "…gamma delta")
-        self.assertEqual(nf.clip("alpha beta gamma delta", 11), "…delta")
-
-    def test_one_long_word_is_cut_where_it_must(self):
-        self.assertEqual(nf.clip("x" * 20, 5), "…xxxx")
-
-    def test_a_crash_reason_keeps_whole_words(self):
-        n = fix_night()
-        n.state, n.lock = Path(tempfile.mkdtemp()), threading.Lock()
-        n.halt = lambda: (None, [])
-        n.stop_night, n.finish = mock.Mock(), mock.Mock()
-        n.crashed(RuntimeError(" ".join(f"word{i}" for i in range(200))))
-        reason = n.stop_night.call_args.args[0]
-        self.assertIn("unexpected error: …word", reason)
-        self.assertNotIn("error: ord", reason)
-
-
 class MachineWhileCi(unittest.TestCase):
     """#115: a ticket whose PR waits on CI frees its slot; its fix waits for the machine."""
 
@@ -5775,18 +5551,6 @@ class CommandsCantHang(GhClock):
         reason = nf.reason_of(stop.exception)
         self.assertEqual(reason.kind, "setup")
         self.assertIn("setup `sleep 30` ran over", reason)
-
-    def test_a_server_that_left_the_group_cant_hold_a_command_past_its_limit(self):
-        # a daemonised server: its own session, our output pipe still open
-        daemon = (
-            f'{sys.executable} -c "import subprocess; '
-            "subprocess.Popen(['sleep', '20'], start_new_session=True)\"; echo started; sleep 20"
-        )
-        start = time.monotonic()
-        code, output = nf.run_command(daemon, self.wt, limit=1)
-        self.assertLess(time.monotonic() - start, 10)
-        self.assertIsNone(code)
-        self.assertIn("started", output)
 
     def test_ctrl_c_stops_a_running_setup(self):
         self.n.cfg["setup"] = "sleep 30"
@@ -6592,61 +6356,6 @@ class BuiltFromFacts(RepoAndHome):
         self.assertEqual(self.lines, [])  # the plain transport saw nothing
 
 
-class Workspace(unittest.TestCase):
-    """#142: one list of handoff files; one open and one close for worktrees."""
-
-    def test_every_handoff_file_a_skill_names_is_in_the_list(self):
-        named = set()
-        for skill in (HERE.parent / "skills").rglob("*.md"):
-            # a worktree's .night-flow/<file>; ~/.night-flow/ is the home folder, not a handoff
-            named |= set(re.findall(r"(?<![~\w/])\.night-flow/([\w.-]+)", skill.read_text()))
-        # and the rules the script adds to every night agent's prompt (#208)
-        named |= set(re.findall(r"\.night-flow/([\w.-]+)", nf.NIGHT_RULES))
-        self.assertGreater(len(named), 10)
-        self.assertEqual(named - set(nf.HANDOFF.values()), set())
-
-    def repo(self):
-        """A real repo with one commit, as the current folder; return the night's wt/ root."""
-        identity(self)
-        repo = Path(tempfile.mkdtemp()) / "app"
-        repo.mkdir()
-        git("init", "-q", "-b", "main", cwd=repo)
-        commit(repo, {"a.txt": "a\n"}, "base")
-        self.addCleanup(os.chdir, os.getcwd())
-        os.chdir(repo)
-        return Path(tempfile.mkdtemp()) / "wt"
-
-    def test_a_leftover_folder_doesnt_stop_a_ticket_or_the_review_worktree(self):
-        root = self.repo()
-        for name, add in (("7", ("-B", "ticket/7-x", "main")), ("review", ("--detach", "main"))):
-            wt = root / name
-            (wt / "node_modules").mkdir(parents=True)  # an earlier run's, unknown to git
-            nf.open_worktree(wt, root, *add)
-            self.assertEqual((wt / "a.txt").read_text(), "a\n")
-            self.assertFalse((wt / "node_modules").exists())
-            nf.close_worktree(wt, root)
-            self.assertFalse(wt.exists())
-        self.assertNotIn(str(root), git("worktree", "list", cwd=Path.cwd()))
-
-    def test_closing_touches_nothing_outside_the_nights_own_wt(self):
-        root = self.repo()
-        linked = Path(tempfile.mkdtemp()) / "linked"  # a linked worktree, like a session's own
-        git("worktree", "add", "-q", "--detach", str(linked), "main", cwd=Path.cwd())
-        elsewhere = Path(tempfile.mkdtemp()) / "wt" / "7"  # a wt/ folder, but not this night's
-        (elsewhere / "src").mkdir(parents=True)
-        for path in (Path("."), linked, elsewhere, root, root / ".." / "x"):
-            nf.close_worktree(path, root)
-        self.assertTrue((Path.cwd() / "a.txt").exists())
-        self.assertTrue((linked / "a.txt").exists())
-        self.assertIn(str(linked.resolve()), git("worktree", "list", cwd=Path.cwd()))
-        self.assertTrue((elsewhere / "src").is_dir())
-        os.chdir(linked)  # "." is now the linked worktree itself
-        nf.close_worktree(Path("."), root)
-        self.assertTrue((linked / "a.txt").exists())
-        with self.assertRaises(RuntimeError):
-            nf.open_worktree(Path("."), root, "--detach", "main")
-
-
 class TicketRecord(unittest.TestCase):
     """#143: each ticket's status, its transitions and results.json, in memory or on disk."""
 
@@ -6785,113 +6494,6 @@ class TicketRecordInANight(unittest.TestCase):
         self.assertNotIn("7", json.loads((n.state / "results.json").read_text()))
 
 
-class CleanNight(unittest.TestCase):
-    """#143: after the morning, a night's folder keeps only its report."""
-
-    def test_only_the_report_remains(self):
-        state = night_state({"1": {"status": "merged"}}, log=["22:00:00 start #1 a"])
-        (state / "wt" / "2" / "node_modules").mkdir(parents=True)
-        (state / "fix.json").write_text("{}")
-        (state / "report.md").write_text("# night-flow report")
-        (state / "morning-risk.md").write_text("# risk")
-        git = mock.Mock()
-        with patch_all("try_run", git):
-            out = nf.clean_night(state)
-        self.assertEqual(sorted(f.name for f in state.iterdir()), ["morning-risk.md", "report.md"])
-        self.assertIn(
-            mock.call("git", "worktree", "remove", "--force", str(state / "wt" / "2")),
-            git.call_args_list,
-        )
-        self.assertIn("kept report.md", out)
-
-    def test_a_night_without_a_report_is_left_alone(self):
-        state = night_state({"1": {"status": "running"}})
-        with self.assertRaises(SystemExit):
-            nf.clean_night(state)
-        self.assertTrue((state / "results.json").exists())
-
-
-class StartCleansOldNights(unittest.TestCase):
-    """#207: `night-flow start` deletes finished, reviewed nights beyond the 5 most recent, by
-    `night-flow clean`'s rules; the morning no longer runs `clean`."""
-
-    def nights(self, *kinds):
-        """A home whose repo folder holds one night per kind, oldest first: `done` (report and
-        morning), `unreviewed` (report, no morning), `running` (reviewed, but a night-flow runs
-        it again now: a live pid) or `cut` (no report: resumable, or still running)."""
-        home = Path(tempfile.mkdtemp())
-        root = nf.repo_dir(home, "o/app")
-        for i, kind in enumerate(kinds, 1):
-            state = root / f"2026-11-{i:02d}"
-            (state / "runs").mkdir(parents=True)
-            (state / "snapshot.json").write_text('{"tickets": []}')
-            pid = os.getpid() + 1 if kind == "running" else None
-            (state / "results.json").write_text(json.dumps({nf.NIGHT: {"pid": pid}}))
-            if kind != "cut":
-                (state / "report.md").write_text("# night-flow report")
-            if kind in ("done", "running"):
-                (state / "morning.md").write_text("decisions")
-        return home, root
-
-    def start(self, home, running=()):
-        github = FakeGitHub(
-            {"nameWithOwner": {"nameWithOwner": "o/app", "defaultBranchRef": {"name": "main"}}}
-        )
-        out = io.StringIO()
-        with (
-            patch_all("need_repo"),
-            patch_all("keep_awake"),
-            patch_all("gh_json", lambda *a, github=None, g=github: g.json(*a)),
-            patch_all("repo_top", lambda: home),
-            patch_all("ruleset_checks", lambda *a: []),
-            patch_all(
-                "try_run", lambda *c, **k: subprocess.CompletedProcess(c, 0, "night-flow", "")
-            ),
-            patch_all("alive", lambda pid: pid in running),
-            patch_all("Night") as night,
-            mock.patch.object(nf.Path, "home", lambda: home),
-            contextlib.redirect_stdout(out),
-        ):
-            night.return_value.run.return_value = 0
-            self.assertEqual(nf.main(["night-flow", "start"]), 0)
-        return out.getvalue()
-
-    def test_seven_reviewed_nights_leave_the_five_most_recent(self):
-        home, root = self.nights(*["done"] * 7)
-        out = self.start(home)
-        self.assertEqual(nf.nights(root), [f"2026-11-{i:02d}" for i in range(3, 8)])
-        self.assertIn("deleted 2 old nights: 2026-11-01, 2026-11-02", out)
-
-    def test_a_running_resumable_or_unreviewed_night_stays(self):
-        home, root = self.nights("running", "cut", "unreviewed", "done", *["done"] * 5)
-        out = self.start(home, running=(os.getpid() + 1,))
-        self.assertEqual(
-            nf.nights(root),
-            ["2026-11-01", "2026-11-02", "2026-11-03"] + [f"2026-11-{i:02d}" for i in range(5, 10)],
-        )
-        self.assertIn("deleted 1 old night: 2026-11-04", out)
-
-    def test_nothing_to_delete_says_nothing(self):
-        home, root = self.nights(*["done"] * 5)
-        out = self.start(home)
-        self.assertEqual(len(nf.nights(root)), 5)
-        self.assertNotIn("deleted", out)
-
-    def test_clean_by_hand_still_works(self):
-        _, root = self.nights("unreviewed")
-        state = root / "2026-11-01"
-        out = io.StringIO()
-        with (
-            patch_all("need_repo"),
-            patch_all("state_root", lambda: root),
-            patch_all("try_run", mock.Mock()),
-            contextlib.redirect_stdout(out),
-        ):
-            self.assertEqual(nf.main(["night-flow", "clean", "2026-11-01"]), 0)
-        self.assertEqual(sorted(f.name for f in state.iterdir()), ["report.md"])
-        self.assertIn("kept report.md", out.getvalue())
-
-
 class PrepSkill(unittest.TestCase):
     """#264: prep decides no `cap`, shows no worst case, and gives the plain start command."""
 
@@ -6987,27 +6589,6 @@ class StatusFile(unittest.TestCase):
         nf.write_json(path, {"2": {}})
         self.assertEqual(json.loads(path.read_text()), {"2": {}})
         self.assertEqual(sorted(x.name for x in path.parent.iterdir()), ["results.json"])
-
-
-class FakeGitHub:
-    """A night's GitHub, answering each call by the first key found in its arguments."""
-
-    def __init__(self, answers):
-        self.answers, self.calls = answers, []
-
-    def json(self, *args):
-        self.calls.append(" ".join(args))
-        for key, value in self.answers.items():
-            if any(key in a for a in args):
-                if isinstance(value, Exception):
-                    raise value
-                return value
-        return None
-
-    def gh(self, *args, **k):
-        return self.json(*args)
-
-    quiet = gh
 
 
 BLOCKING_RULESET = {
@@ -7702,131 +7283,6 @@ class DefaultBranch(unittest.TestCase):
             self.assertIn("unless it already failed before tonight", text, name)
 
 
-class WorktreeFiles(unittest.TestCase):
-    """#116: a worktree gets the git-ignored files its tests need, and a Python repo's worktree
-    runs with its own venv and its own code, never the owner's."""
-
-    def setUp(self):
-        identity(self)
-        root = Path(tempfile.mkdtemp())
-        self.top, self.wt = root / "app", root / "wt"
-        git("init", "-q", "-b", "main", str(self.top), cwd=root)
-        ignore = ".env.local\nweb/.env\nlocal.json\n"
-        commit(self.top, {".gitignore": ignore, "app.py": "x = 1\n"}, "base")
-        git("worktree", "add", "-q", "--detach", str(self.wt), cwd=self.top)
-        (self.top / ".env.local").write_text("TOKEN=test\n")
-        (self.top / "web").mkdir()
-        (self.top / "web" / ".env").write_text("WEB=1\n")
-        (self.top / "local.json").write_text("{}\n")
-        (self.top / ".env.example").write_text("untracked, not ignored\n")
-
-    def night(self, **cfg):
-        n = fix_night(**cfg)
-        n.warned = []
-        n.warn = lambda line, *a, **k: n.warned.append(line)
-        top = patch_all("repo_top", lambda: self.top)
-        top.start()
-        self.addCleanup(top.stop)
-        return n
-
-    def test_git_ignored_env_files_are_in_a_new_worktree_and_nothing_else_is(self):
-        # #263: no copyFiles setting; every git-ignored .env* file in the checkout is copied
-        n = self.night()
-        self.assertIsNone(n.run_setup(self.wt))
-        self.assertEqual((self.wt / ".env.local").read_text(), "TOKEN=test\n")
-        self.assertEqual((self.wt / "web" / ".env").read_text(), "WEB=1\n")
-        self.assertFalse((self.wt / "local.json").exists())  # ignored, but no .env file
-        self.assertFalse((self.wt / ".env.example").exists())  # not ignored: it could be committed
-        self.assertEqual(git("status", "--porcelain", cwd=self.wt), "")  # nothing to commit
-
-    def test_python_setup_from_its_lockfile(self):
-        venv = "python3 -m venv .venv && .venv/bin/pip install"
-        cases = [
-            ({"uv.lock": ""}, ("uv sync", "uv.lock")),
-            ({"poetry.lock": ""}, ("poetry install", "poetry.lock")),
-            ({"requirements.txt": ""}, (f"{venv} -r requirements.txt", "requirements.txt")),
-            (
-                {"requirements.txt": "", "requirements-dev.txt": ""},
-                (
-                    f"{venv} -r requirements-dev.txt -r requirements.txt",
-                    "requirements-dev.txt, requirements.txt",
-                ),
-            ),
-            ({"pyproject.toml": ""}, (f"{venv} -e .", "pyproject.toml")),
-            # #181: the dev extra, or pytest when it runs the tests
-            (
-                {"pyproject.toml": '[project.optional-dependencies]\ndev = ["pytest"]\n'},
-                (f"{venv} -e '.[dev]'", "pyproject.toml"),
-            ),
-            (
-                {"pyproject.toml": "[project]\n", "tests/test_a.py": ""},
-                (f"{venv} -e . pytest", "pyproject.toml"),
-            ),
-            ({"package-lock.json": "", "uv.lock": ""}, ("npm ci", "package-lock.json")),
-            ({"setup.cfg": ""}, None),
-        ]
-        for files, want in cases:
-            top = Path(tempfile.mkdtemp())
-            for name, text in files.items():
-                (top / name).parent.mkdir(exist_ok=True)
-                (top / name).write_text(text)
-            self.assertEqual(nf.lockfile_setup(top), want, files)
-
-    def test_config_shows_the_python_setup_with_its_source(self):
-        top, home = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp())
-        (top / "requirements.txt").write_text("")
-        cfg, sources = nf.load_config(top, home, "o/app")
-        lines = nf.settings_lines(cfg, sources, "o/app")
-        setup = [x for x in lines if x.strip().startswith("setup ")]
-        self.assertIn(".venv/bin/pip install -r requirements.txt", setup[0])
-        self.assertTrue(setup[0].endswith("(requirements.txt)"), setup)
-
-    def test_a_python_worktree_imports_its_own_code_not_the_checkout_s(self):
-        commit(
-            self.top, {"requirements.txt": "", "tests/show.py": "import app\nprint(app.x)\n"}, "py"
-        )
-        git("checkout", "-q", "--detach", git("rev-parse", "HEAD", cwd=self.top), cwd=self.wt)
-        (self.wt / "app.py").write_text("x = 'worktree'\n")
-        # the owner's venv has the main checkout installed, as `pip install -e .` leaves it
-        owner = Path(tempfile.mkdtemp()) / "owner"
-        subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(owner)], check=True)
-        site = next(owner.glob("lib/python*/site-packages"))
-        (site / "checkout.pth").write_text(f"{self.top}\n")
-        path = os.pathsep.join([str(owner / "bin"), os.environ["PATH"]])
-        mine = {"VIRTUAL_ENV": str(owner), "PATH": path}
-
-        def show(env):
-            env = {k: v for k, v in {**os.environ, **env}.items() if v is not None}
-            cmd = ["python", "tests/show.py"]
-            r = subprocess.run(
-                cmd, check=False, cwd=self.wt, env=env, capture_output=True, text=True
-            )
-            return r.stdout.strip() or r.stderr.strip()[-200:]
-
-        self.assertEqual(show(mine), "1")  # the bug: the owner's venv imports the checkout
-        here = os.getcwd()
-        os.chdir(self.top)
-        self.addCleanup(os.chdir, here)
-        nf.exclude_night_folder()  # as every night does: .night-flow/ and .venv/ stay out of git
-        n = self.night()
-        n.cfg["setup"] = nf.lockfile_setup(self.top)[0]
-        with mock.patch.dict(os.environ, mine):
-            self.assertIsNone(n.run_setup(self.wt))
-            env = nf.worktree_env(self.wt)
-        self.assertTrue((self.wt / ".venv" / "bin" / "python").exists())
-        self.assertEqual(env["VIRTUAL_ENV"], str(self.wt / ".venv"))
-        self.assertEqual(env["PYTHONDONTWRITEBYTECODE"], "1")
-        self.assertNotIn(str(owner / "bin"), env["PATH"].split(os.pathsep))
-        self.assertEqual(show({**mine, **env}), "worktree")
-        self.assertEqual(git("status", "--porcelain", cwd=self.wt), "M app.py")  # .venv ignored
-
-    def test_without_a_venv_the_owner_s_is_still_left_out(self):
-        env = nf.worktree_env(self.wt, {"VIRTUAL_ENV": "/o/venv", "PATH": "/o/venv/bin:/usr/bin"})
-        self.assertEqual(
-            env, {"VIRTUAL_ENV": None, "PATH": "/usr/bin", "PYTHONDONTWRITEBYTECODE": "1"}
-        )
-
-
 class NoPorts(unittest.TestCase):
     """#263: agents start no servers, so no ticket gets a port of its own."""
 
@@ -7879,7 +7335,7 @@ class NightBranch(unittest.TestCase):
         ]
 
     def test_an_unmerged_earlier_night_branch_gives_one_warning_line_at_start(self):
-        real = nf.core.run
+        real = nf.process.run
         n = PreFlight.night(self, {"headRefName": self.prs})
         n.date, n.base = "2026-12-06", "night/2026-12-06"
 
@@ -7902,7 +7358,7 @@ class NightBranch(unittest.TestCase):
             {"headRefName": "night/2026-12-05", "state": "OPEN", "url": "https://pr/5"},
         ]
         lines = nf.unmerged_nights(
-            "main", "night/2026-12-06", FakeGitHub({"headRefName": prs}), nf.core.run
+            "main", "night/2026-12-06", FakeGitHub({"headRefName": prs}), nf.process.run
         )
         self.assertEqual(lines, ["night/2026-12-05 isn't on main yet: merge its PR https://pr/5"])
 

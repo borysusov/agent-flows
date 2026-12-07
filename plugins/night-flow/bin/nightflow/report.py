@@ -2,11 +2,12 @@
 
 import re
 
-from .core import cut, elapsed, handoff
+from .core import handoff
 from .nightfiles import follow_up_line, merged_follow_ups, read_night
 from .preflight import branch_line
 from .report_gaps import gap_lines, gaps
 from .settings import setup_text
+from .text import cut, elapsed
 from .tickets import BY_YOU
 
 

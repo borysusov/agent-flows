@@ -1,5 +1,6 @@
 """A night's agent runs: the process, its temp folder, usage-limit waits."""
 
+import collections
 import datetime
 import json
 import os
@@ -7,32 +8,27 @@ import subprocess
 import threading
 import time
 
+from .agent_processes import RUN_MARK, stop_agent, stop_marked
 from .agents import Runner, run_role
-from .core import (
-    POLL,
-    STATUS_SCHEMA,
-    USAGE_MARGIN,
-    Agent,
-    NightStop,
-    Stopped,
-    clock,
-    handoff,
-    now,
-    pause,
-    role,
-    who,
+from .core import POLL, STATUS_SCHEMA, USAGE_MARGIN, handoff
+from .errors import NightStop, Stopped
+from .kinds import Reason
+from .nightfiles import (
+    FOLLOW_UPS,
+    follow_up_line,
+    follow_ups,
+    merged_follow_ups,
+    resolved,
     write_json,
 )
-from .kinds import Reason
-from .nightfiles import FOLLOW_UPS, follow_up_line, follow_ups, merged_follow_ups, resolved
 from .preflight import ALREADY_FAILING
-from .workspace import (
-    RUN_MARK,
-    setup_env,
-    stop_agent,
-    stop_marked,
-    worktree_env,
-)
+from .process import clock, now, pause
+from .text import role, who
+from .worktrees import setup_env, worktree_env
+
+# one running claude -p: `ticket` is its number, or "night" for the review and its fix;
+# `kind` its role (tests, build, review, fix, rebase); `start` a clock() time
+Agent = collections.namedtuple("Agent", "ticket kind start process")
 
 
 class AgentsMixin:

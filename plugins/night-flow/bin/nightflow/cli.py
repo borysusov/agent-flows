@@ -26,11 +26,24 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .core import CAP, PLUGIN, Stopped, now, run
+from .core import CAP, PLUGIN
+from .errors import Stopped
 from .github import PLAIN, gh_json, merge_methods, ruleset_checks
 from .night import Night
+from .night_folders import (
+    clean_night,
+    drop_old_nights,
+    latest_night,
+    new_night_id,
+    nights,
+    repo_name,
+    state_root,
+    unfinished_line,
+    unfinished_night,
+)
 from .nightfiles import read_night
 from .preflight import run_preflight
+from .process import now, run
 from .report import render_report
 from .report_html import write_html
 from .settings import (
@@ -41,19 +54,7 @@ from .settings import (
     settings_file,
     settings_lines,
 )
-from .workspace import (
-    clean_night,
-    drop_old_nights,
-    latest_night,
-    need_repo,
-    new_night_id,
-    nights,
-    repo_name,
-    repo_top,
-    state_root,
-    unfinished_line,
-    unfinished_night,
-)
+from .worktrees import need_repo, repo_top
 
 # what a night reads of its repo, in one `gh repo view`: its name and the merge methods it allows
 REPO_FIELDS = (

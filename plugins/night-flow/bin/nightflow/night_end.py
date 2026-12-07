@@ -5,6 +5,7 @@ import datetime
 import json
 import shutil
 
+from .agent_processes import stop_marked
 from .core import (
     FIX_SCHEMA,
     NIGHT,
@@ -12,28 +13,19 @@ from .core import (
     OLD_STOP_LABEL,
     STOP_LABEL,
     TICKET_FIELDS,
-    NightStop,
-    TicketStop,
     handoff,
-    run,
-    try_run,
-    who,
 )
+from .errors import NightStop, TicketStop
 from .issues import merged_comment, parent_number, ticket_markdown
 from .kinds import reason_of
+from .process import run, try_run
+from .protected_lines import merge_protected, protected_md
 from .report import findings_md, fix_body, proved, verified
 from .settings import made_by_night, night_labels
 from .shipping import GITHUB_COMMITTER
+from .text import who
 from .tickets import BY_YOU
-from .workspace import (
-    close_worktree,
-    exclude_night_folder,
-    head,
-    merge_protected,
-    open_worktree,
-    protected_md,
-    stop_marked,
-)
+from .worktrees import close_worktree, exclude_night_folder, head, open_worktree
 
 
 def full_subject(commit):

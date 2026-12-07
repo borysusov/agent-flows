@@ -14,17 +14,13 @@ from .core import (
     TEST_WRONG,
     USAGE_LIMIT,
     USAGE_WAITS,
-    NightStop,
-    TicketStop,
-    cut,
-    now,
-    pause,
-    run,
-    try_run,
-    who,
 )
+from .errors import NightStop, TicketStop
 from .kinds import Reason
-from .workspace import broken, head
+from .process import now, pause, run, try_run
+from .protected_lines import broken
+from .text import cut, who
+from .worktrees import head
 
 # what every night agent shares, added once to each prompt (#208): its skill says the rest
 NIGHT_RULES = """Rules for every night-flow agent:

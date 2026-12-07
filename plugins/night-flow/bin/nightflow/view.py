@@ -8,22 +8,18 @@ import shutil
 import sys
 import threading
 
-from .core import (
-    MODEL_SONNET,
-    NIGHT,
-    SOLO,
-    TESTS_OFF,
-    VIEW_EVERY,
-    Step,
-    clock,
-    elapsed,
-    on_tty,
-    pr_number,
-    role,
-    usd,
-    who,
-)
+from .core import MODEL_SONNET, NIGHT, SOLO, TESTS_OFF, VIEW_EVERY
+from .process import clock
+from .text import elapsed, pr_number, role, usd, who
 from .tickets import BY_YOU
+
+# what a ticket is doing, or waits for, and since when (a clock() time)
+Step = collections.namedtuple("Step", "text since")
+
+
+def on_tty(out):
+    """A terminal that can redraw lines in place, not a pipe or a file."""
+    return out.isatty() and os.environ.get("TERM", "dumb") != "dumb"
 
 
 def view_lines(agents, steps, waits, now):

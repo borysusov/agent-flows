@@ -1,0 +1,188 @@
+"""A night's worktrees: opening and closing them, and what a command inside runs with."""
+
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from fakes import (
+    commit,
+    fix_night,
+    git,
+    identity,
+    nf,
+    patch_all,
+)
+
+
+class WorktreeFiles(unittest.TestCase):
+    """#116: a worktree gets the git-ignored files its tests need, and a Python repo's worktree
+    runs with its own venv and its own code, never the owner's."""
+
+    def setUp(self):
+        identity(self)
+        root = Path(tempfile.mkdtemp())
+        self.top, self.wt = root / "app", root / "wt"
+        git("init", "-q", "-b", "main", str(self.top), cwd=root)
+        ignore = ".env.local\nweb/.env\nlocal.json\n"
+        commit(self.top, {".gitignore": ignore, "app.py": "x = 1\n"}, "base")
+        git("worktree", "add", "-q", "--detach", str(self.wt), cwd=self.top)
+        (self.top / ".env.local").write_text("TOKEN=test\n")
+        (self.top / "web").mkdir()
+        (self.top / "web" / ".env").write_text("WEB=1\n")
+        (self.top / "local.json").write_text("{}\n")
+        (self.top / ".env.example").write_text("untracked, not ignored\n")
+
+    def night(self, **cfg):
+        n = fix_night(**cfg)
+        n.warned = []
+        n.warn = lambda line, *a, **k: n.warned.append(line)
+        top = patch_all("repo_top", lambda: self.top)
+        top.start()
+        self.addCleanup(top.stop)
+        return n
+
+    def test_git_ignored_env_files_are_in_a_new_worktree_and_nothing_else_is(self):
+        # #263: no copyFiles setting; every git-ignored .env* file in the checkout is copied
+        n = self.night()
+        self.assertIsNone(n.run_setup(self.wt))
+        self.assertEqual((self.wt / ".env.local").read_text(), "TOKEN=test\n")
+        self.assertEqual((self.wt / "web" / ".env").read_text(), "WEB=1\n")
+        self.assertFalse((self.wt / "local.json").exists())  # ignored, but no .env file
+        self.assertFalse((self.wt / ".env.example").exists())  # not ignored: it could be committed
+        self.assertEqual(git("status", "--porcelain", cwd=self.wt), "")  # nothing to commit
+
+    def test_python_setup_from_its_lockfile(self):
+        venv = "python3 -m venv .venv && .venv/bin/pip install"
+        cases = [
+            ({"uv.lock": ""}, ("uv sync", "uv.lock")),
+            ({"poetry.lock": ""}, ("poetry install", "poetry.lock")),
+            ({"requirements.txt": ""}, (f"{venv} -r requirements.txt", "requirements.txt")),
+            (
+                {"requirements.txt": "", "requirements-dev.txt": ""},
+                (
+                    f"{venv} -r requirements-dev.txt -r requirements.txt",
+                    "requirements-dev.txt, requirements.txt",
+                ),
+            ),
+            ({"pyproject.toml": ""}, (f"{venv} -e .", "pyproject.toml")),
+            # #181: the dev extra, or pytest when it runs the tests
+            (
+                {"pyproject.toml": '[project.optional-dependencies]\ndev = ["pytest"]\n'},
+                (f"{venv} -e '.[dev]'", "pyproject.toml"),
+            ),
+            (
+                {"pyproject.toml": "[project]\n", "tests/test_a.py": ""},
+                (f"{venv} -e . pytest", "pyproject.toml"),
+            ),
+            ({"package-lock.json": "", "uv.lock": ""}, ("npm ci", "package-lock.json")),
+            ({"setup.cfg": ""}, None),
+        ]
+        for files, want in cases:
+            top = Path(tempfile.mkdtemp())
+            for name, text in files.items():
+                (top / name).parent.mkdir(exist_ok=True)
+                (top / name).write_text(text)
+            self.assertEqual(nf.lockfile_setup(top), want, files)
+
+    def test_config_shows_the_python_setup_with_its_source(self):
+        top, home = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp())
+        (top / "requirements.txt").write_text("")
+        cfg, sources = nf.load_config(top, home, "o/app")
+        lines = nf.settings_lines(cfg, sources, "o/app")
+        setup = [x for x in lines if x.strip().startswith("setup ")]
+        self.assertIn(".venv/bin/pip install -r requirements.txt", setup[0])
+        self.assertTrue(setup[0].endswith("(requirements.txt)"), setup)
+
+    def test_a_python_worktree_imports_its_own_code_not_the_checkout_s(self):
+        commit(
+            self.top, {"requirements.txt": "", "tests/show.py": "import app\nprint(app.x)\n"}, "py"
+        )
+        git("checkout", "-q", "--detach", git("rev-parse", "HEAD", cwd=self.top), cwd=self.wt)
+        (self.wt / "app.py").write_text("x = 'worktree'\n")
+        # the owner's venv has the main checkout installed, as `pip install -e .` leaves it
+        owner = Path(tempfile.mkdtemp()) / "owner"
+        subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(owner)], check=True)
+        site = next(owner.glob("lib/python*/site-packages"))
+        (site / "checkout.pth").write_text(f"{self.top}\n")
+        path = os.pathsep.join([str(owner / "bin"), os.environ["PATH"]])
+        mine = {"VIRTUAL_ENV": str(owner), "PATH": path}
+
+        def show(env):
+            env = {k: v for k, v in {**os.environ, **env}.items() if v is not None}
+            cmd = ["python", "tests/show.py"]
+            r = subprocess.run(
+                cmd, check=False, cwd=self.wt, env=env, capture_output=True, text=True
+            )
+            return r.stdout.strip() or r.stderr.strip()[-200:]
+
+        self.assertEqual(show(mine), "1")  # the bug: the owner's venv imports the checkout
+        here = os.getcwd()
+        os.chdir(self.top)
+        self.addCleanup(os.chdir, here)
+        nf.exclude_night_folder()  # as every night does: .night-flow/ and .venv/ stay out of git
+        n = self.night()
+        n.cfg["setup"] = nf.lockfile_setup(self.top)[0]
+        with mock.patch.dict(os.environ, mine):
+            self.assertIsNone(n.run_setup(self.wt))
+            env = nf.worktree_env(self.wt)
+        self.assertTrue((self.wt / ".venv" / "bin" / "python").exists())
+        self.assertEqual(env["VIRTUAL_ENV"], str(self.wt / ".venv"))
+        self.assertEqual(env["PYTHONDONTWRITEBYTECODE"], "1")
+        self.assertNotIn(str(owner / "bin"), env["PATH"].split(os.pathsep))
+        self.assertEqual(show({**mine, **env}), "worktree")
+        self.assertEqual(git("status", "--porcelain", cwd=self.wt), "M app.py")  # .venv ignored
+
+    def test_without_a_venv_the_owner_s_is_still_left_out(self):
+        env = nf.worktree_env(self.wt, {"VIRTUAL_ENV": "/o/venv", "PATH": "/o/venv/bin:/usr/bin"})
+        self.assertEqual(
+            env, {"VIRTUAL_ENV": None, "PATH": "/usr/bin", "PYTHONDONTWRITEBYTECODE": "1"}
+        )
+
+
+class OpenAndClose(unittest.TestCase):
+    """#142: one open and one close for worktrees."""
+
+    def repo(self):
+        """A real repo with one commit, as the current folder; return the night's wt/ root."""
+        identity(self)
+        repo = Path(tempfile.mkdtemp()) / "app"
+        repo.mkdir()
+        git("init", "-q", "-b", "main", cwd=repo)
+        commit(repo, {"a.txt": "a\n"}, "base")
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(repo)
+        return Path(tempfile.mkdtemp()) / "wt"
+
+    def test_a_leftover_folder_doesnt_stop_a_ticket_or_the_review_worktree(self):
+        root = self.repo()
+        for name, add in (("7", ("-B", "ticket/7-x", "main")), ("review", ("--detach", "main"))):
+            wt = root / name
+            (wt / "node_modules").mkdir(parents=True)  # an earlier run's, unknown to git
+            nf.open_worktree(wt, root, *add)
+            self.assertEqual((wt / "a.txt").read_text(), "a\n")
+            self.assertFalse((wt / "node_modules").exists())
+            nf.close_worktree(wt, root)
+            self.assertFalse(wt.exists())
+        self.assertNotIn(str(root), git("worktree", "list", cwd=Path.cwd()))
+
+    def test_closing_touches_nothing_outside_the_nights_own_wt(self):
+        root = self.repo()
+        linked = Path(tempfile.mkdtemp()) / "linked"  # a linked worktree, like a session's own
+        git("worktree", "add", "-q", "--detach", str(linked), "main", cwd=Path.cwd())
+        elsewhere = Path(tempfile.mkdtemp()) / "wt" / "7"  # a wt/ folder, but not this night's
+        (elsewhere / "src").mkdir(parents=True)
+        for path in (Path("."), linked, elsewhere, root, root / ".." / "x"):
+            nf.close_worktree(path, root)
+        self.assertTrue((Path.cwd() / "a.txt").exists())
+        self.assertTrue((linked / "a.txt").exists())
+        self.assertIn(str(linked.resolve()), git("worktree", "list", cwd=Path.cwd()))
+        self.assertTrue((elsewhere / "src").is_dir())
+        os.chdir(linked)  # "." is now the linked worktree itself
+        nf.close_worktree(Path("."), root)
+        self.assertTrue((linked / "a.txt").exists())
+        with self.assertRaises(RuntimeError):
+            nf.open_worktree(Path("."), root, "--detach", "main")

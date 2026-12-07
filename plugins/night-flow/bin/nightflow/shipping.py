@@ -12,10 +12,10 @@ from .core import (
     SLOW_CALL,
     STALL_LIMIT,
     UNMERGEABLE,
-    pr_number,
 )
 from .github import pr_checks
 from .kinds import Reason
+from .text import pr_number
 
 
 def wait_start(now):

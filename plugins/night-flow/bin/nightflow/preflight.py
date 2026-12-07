@@ -8,8 +8,9 @@ import shutil
 import sys
 
 from .agents import claude_signed_in
-from .core import QUEUE_LIMIT, STOP_LABEL, TONIGHT, try_run
+from .core import QUEUE_LIMIT, STOP_LABEL, TONIGHT
 from .github import PLAIN, ci_workflows
+from .process import try_run
 from .settings import ignored_files
 
 MIN_GH = (2, 94, 0)  # the issue fields blockedBy, parent, subIssuesSummary in --json came in 2.94.0

@@ -1,23 +1,11 @@
 """Taking a ticket's branch to merged or to a stop: rebase, push, the CI wait, fixes, and a person's changes."""
 
-from .core import (
-    HANDOFF,
-    METHOD_REFUSED,
-    POLL,
-    UNMERGEABLE,
-    Stopped,
-    clip,
-    clock,
-    handoff,
-    names,
-    pause,
-    run,
-    run_ids,
-    try_run,
-    who,
-)
+from .core import HANDOFF, METHOD_REFUSED, POLL, UNMERGEABLE, handoff
+from .errors import Stopped
 from .issues import body_hash
 from .kinds import Reason
+from .process import clock, pause, run, try_run
+from .protected_lines import broken
 from .report import seen_review
 from .shipping import (
     FixBudget,
@@ -28,7 +16,8 @@ from .shipping import (
     wait_start,
     wait_step,
 )
-from .workspace import broken, close_worktree
+from .text import clip, names, run_ids, who
+from .worktrees import close_worktree
 
 
 class ShipMixin:
