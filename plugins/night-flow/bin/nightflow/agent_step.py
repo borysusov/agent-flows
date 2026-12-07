@@ -5,9 +5,7 @@ import collections
 from .agents import Outcome, with_rules
 from .core import TEST_WRONG, handoff
 from .kinds import Reason
-from .process import run
 from .protected_lines import broken
-from .text import cut
 from .worktrees import head
 
 # what a step's agent is given: `skill`, the night-flow skill it runs on the ticket; `line`,
@@ -42,19 +40,14 @@ def run_step(ask, step, n, wt, *, cfg=None, tests=None, guard=broken, known=""):
 
 def shared_problem(step, wt, answer, changed):
     """The checks every step shares, after its agent ran in `wt`, in this order: the test
-    writer's lines are intact (`changed` names the files whose lines aren't), the agent didn't
-    stop, and it left no change to a tracked file uncommitted. A problem (a Reason), or None.
-    No push needs no check: the agent's command line and the guard hook refuse it first."""
+    writer's lines are intact (`changed` names the files whose lines aren't), and the agent
+    didn't stop (a stop is of the step's KIND). A problem (a Reason), or None. No push needs
+    no check: the agent's command line and the guard hook refuse it first."""
     status, message = answer.get("status"), answer.get("message", "")
     if changed:
         return Reason("tests-changed", f"the {step.NAME} changed the acceptance tests: {changed}")
     if status == TEST_WRONG:
         return Reason("test-wrong", f"the {step.NAME} says a test is wrong: {message}")
     if status not in step.DONE:
-        return Reason("question", f"the {step.NAME} says {status}: {message}")
-    left = run("git", "status", "--porcelain", "--untracked-files=no", cwd=wt)
-    if left:
-        return Reason(
-            "no-change", f"the {step.NAME} left changes it didn't commit: {cut(left, 200)}"
-        )
+        return Reason(step.KIND, f"the {step.NAME} says {status}: {message}")
     return None

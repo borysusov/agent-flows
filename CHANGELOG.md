@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.8.6
+
+- The build, ticket review and review fix agents are steps in `steps/`, each with its brief, its answer schema and its verify, out of the role if-chain. The review fix's prompt moved from Python into its own skill, `review-fix`. The check for changes left uncommitted is the test writer's own verify, the only step that had it, and each step names the kind of its stop. Each verify has direct tests. No behaviour change (#305).
+
 ## 0.8.5
 
 - The step shape, on the test writer: a shared runner (`agent_step.py`) runs a step's agent and checks its work, and the test writer is the first step in the new `steps/` folder, with its brief, its answer schema and its verify, out of the role if-chain. Its verify has direct tests. The board's `Step` is now `Doing`, so "step" means one thing. No behaviour change (#304).

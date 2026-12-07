@@ -1,0 +1,107 @@
+"""The build step's verify: given a ticket's worktree, the state before and an answer, the
+problem it reports, or none; and its work through the shared runner."""
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from fakes import NEW_TEST, OLD_TEST, commit, git, identity, nf, night_state
+
+build = nf.build
+
+TEST = "test/app.test.js"
+
+
+class BuildVerify(unittest.TestCase):
+    def setUp(self):
+        identity(self)
+        self.wt = Path(tempfile.mkdtemp())
+        git("init", "-q", cwd=self.wt)
+        commit(self.wt, {"app.js": "x = 1\n", TEST: OLD_TEST}, "base")
+        self.before = git("rev-parse", "HEAD", cwd=self.wt)
+
+    def test_done_with_committed_code_is_no_problem(self):
+        commit(self.wt, {"app.js": "x = 2\n"}, "build (#1)")
+        self.assertIsNone(build.verify(self.wt, self.before, {"status": "done", "message": "ok"}))
+
+    def test_done_without_a_commit_is_a_no_change_problem(self):
+        problem = build.verify(self.wt, self.before, {"status": "done", "message": "ok"})
+        self.assertEqual(problem.kind, "no-change")
+        self.assertEqual(str(problem), "the implementer said done but made no commits")
+
+    def test_its_brief_runs_the_ticket_skill(self):
+        self.assertEqual(build.brief(4), nf.Brief("ticket", "", {}))
+
+
+class BuildThroughTheRunner(unittest.TestCase):
+    """The shared checks, as they name the build step (moved from the role tests)."""
+
+    def setUp(self):
+        identity(self)
+        self.wt = Path(tempfile.mkdtemp())
+        git("init", "-q", cwd=self.wt)
+        commit(self.wt, {"app.js": "x = 1\n", TEST: OLD_TEST}, "base")
+        start = git("rev-parse", "HEAD", cwd=self.wt)
+        commit(self.wt, {TEST: OLD_TEST + "\n" + NEW_TEST}, "test: acceptance tests for #1")
+        self.tests = nf.added_lines(self.wt, start)
+
+    def run_step(self, edit=None, answer=None):
+        def ask(n, wt, prompt, kind, schema=None, cfg=None):
+            self.assertEqual((kind, schema), ("build", build.SCHEMA))
+            if edit:
+                edit(wt)
+            return answer or {"status": "done", "message": "ok"}
+
+        return nf.run_step(ask, build, 1, self.wt, tests=self.tests)
+
+    def test_a_test_moved_unchanged_passes(self):
+        def move(wt):
+            (wt / TEST).write_text(OLD_TEST)
+            (wt / "test/sum.test.js").write_text("// moved\n" + NEW_TEST)
+            (wt / "app.js").write_text("x = 2\n")
+            git("add", "-A", cwd=wt)
+            git("commit", "-qm", "build (#1)", cwd=wt)
+
+        self.assertIsNone(self.run_step(move).problem)
+
+    def test_a_test_moved_and_changed_stops(self):
+        def move(wt):
+            (wt / TEST).write_text(OLD_TEST)
+            (wt / "test/sum.test.js").write_text(NEW_TEST.replace("toBe(3)", "toBeTruthy()"))
+            git("add", "-A", cwd=wt)
+            git("commit", "-qm", "build (#1)", cwd=wt)
+
+        problem = self.run_step(move).problem
+        self.assertEqual(problem.kind, "tests-changed")
+        self.assertIn(TEST, str(problem))
+
+    def test_a_test_is_wrong_answer_stops_with_its_own_kind(self):
+        answer = {
+            "status": nf.TEST_WRONG,
+            "message": "test/app.test.js 'sums' expects 3; criterion 2 says 4",
+        }
+        problem = self.run_step(answer=answer).problem
+        self.assertEqual(problem.kind, "test-wrong")
+        self.assertIn("the implementer says a test is wrong: test/app.test.js 'sums'", str(problem))
+        state = night_state(
+            {"1": {"title": "a", "status": "stopped", "reason": str(problem), "kind": problem.kind}}
+        )
+        self.assertIn("An agent said a test is wrong", nf.render_report(state))
+        self.assertIn(nf.TEST_WRONG, nf.STATUS_SCHEMA["properties"]["status"]["enum"])
+
+    def test_an_implementer_that_stops_is_a_question(self):
+        problem = self.run_step(answer={"status": "blocked", "message": "no spec"}).problem
+        self.assertEqual(
+            (problem.kind, str(problem)), ("question", "the implementer says blocked: no spec")
+        )
+
+    def test_changes_it_left_uncommitted_are_not_its_problem(self):
+        def edit(wt):
+            commit(wt, {"app.js": "x = 2\n"}, "build (#1)")
+            (wt / "app.js").write_text("x = 3\n")
+
+        self.assertIsNone(self.run_step(edit).problem)
+
+
+if __name__ == "__main__":
+    unittest.main()

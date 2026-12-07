@@ -5,9 +5,12 @@ from ..agents import committed
 from ..core import STATUS_SCHEMA, TEST_WRONG, handoff
 from ..issues import all_by_hand
 from ..kinds import Reason
+from ..process import run
+from ..text import cut
 
 ROLE = "tests"  # names its run: its run file, its board line, its model
 NAME = "test writer"  # how a problem names it
+KIND = "question"  # the kind of a stop when its agent says it can't finish
 
 NO_TESTS = "no-tests"  # the test writer found no criterion a test can check
 
@@ -30,8 +33,9 @@ def brief(n):
 
 def verify(wt, before, answer):
     """The facts behind the test writer's answer, in the ticket's worktree `wt`, where HEAD was
-    at `before`: a problem (a Reason), or None. Done means it committed tests; no tests is
-    believed only for a ticket whose every criterion is checked by hand."""
+    at `before`: a problem (a Reason), or None. Done means it committed tests and left no
+    change to a tracked file uncommitted; no tests is believed only for a ticket whose every
+    criterion is checked by hand."""
     if answer["status"] == NO_TESTS:
         if all_by_hand((wt / handoff("ticket")).read_text()):
             return None
@@ -42,4 +46,7 @@ def verify(wt, before, answer):
         )
     if not committed(wt, before):
         return Reason("no-change", f"the {NAME} said done but made no commits")
+    left = run("git", "status", "--porcelain", "--untracked-files=no", cwd=wt)
+    if left:
+        return Reason("no-change", f"the {NAME} left changes it didn't commit: {cut(left, 200)}")
     return None
