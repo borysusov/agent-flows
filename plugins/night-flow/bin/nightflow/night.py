@@ -203,26 +203,6 @@ class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):
         self.ci = bool(found.workflows or self.cfg["requiredChecks"])  # else the tests here decide
         if found.no_ci:
             self.no_ci_wait = NO_CI_QUICK
-        self.github.gh(
-            "label",
-            "create",
-            STOP_LABEL,
-            "--color",
-            "d93f0b",
-            "--force",
-            "--description",
-            "night-flow stopped on this ticket; see its comment",
-        )
-        self.github.gh(
-            "label",
-            "create",
-            self.cfg["label"],
-            "--color",
-            "0e8a16",
-            "--force",
-            "--description",
-            "checked by /night-flow:prep; night-flow builds it tonight",
-        )
 
     def protection(self):
         """Add the checks classic branch protection requires on the night branch, once it

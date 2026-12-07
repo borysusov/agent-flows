@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 from .agents import claude_signed_in
-from .core import QUEUE_LIMIT, try_run
+from .core import QUEUE_LIMIT, STOP_LABEL, try_run
 from .github import PLAIN, ci_workflows
 from .settings import ignored_files, local_tests, test_command
 
@@ -294,9 +294,45 @@ def baseline_line(top, default, cfg, workflows):
     )
 
 
+GH_SIGNED_OUT = "gh isn't signed in to GitHub: run `gh auth login`"
+
+
+def short_command_problem(home, shell=None):
+    """Why the owner's terminal can't run the short `night-flow` command, with what to do; None
+    when it can (#206). Their login shell is asked, since this process's PATH isn't theirs."""
+    if not (home / ".local" / "bin" / "night-flow").exists():
+        return "the short command `night-flow` isn't installed: run `night-flow setup`"
+    shell = shell or os.environ.get("SHELL") or "/bin/sh"
+    found = try_run(
+        "env", "-i", f"HOME={home}", "TERM=dumb", shell, "-lic", "command -v night-flow"
+    )
+    if found.returncode:
+        return (
+            "~/.local/bin isn't on your terminal's PATH: add "
+            '`export PATH="$HOME/.local/bin:$PATH"` to your shell\'s startup file (~/.zshrc on '
+            "a Mac), or start the night with `~/.local/bin/night-flow start`"
+        )
+    return None
+
+
+def token_line(environ=os.environ):
+    """`night-flow check`'s line on what claude -p signs in with for a long night (#206); None
+    with an API key, which warning_lines() names."""
+    if environ.get("ANTHROPIC_API_KEY"):
+        return None
+    if environ.get("CLAUDE_CODE_OAUTH_TOKEN"):
+        return "token: CLAUDE_CODE_OAUTH_TOKEN is set, so a long night stays signed in"
+    return (
+        "token: claude -p runs on your claude.ai login, which can expire overnight; for a night "
+        "of more than a few hours, run `claude setup-token` and export CLAUDE_CODE_OAUTH_TOKEN "
+        "in the terminal that runs `night-flow start`"
+    )
+
+
 def stop_lines(repo, base, tag, default, github=PLAIN, run_cmd=None):
     """Why a night of `repo` can't work, one line each, before any agent runs: claude signed
-    out, gh too old, a rule that blocks the night's merges into `base` or its tag `tag`."""
+    out, gh too old or signed out (then nothing on GitHub is asked), a rule that blocks the
+    night's merges into `base` or its tag `tag`."""
     out = []
     if not claude_signed_in(run_cmd):
         out.append(
@@ -309,6 +345,10 @@ def stop_lines(repo, base, tag, default, github=PLAIN, run_cmd=None):
         problem = None
     if problem:
         out.append(problem)
+    try:
+        run_cmd("gh", "auth", "status")
+    except RuntimeError:
+        return [*out, GH_SIGNED_OUT]
     out += ruleset_stops(repo, base, tag, default, github)
     out += protection_stops(repo, base, github)
     return out
@@ -332,15 +372,19 @@ def no_ci_lines(workflows, cfg, tests):
     )
 
 
-Preflight = collections.namedtuple("Preflight", "stops warnings workflows no_ci")
+Preflight = collections.namedtuple("Preflight", "stops warnings workflows no_ci machine")
 
 
 def run_preflight(repo, day, default, cfg, methods, top, home, github=PLAIN, run_cmd=None):
     """The one check before a night (#112, #205): `night-flow check` prints it, and
     `night-flow start` prints it and exits on any stop. Return Preflight: the stops and the
-    warnings, one line each, the repo's CI workflow count, and the no-CI warning (or None)."""
+    warnings, one line each, the repo's CI workflow count, the no-CI warning (or None), and
+    `check`'s lines for the machine checks that passed (#206). With no stop it creates the
+    night's label and the stop label, so prep can add them to tickets."""
     base = f"night/{day}"
     stops = stop_lines(repo, base, f"night-start-{day}", default, github, run_cmd)
+    if GH_SIGNED_OUT in stops:  # every check below asks GitHub
+        return Preflight(stops, [], 0, None, [])
     workflows = ci_workflows(repo, github)
     stop, no_ci = no_ci_lines(workflows, cfg, local_tests(cfg, top))
     stops += [stop] if stop else []
@@ -365,7 +409,43 @@ def run_preflight(repo, day, default, cfg, methods, top, home, github=PLAIN, run
     )
     if any(i.get("assignees") for i in queue or []):
         warnings += assigned_elsewhere(queue, github.gh("api", "user", "--jq", ".login"))
-    return Preflight(stops, warnings, workflows, no_ci)
+    machine = ["gh: signed in"]
+    short = short_command_problem(home)
+    if short:
+        warnings.append(short)
+    else:
+        machine.insert(0, "short command: `night-flow` runs in your terminal")
+    if workflows:
+        machine.append(f"CI: {workflows} GitHub Actions workflow{'s' if workflows > 1 else ''}")
+    machine += filter(None, [token_line()])
+    if not stops:
+        night_labels(github, cfg["label"])
+    return Preflight(stops, warnings, workflows, no_ci, machine)
+
+
+def night_labels(github, label):
+    """Create (or update) the stop label and the night's label, before prep or the night
+    adds them to tickets."""
+    github.gh(
+        "label",
+        "create",
+        STOP_LABEL,
+        "--color",
+        "d93f0b",
+        "--force",
+        "--description",
+        "night-flow stopped on this ticket; see its comment",
+    )
+    github.gh(
+        "label",
+        "create",
+        label,
+        "--color",
+        "0e8a16",
+        "--force",
+        "--description",
+        "checked by /night-flow:prep; night-flow builds it tonight",
+    )
 
 
 def warning_lines(base, default, workflows, run_cmd, platform=sys.platform, which=shutil.which):

@@ -228,6 +228,8 @@ def check():
         repo, day, default, cfg, merge_methods(info), top, Path.home(), PLAIN, run
     )
     stops, warnings, workflows = found.stops, found.warnings, found.workflows
+    for line in found.machine:
+        print(line)
     for line in stops:
         print(f"STOP: {line}")
     for line in warnings:

@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.5.10
+
+- `night-flow check` does prep's machine checks: a line each for the short command on your terminal's PATH, `gh` sign-in, the CI count and the claude token, with a warning or stop that says what to do. A signed-out `gh` stops `check` and `start` before any other GitHub call. The preflight creates the night's label, so prep runs `night-flow check` once and no longer creates that label, re-checks the attribution or works out memory: `cap` stays 2 unless a ticket runs e2e or a heavy build (#206).
+
 ## 0.5.9
 
 - `night-flow start` deletes old nights itself: before a new night, the finished nights beyond the 5 most recent go, but never one with no report (running or resumable), one a night-flow runs now, or one whose morning hasn't run. The morning skill no longer runs `night-flow clean`; it still works by hand (#207).
