@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.7.18
+
+- An agent run refused because the API key has no credit left ("Credit balance is too low") stops the night at once, with a reason that says to add credit: no second try, and no further ticket starts (#241).
+
 ## 0.7.17
 
 - Before the first ticket, the night reads the default branch's latest completed CI run and lists the checks that failed in it; every agent's prompt (ticket agents, the ticket review, the night review and their fixes) names them once as already failing before tonight, and each worktree gets them in `.night-flow/already-failing.md`. A green last run lists nothing. No test command runs on the laptop for this (#254).

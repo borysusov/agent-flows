@@ -306,6 +306,9 @@ USAGE_LIMIT = re.compile(
     re.I,
 )
 
+# a claude -p run refused because the API key's organization has no credit left (#241)
+NO_CREDIT = re.compile(r"credit balance is too low", re.I)
+
 
 MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 
