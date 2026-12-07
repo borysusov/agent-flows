@@ -5058,6 +5058,29 @@ class PersonDuringNight(unittest.TestCase):
         n.person_commits()
         self.assertEqual(len(n.results["_night"]["personCommits"]), 1)
 
+    def test_the_nights_own_commit_with_a_long_subject_is_not_a_persons(self):
+        # #247: GitHub cuts a long headline with "…" and moves the rest into the body
+        origin, _ = self.repo()
+        when = "2026-12-06T22:41:00Z"
+        subject = "Sum the list " + "and keep the running total " * 4
+        subject = subject[:120]
+        with mock.patch.dict(os.environ, {"GIT_AUTHOR_DATE": when}):
+            commit(origin, {"app.js": "x = 2\n"}, subject + "\n\nWhy it changed.")
+        tail = subject[:69] + " but by hand"  # a person, same start, same author time
+        with mock.patch.dict(os.environ, {"GIT_AUTHOR_DATE": when}):
+            commit(origin, {"notes.md": "by hand\n"}, tail)
+        n = fix_night()
+        n.state = Path(tempfile.mkdtemp())
+        n.results, n.lock = {"1": {"status": "merged", "pr": "https://pr/1"}}, threading.Lock()
+        headline, body = subject[:69] + "…", "…" + subject[69:] + "\n\nWhy it changed."
+        pr = {"commits": [{"authoredDate": when, "messageHeadline": headline, "messageBody": body}]}
+        n.github = mock.Mock()
+        n.github.json = mock.Mock(return_value=pr)
+        n.person_commits()
+        found = n.results["_night"]["personCommits"]
+        self.assertEqual(len(found), 1)
+        self.assertIn("but by hand", found[0])
+
     def new_issues(self, new):
         n = fix_night(cap=1)
         n.state = Path(tempfile.mkdtemp())

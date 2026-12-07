@@ -36,6 +36,15 @@ from .workspace import (
 )
 
 
+def full_subject(commit):
+    """A commit's whole subject from `gh pr view --json commits`: GitHub cuts a long headline
+    with "…" and starts the body with "…" and the rest of it (#247)."""
+    head, body = commit["messageHeadline"], commit.get("messageBody") or ""
+    if head.endswith("…") and body.startswith("…"):
+        return head[:-1] + body[1:].split("\n", 1)[0]
+    return head
+
+
 class EndMixin:
     """The end of a night, or of an earlier start of it: the review and its fix, stopped tickets undone, worktrees, labels and temp folders cleared."""
 
@@ -81,7 +90,7 @@ class EndMixin:
         return state
 
     def own_commits(self):
-        """(author time, subject) of each commit in the night's merged PRs (every merged ticket,
+        """(author time, full subject) of each commit in the night's merged PRs (every merged ticket,
         and the review's fix): a rebase merge keeps both, with the merging user as committer."""
         prs = [
             r["pr"] for _, r in self.tickets.items() if r.get("status") == "merged" and r.get("pr")
@@ -96,7 +105,7 @@ class EndMixin:
                 continue
             for c in commits:
                 when = datetime.datetime.fromisoformat(c["authoredDate"].replace("Z", "+00:00"))
-                own.add((int(when.timestamp()), c["messageHeadline"]))
+                own.add((int(when.timestamp()), full_subject(c)))
         return own
 
     def person_commits(self):
