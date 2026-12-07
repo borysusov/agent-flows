@@ -1293,6 +1293,26 @@ print(json.dumps({"structured_output": {"status": "done", "message": "ok"}}))
         self.assertFalse(tmp.exists())
         self.assertEqual(self.n.results["3"]["tmp"], "removed")
 
+    def test_a_run_file_records_the_run_s_real_wall_time(self):
+        # the agent says 8 ms; the run took at least 300 (#256)
+        agent = (
+            "import json, time; time.sleep(0.3); "
+            "print(json.dumps({'duration_ms': 8, 'result': 'ok'}))"
+        )
+        self.n.agent_run(3, "build", Path(tempfile.mkdtemp()), [sys.executable, "-c", agent])
+        [f] = (self.n.state / "runs").glob("3-build-*.json")
+        data = json.loads(f.read_text())
+        self.assertEqual(data["duration_ms"], 8)  # the agent's own field, kept
+        self.assertGreaterEqual(data["wall_ms"], 300)
+        self.assertLess(data["wall_ms"], 60000)
+        self.assertEqual(data["result"], "ok")
+
+    def test_a_run_file_that_is_not_json_is_kept_as_it_is(self):
+        agent = "import sys; sys.stderr.write('boom')"
+        self.n.agent_run(3, "build", Path(tempfile.mkdtemp()), [sys.executable, "-c", agent])
+        [f] = (self.n.state / "runs").glob("3-build-*.json")
+        self.assertEqual(f.read_text(), "boom")
+
     def test_a_stopped_ticket_cleans_up_too(self):
         def build_ticket(i):
             self.n.agent_run(i["number"], "build", wt, [sys.executable, "-c", self.AGENT])

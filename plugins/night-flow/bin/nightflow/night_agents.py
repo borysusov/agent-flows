@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import threading
+import time
 
 from .agents import Runner, run_role
 from .core import (
@@ -116,6 +117,7 @@ class AgentsMixin:
             if self.stopping:  # with the check, so Ctrl+C sees every agent that starts
                 raise Stopped
             # its own process group: Ctrl+C reaches only the script, which stops the whole group
+            started = time.monotonic()
             p = subprocess.Popen(  # noqa: S603
                 cmd, cwd=wt, stdout=fo, stderr=fe, text=True, start_new_session=True, env=env
             )
@@ -123,6 +125,7 @@ class AgentsMixin:
         # Ctrl+C here (the review runs on the main thread) leaves it in self.agents, so
         # stopped_by_you stops it
         p.wait()
+        wall_ms = round((time.monotonic() - started) * 1000)
         stdout, stderr = (f.read_text(errors="replace") for f in (out, err))
         for f in (out, err):
             f.unlink()
@@ -136,5 +139,20 @@ class AgentsMixin:
         if self.stopping:
             raise Stopped
         self.view.step(f"checking the {role(n, kind)} agent's work")
-        (self.state / "runs" / f"{n}-{kind}-{stamp}.json").write_text(stdout or stderr)
+        (self.state / "runs" / f"{n}-{kind}-{stamp}.json").write_text(
+            with_wall_time(stdout or stderr, wall_ms)
+        )
         return subprocess.CompletedProcess(cmd, p.returncode, stdout, stderr)
+
+
+def with_wall_time(text, wall_ms):
+    """A run file's text with `wall_ms`, the run's wall time night-flow measured, beside the
+    agent's own `duration_ms`, which can be far off (#256); text that isn't a JSON object
+    is kept as it is."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return text
+    if not isinstance(data, dict):
+        return text
+    return json.dumps({**data, "wall_ms": wall_ms})
