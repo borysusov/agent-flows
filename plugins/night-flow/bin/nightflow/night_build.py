@@ -175,7 +175,9 @@ class BuildMixin:
             wt,
             "A reviewer read this ticket's change and found the problems numbered in "
             f"{handoff('review-findings')}. Fix each one that is right. If none is, commit "
-            "nothing and say why in your message: a second review decides.",
+            "nothing and say why in your message: a second review decides. If a fix changes "
+            f"what the PR body in {handoff('pr')} says, update that file to match the code "
+            "(it is git-ignored: don't commit it); night-flow publishes it.",
             tests,
             "ticket review findings",
             "review",
