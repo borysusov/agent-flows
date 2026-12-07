@@ -5101,6 +5101,107 @@ class GhClock(FakeGh):
         return [c for c in self.calls() if c.startswith("pr merge")]
 
 
+REFUSED = "dial tcp 140.82.112.6:443: connect: connection refused"
+NO_GIT_HOST = (
+    "fatal: unable to access 'https://github.com/o/r/': Could not resolve host: github.com"
+)
+
+FAKE_GIT = """
+import json, os, sys
+d = os.environ["FAKE_GH"]
+with open(os.path.join(d, "git-calls"), "a") as f:
+    f.write(" ".join(sys.argv[1:]) + "\\n")
+with open(os.path.join(d, "git-queue")) as f:
+    q = json.load(f)
+r = q.pop(0) if q else {}
+with open(os.path.join(d, "git-queue"), "w") as f:
+    json.dump(q, f)
+sys.stderr.write(r.get("stderr", ""))
+sys.exit(r.get("code", 0))
+"""
+
+
+def git_on_path(case, *answers):
+    """A fake `git` beside a FakeGh case's fake gh, answering from a queue."""
+    git = case.dir / "git"
+    git.write_text(f"#!{sys.executable}\n{FAKE_GIT}")
+    git.chmod(0o755)
+    (case.dir / "git-queue").write_text(json.dumps(list(answers)))
+
+
+class NetworkDrops(GhClock):
+    """#237: a short network drop doesn't end the night: gh, git fetch and git push get a few
+    tries; one that still fails stops only its ticket, and a night it stops resumes."""
+
+    def git_answers(self, *answers):
+        git_on_path(self, *answers)
+
+    def git_calls(self):
+        return (self.dir / "git-calls").read_text().splitlines()
+
+    def test_gh_failing_twice_with_a_connection_error_then_answering_ships_the_ticket(self):
+        self.answers(
+            {"code": 1, "stderr": REFUSED},
+            {"code": 1, "stderr": REFUSED},
+            pr_view("aaa", check("test", "pass")),
+            pr_view("aaa", check("test", "pass")),
+            {},  # the merge
+            MERGED,
+        )
+        self.assertEqual(self.n.wait(self.PR), ("merged", None))
+        self.assertEqual(len(self.merges()), 1)
+
+    def test_a_git_push_that_fails_once_on_the_network_still_pushes(self):
+        self.git_answers({"code": 128, "stderr": NO_GIT_HOST}, {})
+        nf.run("git", "push", "--force-with-lease", "origin", "HEAD:refs/heads/ticket/7-a")
+        self.assertEqual(len(self.git_calls()), 2)
+        self.assertEqual(self.pauses, [nf.GH_BACKOFF])
+
+    def test_a_git_error_that_is_not_the_network_gets_one_try(self):
+        self.git_answers({"code": 1, "stderr": "! [rejected] (stale info)"}, {})
+        with self.assertRaises(RuntimeError):
+            nf.run("git", "push", "--force-with-lease", "origin", "HEAD:refs/heads/ticket/7-a")
+        self.assertEqual(len(self.git_calls()), 1)
+
+    def test_a_network_error_that_outlasts_the_tries_stops_only_its_ticket(self):
+        self.git_answers(*[{"code": 128, "stderr": NO_GIT_HOST}] * nf.GH_TRIES)
+        n = Waiting.night(Waiting(), [7, 8])
+        n.base, n.running = "night/2026-12-07", {7: "default", 8: "default"}
+        n.build_ticket = lambda i: nf.run("git", "fetch", "origin", "night/2026-12-07")
+        n.work(issue(7))
+        self.assertEqual(n.stops, [])  # the night goes on: #8 keeps running, more may start
+        self.assertEqual(n.running, {8: "default"})
+        r = n.results["7"]
+        self.assertEqual((r["status"], r["kind"]), ("stopped", "github"))
+        self.assertIn("git fetch origin night/2026-12-07 failed", r["reason"])
+        self.assertIn("Could not resolve host", r["reason"])
+        self.assertEqual(len(self.git_calls()), nf.GH_TRIES)
+
+    def test_a_failed_queue_read_while_a_ticket_runs_leaves_the_night_going(self):
+        n = Waiting.night(Waiting(), [1, 2])
+        n.base, n.cap, reads = "night/2026-12-07", 2, []
+
+        def candidates(ts):
+            reads.append(ts)
+            if len(reads) == 1:
+                return [issue(1)]  # #2 isn't ready yet
+            if len(reads) == 2:  # while #1 runs
+                raise nf.NetworkError("gh issue view 2 failed: connection refused")
+            return [issue(t) for t in ts if str(t) not in n.results and t not in n.running]
+
+        n.candidates = candidates
+        with (
+            patch_all("gh_json", lambda *a, **k: []),
+            patch_all("ISSUE_POLL", 0),
+            patch_all("POLL", 0.01),
+            patch_all("render_report", lambda state: ""),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(n.run(), 0)
+        self.assertEqual(sorted(n.started), [1, 2])  # #2 started on a later read
+        self.assertEqual(n.stops, [])
+
+
 class MergeAfterGreen(GhClock):
     """#93: the script merges a night PR itself, only once every check on its head commit has
     passed, by that commit's SHA."""
@@ -5627,6 +5728,23 @@ class Resume(RepoAndHome):
         self.assertEqual(
             nf.nights(self.home / ".night-flow" / "o-app")[-2:], ["2026-12-07-9", "2026-12-07-10"]
         )
+
+    def test_a_night_the_network_cut_off_resumes(self):
+        # #237: the queue read outlasts its tries with no ticket running: the night is left
+        # as Ctrl+C leaves it, and `--resume` continues it
+        folder = self.night_folder()
+        git_on_path(self, *[{"code": 128, "stderr": NO_GIT_HOST}] * nf.GH_TRIES)
+        n = Waiting.night(Waiting(), [4, 5, 6])
+        n.state, n.base, n.results = folder, "night/2026-12-06", {}
+        n.candidates = nf.QueueMixin.candidates.__get__(n)  # its git ls-remote fails
+        del n.log  # the real one: night.log and the terminal
+        out = io.StringIO()
+        with patch_all("gh_json", lambda *a, **k: []), contextlib.redirect_stdout(out):
+            self.assertEqual(n.run(), 1)
+        self.assertIn("git ls-remote --heads origin ticket/* failed", out.getvalue())
+        self.assertIn("`night-flow start --resume` continues this night", out.getvalue())
+        self.assertFalse((folder / "report.md").exists())
+        self.assertEqual(self.start(resume=True).date, "2026-12-06")
 
     def test_a_report_from_an_earlier_start_goes_when_the_night_resumes(self):
         # a resumed night's old report must not mark this start finished if it is cut off

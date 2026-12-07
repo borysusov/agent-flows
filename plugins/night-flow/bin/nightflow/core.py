@@ -345,11 +345,16 @@ def clip(text, limit=300):
     return "…" + cut.lstrip()
 
 
+# a network-class error of gh or git: DNS, a refused or reset connection, a timeout, a GitHub 5xx
 TRANSIENT = re.compile(
-    r"HTTP 5\d\d|timeout|timed out|connection (reset|refused)|could not resolve|no such host"
-    r"|unexpected EOF|TLS handshake|network is unreachable|broken pipe",
+    r"HTTP 5\d\d|returned error: 5\d\d|timeout|timed out|connection (reset|refused)"
+    r"|could not resolve|no such host|failed to connect|unexpected EOF|early EOF"
+    r"|remote end hung up|TLS handshake|network is unreachable|broken pipe",
     re.I,
 )
+
+# the git commands that talk to GitHub: a network error gets GH_TRIES tries (#237)
+NETWORK_GIT = ("fetch", "push", "ls-remote")
 
 
 class Stopped(BaseException):
@@ -359,6 +364,11 @@ class Stopped(BaseException):
 
 class NightStop(RuntimeError):
     """Stop the night with this plain reason, e.g. a limit that resets too late."""
+
+
+class NetworkError(RuntimeError):
+    """A gh or git command still failed on the network after its tries (#237): it stops the
+    ticket it belongs to, never the night."""
 
 
 class TicketStop(RuntimeError):
@@ -457,21 +467,57 @@ def write_json(path, data):
     os.replace(tmp, path)
 
 
+def retrying(attempt, what, log=None):
+    """Call `attempt` (it returns a CompletedProcess) again while it fails on the network
+    (TRANSIENT), at most GH_TRIES times in all, waiting GH_BACKOFF seconds, doubled each time,
+    before each new try, with one line to `log` naming `what`. Return the last result."""
+    tries = 0
+    while True:
+        r = attempt()
+        tries += 1
+        err = (r.stderr or r.stdout or "").strip()
+        if not r.returncode or not TRANSIENT.search(err) or tries >= GH_TRIES:
+            return r
+        seconds = GH_BACKOFF * 2 ** (tries - 1)
+        if log:
+            log(f"{what} failed ({err[-120:]}), trying again in {seconds} s")
+        pause(seconds)
+
+
+def online(cmd):
+    """True for a command that talks to GitHub: gh, or a NETWORK_GIT command."""
+    return cmd[0] == "gh" or (cmd[0] == "git" and len(cmd) > 1 and cmd[1] in NETWORK_GIT)
+
+
+def failed(cmd, err):
+    """The error for a command that failed: a NetworkError when it talks to GitHub and the
+    network is why."""
+    kind = NetworkError if online(cmd) and TRANSIENT.search(err) else RuntimeError
+    return kind(f"{' '.join(map(str, cmd))} failed: {err[-500:]}")
+
+
 def run(*cmd, cwd=None, env=None):
     """Run a command; return its output text. Throw if it fails. `env` adds to its environment."""
-    r = _exec(cmd, cwd, shell=False, env=env)
+    r = _tried(cmd, cwd, env)
     if r.returncode:
-        raise RuntimeError(
-            f"{' '.join(map(str, cmd))} failed: {(r.stderr or r.stdout).strip()[-500:]}"
-        )
+        raise failed(cmd, (r.stderr or r.stdout).strip())
     return r.stdout.strip()
 
 
 def try_run(*cmd, cwd=None, env=None):
     """Run a command; never throw. Return the result (.returncode, .stdout, .stderr).
-    One string argument (e.g. `setup` from the config) runs through the shell."""
-    shell = len(cmd) == 1
-    return _exec(cmd[0] if shell else cmd, cwd, shell, env)
+    One string argument (e.g. `setup` from the config) runs through the shell. A git command
+    that talks to GitHub (NETWORK_GIT) is tried again on a network error."""
+    return _tried(cmd[0] if len(cmd) == 1 else cmd, cwd, env)
+
+
+def _tried(cmd, cwd, env):
+    """One run of `cmd` (a string runs through the shell); a git command that talks to
+    GitHub gets GH_TRIES tries on a network error."""
+    shell = isinstance(cmd, str)
+    if shell or cmd[0] != "git" or not online(cmd):
+        return _exec(cmd, cwd, shell, env)
+    return retrying(lambda: _exec(cmd, cwd, False, env), " ".join(cmd[:2]))
 
 
 def now():

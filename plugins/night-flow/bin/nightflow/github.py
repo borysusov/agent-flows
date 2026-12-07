@@ -6,16 +6,15 @@ import json
 import re
 
 from .core import (
-    GH_BACKOFF,
-    GH_TRIES,
     LIMIT_WAITS,
     MERGE_METHODS,
     RATE_LIMITED,
     SECONDARY_WAIT,
-    TRANSIENT,
     NightStop,
+    failed,
     now,
     pause,
+    retrying,
     try_run,
 )
 from .kinds import Reason
@@ -115,10 +114,16 @@ def gh(*args, retry=True, github=PLAIN):
     """Run gh; return its output. A rate limit is waited out with one log line, for any command:
     GitHub refused it, so nothing happened. A network error or a GitHub 5xx gets GH_TRIES tries,
     only with `retry`: a comment or a new PR that may have gone through is not sent twice.
-    Throws like run() otherwise, or NightStop if the limit resets too late."""
-    tries = waits = 0
+    Throws like run() otherwise (a NetworkError when the network is why), or NightStop if the
+    limit resets too late."""
+    waits = 0
+    what = " ".join(map(str, ("gh", *args[:2])))
+
+    def attempt():
+        return try_run("gh", *args)
+
     while True:
-        r = try_run("gh", *args)
+        r = retrying(attempt, what, github.log) if retry else attempt()
         if not r.returncode:
             return r.stdout.strip()
         err = (r.stderr or r.stdout).strip()
@@ -137,13 +142,7 @@ def gh(*args, retry=True, github=PLAIN):
             with github.waiting(wait):
                 pause(seconds)
             continue
-        tries += 1
-        if retry and TRANSIENT.search(err) and tries < GH_TRIES:
-            seconds = GH_BACKOFF * 2 ** (tries - 1)
-            github.log(f"gh {args[0]} {args[1]} failed ({err[-120:]}), trying again in {seconds} s")
-            pause(seconds)
-            continue
-        raise RuntimeError(f"gh {' '.join(map(str, args))} failed: {err[-500:]}")
+        raise failed(("gh", *args), err)
 
 
 def gh_json(*args, github=PLAIN):
