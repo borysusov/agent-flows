@@ -40,9 +40,9 @@ def view_lines(agents, steps, waits, now):
 
 class View:
     """What each ticket is doing now and since when, and the terminal it shows on. A ticket's
-    thread works inside owner(n), so its steps and waits go to that ticket. Log lines scroll;
-    on a terminal the live view sits below them and is redrawn in place. Piped to a file:
-    plain lines only."""
+    thread works inside owner(n), so its steps and waits go to that ticket. On a terminal the
+    live view takes the whole screen, under the log lines, and is redrawn in place. Piped to
+    a file: plain lines only."""
 
     def __init__(self, live=None, style=None):
         self.live = on_tty(sys.stdout) if live is None else live
@@ -60,7 +60,10 @@ class View:
         self.warnings = []  # the night's own warnings, under the board's header
         self.since = clock()  # the view's start, for the night's time
         self.thread = threading.local()  # .key: whose steps this thread sets
-        self.drawn = []  # the live view's lines on the terminal now
+        self.drawn = []  # the board's rows on the terminal now
+        self.full = False  # the board has the terminal's alternate screen
+        self.early = []  # lines printed before the board showed: at its top
+        self.later = []  # lines printed since: the latest show above the board
 
     @contextlib.contextmanager
     def owner(self, key):
@@ -205,40 +208,54 @@ class View:
         )
 
     def print(self, text):
-        """A line (or lines) that scroll, above the live view."""
+        """A line (or lines) above the live view. Before the board shows they go to the
+        terminal as they come, and stay at the top of the board; once it shows, the latest
+        show under them."""
         with self.lock:
-            self._erase()
-            sys.stdout.write(text + "\n")
-            self._draw(self.drawn)
-
-    def draw(self, rows):
-        """Redraw the live view in place: these rows (board_rows() keeps them under the
-        terminal's height), nothing if none."""
-        if not self.live:
-            return
-        with self.lock:
-            self._erase()
-            self._draw(rows)
-
-    def close(self):
-        """Clear the live view for good; from now on, plain lines only."""
-        with self.lock:
-            self._erase()
-            self.live, self.drawn = False, []
+            if not self.live:
+                sys.stdout.write(text + "\n")
+            elif self.full:
+                self.later += text.split("\n")
+                self._draw()
+            else:
+                self.early += text.split("\n")
+                sys.stdout.write(text + "\n")
             sys.stdout.flush()
 
-    def _erase(self):
-        if self.live and self.drawn:
-            sys.stdout.write(f"\r\x1b[{len(self.drawn)}A\x1b[J")  # up, then clear to the end
+    def draw(self, rows):
+        """Redraw the live view: these rows (board_rows() keeps them under the terminal's
+        height). The first draw takes the terminal's alternate screen, as a full-screen app
+        does (#245); close() gives the old screen back."""
+        with self.lock:
+            if not self.live:
+                return
+            if not self.full:
+                self.full = True
+                sys.stdout.write("\x1b[?1049h")
+            self.drawn = rows
+            self._draw()
+            sys.stdout.flush()
 
-    def _draw(self, lines):
-        # cut to the width: a wrapped line would take two rows, and _erase would miss one
-        width = max(shutil.get_terminal_size().columns - 1, 20)
-        if self.live:
-            for line in lines:
-                sys.stdout.write(fit(line, width) + "\n")
-        self.drawn = lines if self.live else []
-        sys.stdout.flush()
+    def close(self):
+        """Leave the board's screen for the old one, as it was; from now on, plain lines
+        only, below the old output."""
+        with self.lock:
+            if self.full:
+                sys.stdout.write("\x1b[?1049l")
+            self.live, self.full, self.drawn = False, False, []
+            sys.stdout.flush()
+
+    def _draw(self):
+        # from the top: the lines above the board, then the board, each cut to the width (a
+        # wrapped line would take two rows) and cleared to its end; one row stays free, or
+        # the last newline would scroll the screen
+        size = shutil.get_terminal_size()
+        width = max(size.columns - 1, 20)
+        room = max(size.lines - 1 - len(self.drawn), 0)
+        early = self.early[:room]
+        later = self.later[len(self.later) - (room - len(early)) :] if room > len(early) else []
+        lines = [*early, *later, *self.drawn]
+        sys.stdout.write("\x1b[H" + "".join(fit(x, width) + "\x1b[K\n" for x in lines) + "\x1b[J")
 
 
 SGR = {"bold": "1", "dim": "2", "red": "31", "green": "32", "yellow": "33", "cyan": "36"}

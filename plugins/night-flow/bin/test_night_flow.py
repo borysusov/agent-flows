@@ -2612,6 +2612,34 @@ class Terminal(unittest.TestCase):
         self.assertIn("queue: [], cap 1", log)
         self.assertIn("maxFixTries 1 (per-repo)", n.board().settings)
 
+    def full_screen_night(self):
+        n = self.night(())
+        del n.log  # the real one: night.log, and the terminal through the view
+        n.repo, n.date = "o/app", "2026-12-06"
+        n.view = nf.View(live=True, style=nf.Style())
+        n.view.draw(["the board"])  # the heartbeat's first draw: the board's screen
+        return n
+
+    def test_on_a_terminal_the_night_ends_on_the_old_screen_with_its_summary(self):
+        n, out = self.full_screen_night(), io.StringIO()
+        with patch_all("gh_json", lambda *a, **k: []), contextlib.redirect_stdout(out):
+            n.run()
+        out = out.getvalue()
+        back = out.rindex("\x1b[?1049l")
+        self.assertNotIn("\x1b[H", out[back:])  # nothing drawn on the board's screen after
+        self.assertIn("╭─ night 2026-12-06", out[back:])
+        self.assertIn("Next: `/night-flow:morning`", out[back:])
+
+    def test_ctrl_c_gives_the_old_screen_back_then_says_what_is_next(self):
+        n, out = self.full_screen_night(), io.StringIO()
+        n.halt = lambda: ([], [])
+        with contextlib.redirect_stdout(out):
+            n.stopped_by_you()
+        out = out.getvalue()
+        back = out.rindex("\x1b[?1049l")
+        self.assertIn("No ticket was in flight.", out[back:])
+        self.assertIn("Next: `night-flow start --resume`", out[back:])
+
     def test_piped_every_line_as_before(self):
         n = self.night(())
         del n.log
@@ -2924,17 +2952,22 @@ class LiveView(unittest.TestCase):
         self.assertEqual(set(seen), {"#2 usage limit, retrying at 04:05 (0 s)"})
         self.assertEqual(n.view.lines([]), [])
 
-    def test_on_a_terminal_the_view_is_redrawn_in_place_below_the_log_lines(self):
+    def test_on_a_terminal_the_board_takes_a_cleared_screen_under_the_pre_start_lines(self):
         v, out = nf.View(live=True), io.StringIO()
-        with contextlib.redirect_stdout(out):
+        size = os.terminal_size((40, 10))
+        with (
+            contextlib.redirect_stdout(out),
+            mock.patch.object(nf.shutil, "get_terminal_size", lambda: size),
+        ):
+            v.print("baseline: 3 tests fail")
             v.draw(["#1 build agent running (2 min)"])
-            v.print("21:00:00 #2 merged")
-            v.draw([])
+            v.draw(["#1 build agent running (3 min)"])
         self.assertEqual(
             out.getvalue(),
-            "#1 build agent running (2 min)\n"
-            "\r\x1b[1A\x1b[J21:00:00 #2 merged\n#1 build agent running (2 min)\n"
-            "\r\x1b[1A\x1b[J",
+            "baseline: 3 tests fail\n"  # in the old output too, so it stays after the night
+            "\x1b[?1049h"  # the alternate screen
+            "\x1b[Hbaseline: 3 tests fail\x1b[K\n#1 build agent running (2 min)\x1b[K\n\x1b[J"
+            "\x1b[Hbaseline: 3 tests fail\x1b[K\n#1 build agent running (3 min)\x1b[K\n\x1b[J",
         )
 
     def test_a_live_line_is_cut_to_the_terminal_width(self):
@@ -2945,9 +2978,9 @@ class LiveView(unittest.TestCase):
             mock.patch.object(nf.shutil, "get_terminal_size", lambda: size),
         ):
             v.draw(["#1 " + "x" * 60])
-        self.assertEqual(out.getvalue().splitlines(), ["#1 " + "x" * 25 + "…"])
+        self.assertIn("\x1b[H#1 " + "x" * 25 + "…\x1b[K\n", out.getvalue())
 
-    def test_once_closed_the_view_is_gone_and_lines_are_plain(self):
+    def test_once_closed_the_old_screen_is_back_and_lines_are_plain_below_it(self):
         v, out = nf.View(live=True), io.StringIO()
         with contextlib.redirect_stdout(out):
             v.draw(["#1 build agent running (2 min)"])
@@ -2955,7 +2988,10 @@ class LiveView(unittest.TestCase):
             v.draw(["#1 build agent running (2 min)"])
             v.print("Stopped by you")
         self.assertEqual(
-            out.getvalue(), "#1 build agent running (2 min)\n\r\x1b[1A\x1b[JStopped by you\n"
+            out.getvalue(),
+            "\x1b[?1049h\x1b[H#1 build agent running (2 min)\x1b[K\n\x1b[J"
+            "\x1b[?1049l"  # the old screen back, as it was
+            "Stopped by you\n",
         )
 
     def test_piped_output_gets_plain_lines_only(self):
@@ -3000,8 +3036,8 @@ class LiveView(unittest.TestCase):
     def test_on_a_terminal_night_log_keeps_plain_lines_only(self):
         out, log = self.beat(self.night(live=True))
         self.assertIn("▶ #5 Search", out)
-        self.assertRegex(out, r"    [⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] waiting for CI +\d+s\n")
-        self.assertTrue(out.endswith("\x1b[J"))  # cleared at the end
+        self.assertRegex(out, r"    [⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] waiting for CI +\d+s\x1b\[K\n")
+        self.assertTrue(out.endswith("\x1b[?1049l"))  # the old screen back at the end
         self.assertRegex(log, r"\d\d #5 waiting for CI on PR 9 \(\d+ s\)\n")
         self.assertNotIn("\x1b", log)
         self.assertNotIn("▶", log)
