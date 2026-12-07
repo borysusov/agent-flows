@@ -22,7 +22,7 @@ Build GitHub issue #$ARGUMENTS of the repo in the current directory, working onl
    - Still failing after those: stop with `question`, giving the check, its last result and what you tried.
    - A check that can't run here (missing hardware, data, a tool): stop with `blocked` and say what's missing. A criterion marked by hand is not such a check (step 2).
 5. Commit to the current branch, message ending with `(#$ARGUMENTS)`. Small commits are fine.
-6. Write the PR body to `.night-flow/pr.md` (git-ignored; the script publishes it and adds the `Closes` and attribution lines):
+6. Write the PR body to `.night-flow/pr.md` (git-ignored; the script publishes it and adds the `Closes` (or `Part of`) and attribution lines):
    - the repo's own PR rules shape it: its PR template in `.github/`, `AGENTS.md`, `CLAUDE.md`. With none: a short summary of what changed, and the test that covers each acceptance criterion;
    - each check from step 4, its command and its result (a comparison's numbers);
    - images those rules ask for (screenshots, charts) in `.night-flow/evidence/`; don't link them in `pr.md`. They stay on this machine: the script lists their names in the PR body and links them from the night's report page.
@@ -39,4 +39,4 @@ Stop early, without guessing, and report it:
 - `question`: the answer to a question would change the code. Ask it in one or two sentences.
 - `test-wrong`: an acceptance test contradicts the ticket. Change nothing, and name the test and the ticket criterion it contradicts. The ticket stops for the owner, who decides which one is right.
 
-Finish with status `done` and a one-line summary of what you built.
+Finish with status `done` and a one-line summary of what you built. When the ticket or its spec has you build only part of it, leaving the rest for later, also give `partial`: one line on what is left. The script then writes `Part of` instead of `Closes`, and the issue stays open for the rest.

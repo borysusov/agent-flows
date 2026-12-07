@@ -21,6 +21,8 @@ def ticket_notes(v):
     notes = []
     if v.get("changedTests"):
         notes.append(f"changed existing tests: {', '.join(v['changedTests'])}")
+    if v.get("status") == "merged" and v.get("partial"):
+        notes.append(f"issue still open: {v['partial']}")
     if v.get("noTests"):
         notes.append("no automated tests: criteria are by hand")
     if v.get("status") == "stopped":

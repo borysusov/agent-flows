@@ -1552,6 +1552,65 @@ class SharedRules(unittest.TestCase):
                 self.assertNotIn(repeated, text, f"{name}: {repeated}")
 
 
+class PartialTicket(unittest.TestCase):
+    """#251: the build agent marks a ticket partial; its PR closes nothing, its issue stays
+    open after the merge, and the report says why."""
+
+    WHY = "only the parser; the CLI part is left"
+
+    def partial(self, pr_md=None):
+        def agent(num, wt, prompt, kind, **kw):
+            if kind == "build" and pr_md:
+                (wt / nf.handoff("pr")).write_text(pr_md)
+            out = {"status": "done", "message": "Adds the parser."}
+            return {**out, "partial": self.WHY} if kind == "build" else out
+
+        return build(claude=agent)
+
+    def test_a_partial_ticket_s_pr_closes_nothing_and_its_issue_stays_open(self):
+        n = self.partial()
+        body = n.ship.call_args.args[4]
+        self.assertTrue(body.startswith("Part of #1\n\n"), body)
+        self.assertNotIn("Closes", body)
+        self.assertEqual([c for c in n.gh.call_args_list if c[0][:2] == ("issue", "close")], [])
+
+    def test_a_closing_keyword_in_the_agent_s_pr_md_is_not_kept(self):
+        n = self.partial("## Summary\n\nFixes #1 in part. Resolves: #1.\n")
+        body = n.ship.call_args.args[4]
+        for word in ("Fixes #1", "Resolves: #1", "Closes"):
+            self.assertNotIn(word, body)
+        self.assertIn("Part of #1 in part.", body)
+
+    def test_the_build_agent_s_schema_offers_partial(self):
+        n = self.partial()
+        (call,) = [c for c in n.claude.call_args_list if c.args[3] == "build"]
+        self.assertIn("partial", call.kwargs["schema"]["properties"])
+        self.assertNotIn("partial", call.kwargs["schema"]["required"])
+
+    def test_the_report_lists_it_merged_but_still_open_with_the_reason(self):
+        n = self.partial()
+        report = nf.render_report(n.state)
+        merged = report.split("## Merged (1)\n", 1)[1].split("\n", 1)[0]
+        self.assertIn(f"issue still open: {self.WHY}", merged)
+
+    def test_a_partial_ticket_merged_while_the_night_was_cut_off_stays_open(self):
+        n = fix_night()
+        n.state = Path(tempfile.mkdtemp())
+        n.results, n.lock, n.stops = {}, threading.Lock(), []
+        n.github = mock.Mock()
+        n.github.json.return_value = {"state": "MERGED"}
+        n.tickets.start(1, title="a", branch="ticket/1")
+        n.record(1, pr="https://pr/1", partial=self.WHY)
+        n.retry_cut_off()
+        closes = [c for c in n.github.quiet.call_args_list if c[0][:2] == ("issue", "close")]
+        self.assertEqual(closes, [])
+        self.assertEqual(n.results["1"]["status"], "merged")
+
+    def test_the_ticket_skill_names_the_partial_field(self):
+        text = (HERE.parent / "skills" / "ticket" / "SKILL.md").read_text()
+        self.assertIn("`partial`", text)
+
+
 class TestWriterSwitch(unittest.TestCase):
     def build(self, ship=("https://pr/1", None), labels=(), claude=None, **cfg):
         return build(ship=ship, labels=labels, claude=claude, **cfg)

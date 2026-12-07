@@ -120,6 +120,14 @@ def with_fields(**fields):
     }
 
 
+# the build agent may also say its ticket is only partly done, and why: its PR then closes
+# nothing and the issue stays open after the merge (#251)
+BUILD_SCHEMA = {
+    **STATUS_SCHEMA,
+    "properties": {**STATUS_SCHEMA["properties"], "partial": {"type": "string"}},
+}
+
+
 NO_TESTS = "no-tests"  # the test writer found no criterion a test can check
 
 
