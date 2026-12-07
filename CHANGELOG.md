@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.7.6
+
+- The ticket skill has two rules: a removal also updates the docs and tests that name it and tests that it's gone; a bug that won't reproduce is still traced in the code, not only instrumented (#261).
+
 ## 0.7.5
 
 - The test writer extends an existing test that covers a criterion's area instead of adding a near-copy; the PR lists it under "Changed existing tests", and the guard protects only the lines it added (#253).

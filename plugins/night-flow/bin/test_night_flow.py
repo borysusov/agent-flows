@@ -8017,5 +8017,20 @@ class ReportPage(unittest.TestCase):
         self.assertIn("`open <path>` on macOS", skill)
 
 
+class TicketSkillRules(unittest.TestCase):
+    """#261: rules for a removal ticket and for a bug that won't reproduce."""
+
+    def setUp(self):
+        self.ticket = (HERE.parent / "skills" / "ticket" / "SKILL.md").read_text()
+
+    def test_a_removal_updates_what_names_it_and_tests_that_it_is_gone(self):
+        self.assertIn("A change that removes something", self.ticket)
+        self.assertIn("a test that it's gone", self.ticket)
+
+    def test_an_unreproduced_bug_is_traced_in_the_code(self):
+        self.assertIn("A bug that won't reproduce", self.ticket)
+        self.assertIn("read the code paths that can fail", self.ticket)
+
+
 if __name__ == "__main__":
     unittest.main()
