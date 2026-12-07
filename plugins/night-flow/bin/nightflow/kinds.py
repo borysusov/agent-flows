@@ -1,7 +1,6 @@
 """The kinds of stops and gaps, and a stop's reason: its text and its kind."""
 
 import collections
-import re
 
 from .core import RATE_LIMITED
 
@@ -19,10 +18,9 @@ class Reason(str):
 
 
 def reason_of(e):
-    """The Reason a TicketStop or NightStop carries; an older plain text gets its kind from
-    its words."""
+    """The Reason a TicketStop or NightStop carries; plain text files under the catch-all."""
     arg = e.args[0] if e.args else ""
-    return arg if isinstance(arg, Reason) else Reason(stop_kind(str(arg)), str(arg))
+    return arg if isinstance(arg, Reason) else Reason("stop", str(arg))
 
 
 def crash(text):
@@ -198,48 +196,3 @@ GAPS = {  # kind -> Gap, in the order the report lists them
         "night-flow: a ticket stop the report can't sort",
     ),
 }
-
-
-# Frozen: STOP_KINDS and LOG_KINDS only sort what nights from before kinds (0.4.18) wrote. A
-# newer night gives each stop its kind in results.json and each event a "[kind]" tag in
-# night.log, decided per reason and per line, so a night with mixed versions renders right.
-STOP_KINDS = (  # a stop reason's kind: the first pattern its start matches (the script's
-    # own words; an agent's message after them could match anything)
-    (r"unexpected error|error:", "crash"),
-    (r"GitHub rate limit", "github"),
-    (r"usage limit", "usage"),
-    (r"new issue", "new-issues"),
-    (r"setup failed", "setup"),
-    (r"\w+ agent run hit maxBudgetUsd", "budget"),
-    (r"the implementer changed the acceptance tests", "tests-changed"),
-    (r"rebase conflict|could not rebase|the rebase agent", "rebase"),
-    (r"CI (still )?red", "ci"),
-    (r"gate `", "gate"),
-    (r"\S+ not merged: ", "unmerged"),
-    (r"no CI and no test command", "no-ci"),
-    (r"timed out after", "slow-ci"),
-    (r"(the )?ticket review", "review"),
-    (r"the issue text changed", "edited"),
-    (r"(agent|test writer) reported done", "no-change"),
-    (r"(agent|test writer) says", "question"),
-)
-
-
-LOG_KINDS = (  # night.log lines that show a gap even when the ticket went on
-    (r"^#\S+ CI red .*, fix try|CI red .*, re-running once", "ci"),
-    (r"^#\S+ gate `.*` failed, fix try", "gate"),
-    (r"^#\S+ (PR conflicts with|rebase conflict)", "rebase"),
-    (r"^\S+ merge refused: ", "unmerged"),
-    (r"^\S+ no CI checks ran on ", "no-ci"),
-    (r"^GitHub rate limit, retrying|^gh \S+ \S+ .*failed", "github"),  # a retry, or given up
-    (r"^\S+ \w+: usage limit, retrying", "usage"),  # "#3 build: …", "night review: …"
-    (r"^WARNING: ANTHROPIC_API_KEY|^#\d+ ignoring unknown label", "config"),
-    (r"^review: .*reading only|^review (failed|stopped): ", "review-run"),
-)
-
-
-def stop_kind(reason):
-    """A stop reason's gap kind. A night stop on a ticket starts with its number: skipped."""
-    reason = re.sub(r"^#\d+ ", "", reason)
-    kind = next((k for pattern, k in STOP_KINDS if re.match(pattern, reason)), "stop")
-    return "github" if kind == "crash" and RATE_LIMITED.search(reason) else kind

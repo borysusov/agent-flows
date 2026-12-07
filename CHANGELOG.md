@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.5.5
+
+- No more code for nights from before 0.4.18: the report no longer guesses a stop's or a log line's kind from its words, reads no integer `noCi`, and `start --new` gets no special message. An old night still renders: a stop without a kind goes under "stop", an untagged log line is no gap (#200).
+
 ## 0.5.4
 
 - Settings come from one file: `~/.night-flow/<owner>-<repo>/config.json`, which prep and `night-flow config set` write, on top of the defaults and what night-flow detects; `--cap` still wins. A committed `.night-flow.json` and the laptop-wide `~/.night-flow/config.json` are no longer read: `night-flow config` and `night-flow check` warn about each by name and say how to move its keys (#203).

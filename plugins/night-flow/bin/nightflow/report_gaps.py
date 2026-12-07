@@ -3,7 +3,7 @@
 import re
 
 from .core import QUEUE_LIMIT, cut, elapsed
-from .kinds import GAPS, LOG_KINDS, stop_kind
+from .kinds import GAPS
 from .nightfiles import MAX_EVIDENCE, REVIEW_NOT_DONE
 from .tickets import BY_YOU
 from .view import STOP_LINES
@@ -47,10 +47,10 @@ def stop_gaps(t):
     """The night's stops, each ticket's stop (by you: none), a ticket a dead night left
     `running`, the review and its fix."""
     stops = t.night.get("stops", [])
-    kinds = t.night.get("kinds", {})  # none in a night from before kinds
+    kinds = t.night.get("kinds", {})
     for reason in stops:
         at = logged(t.log, f"NIGHT STOPPED: {reason}")
-        yield kinds.get(reason) or stop_kind(reason), f"night: {cut(reason)}{where(at)}"
+        yield kinds.get(reason, "stop"), f"night: {cut(reason)}{where(at)}"
     dead = not alive(t.night.get("pid"))
     for k, v in sorted(t.results.items(), key=lambda kv: int(kv[0])):
         reason = v.get("reason", "")
@@ -58,7 +58,7 @@ def stop_gaps(t):
             runs = [r.name for r in t.runs if r.key == k]
             last = f"runs/{runs[-1]}" if runs else None
             at = logged(t.log, f"TICKET STOPPED: #{k} ")
-            kind = v.get("kind") or stop_kind(reason)
+            kind = v.get("kind") or "stop"
             yield kind, f"#{k}: {cut(reason)}{where(at, last, v.get('pr'))}"
         if v.get("status") == "running" and dead:
             end = t.log and f"night.log ends at {t.log[-1].time}: {cut(t.log[-1].msg, 80)}"
@@ -71,17 +71,13 @@ def stop_gaps(t):
 
 
 def log_gaps(t):
-    """night.log's events by their kind tag (an untagged line, from an older night: by
-    LOG_KINDS), a PR's line under its ticket; agent runs refused a tool. A stop's own line is
-    stop_gaps' to show."""
+    """night.log's events by their kind tag, a PR's line under its ticket; agent runs refused
+    a tool. A stop's own line is stop_gaps' to show."""
     by_pr = {v["pr"].rsplit("/", 1)[-1]: k for k, v in t.results.items() if v.get("pr")}
     if t.fix and t.fix.get("pr"):
         by_pr[t.fix["pr"].rsplit("/", 1)[-1]] = "night"
     for line in t.log:
-        if line.kind:
-            kind = None if line.msg.startswith(STOP_LINES) else line.kind
-        else:
-            kind = next((k for p, k in LOG_KINDS if re.search(p, line.msg, re.S)), None)
+        kind = None if line.msg.startswith(STOP_LINES) else line.kind
         if kind:
             pr = re.search(r"pull/(\d+)|^PR (\d+) ", line.msg)
             ticket = by_pr.get(next(g for g in pr.groups() if g)) if pr else None

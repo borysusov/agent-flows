@@ -33,7 +33,7 @@ from .core import (
 )
 from .github import GitHub, ci_workflows, protection_checks
 from .issues import body_hash, signed
-from .kinds import GAPS, crash, stop_kind
+from .kinds import GAPS, crash
 from .night_agents import AgentsMixin
 from .night_build import BuildMixin
 from .night_end import EndMixin
@@ -144,7 +144,7 @@ class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):
         """A problem with one ticket: stop that ticket, the rest of the night goes on.
         Tickets it blocks stay blocked, because it stays open. `reason` is a Reason: its kind
         goes to results.json next to the text."""
-        kind = getattr(reason, "kind", None) or stop_kind(reason)
+        kind = getattr(reason, "kind", "stop")
         if not self.tickets.stopped(n, reason, kind):  # stopped by you, or merged, already
             self.log(f"#{n} would stop now ({cut(reason, 100)}), but it already ended")
             return
@@ -165,7 +165,7 @@ class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):
 
     def stop_night(self, reason, n=None):
         """A problem with the whole night (setup, claude -p itself, new issues): start no new tickets."""
-        kind = getattr(reason, "kind", None) or stop_kind(reason)
+        kind = getattr(reason, "kind", "stop")
         with self.lock:
             self.stops.append(reason)
         if n:
