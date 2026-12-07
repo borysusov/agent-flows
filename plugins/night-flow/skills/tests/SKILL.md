@@ -12,7 +12,7 @@ Write the acceptance tests for GitHub issue #$ARGUMENTS of the repo in the curre
    - A variant of the same rule or a matrix of boundary values gets its own test only when the ticket lists it.
    - Run the project's own modules for real, and mock only what lives outside the project (network, clock, third-party services). Never mock a project module.
    - Comments describe only this ticket's behaviour: other tickets change during the night.
-3. Run the suite. Your new tests must fail because the behaviour is missing (a failed assertion, or the named function or route doesn't exist yet), not because the test itself is broken. All existing tests must still pass, except those already failing before tonight.
+3. Your one job is to write the tests. Don't run, fix or judge them: they fail until the next agent writes the code, and CI judges them on the PR. Write each so it fails because the behaviour is missing (a failed assertion, or the named function or route doesn't exist yet), not because the test itself is broken.
 4. Commit only test files, message `test: acceptance tests for #$ARGUMENTS`.
 
 Never:

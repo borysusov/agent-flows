@@ -201,7 +201,7 @@ class ShipMixin:
             f"{HANDOFF['ticket']}, or the night review's findings in {HANDOFF['findings']}; the "
             f"spec in {HANDOFF['spec']} and tonight's shared decisions in {HANDOFF['notes']}, if "
             f"there are any). Find the cause and fix it on this branch: "
-            f"run the full test suite, then commit. {keep} skip or weaken any test. Do not push. "
+            f"run the fast checks, then commit. {keep} skip or weaken any test. Do not push. "
             f"If the cause is outside this branch's work (another ticket's code, the CI setup, a "
             f"flaky service) or needs its own ticket, change nothing and return status blocked "
             f"with the cause.{seen_review(wt)}",
@@ -240,8 +240,8 @@ class ShipMixin:
                 wt,
                 f"Rebase this branch ({branch}) onto {onto}: run `git rebase {onto}`, resolve every "
                 f"conflict keeping the intent of both sides (tonight's shared decisions are in "
-                f"{handoff('notes')}, if there is one), run the full test suite, and finish the "
-                f"rebase. Do not push. If you cannot resolve it cleanly, run `git rebase --abort` "
+                f"{handoff('notes')}, if there is one), run the fast checks, and finish the rebase. "
+                f"Do not push. If you cannot resolve it cleanly, run `git rebase --abort` "
                 f"and return status blocked with why.{seen_review(wt)}",
                 tests=tests,
                 what="rebase conflict",
