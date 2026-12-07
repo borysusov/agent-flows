@@ -139,15 +139,26 @@ def test_command(top):
 
 def lockfile_setup(top):
     """`setup` from the first lockfile at the repo's root: (command, lockfile), or None.
-    Every requirements*.txt there goes into one install."""
+    Every requirements*.txt there goes into one install, with pytest when it runs the tests
+    (#224)."""
     for pattern, cmd in LOCKFILES:
         found = sorted(p.name for p in Path(top).glob(pattern) if p.is_file())
         if found:
-            requirements = " ".join(f"-r {name}" for name in found)
             if pattern == "pyproject.toml":
                 return pyproject_install(cmd, Path(top)), ", ".join(found)
-            return cmd.replace("{requirements}", requirements), ", ".join(found)
+            requirements = " ".join(f"-r {name}" for name in found)
+            install = cmd.replace("{requirements}", requirements)
+            if pattern == "requirements*.txt":
+                install = with_pytest(install, Path(top))
+            return install, ", ".join(found)
     return None
+
+
+def with_pytest(cmd, top):
+    """A Python install plus pytest when pytest runs the repo's tests: a project's
+    requirements or package often leave it out (#181, #224)."""
+    found = test_command(top)
+    return cmd + " pytest" if found and "pytest" in found[0] else cmd
 
 
 def pyproject_install(cmd, top):
@@ -157,10 +168,7 @@ def pyproject_install(cmd, top):
     extras = re.search(r"^\[project\.optional-dependencies\]\s*$(.*?)(?=^\[|\Z)", text, re.M | re.S)
     if extras and re.search(r"^\s*\"?dev\"?\s*=", extras.group(1), re.M):
         return cmd.replace("-e .", "-e '.[dev]'")
-    found = test_command(top)
-    if found and "pytest" in found[0]:
-        return cmd + " pytest"
-    return cmd
+    return with_pytest(cmd, top)
 
 
 RULE_FILES = ("AGENTS.md", "CLAUDE.md")  # where a repo asks agents to sign what they write

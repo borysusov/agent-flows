@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.6.1
+
+- A `requirements*.txt` repo whose tests run with pytest gets pytest in its venv, so the baseline no longer fails at start (#224).
+
 ## 0.6.0
 
 Sums up 0.5.1–0.5.11, the simplify plan (#197); each line's details are in its own entry below.
