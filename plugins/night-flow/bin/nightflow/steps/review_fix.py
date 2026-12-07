@@ -1,6 +1,6 @@
 """The review fix step: fix the ticket review's findings on one ticket's branch."""
 
-from ..agent_step import Brief
+from ..agent_step import Brief, untouched
 from ..core import STATUS_SCHEMA, handoff
 
 ROLE = "fix"  # names its run: its run file, its board line, its model
@@ -10,6 +10,8 @@ KIND = "review"  # the kind of a stop when its agent says it can't finish
 SCHEMA = STATUS_SCHEMA  # its answer: a status and a message
 
 DONE = ("done",)  # the statuses that say its job is done; any other is the agent stopping
+
+tidy = untouched  # nothing to put back after its agent, before the checks
 
 
 def brief(n):

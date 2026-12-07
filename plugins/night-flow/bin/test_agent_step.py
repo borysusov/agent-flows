@@ -40,6 +40,7 @@ class SharedRunner(unittest.TestCase):
             SCHEMA=nf.STATUS_SCHEMA,
             DONE=("done",),
             brief=lambda n: nf.Brief("ticket-review", "Check the diff.", {"diff": "+x = 2\n"}),
+            tidy=nf.untouched,
             verify=lambda wt, before, answer: None,
         )
         seen = []

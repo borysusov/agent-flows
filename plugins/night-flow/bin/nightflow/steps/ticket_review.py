@@ -1,6 +1,6 @@
 """The ticket review step: find the problems in one ticket's change, before its push."""
 
-from ..agent_step import Brief
+from ..agent_step import Brief, untouched
 from ..core import REVIEW_SCHEMA
 from ..kinds import Reason
 from ..process import run
@@ -13,6 +13,8 @@ KIND = "review"  # the kind of a stop when its agent says it can't finish
 SCHEMA = REVIEW_SCHEMA  # its answer: a status, a message and its findings
 
 DONE = ("done",)  # the statuses that say its job is done; any other is the agent stopping
+
+tidy = untouched  # nothing to put back after its agent, before the checks
 
 
 def brief(n):
