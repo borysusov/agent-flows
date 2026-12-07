@@ -147,6 +147,11 @@ class BuildMixin:
         )
         if reason:
             return self.skip(n, reason)
+        self.close_merged(n, pr, partial)
+
+    def close_merged(self, n, pr, partial):
+        """Ticket `n`'s PR merged: record it, log it, and close its issue (a partial one's
+        stays open, with why)."""
         if not self.tickets.merged(n):  # Ctrl+C stopped it first: a resumed night closes it
             self.log(f"#{n} merged into {self.base}, but it stays {BY_YOU}")
             return

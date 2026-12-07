@@ -221,13 +221,14 @@ class QueueMixin:
                 self.close_tmp(n)
                 with self.lock:
                     self.running.pop(n, None)
+                    getattr(self, "parked", set()).discard(n)
                 self.wake.set()
 
     @contextlib.contextmanager
     def parked_while(self, n):
         """While a ticket's PR waits on CI its machine slot is free: the next ticket's agents
-        run (#115). Back, it takes a slot again as the queue would, keeping the solo rule, before
-        its fix or rebase runs; it goes ahead of any ticket not started yet."""
+        run (#115). It stays parked after: only a fix or a rebase takes a slot back (take_slot);
+        a merge or a stop is recorded at once, with no wait for the machine (#246)."""
         if not isinstance(n, int) or not hasattr(self, "parked"):
             yield
             return
@@ -240,10 +241,13 @@ class QueueMixin:
             with self.lock:
                 self.parked.discard(n)
             raise
-        self.take_slot(n)
 
     def take_slot(self, n):
-        """Wait until ticket `n`, parked, fits on the machine again; then it holds its slot."""
+        """Wait until ticket `n`, parked, fits on the machine again as the queue would start it,
+        keeping the solo rule; then it holds its slot. It goes ahead of any ticket not started
+        yet. A ticket that isn't parked (the night's review fix) holds its place already."""
+        if n not in getattr(self, "parked", ()):
+            return
         with self.lock:
             self.wanting = getattr(self, "wanting", set()) | {n}
         try:
