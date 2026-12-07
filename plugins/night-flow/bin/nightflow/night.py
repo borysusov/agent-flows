@@ -54,7 +54,7 @@ from .preflight import (
 from .queue import lane
 from .report import render_report
 from .report_html import PAGE, write_html
-from .settings import assets_error, repo_dir, settings_lines, settings_short
+from .settings import repo_dir, settings_lines, settings_short
 from .shipping import MergeMethods
 from .tickets import Tickets
 from .view import View, board_rows, summary_box
@@ -196,7 +196,6 @@ class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):
         )
         workflows = ci_workflows(self.repo, self.github)
         self.ci = bool(workflows or self.cfg["requiredChecks"])  # else the tests here decide
-        stops += filter(None, [assets_error(self.cfg["assetsBranch"], self.default)])
         stop, no_ci = no_ci_lines(workflows, self.cfg, self.local_tests(repo_top()))
         if stop:
             stops.append(stop)

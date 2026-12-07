@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.5.3
+
+- A ticket's images stay in the night folder (`images/<n>/`): the night's report page links them and the ticket PR lists their names. night-flow pushes only `night/*` and `ticket/*` branches: no assets branch, no `assetsBranch` setting, no image size or type limit, no `images` gap. `night-flow clean` keeps the images with the page (#202).
+
 ## 0.5.2
 
 - A `night-flow:solo` ticket starts as soon as no other ticket is in flight: no calm-machine wait or load sampling, no timing note in its PR or the report. The `calmCheck` and `calmWaitMinutes` settings are gone (#201).

@@ -18,7 +18,6 @@ from .core import (
     SOLO,
     SONNET,
     TESTS_OFF,
-    try_run,
 )
 
 
@@ -82,7 +81,7 @@ def config_error(cfg):
         isinstance(deadline, str) and re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", deadline)
     ):
         return '"deadline" must be a time like "07:00"'
-    return models_error(cfg) or assets_error(cfg["assetsBranch"])
+    return models_error(cfg)
 
 
 def read_config(path):
@@ -293,22 +292,6 @@ def set_setting(path, key, text):
     if value is None:
         return f"removed {key} from {path}"
     return f"set {key} to {json.dumps(value)} in {path}"
-
-
-def assets_error(branch, default=None):
-    """Why `assetsBranch` is wrong, or None. Images never go to the default branch (`default`;
-    main and master when it's not known yet) or a branch night-flow makes (#185)."""
-    if not (
-        isinstance(branch, str)
-        and branch
-        and not try_run("git", "check-ref-format", f"refs/heads/{branch}").returncode
-        and branch not in ("main", "master")
-        and not branch.startswith(("night/", "ticket/", "review-fix/"))
-    ):
-        return '"assetsBranch" must be a branch name of its own, like "night-flow-assets"'
-    if branch == default:
-        return f'"assetsBranch" must be a branch of its own, not the default branch ({default})'
-    return None
 
 
 def model_for(cfg, kind):
