@@ -3958,7 +3958,7 @@ class Gaps(unittest.TestCase):
                 "22:00:00 start #2 b [lane:x]",
                 "22:00:05 [config] #1 ignoring unknown label(s): night-flow:fast",
                 "22:01:00 [github] GitHub rate limit, retrying at 22:30",
-                f"22:02:00 [ci] {self.PR}5 CI red (test), re-running once",
+                f"22:02:00 {self.PR}5 CI red (test), re-running once",
                 "22:03:00 [ci] #1 CI red (test), fix try 1/2",
                 "22:04:00 [rebase] #1 PR conflicts with night/2026-12-06, rebasing",
                 "22:04:01 [rebase] #1 rebase conflict, rebase agent try 1/2",
@@ -4002,7 +4002,7 @@ class Gaps(unittest.TestCase):
         self.assertIn("- #2: agent says question:", prep)
         self.assertIn("(night.log 22:05:00; runs/2-build-220500.json)", prep)
         ci = found["CI went red on a PR"]
-        self.assertIn(f"- #1: {self.PR}5 CI red (test), re-running once (night.log 22:02:00)", ci)
+        self.assertNotIn("re-running once", ci)  # a re-run alone is no gap (#248)
         self.assertIn("- #1 CI red (test), fix try 1/2 (night.log 22:03:00)", ci)
         unmerged = found["GitHub refused to merge a green PR"]
         self.assertIn(f"- #1: {self.PR}5 merge refused: Required status check", unmerged)
@@ -5212,6 +5212,40 @@ class MergeAfterGreen(GhClock):
             nf.merge_methods({"rebaseMergeAllowed": False, "squashMergeAllowed": False}),
             ["merge"],
         )
+
+
+class FlakyRed(GhClock):
+    """#248: a red that the one re-run turned green is no CI gap in the report; a red that
+    stayed red still is."""
+
+    LINK = "https://github.com/o/r/actions/runs/5/job/1"
+
+    def report_after_wait(self, after_rerun, ticket):
+        self.n.state = night_state({"1": {"title": "a", "pr": self.PR, **ticket}})
+        self.n.log = nf.Night.log.__get__(self.n)
+        self.n.view = mock.Mock()
+        self.answers(
+            pr_view("aaa", check("test", "fail", self.LINK), check("lint", "pass")),
+            {},  # gh run rerun 5 --failed
+            *after_rerun,
+        )
+        result = self.n.wait(self.PR, 1)
+        return result, gaps_of(nf.render_report(self.n.state))
+
+    def test_a_red_the_re_run_turned_green_is_no_gap(self):
+        green = pr_view("aaa", check("test", "pass", self.LINK + "0"), check("lint", "pass"))
+        result, found = self.report_after_wait([green, green, {}, MERGED], {"status": "merged"})
+        self.assertEqual(result, ("merged", None))
+        self.assertNotIn("CI went red on a PR", found)
+        self.assertIn("re-running once", (self.n.state / "night.log").read_text())
+
+    def test_a_red_that_stayed_red_is_still_a_gap(self):
+        red = pr_view("aaa", check("test", "fail", self.LINK + "0"), check("lint", "pass"))
+        reason = f"CI still red after 0 fix tries (test): {self.PR}"
+        stopped = {"status": "stopped", "reason": reason, "kind": "ci"}
+        result, found = self.report_after_wait([red], stopped)
+        self.assertEqual(result[0], "red")
+        self.assertIn(f"- #1: {reason}", found["CI went red on a PR"])
 
 
 class RepoAndHome(GhClock):
