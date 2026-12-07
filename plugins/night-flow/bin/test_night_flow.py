@@ -6388,6 +6388,81 @@ class StartCleansOldNights(unittest.TestCase):
         self.assertIn("kept report.md", out.getvalue())
 
 
+class PrepSkill(unittest.TestCase):
+    """#264: prep decides no `cap`, shows no worst case, and gives the plain start command."""
+
+    def setUp(self):
+        self.text = (HERE.parent / "skills" / "prep" / "SKILL.md").read_text()
+
+    def test_prep_has_no_cap_step_worst_case_or_removed_setting(self):
+        for gone in (
+            "ceiling",
+            "worst",
+            "--cap",
+            "config set cap",
+            *(f"`{k}`" for k in nf.DROPPED),
+        ):
+            self.assertFalse(gone in self.text, gone)
+        self.assertEqual(re.findall(r"\bports?\b", self.text), [])
+
+    def test_prep_starts_the_night_with_the_plain_command(self):
+        self.assertIn("at the repo root: `night-flow start`. It needs nothing else.", self.text)
+
+
+class PastCosts(unittest.TestCase):
+    """#264: `night-flow cost` prints what this repo's last finished nights cost, for prep's
+    cost line; with none, nothing."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp()) / "o-app"
+
+    def night(self, date, costs, tickets, finished=True):
+        state = self.root / date
+        (state / "runs").mkdir(parents=True)
+        for i, (key, usd) in enumerate(costs):
+            (state / "runs" / f"{key}-build-22000{i}.json").write_text(
+                json.dumps({"total_cost_usd": usd})
+            )
+        results = {str(n): {"status": "merged"} for n in tickets}
+        (state / "results.json").write_text(json.dumps({**results, "_night": {}}))
+        if finished:
+            (state / "report.md").write_text("# report")
+
+    def cost(self):
+        out = io.StringIO()
+        with (
+            patch_all("need_repo"),
+            patch_all("state_root", lambda: self.root),
+            contextlib.redirect_stdout(out),
+        ):
+            self.assertEqual(nf.main(["night-flow", "cost"]), 0)
+        return out.getvalue()
+
+    def test_no_past_nights_prints_nothing(self):
+        self.assertEqual(self.cost(), "")
+
+    def test_each_finished_night_prints_its_cost_and_tickets(self):
+        self.night("2026-12-01", [("1", 1.5), ("2", 2.25), ("review", 0.75)], [1, 2])
+        self.night("2026-12-03", [("4", 3.0)], [4])
+        self.night("2026-12-04", [("5", 9.0)], [5], finished=False)  # cut off: no report
+        self.assertEqual(
+            self.cost(),
+            "2026-12-01: $4.50 for 2 tickets\n2026-12-03: $3.00 for 1 ticket\n",
+        )
+
+    def test_only_the_last_three_nights(self):
+        for day in range(1, 6):
+            self.night(f"2026-12-0{day}", [("1", float(day))], [1])
+        self.assertEqual(
+            [line[:10] for line in self.cost().splitlines()],
+            ["2026-12-03", "2026-12-04", "2026-12-05"],
+        )
+
+    def test_prep_gives_that_cost_or_none(self):
+        text = (HERE.parent / "skills" / "prep" / "SKILL.md").read_text()
+        self.assertIn("`night-flow cost`", text)
+
+
 class StatusFile(unittest.TestCase):
     def test_a_write_cut_off_half_way_leaves_the_previous_file_readable(self):
         path = Path(tempfile.mkdtemp()) / "results.json"
