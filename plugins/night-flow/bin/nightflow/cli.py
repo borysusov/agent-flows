@@ -24,17 +24,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .core import PLUGIN, QUEUE_LIMIT, Stopped, now, run, try_run
-from .github import PLAIN, ci_workflows, gh, gh_json, merge_methods, ruleset_checks
+from .core import PLUGIN, Stopped, now, run
+from .github import PLAIN, gh_json, merge_methods, ruleset_checks
 from .night import Night
-from .preflight import (
-    assigned_elsewhere,
-    baseline_line,
-    no_ci_lines,
-    stop_lines,
-    unmerged_nights,
-    warning_lines,
-)
+from .preflight import baseline_line, run_preflight
 from .report import render_report
 from .report_html import write_html
 from .settings import (
@@ -225,33 +218,10 @@ def check():
     day = datetime.date.today().isoformat()
     base = f"night/{day}"
     cfg, _ = load_config(top, Path.home(), None, repo, ruleset_checks(repo, base))
-    stops = stop_lines(repo, base, f"night-start-{day}", default, PLAIN, run)
-    workflows = ci_workflows(repo)
-    found = test_command(top)
-    if cfg["gates"]:
-        tests = (list(cfg["gates"]), "gates")
-    else:
-        tests = ([found[0]], found[1]) if found else ([], None)
-    stop, no_ci = no_ci_lines(workflows, cfg, tests)
-    stops += [stop] if stop else []
-    try_run("git", "fetch", "origin")  # the default branch and the earlier night branches
-    warnings = warning_lines(base, default, workflows, run) + ([no_ci] if no_ci else [])
-    warnings += unmerged_nights(default, base, PLAIN, run)
-    warnings += ignored_files(top, Path.home(), repo)
-    queue = gh_json(
-        "issue",
-        "list",
-        "--state",
-        "open",
-        "--label",
-        cfg["label"],
-        "--json",
-        "number,assignees",
-        "--limit",
-        str(QUEUE_LIMIT),
+    found = run_preflight(
+        repo, day, default, cfg, merge_methods(info), top, Path.home(), PLAIN, run
     )
-    if any(i.get("assignees") for i in queue):
-        warnings += assigned_elsewhere(queue, gh("api", "user", "--jq", ".login"))
+    stops, warnings, workflows = found.stops, found.warnings, found.workflows
     for line in stops:
         print(f"STOP: {line}")
     for line in warnings:

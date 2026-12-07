@@ -93,14 +93,14 @@ The rest of the night goes on. A stopped ticket gets a comment (its reason, and 
 
 ## Before the night
 
-`night-flow start` checks first, before any agent runs. It doesn't start, with one line each, when:
+`night-flow start` checks first, before any agent runs, and `night-flow check` runs the same check without starting: both print the same `STOP:` and `WARNING:` lines. It doesn't start when:
 
 - `claude` is signed out, or `gh` is older than 2.94.0 (the first with the issue fields `blockedBy`, `parent` and `subIssuesSummary`);
 - a ruleset or classic branch protection blocks the night: a review required to merge into `night/<id>`, or a rule against creating or pushing to it or its `night-start-<id>` tag (unless you may always bypass it);
 - GitHub doesn't say which is the repo's default branch, which each night starts from;
 - the repo has no CI and no test command (see above).
 
-It warns, one line each, and goes on when an earlier night branch isn't on the default branch yet (its PR unmerged, or none opened), no workflow runs on pull requests into `night/**`, a queued ticket is assigned to someone else (it won't start; one assigned only to you does), nothing keeps the machine awake, the machine is a Mac laptop (keep the lid open), `ANTHROPIC_API_KEY` is set, or a settings file night-flow no longer reads exists (a committed `.night-flow.json` or `~/.night-flow/config.json`; move its keys with `night-flow config set`).
+It warns, one line each, and goes on when an earlier night branch isn't on the default branch yet (its PR unmerged, or none opened), no workflow runs on pull requests into `night/**`, a queued ticket is assigned to someone else (it won't start; one assigned only to you does), nothing keeps the machine awake, the machine is a Mac laptop (keep the lid open), `ANTHROPIC_API_KEY` is set, the repo doesn't allow rebase merging (night PRs merge another way), the repo has no CI (its PRs merge after the tests run here), or a settings file night-flow no longer reads exists (a committed `.night-flow.json` or `~/.night-flow/config.json`; move its keys with `night-flow config set`).
 
 Then it runs `setup` and the tests (`gates`, or the repo's own test command) once on the default branch, in a worktree of their own, for at most 15 minutes. If they already fail there, each agent gets their output in `.night-flow/already-failing.md` as not its own to fix, and the reviews don't count those failures as findings. When those tests decide merges (the `gates`, or the repo's own test command in a repo with no CI), a failing `setup` or test stops the night before any agent runs, with the command and its last lines: no ticket could merge. Otherwise a failing `setup`, or a run cut off at 15 minutes, is a warning. For a `pyproject.toml` repo, `setup` installs its `dev` extra (`pip install -e '.[dev]'`), or adds `pytest` when pytest runs its tests.
 

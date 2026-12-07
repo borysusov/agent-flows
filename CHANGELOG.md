@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.5.8
+
+- One preflight for `night-flow check` and `night-flow start`: both print the same `STOP:` and `WARNING:` lines for the same repo, and `start` exits on any stop before a ticket runs. The assigned-to-someone-else warning comes once, from there, and `start` now also warns about an ignored settings file (#205).
+
 ## 0.5.7
 
 - Three settings go: `testWriter` (the test writer always runs; the `night-flow:tests-off` label still skips it for one ticket), `maxTicketFixes` (a ticket's fix runs in all are twice `maxFixTries`) and `models` (every agent runs on `model`; the `night-flow:model-sonnet` label still runs a ticket's test writer and implementer on Sonnet). A per-repo file that still holds a dropped key (these three, `assetsBranch`, `calmCheck` or `calmWaitMinutes`) stops `config`, `check` and `start` with a line that says what to do instead; `night-flow config set <key> null` removes it (#204).

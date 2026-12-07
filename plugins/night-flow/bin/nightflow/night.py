@@ -29,9 +29,8 @@ from .core import (
     cut,
     now,
     run,
-    try_run,
 )
-from .github import GitHub, ci_workflows, protection_checks
+from .github import GitHub, protection_checks
 from .issues import body_hash, signed
 from .kinds import GAPS, crash
 from .night_agents import AgentsMixin
@@ -41,14 +40,10 @@ from .night_queue import QueueMixin
 from .night_ship import ShipMixin
 from .nightfiles import follow_up_line, merged_follow_ups, read_night, read_runs
 from .preflight import (
-    assigned_elsewhere,
     branch_line,
     branch_state,
     night_prs,
-    no_ci_lines,
-    stop_lines,
-    unmerged_nights,
-    warning_lines,
+    run_preflight,
 )
 from .queue import lane
 from .report import render_report
@@ -190,26 +185,24 @@ class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):
     def preflight(self):
         """Before any agent runs: stop the night if it can't work, one line each; warn about
         what might hurt it, and go on (#112)."""
-        stops = stop_lines(
-            self.repo, self.base, f"night-start-{self.date}", self.default, self.github, run
+        found = run_preflight(
+            self.repo,
+            self.date,
+            self.default,
+            self.cfg,
+            self.methods,
+            repo_top(),
+            Path.home(),
+            self.github,
+            run,
         )
-        workflows = ci_workflows(self.repo, self.github)
-        self.ci = bool(workflows or self.cfg["requiredChecks"])  # else the tests here decide
-        stop, no_ci = no_ci_lines(workflows, self.cfg, self.local_tests(repo_top()))
-        if stop:
-            stops.append(stop)
-        if stops:
-            sys.exit("\n".join(f"night-flow: {line}" for line in stops))
-        try_run("git", "fetch", "origin")  # the default branch and the earlier night branches
-        lines = warning_lines(self.base, self.default, workflows, run)
-        lines += unmerged_nights(self.default, self.base, self.github, run)
-        for line in lines:
+        for line in found.warnings:
             self.warn(f"WARNING: {line}", kind="config")
-        if no_ci:
+        if found.stops:
+            sys.exit("\n".join(f"STOP: {line}" for line in found.stops))
+        self.ci = bool(found.workflows or self.cfg["requiredChecks"])  # else the tests here decide
+        if found.no_ci:
             self.no_ci_wait = NO_CI_QUICK
-            self.warn(no_ci)
-        if self.methods[0] != "rebase":
-            self.warn(f"rebase merging is off in this repo: night PRs merge with {self.methods[0]}")
         self.github.gh(
             "label",
             "create",
@@ -282,9 +275,6 @@ class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):
             )
             for i in issues:
                 i["labels"] = [x["name"] for x in i["labels"]]
-            if any(i.get("assignees") for i in issues):
-                for line in assigned_elsewhere(issues, self.login()):
-                    self.warn(f"WARNING: {line}", kind="config")
             snap.write_text(
                 json.dumps(
                     {

@@ -23,7 +23,7 @@ from .core import (
 from .issues import body_hash
 from .kinds import Reason
 from .report import seen_review
-from .settings import test_command
+from .settings import local_tests
 from .shipping import (
     FixBudget,
     MergeMethods,
@@ -139,12 +139,8 @@ class ShipMixin:
         return self.budgets[wt]
 
     def local_tests(self, wt):
-        """What runs here on a PR with no CI: the `gates`, else the repo's own test command.
-        Return (commands, where they come from); ([], None) when there's nothing to run."""
-        if self.cfg["gates"]:
-            return list(self.cfg["gates"]), "gates"
-        found = test_command(wt)
-        return ([found[0]], found[1]) if found else ([], None)
+        """What runs here on a PR with no CI, in the worktree `wt`: see local_tests()."""
+        return local_tests(self.cfg, wt)
 
     def without_ci(self, n, wt, pr, sha, tests):
         """No check ran on the PR's head commit `sha`: the gates, or the repo's own test command,
