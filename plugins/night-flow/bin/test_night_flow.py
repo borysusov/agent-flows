@@ -5105,6 +5105,7 @@ class FreshRepo(RepoAndHome):
             {"stdout": "[]"},  # no ruleset blocks the night
             {"stdout": "{}"},  # no classic branch protection
             {"stdout": json.dumps(CI)},  # one GitHub Actions workflow
+            {"stdout": "[]"},  # the queue: no ticket assigned to someone else
             {},  # the stop label
             {},  # tonight's label
             {"stdout": self.PR},  # gh pr create
@@ -5142,6 +5143,7 @@ class FreshRepo(RepoAndHome):
             {"stdout": "[]"},
             {"stdout": "{}"},
             {"stdout": "0"},  # no workflow
+            {"stdout": "[]"},  # the queue
             {},
             {},
             {"stdout": self.PR},
@@ -5166,8 +5168,8 @@ class FreshRepo(RepoAndHome):
         self.assertEqual(
             self.logged,
             [
-                "no CI in this repo (no GitHub Actions workflow): a PR merges after true "
-                "(gates) passes here",
+                "WARNING: no CI in this repo (no GitHub Actions workflow): a PR merges after "
+                "true (gates) passes here",
                 f"#1 PR {self.PR}",
                 f"#1 no CI checks ran on {self.PR}: running true here instead",
             ],
@@ -6256,6 +6258,22 @@ DYNAMIC = {
 }
 
 
+# #205: repo states `check` and `start` must report alike
+PF_REPO = {"nameWithOwner": "o/app", "defaultBranchRef": {"name": "master"}}
+PF_BLOCKED = {
+    "rulesets?": [{"id": 7, "target": "branch", "enforcement": "active"}],
+    "rulesets/7": BLOCKING_RULESET,
+}
+PF_ASSIGNED = {"issue": [{"number": 4, "assignees": [{"login": "x"}]}], "user": "me"}
+PF_CASES = (  # name, GitHub's answers, the gates, a committed .night-flow.json
+    ("no CI, gates run here", {"actions/workflows": DYNAMIC}, ["true"], False),
+    ("no CI, nothing to run", {"actions/workflows": DYNAMIC}, [], False),
+    ("assigned issue", PF_ASSIGNED, ["true"], False),
+    ("protection rule", PF_BLOCKED, ["true"], False),
+    ("rule and ignored file", {**PF_BLOCKED, **PF_ASSIGNED}, [], True),
+)
+
+
 class PreFlight(unittest.TestCase):
     """#112: one check before the night, before any agent runs or money is spent."""
 
@@ -6375,7 +6393,7 @@ class PreFlight(unittest.TestCase):
         answers = {"rulesets?": [{"id": 7, "target": "branch", "enforcement": "active"}]}
         lines = self.stops(self.night({**answers, "rulesets/7": BLOCKING_RULESET}, run=out))
         self.assertEqual(len(lines), 3)
-        self.assertTrue(all(x.startswith("night-flow: ") for x in lines))
+        self.assertTrue(all(x.startswith("STOP: ") for x in lines))
 
     def test_an_unreadable_default_branch_stops_the_start(self):
         with self.assertRaises(SystemExit) as e:
@@ -6498,6 +6516,70 @@ class PreFlight(unittest.TestCase):
         self.assertIn(str(top / ".night-flow.json"), warned[0])
         self.assertIn(str(home / ".night-flow" / "config.json"), warned[1])
 
+    def same_repo(self, answers, gates, ignored):
+        """A fake repo checkout and home for one case; return (top, home, github, cfg)."""
+        root = Path(tempfile.mkdtemp())
+        top, home = root / "repo", root / "home"
+        top.mkdir()
+        home.mkdir()
+        if ignored:
+            (top / ".night-flow.json").write_text('{"cap": 3}')
+        github = FakeGitHub({"nameWithOwner": PF_REPO, "actions/workflows": CI, **answers})
+        return top, home, github, {**nf.DEFAULTS, "gates": gates}
+
+    def check_lines(self, top, home, github, cfg):
+        """`night-flow check`'s STOP and WARNING lines."""
+        out = io.StringIO()
+        with (
+            patch_all("gh_json", lambda *a, github=None, g=github: g.json(*a)),
+            patch_all("gh", lambda *a, github=None, g=github, **k: g.gh(*a)),
+            patch_all("run", signed_in),
+            patch_all("try_run", lambda *c, **k: subprocess.CompletedProcess(c, 0, "", "")),
+            patch_all("repo_top", lambda: top),
+            patch_all("load_config", lambda *a, **k: (cfg, {})),
+            patch_all("awake_problem", lambda *a: None),
+            mock.patch.object(nf.Path, "home", lambda: home),
+            contextlib.redirect_stdout(out),
+        ):
+            nf.main(["night-flow", "check"])
+        return [x for x in out.getvalue().splitlines() if x.startswith(("STOP: ", "WARNING: "))]
+
+    def start_lines(self, top, home, github, cfg):
+        """`night-flow start`'s STOP and WARNING lines, and whether it went on past them."""
+        n = self.night()
+        n.cfg, n.github, n.default = cfg, github, "master"
+        n.date = datetime.date.today().isoformat()  # check's night is today's
+        n.base = f"night/{n.date}"
+        n.methods = nf.merge_methods(PF_REPO)
+        n.protection = mock.Mock(side_effect=AssertionError("went on"))
+        with (
+            patch_all("repo_top", lambda: top),
+            mock.patch.object(nf.Path, "home", lambda: home),
+        ):
+            try:
+                n.run_queue()
+            except SystemExit as e:  # a stop: nothing pushed, no ticket started
+                n.open_night.assert_not_called()
+                n.agent_run.assert_not_called()
+                return str(e).splitlines() + n.warned, False
+            except AssertionError:  # past the preflight: the night opened
+                n.open_night.assert_called_once()
+        return n.warned, True
+
+    def test_check_and_start_give_the_same_stops_and_warnings(self):
+        # #205: one preflight; check prints it, start prints it and exits on a stop
+        for name, answers, gates, ignored in PF_CASES:
+            with self.subTest(name):
+                case = self.same_repo(answers, gates, ignored)
+                checked = self.check_lines(*case)
+                started, went_on = self.start_lines(*case)
+                self.assertEqual(sorted(checked), sorted(started))
+                self.assertEqual(went_on, not any(x.startswith("STOP: ") for x in checked))
+                self.assertTrue(checked)
+                if answers is PF_ASSIGNED:  # the assigned warning comes once, from preflight
+                    assigned = [x for x in started if "assigned to x" in x]
+                    self.assertEqual(assigned, ["WARNING: #4 won't start: assigned to x"])
+
     def test_a_mac_laptop_warns_about_the_lid(self):
         def pmset(out):
             return lambda *cmd: out if cmd[0] == "pmset" else signed_in(*cmd)
@@ -6547,7 +6629,8 @@ class DefaultBranch(unittest.TestCase):
         self.assertEqual(git("rev-parse", "origin/night/2026-12-06", cwd=self.top), start)
         self.assertEqual(git("rev-parse", "night-start-2026-12-06", cwd=self.top), start)
 
-    def test_a_ticket_assigned_to_someone_else_warns_when_the_night_opens(self):
+    def test_a_ticket_assigned_to_someone_else_is_not_warned_again_when_the_night_opens(self):
+        # #205: the preflight warns about it, once
         n = self.night()
         n.github = FakeGitHub(
             {
@@ -6564,7 +6647,7 @@ class DefaultBranch(unittest.TestCase):
             }
         )
         n.open_night()
-        self.assertEqual(n.warned, ["WARNING: #1 won't start: assigned to x"])
+        self.assertEqual(n.warned, [])
 
     def test_a_failing_gate_on_the_default_branch_stops_the_night_before_any_agent(self):
         # #181: a command that decides merges fails already: every ticket would stop at merge

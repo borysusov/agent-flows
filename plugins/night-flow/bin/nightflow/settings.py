@@ -199,6 +199,15 @@ def settings_file(home, repo):
     return repo_dir(home, repo) / REPO_SETTINGS
 
 
+def local_tests(cfg, top):
+    """What runs here on a PR with no CI: the `gates`, else the repo's own test command in
+    `top`. Return (commands, where they come from); ([], None) when there's nothing to run."""
+    if cfg["gates"]:
+        return list(cfg["gates"]), "gates"
+    found = test_command(top)
+    return ([found[0]], found[1]) if found else ([], None)
+
+
 def ignored_files(top, home, repo):
     """A warning for each settings file night-flow no longer reads (#203): a committed
     .night-flow.json and the laptop-wide ~/.night-flow/config.json."""

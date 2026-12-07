@@ -1,6 +1,7 @@
 """The checks before a night (#112): what stops it before any agent runs, what only warns,
 and the default branch's own tests, run once so the agents know which failures aren't theirs."""
 
+import collections
 import os
 import re
 import shutil
@@ -9,8 +10,9 @@ import subprocess
 import sys
 
 from .agents import claude_signed_in
-from .github import PLAIN
-from .settings import test_command
+from .core import QUEUE_LIMIT, try_run
+from .github import PLAIN, ci_workflows
+from .settings import ignored_files, local_tests, test_command
 
 MIN_GH = (2, 94, 0)  # the issue fields blockedBy, parent, subIssuesSummary in --json came in 2.94.0
 BASELINE_LIMIT = 15 * 60  # the default branch's tests: cut off after this, with a warning
@@ -328,6 +330,42 @@ def no_ci_lines(workflows, cfg, tests):
         "no CI in this repo (no GitHub Actions workflow): a PR merges after "
         f"{', '.join(cmds)} ({source}) passes here"
     )
+
+
+Preflight = collections.namedtuple("Preflight", "stops warnings workflows no_ci")
+
+
+def run_preflight(repo, day, default, cfg, methods, top, home, github=PLAIN, run_cmd=None):
+    """The one check before a night (#112, #205): `night-flow check` prints it, and
+    `night-flow start` prints it and exits on any stop. Return Preflight: the stops and the
+    warnings, one line each, the repo's CI workflow count, and the no-CI warning (or None)."""
+    base = f"night/{day}"
+    stops = stop_lines(repo, base, f"night-start-{day}", default, github, run_cmd)
+    workflows = ci_workflows(repo, github)
+    stop, no_ci = no_ci_lines(workflows, cfg, local_tests(cfg, top))
+    stops += [stop] if stop else []
+    try_run("git", "fetch", "origin")  # the default branch and the earlier night branches
+    warnings = warning_lines(base, default, workflows, run_cmd)
+    warnings += unmerged_nights(default, base, github, run_cmd)
+    warnings += [no_ci] if no_ci else []
+    if methods[0] != "rebase":
+        warnings.append(f"rebase merging is off in this repo: night PRs merge with {methods[0]}")
+    warnings += ignored_files(top, home, repo)
+    queue = github.json(
+        "issue",
+        "list",
+        "--state",
+        "open",
+        "--label",
+        cfg["label"],
+        "--json",
+        "number,assignees",
+        "--limit",
+        str(QUEUE_LIMIT),
+    )
+    if any(i.get("assignees") for i in queue or []):
+        warnings += assigned_elsewhere(queue, github.gh("api", "user", "--jq", ".login"))
+    return Preflight(stops, warnings, workflows, no_ci)
 
 
 def warning_lines(base, default, workflows, run_cmd, platform=sys.platform, which=shutil.which):
