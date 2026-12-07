@@ -23,6 +23,7 @@ from .core import (
     STOP_LABEL,
     TONIGHT,
     VIEW_EVERY,
+    NetworkError,
     Stopped,
     clip,
     clock,
@@ -295,11 +296,26 @@ class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):
             return self.run_queue()
         except (KeyboardInterrupt, Stopped):
             return self.stopped_by_you()
+        except NetworkError as e:  # GitHub out of reach for the night itself, not one ticket
+            return self.cut_off_by(e)
         except Exception as e:  # any surprise still ends with a log, a report and labels
             return self.crashed(e)
         finally:
             done.set()
             beat.join(5)  # it clears the live view, so the terminal ends on the report
+
+    def cut_off_by(self, e):
+        """A network error outlasted its tries outside any ticket (#237): stop the agents and
+        leave the night as Ctrl+C does, with no end report and the tickets in flight still
+        `running`, so `night-flow start --resume` continues it and runs them again."""
+        self.halt()
+        self.view.close()
+        self.log(f"NIGHT CUT OFF: network error: {e}", kind="github")
+        self.view.print(
+            "Next: `night-flow start --resume` continues this night once GitHub answers; "
+            "`night-flow report` shows the night so far."
+        )
+        return 1
 
     def crashed(self, e):
         """An unexpected error in the queue loop: its traceback goes to night.log, not the

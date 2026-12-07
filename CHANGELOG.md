@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.7.20
+
+- A short network drop doesn't end the night: `gh`, `git fetch`, `git push` and `git ls-remote` get 3 tries on a network error (DNS, a refused or reset connection, a timeout, a GitHub 5xx), 5 then 10 seconds apart. One that still fails stops only its ticket, with the command in the reason; when nothing else runs, the night is left as Ctrl+C leaves it, and `night-flow start --resume` continues it (#237).
+
 ## 0.7.19
 
 - The ticket review gets the Markdown doc lines that still name something the ticket's change removed from the code (a token of 4+ characters no code in the repo uses any more; CHANGELOG files left out), in `.night-flow/stale-docs.md`, and reports each as a finding (#259).

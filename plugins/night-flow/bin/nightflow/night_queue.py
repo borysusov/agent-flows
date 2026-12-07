@@ -13,6 +13,7 @@ from .core import (
     READY_FIELDS,
     SOLO,
     TONIGHT,
+    NetworkError,
     NightStop,
     Stopped,
     TicketStop,
@@ -88,6 +89,10 @@ class QueueMixin:
                     started = self.start_ready(snap, woke, checked)
                 except NightStop as e:  # GitHub's rate limit resets too late
                     self.stop_night(reason_of(e))
+                except NetworkError as e:  # #237: with nothing running the night is cut off
+                    if idle:
+                        raise
+                    self.log(f"queue read failed, trying again later: {e}", kind="github")
             if idle and not started and not (may_start and self.paused()):
                 break
             woke = self.wake.wait(POLL)
@@ -206,6 +211,9 @@ class QueueMixin:
             except NightStop as e:  # a plain reason, e.g. a limit that resets too late
                 if not self.stopping:
                     self.stop_night(reason_of(e), n)
+            except NetworkError as e:  # it outlasted its tries: this ticket only (#237)
+                if not self.stopping:
+                    self.skip(n, Reason("github", f"network error: {e}"))
             except Exception as e:  # any surprise stops the night, never silently skips
                 if not self.stopping:  # after Ctrl+C an error is its echo, not the ticket's
                     self.stop_night(crash(f"#{n} error: {e}"), n)
