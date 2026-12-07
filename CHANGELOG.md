@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.6.6
+
+- A repo whose workflows don't run on pull requests into `night/**` takes the no-CI path from the start, like a repo with no workflow: the tests run on this machine decide merges, a PR doesn't wait 5 minutes for checks that never come, and with nothing to run `check` and `start` stop before any agent (#222).
+
 ## 0.6.5
 
 - A port written into the repo's Playwright or Cypress config is checked before each ticket: while something listens on it, such as the owner's own dev server, the ticket stops before its agents run, and `check` and `start` warn about it. A command that ran over no longer waits on a server that left its process group (#226).
