@@ -1,7 +1,6 @@
 """The CI fix step: fix the required checks that stayed red on one branch, after their re-run."""
 
-from ..agent_step import Brief, untouched
-from ..agents import committed
+from ..agent_step import Brief, committed, untouched
 from ..core import STATUS_SCHEMA, handoff
 from ..kinds import Reason
 

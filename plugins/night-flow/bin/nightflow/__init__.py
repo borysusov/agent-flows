@@ -29,6 +29,8 @@ from .shipping import *  # noqa: F403
 from .stale_docs import *  # noqa: F403
 from .steps import build as build  # each step is a module: nf.build.verify
 from .steps import ci_fix as ci_fix
+from .steps import night_fix as night_fix
+from .steps import night_review as night_review
 from .steps import rebase as rebase
 from .steps import review_fix as review_fix
 from .steps import test_writer as test_writer

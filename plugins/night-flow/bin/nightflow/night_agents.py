@@ -10,7 +10,7 @@ import time
 
 from .agent_processes import RUN_MARK, stop_agent, stop_marked
 from .agent_step import run_step
-from .agents import Runner, run_role
+from .agents import Runner
 from .core import POLL, STATUS_SCHEMA, USAGE_MARGIN, handoff
 from .errors import NightStop, Stopped
 from .kinds import Reason
@@ -47,15 +47,6 @@ class AgentsMixin:
         known = already_failing(self.state)
         outcome = run_step(self.claude, step, n, wt, guard=self.broken, known=known, **kw)
         keep_follow_ups(self.state, self.lock, n, step.ROLE, outcome.answer)
-        return outcome
-
-    def role(self, role, n, wt, prompt, **kw):
-        """One agent run for `role`, checked as run_role() says; return Outcome. The
-        follow-ups in its answer are kept for the report (#118)."""
-        give_follow_ups(self.state, self.lock, wt)
-        known = already_failing(self.state)
-        outcome = run_role(self.claude, role, n, wt, prompt, guard=self.broken, known=known, **kw)
-        keep_follow_ups(self.state, self.lock, n, role, outcome.answer)
         return outcome
 
     def wait_for_usage(self, label, at):

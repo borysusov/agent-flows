@@ -25,7 +25,6 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from fakes import (  # noqa: E402
     MODULES,
-    NEW_TEST,
     OLD_TEST,
     FakeGitHub,
     bare_night,
@@ -848,56 +847,6 @@ class TestWriterExtends(unittest.TestCase):
         self.assertIn("extend that test", text)
         self.assertIn("Changed existing tests", text)
         self.assertNotIn("change, skip or delete an existing test", text)
-
-
-class Roles(unittest.TestCase):
-    """#144: one agent run per role with its checks inside, in a real repo, no night object.
-    The fake agent edits the repo the way the role's agent would."""
-
-    TEST = "test/app.test.js"
-
-    def setUp(self):
-        identity(self)
-        self.wt = Path(tempfile.mkdtemp())
-        git("init", "-q", cwd=self.wt)
-        commit(self.wt, {"app.js": "x = 1\n", "snap.txt": "old\n", self.TEST: OLD_TEST}, "base")
-        start = git("rev-parse", "HEAD", cwd=self.wt)
-        commit(self.wt, {self.TEST: OLD_TEST + "\n" + NEW_TEST}, "test: acceptance tests for #1")
-        self.tests = nf.added_lines(self.wt, start)
-
-    def role(self, role, edit=None, answer=None, **kw):
-        def ask(n, wt, prompt, kind, schema=None, cfg=None):
-            self.assertEqual(kind, role)  # the role names its run file and its model
-            if edit:
-                edit(wt)
-            return answer or {"status": "done", "message": "ok", "findings": []}
-
-        return nf.run_role(ask, role, 1, self.wt, "prompt", tests=self.tests, **kw)
-
-    def commit_files(self, files):
-        return lambda wt: commit(wt, files, "agent")
-
-    def test_a_fix_with_no_commit_stops(self):
-        problem = self.role("fix", what="CI red (unit)", kind="ci").problem
-        self.assertEqual(problem.kind, "ci")
-        self.assertEqual(str(problem), "CI red (unit); the fix agent said done but made no commits")
-
-    def test_a_night_review_that_commits_stops(self):
-        problem = self.role(
-            "night-review", self.commit_files({"app.js": "x = 2\n"}), kind="review"
-        ).problem
-        self.assertEqual(problem.kind, "review")
-        self.assertIn("the night review committed; it may only read the code", str(problem))
-
-    def test_a_deleted_test_writer_line_stops_naming_the_file(self):
-        drop = NEW_TEST.replace("  expect(sum(1, 2)).toBe(3)\n", "")
-        problem = self.role(
-            "fix", self.commit_files({self.TEST: OLD_TEST + "\n" + drop}), what="gate"
-        ).problem
-        self.assertEqual(problem.kind, "tests-changed")
-        self.assertIn(
-            f"gate; the fix agent changed the acceptance tests: {self.TEST}", str(problem)
-        )
 
 
 class AgentRunner(unittest.TestCase):
@@ -3848,9 +3797,10 @@ class KindGaps(unittest.TestCase):
     """Every kind the script gives has its gap."""
 
     def test_every_kind_the_script_gives_has_a_gap_entry(self):
-        source = "".join(p.read_text() for p in (HERE / "nightflow").glob("*.py"))
+        source = "".join(p.read_text() for p in (HERE / "nightflow").rglob("*.py"))
         given = set(re.findall(r'Reason\(\s*"([\w-]+)"', source))
         given |= set(re.findall(r'kind="([\w-]+)"', source))
+        given |= set(re.findall(r'^KIND = "([\w-]+)"', source, re.M))  # a step's stop
         self.assertGreater(len(given), 20)
         self.assertEqual(given - set(nf.GAPS), set())
         for kind in ("closed", "test-wrong", "changed-by-person", "tests-changed"):
@@ -7457,9 +7407,9 @@ class FollowUps(unittest.TestCase):
             {"status": "done"},
             self.answer({"title": "Fix B", "why": "b"}),
         ]
-        with patch_all("run_role", side_effect=[nf.Outcome(a, None) for a in answers]):
-            for t, role in ((3, "build"), (4, "build"), ("night", "night-review")):
-                nf.Night.role(n, role, t, n.state, "prompt")
+        with patch_all("run_step", side_effect=[nf.Outcome(a, None) for a in answers]):
+            for t, step in ((3, nf.build), (4, nf.build), ("night", nf.night_review)):
+                nf.Night.run_step(n, step, t, n.state)
         self.assertEqual(
             [(f["ticket"], f["role"], f["title"]) for f in nf.read_night(n.state).follow],
             [(3, "build", "Fix A"), ("night", "night-review", "Fix B")],
@@ -7473,7 +7423,7 @@ class FollowUps(unittest.TestCase):
         wt = Path(tempfile.mkdtemp())
         seen = []
 
-        def run_role(claude, role, t, wt, prompt, **kw):
+        def run_step(claude, step, t, wt, **kw):
             md = wt / nf.handoff("follow-ups")
             seen.append(md.read_text() if md.exists() else None)
             return answers.pop(0)
@@ -7488,9 +7438,9 @@ class FollowUps(unittest.TestCase):
             ),
             nf.Outcome({**self.answer(), "resolved": ["add a test for parse."]}, None),
         ]
-        with patch_all("run_role", side_effect=run_role):
-            nf.Night.role(n, "build", 3, wt, "prompt")
-            nf.Night.role(n, "fix", "night", wt, "prompt")
+        with patch_all("run_step", side_effect=run_step):
+            nf.Night.run_step(n, nf.build, 3, wt)
+            nf.Night.run_step(n, nf.night_fix, "night", wt)
         self.assertIsNone(seen[0])  # nothing open yet: no file
         self.assertIn("Add a test for parse (#3): untested", seen[1])
         self.assertIn("Rename the config key (#3)", seen[1])

@@ -1,0 +1,65 @@
+"""The night review step's verify: given the night branch's worktree, the state before and an
+answer, the problem it reports, or none; and its work through the shared runner."""
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from fakes import commit, git, identity, nf
+
+night_review = nf.night_review
+
+DONE = {"status": "done", "message": "# Review", "findings": [], "covered": []}
+
+
+class NightReviewVerify(unittest.TestCase):
+    def setUp(self):
+        identity(self)
+        self.wt = Path(tempfile.mkdtemp())
+        git("init", "-q", cwd=self.wt)
+        commit(self.wt, {"app.js": "x = 1\n", "snap.txt": "old\n"}, "base")
+        self.before = git("rev-parse", "HEAD", cwd=self.wt)
+
+    def test_a_review_that_only_read_the_code_is_no_problem(self):
+        self.assertIsNone(night_review.verify(self.wt, self.before, DONE))
+
+    def test_a_review_whose_test_run_rewrites_a_snapshot_passes_and_is_undone(self):
+        (self.wt / "snap.txt").write_text("new\n")
+        self.assertIsNone(night_review.verify(self.wt, self.before, DONE))
+        self.assertEqual((self.wt / "snap.txt").read_text(), "old\n")
+
+    def test_a_review_that_commits_is_a_review_problem(self):
+        commit(self.wt, {"app.js": "x = 2\n"}, "review")
+        problem = night_review.verify(self.wt, self.before, DONE)
+        self.assertEqual(
+            (problem.kind, str(problem)),
+            ("review", "the night review committed; it may only read the code"),
+        )
+
+    def test_its_brief_runs_the_review_skill_on_the_nights_date(self):
+        self.assertEqual(
+            night_review.brief("night", date="2026-12-05"),
+            nf.Brief("review", "", {}, on="2026-12-05"),
+        )
+
+    def run_step(self, answer):
+        def ask(n, wt, prompt, kind, schema=None, cfg=None):
+            self.assertEqual(n, "night")  # names its run file and its board line
+            self.assertEqual((kind, schema), ("night-review", nf.NIGHT_REVIEW_SCHEMA))
+            self.assertEqual(prompt.split("\n\n")[0], "/night-flow:review 2026-12-05")
+            return answer
+
+        return nf.run_step(ask, night_review, "night", self.wt, facts={"date": "2026-12-05"})
+
+    def test_a_review_that_answers_is_its_answer(self):
+        self.assertEqual(self.run_step(DONE), nf.Outcome(DONE, None))
+
+    def test_a_review_that_stops_is_a_review_problem(self):
+        problem = self.run_step({"status": "blocked", "message": "no diff"}).problem
+        self.assertEqual(
+            (problem.kind, str(problem)), ("review", "the night review says blocked: no diff")
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
