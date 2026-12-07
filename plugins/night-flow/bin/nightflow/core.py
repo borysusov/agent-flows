@@ -230,18 +230,6 @@ def handoff(name):
     return f".night-flow/{HANDOFF[name]}"
 
 
-TICKET_FILE = handoff("ticket")
-
-
-NO_TEST_WRITER = handoff("no-test-writer")
-
-
-PR_FILE = handoff("pr")
-
-
-EVIDENCE = handoff("evidence")
-
-
 IMAGE_TYPES = (".png", ".jpg", ".jpeg", ".gif", ".webp")
 
 
@@ -254,21 +242,6 @@ MAX_BODY = 30000
 
 
 ASSETS_LOCK = threading.Lock()  # one ticket at a time pushes to the assets branch
-
-
-SETUP_FAILED = handoff("setup-failed")
-
-
-TICKET_DIFF = handoff("diff")
-
-
-REVIEW_FINDINGS = handoff("review-findings")
-
-
-PROTECTED = handoff("protected-tests")
-
-
-CHANGED_TESTS = handoff("changed-tests")
 
 
 NOTES_MARKER = "## night-flow notes"  # first line of prep's notes comment on the spec issue

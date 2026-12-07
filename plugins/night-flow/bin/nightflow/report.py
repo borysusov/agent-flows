@@ -1,6 +1,6 @@
 """The morning report, and the review fix's PR body and findings."""
 
-from .core import REVIEW_FINDINGS, cut, elapsed
+from .core import cut, elapsed, handoff
 from .nightfiles import follow_up_line, merged_follow_ups, read_night
 from .preflight import branch_line
 from .report_gaps import gap_lines, gaps
@@ -148,10 +148,10 @@ def cell(text, n=120):
 
 def seen_review(wt):
     """For a fix or rebase agent's prompt: where the ticket review's findings are, if it ran."""
-    if not (wt / REVIEW_FINDINGS).exists():
+    if not (wt / handoff("review-findings")).exists():
         return ""
     return (
-        f" The ticket review's findings are in {REVIEW_FINDINGS}, for context: the branch "
+        f" The ticket review's findings are in {handoff('review-findings')}, for context: the branch "
         "already passed a second review of them."
     )
 

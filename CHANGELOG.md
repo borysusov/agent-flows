@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.5.1
+
+- The core module's one-use aliases of handoff file names are gone; callers name the handoff file directly. No change to what a night does (#199).
+
 ## 0.5.0
 
 Sums up 0.4.12–0.4.43; each line's details are in its own entry below.

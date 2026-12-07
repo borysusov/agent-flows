@@ -6,19 +6,12 @@ from urllib.parse import quote
 
 from .core import (
     ASSETS_LOCK,
-    CHANGED_TESTS,
     MAX_BODY,
-    NO_TEST_WRITER,
     NO_TESTS,
-    PR_FILE,
-    PROTECTED,
-    REVIEW_FINDINGS,
     REVIEW_SCHEMA,
     SPEC_FIELDS,
     TESTS_SCHEMA,
-    TICKET_DIFF,
     TICKET_FIELDS,
-    TICKET_FILE,
     TicketStop,
     clock,
     cut,
@@ -105,7 +98,7 @@ class BuildMixin:
             if out["status"] == NO_TESTS:
                 # nothing a test can check: the builder still runs, as with tests-off, but only
                 # when the ticket itself marks every criterion by hand; else it's a real blocker
-                if not all_by_hand((wt / TICKET_FILE).read_text()):
+                if not all_by_hand((wt / handoff("ticket")).read_text()):
                     return self.skip(
                         n,
                         Reason(
@@ -116,7 +109,7 @@ class BuildMixin:
                     )
                 self.note(f"#{n} no automated tests: criteria are by hand")
                 self.record(n, noTests=True)
-                (wt / NO_TEST_WRITER).write_text(
+                (wt / handoff("no-test-writer")).write_text(
                     "The test writer found no criterion a test can check: every acceptance "
                     "criterion is by hand. Write no acceptance tests.\n"
                 )
@@ -127,10 +120,10 @@ class BuildMixin:
                 tests = added_lines(wt, start)
                 # the review fix agent may not touch them either
                 self.record(n, tests=files, protected=tests)
-                (wt / PROTECTED).write_text(protected_md(tests))
+                (wt / handoff("protected-tests")).write_text(protected_md(tests))
         else:
             # the implementer writes the acceptance tests itself, so there are none to guard
-            (wt / NO_TEST_WRITER).write_text(
+            (wt / handoff("no-test-writer")).write_text(
                 "No test writer ran for this ticket: write its acceptance tests yourself first.\n"
             )
             tests = {}
@@ -182,7 +175,7 @@ class BuildMixin:
                 "review",
                 f"the ticket review found (no fix tries with maxFixTries 0): {numbered(findings)}",
             )
-        (wt / REVIEW_FINDINGS).write_text(findings_md(f"#{n}", findings))
+        (wt / handoff("review-findings")).write_text(findings_md(f"#{n}", findings))
         self.note(
             f"#{n} ticket review: {len(findings)} findings, one fix try; worst: "
             f"{cut(findings[0], 100)}"
@@ -191,7 +184,7 @@ class BuildMixin:
             n,
             wt,
             "A reviewer read this ticket's change and found the problems numbered in "
-            f"{REVIEW_FINDINGS}. Fix each one that is right. If none is, commit "
+            f"{handoff('review-findings')}. Fix each one that is right. If none is, commit "
             "nothing and say why in your message: a second review decides.",
             tests,
             "ticket review findings",
@@ -212,9 +205,9 @@ class BuildMixin:
 
     def reviewed(self, n, wt):
         """One /night-flow:ticket-review run on this ticket's diff; return its findings. With
-        REVIEW_FINDINGS in the worktree, it checks only whether those still stand."""
+        handoff("review-findings") in the worktree, it checks only whether those still stand."""
         diff = run("git", "diff", f"origin/{self.base}...HEAD", cwd=wt)
-        (wt / TICKET_DIFF).write_text(diff + "\n")
+        (wt / handoff("diff")).write_text(diff + "\n")
         out, problem = self.role(
             "ticket-review",
             n,
@@ -242,7 +235,7 @@ class BuildMixin:
     def pr_body(self, n, wt, summary, changed=()):
         """The PR body from the agent's pr.md, its images pushed to the assets branch and linked
         there; without pr.md, from its done summary. `changed`: existing tests it changed."""
-        pr = wt / PR_FILE
+        pr = wt / handoff("pr")
         timing = calm_text(getattr(self, "results", {}).get(str(n), {}).get("calm"))
         if not pr.is_file():
             return ticket_body(n, self.base, summary, changed=changed, timing=timing)
@@ -320,7 +313,7 @@ class BuildMixin:
                 f"#{n} changed existing tests: {', '.join(files)} (not the test writer's lines)"
             )
         self.record(n, changedTests=files)
-        note = wt / CHANGED_TESTS
+        note = wt / handoff("changed-tests")
         if files:
             note.write_text(
                 "# Existing tests this ticket changed\n\n"
@@ -342,8 +335,8 @@ class BuildMixin:
             return Reason(
                 "edited", "the issue text changed after the night started; review it again"
             )
-        (wt / TICKET_FILE).parent.mkdir(exist_ok=True)
-        (wt / TICKET_FILE).write_text(ticket_markdown(issue))
+        (wt / handoff("ticket")).parent.mkdir(exist_ok=True)
+        (wt / handoff("ticket")).write_text(ticket_markdown(issue))
         self.write_spec(wt, parent_number(issue))
         (wt / handoff("tonight")).write_text(tonight_markdown(self.snap, n))
         self.give_baseline(wt)

@@ -8,9 +8,7 @@ import shutil
 from .core import (
     FIX_SCHEMA,
     NIGHT,
-    PROTECTED,
     REVIEW_SCHEMA,
-    SETUP_FAILED,
     TICKET_FIELDS,
     NightStop,
     TicketStop,
@@ -223,7 +221,7 @@ class EndMixin:
             note = ""
             if setup_error:
                 self.log(f"review: {setup_error}; reviewing by reading only", kind="review-run")
-                (wt / SETUP_FAILED).write_text(setup_error + "\n")
+                (wt / handoff("setup-failed")).write_text(setup_error + "\n")
                 note = f"The review read the code without running the tests: {setup_error}\n\n"
             self.log(f"reviewing {self.base} ({len(merged)} merged tickets)")
             try:
@@ -289,7 +287,7 @@ class EndMixin:
         (wt / handoff("findings")).write_text(findings_md(self.base, findings))
         tests = merge_protected(*(v.get("protected") for k, v in self.tickets.items()))
         if tests:
-            (wt / PROTECTED).write_text(protected_md(tests))
+            (wt / handoff("protected-tests")).write_text(protected_md(tests))
         before = head(wt)
         self.log(f"fixing {len(findings)} review findings on {branch}")
         out, problem = self.role(

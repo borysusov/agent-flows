@@ -3,7 +3,7 @@
 import hashlib
 import re
 
-from .core import ATTRIBUTION, EVIDENCE, IMAGE_TYPES, MAX_IMAGE, NOTES_MARKER, TRUSTED
+from .core import ATTRIBUTION, IMAGE_TYPES, MAX_IMAGE, NOTES_MARKER, TRUSTED, handoff
 
 
 def body_hash(body):
@@ -90,7 +90,7 @@ def tonight_markdown(snap, n):
 def evidence(wt):
     """The ticket agent's images to publish, and a note for each other file in its evidence
     folder: only plain image files up to MAX_IMAGE go out."""
-    folder = wt / EVIDENCE
+    folder = wt / handoff("evidence")
     images, left = [], []
     for f in sorted(folder.iterdir()) if folder.is_dir() else []:
         if f.is_symlink() or not f.is_file() or f.suffix.lower() not in IMAGE_TYPES:
@@ -136,6 +136,6 @@ def ticket_body(n, base, text, left=(), changed=(), timing=""):
             f"Changed existing tests: {', '.join(changed)} (none of the test writer's lines)."
         )
     if left:
-        parts.append(f"Not published from `{EVIDENCE}/`: {', '.join(left)}.")
+        parts.append(f"Not published from `{handoff('evidence')}/`: {', '.join(left)}.")
     parts.append(f"Opened by night-flow for {base}.")
     return "\n\n".join(p for p in parts if p)
