@@ -63,7 +63,7 @@ class BuildMixin:
         branch = f"ticket/{n}-{slug}"
         wt = self.state / "wt" / str(n)
         cfg = ticket_cfg(self.cfg, issue["labels"])
-        setup = ticket_setup(cfg)
+        setup = ticket_setup(cfg, issue["labels"])
         # recorded before it's assigned: a crash in between leaves a trace a resumed night clears
         self.tickets.start(n, title=issue["title"], branch=branch, setup=setup)
         self.view.step("setting up its worktree")
@@ -84,7 +84,7 @@ class BuildMixin:
         setup_error = self.run_setup(wt)
         if setup_error:
             return self.stop_night(Reason("setup", f"#{n} {setup_error}"), n)
-        if cfg["testWriter"]:
+        if setup["tests"]:
             # 1. a test writer commits failing acceptance tests from the ticket alone (no code yet)
             start = head(wt)
             out, problem = self.role(

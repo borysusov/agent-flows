@@ -131,11 +131,11 @@ class ShipMixin:
         return foreign(pr, sha) if sha and sha not in own else None
 
     def budget(self, wt):
-        """The worktree's FixBudget: maxFixTries per problem, maxTicketFixes in all."""
+        """The worktree's FixBudget: maxFixTries per problem, twice that in all."""
         if not hasattr(self, "budgets"):
             self.budgets = {}
         if wt not in self.budgets:
-            self.budgets[wt] = FixBudget(self.cfg["maxFixTries"], self.cfg["maxTicketFixes"])
+            self.budgets[wt] = FixBudget(self.cfg["maxFixTries"], 2 * self.cfg["maxFixTries"])
         return self.budgets[wt]
 
     def local_tests(self, wt):
@@ -307,7 +307,7 @@ class ShipMixin:
 
     def rebase(self, n, wt, branch, tests):
         """Rebase onto the night branch. On a conflict, rebase-agent runs from the ticket's fix
-        budget (maxFixTries rebase tries, maxTicketFixes in all), each checked like a fix agent:
+        budget (maxFixTries rebase tries, twice maxFixTries in all), each checked like a fix agent:
         a changed line of the test writer's stops at once. Return a reason to stop the ticket,
         or None once the branch sits on the night branch."""
         self.view.step(f"rebasing onto {self.base}")

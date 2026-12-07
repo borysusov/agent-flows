@@ -35,16 +35,13 @@ You rarely need any. Each setting comes from the last place that sets it:
 | `attribution` | none | The last line of every comment and PR body night-flow writes on GitHub, which also say they're from night-flow. Found in your `AGENTS.md` or `CLAUDE.md` when it asks agents to sign with a line in backticks (or a code block); with none, `🤖 Written by night-flow, an AI agent workflow` |
 | `gates` | `[]` | Commands that must pass after the code and after each CI fix. On a PR with no CI, they're its tests |
 | `cap` | `2` | Tickets at once on the machine. A ticket whose PR waits on CI doesn't count |
-| `model` | `"claude-opus-5-5"` | Model for any role not in `models` |
-| `models` | `{}` | Per role: `tests`, `build`, `fix` (also rebase), `ticket-review`, `night-review`; `review` sets both reviews |
+| `model` | `"claude-opus-5-5"` | Model for every agent. The `night-flow:model-sonnet` label runs one ticket's test writer and implementer on Sonnet |
 | `maxBudgetUsd` | `5` | Cap per agent run. A run that hits it stops its ticket |
-| `maxFixTries` | `2` | Fix runs per kind of problem on a ticket. `0` stops at the first one |
-| `maxTicketFixes` | `4` | Fix runs in all on a ticket: its CI, gate and rebase fixes together. Each rebase for a conflict also counts as a rebase try |
-| `testWriter` | `true` | `false`: the implementer writes the tests too |
+| `maxFixTries` | `2` | Fix runs per kind of problem on a ticket, and twice that in all (its CI, gate and rebase fixes together; each rebase for a conflict also counts as a rebase try). `0` stops at the first one |
 | `ticketReview` | `true` | `false`: no review of each ticket before its push |
 | `deadline` | none | `"HH:MM"`. No new ticket starts after it; running ones finish |
 
-A bad value stops `night-flow start` with one line. An unknown key in the per-repo file is ignored, so check the spelling (`night-flow config set` refuses one).
+A bad value stops `night-flow start` with one line, and so does a setting night-flow dropped (`testWriter`, `maxTicketFixes`, `models`, `assetsBranch`, `calmCheck`, `calmWaitMinutes`): the line says what to do instead. Any other unknown key in the per-repo file is ignored, so check the spelling (`night-flow config set` refuses one).
 
 ## Ticket labels
 

@@ -334,31 +334,11 @@ class AgentCmd(unittest.TestCase):
         cmd = self.cmd(cfg, kind)
         return cmd[cmd.index("--model") + 1]
 
-    def test_model_per_role_falls_back_to_model(self):
-        cfg = {"model": "opus", "models": {"build": "sonnet", "fix": "haiku"}}
-        self.assertEqual(self.model(cfg, "build"), "sonnet")
-        self.assertEqual(self.model(cfg, "tests"), "opus")
-        self.assertEqual(self.model(cfg, "review"), "opus")
-
-    def test_rebase_runs_on_the_fix_model(self):
-        cfg = {"model": "opus", "models": {"fix": "haiku"}}
-        self.assertEqual(self.model(cfg, "rebase"), "haiku")
-        self.assertEqual(self.model(cfg, "fix"), "haiku")
-
-    def test_config_with_only_model_is_unchanged(self):
-        for kind in ("tests", "build", "fix", "rebase", "review"):
+    def test_every_agent_runs_on_model(self):
+        # #204: one `model`, no per-role models
+        for kind in ("tests", "build", "fix", "rebase", "ticket-review", "night-review"):
             self.assertEqual(self.model({"model": "opus"}, kind), "opus")
         self.assertEqual(self.model({}, "build"), nf.DEFAULTS["model"])
-
-    def test_models_must_be_known_roles(self):
-        self.assertIsNone(nf.models_error({"models": {"tests": "x", "review": "y"}}))
-        self.assertIn("test", nf.models_error({"models": {"test": "x"}}))
-        self.assertIsNotNone(nf.models_error({"models": None}))
-
-    def test_models_must_be_model_names(self):
-        # a null or empty model would crash the night at its first agent, after claiming a ticket
-        for bad in (None, "", 5):
-            self.assertIsNotNone(nf.models_error({"models": {"build": bad}}), bad)
 
     def test_never_bare(self):
         # --bare would skip night-flow's own guard hook
@@ -1134,11 +1114,7 @@ class AgentRunner(unittest.TestCase):
 class ReviewNames(unittest.TestCase):
     """#144: each review has its own name in run files, models and the terminal."""
 
-    def test_models_and_run_files(self):
-        cfg = {**nf.DEFAULTS, "models": {"review": "r", "night-review": "n"}}
-        self.assertEqual(nf.model_for(cfg, "ticket-review"), "r")  # "review" still sets both
-        self.assertEqual(nf.model_for(cfg, "night-review"), "n")
-        self.assertIsNone(nf.models_error({"models": {"ticket-review": "x"}}))
+    def test_run_files(self):
         state = night_state(runs={"3-ticket-review-010203.json": {"total_cost_usd": 1.0}})
         self.assertEqual([(r.key, r.kind) for r in nf.read_runs(state)], [("3", "ticket-review")])
         self.assertEqual(nf.role(3, "ticket-review"), "ticket review")
@@ -1512,26 +1488,15 @@ class TestWriterSwitch(unittest.TestCase):
             "Closes #1\n\n## Summary\n\nAdds sum.\n\nOpened by night-flow for night/2026-12-06.",
         )
 
-    def test_off_the_code_writer_writes_the_tests_and_ships_on_ci(self):
-        n = self.build(testWriter=False, ticketReview=False)
-        self.assertEqual(agent_runs(n), [("/night-flow:ticket 1", "build")])
-        self.assertTrue((n.state / "wt" / "1" / ".night-flow" / "no-test-writer.md").exists())
-        self.assertEqual(n.ship.call_args.args[5], {})  # no acceptance tests to guard
-        self.assertEqual(n.results["1"]["status"], "merged")
-
-    def test_the_mode_is_in_results_and_report(self):
-        for on, text in ((True, "Test writer: on by default"), (False, "Test writer: off")):
-            n = Waiting.night(Waiting(), [])
-            n.cfg["testWriter"] = on
-            with patch_all("gh_json", lambda *a, **k: []):
-                n.run()
-            results = json.loads((n.state / "results.json").read_text())
-            self.assertIs(results["_night"]["testWriter"], on)
-            self.assertIn(text, nf.render_report(n.state))
-
-    def test_test_writer_must_be_true_or_false(self):
-        self.assertIsNotNone(nf.config_error({**nf.DEFAULTS, "testWriter": "no"}))
-        self.assertIsNone(nf.config_error({**nf.DEFAULTS, "testWriter": False}))
+    def test_the_test_writer_always_runs_and_the_night_records_no_switch(self):
+        # #204: no `testWriter` setting; only the tests-off label skips it, per ticket
+        self.assertNotIn("testWriter", nf.DEFAULTS)
+        n = Waiting.night(Waiting(), [])
+        with patch_all("gh_json", lambda *a, **k: []):
+            n.run()
+        results = json.loads((n.state / "results.json").read_text())
+        self.assertNotIn("testWriter", results["_night"])
+        self.assertNotIn("Test writer:", nf.render_report(n.state))
 
 
 BY_HAND_TICKET = """# #1 Sum
@@ -1613,23 +1578,24 @@ class TicketLabels(unittest.TestCase):
 
     build = TestWriterSwitch.build
 
-    REVIEW = ("ticket-review", nf.DEFAULTS["model"])  # the ticket review keeps the night's models
+    REVIEW = ("ticket-review", nf.DEFAULTS["model"])  # the ticket review keeps the night's model
 
     def models(self, n):
-        """(kind, model) of each agent run; a run without its own cfg uses the night's."""
-        return [
-            (c.args[3], nf.model_for(c.kwargs.get("cfg", n.cfg), c.args[3]))
-            for c in n.claude.call_args_list
-        ]
+        """(kind, model) of each agent run, from the --model it would get; a run without its own
+        cfg uses the night's."""
+        out = []
+        for c in n.claude.call_args_list:
+            cmd = nf.agent_cmd(c.kwargs.get("cfg") or n.cfg, "x", c.args[3], Path("."))
+            out.append((c.args[3], cmd[cmd.index("--model") + 1]))
+        return out
 
-    def test_no_labels_runs_on_the_night_config(self):
-        n = self.build(models={"build": "m-build"})
+    def test_no_labels_runs_every_agent_on_model(self):
+        n = self.build(model="m-night")
         self.assertEqual(
-            self.models(n), [("tests", nf.DEFAULTS["model"]), ("build", "m-build"), self.REVIEW]
+            self.models(n),
+            [("tests", "m-night"), ("build", "m-night"), ("ticket-review", "m-night")],
         )
-        self.assertEqual(
-            n.results["1"]["setup"], {"tests": nf.DEFAULTS["model"], "build": "m-build"}
-        )
+        self.assertEqual(n.results["1"]["setup"], {"tests": "m-night", "build": "m-night"})
 
     def test_model_sonnet_label_runs_tests_and_build_on_sonnet(self):
         n = self.build(labels=["night-flow:tonight", "night-flow:model-sonnet"])
@@ -1645,11 +1611,10 @@ class TicketLabels(unittest.TestCase):
 
     def test_labels_change_one_ticket_only(self):
         n = self.build(labels=["night-flow:model-sonnet", "night-flow:tests-off"])
-        self.assertEqual(n.cfg["models"], {})
-        self.assertIs(n.cfg["testWriter"], True)
-        cfg = nf.ticket_cfg(n.cfg, ["night-flow:model-sonnet"])
-        self.assertEqual(nf.model_for(cfg, "fix"), nf.DEFAULTS["model"])
-        self.assertEqual(nf.model_for(cfg, "review"), nf.DEFAULTS["model"])
+        self.assertEqual(n.cfg["model"], nf.DEFAULTS["model"])
+        self.assertEqual(nf.ticket_cfg(n.cfg, ["night-flow:model-sonnet"])["model"], nf.SONNET)
+        self.assertEqual(self.models(n)[-1], self.REVIEW)  # the review runs on the night's
+        self.assertEqual(self.build().results["1"]["setup"]["tests"], nf.DEFAULTS["model"])
 
     def test_an_unknown_night_flow_label_is_ignored_with_a_log_line(self):
         n = self.build(labels=["night-flow:tonight", "night-flow:model-sonet", "lane:a", "bug"])
@@ -1885,7 +1850,7 @@ class LaptopConfig(unittest.TestCase):
         self.assertNotIn("cap", json.loads(self.mine.read_text()))
         for bad, why in (
             (["kap", "3"], "unknown setting"),
-            (["calmCheck", "false"], "unknown setting"),  # #201: no calm-machine wait
+            (["calmCheck", "false"], "no longer a setting"),  # #201, #204
             (["cap", "0"], '"cap" must be'),
         ):
             with self.assertRaises(SystemExit) as e:
@@ -1893,6 +1858,42 @@ class LaptopConfig(unittest.TestCase):
             self.assertIn(why, str(e.exception.code))
         self.assertEqual(set(json.loads(self.mine.read_text())), {"label", "gates"})
         self.assertFalse((self.top / ".night-flow.json").exists())  # nothing in the repo
+
+    DROPPED = (  # #204: each dropped key, and a word of what to do instead
+        ("testWriter", "night-flow:tests-off"),
+        ("maxTicketFixes", "twice maxFixTries"),
+        ("models", "night-flow:model-sonnet"),
+        ("assetsBranch", "night folder"),
+        ("calmCheck", "solo"),
+        ("calmWaitMinutes", "solo"),
+    )
+
+    def test_a_dropped_key_in_the_per_repo_file_stops_with_its_replacement(self):
+        for key, instead in self.DROPPED:
+            self.write(mine={"cap": 2, key: False})
+            for line in (self.refused(), self.config_refused("config")):
+                self.assertIn(str(self.mine), line, key)
+                self.assertIn(f'"{key}" is no longer a setting', line)
+                self.assertIn(instead, line, key)
+                self.assertIn(f"night-flow config set {key} null", line)
+            self.mine.unlink()
+
+    def test_config_set_removes_a_dropped_key_and_refuses_to_set_one(self):
+        self.write(mine={"models": {"build": "m"}, "testWriter": False, "cap": 2})
+        self.config("config", "set", "models", "null")
+        out = self.config("config", "set", "testWriter", "null")
+        self.assertEqual(out, f"removed testWriter from {self.mine}\n")
+        self.assertEqual(json.loads(self.mine.read_text()), {"cap": 2})
+        self.assertEqual(self.load()[0]["cap"], 2)
+        line = self.config_refused("config", "set", "maxTicketFixes", "4")
+        self.assertIn('"maxTicketFixes" is no longer a setting', line)
+        self.assertIn("twice maxFixTries", line)
+
+    def config_refused(self, *args):
+        """The one line `night-flow <args>` exits with."""
+        with self.assertRaises(SystemExit) as e:
+            self.config(*args)
+        return str(e.exception.code)
 
     def test_nights_ignore_the_repos_config_file(self):
         root = self.home / ".night-flow" / "o-app"
@@ -4411,13 +4412,13 @@ class WaitTable(unittest.TestCase):
 
 
 class TicketFixBudget(unittest.TestCase):
-    """#145: maxFixTries per problem, maxTicketFixes in all for a ticket."""
+    """#145: maxFixTries per problem, and (#204) twice maxFixTries in all for a ticket."""
 
     def test_the_total_caps_ci_gate_and_rebase_fixes_together(self):
         b = nf.FixBudget(2, 4)
         for problem in ("ci", "gate", "rebase", "gate"):
             self.assertIsNone(b.take(problem))
-        self.assertEqual(b.take("ci"), "after the ticket's 4 fix runs (maxTicketFixes)")
+        self.assertEqual(b.take("ci"), "after the ticket's 4 fix runs (twice maxFixTries)")
         self.assertEqual(b.take("gate"), "after 2 fix tries")
 
     def test_a_clean_rebase_for_a_conflict_counts_only_as_a_rebase_try(self):
@@ -4427,7 +4428,7 @@ class TicketFixBudget(unittest.TestCase):
         self.assertEqual(b.attempt("rebase"), "1/2")
 
     def test_max_ticket_fixes_stops_the_gate_fix(self):
-        n = fix_night(maxTicketFixes=2)
+        n = fix_night(maxFixTries=1)  # 2 fix runs in all
         wt = Path(tempfile.mkdtemp())
         (wt / ".night-flow").mkdir()
         n.budget(wt).take("ci")
@@ -4438,12 +4439,14 @@ class TicketFixBudget(unittest.TestCase):
         n.fix.assert_not_called()
         self.assertEqual(reason.kind, "gate")
         self.assertIn(
-            "gate `pnpm check` failed after the ticket's 2 fix runs (maxTicketFixes)", reason
+            "gate `pnpm check` failed after the ticket's 2 fix runs (twice maxFixTries)", reason
         )
 
-    def test_the_config_checks_it(self):
-        self.assertIn("maxTicketFixes", nf.config_error({**nf.DEFAULTS, "maxTicketFixes": -1}))
-        self.assertIsNone(nf.config_error(dict(nf.DEFAULTS)))
+    def test_the_total_is_twice_max_fix_tries(self):
+        n = fix_night(maxFixTries=3)
+        b = n.budget(Path(tempfile.mkdtemp()))
+        self.assertEqual((b.per, b.total), (3, 6))
+        self.assertNotIn("maxTicketFixes", nf.DEFAULTS)
 
 
 class ShipLimits(unittest.TestCase):

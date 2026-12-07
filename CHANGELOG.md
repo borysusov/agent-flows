@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.5.7
+
+- Three settings go: `testWriter` (the test writer always runs; the `night-flow:tests-off` label still skips it for one ticket), `maxTicketFixes` (a ticket's fix runs in all are twice `maxFixTries`) and `models` (every agent runs on `model`; the `night-flow:model-sonnet` label still runs a ticket's test writer and implementer on Sonnet). A per-repo file that still holds a dropped key (these three, `assetsBranch`, `calmCheck` or `calmWaitMinutes`) stops `config`, `check` and `start` with a line that says what to do instead; `night-flow config set <key> null` removes it (#204).
+
 ## 0.5.6
 
 - The rules every night agent shares (read the ticket from `.night-flow/`, never GitHub; tests already failing before tonight aren't yours; `$TMPDIR` and cleanup; follow-ups) are added once by the script to each agent's prompt. The five night skills no longer repeat them (#208).

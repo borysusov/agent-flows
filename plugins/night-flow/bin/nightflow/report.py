@@ -50,14 +50,6 @@ def render_report(state):
     lines = [f"# night-flow report {date}", ""]
     if night.get("nightBranch"):
         lines += [branch_line(night["nightBranch"]), ""]
-    if "testWriter" in night:
-        lines += [
-            "Test writer: on by default (each ticket's line shows its own setup)"
-            if night["testWriter"]
-            else "Test writer: off (`testWriter: false`): the implementer wrote the acceptance "
-            "tests, and no check kept later agents off them",
-            "",
-        ]
     for status in ("merged", "stopped", "running"):
         rows = {k: v for k, v in results.items() if v.get("status") == status}
         if rows:

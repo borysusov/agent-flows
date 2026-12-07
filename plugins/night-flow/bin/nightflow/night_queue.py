@@ -1,7 +1,6 @@
 """The night's queue: starting tickets, a ticket's thread, and the machine slot a ticket gives up while its PR waits on CI."""
 
 import contextlib
-import json
 import os
 import re
 import threading
@@ -64,10 +63,9 @@ class QueueMixin:
         self.clear_tmp()
         self.retry_cut_off()
         # the pid tells a later report whether a ticket still `running` lost its night
-        self.record(NIGHT, testWriter=self.cfg["testWriter"], pid=os.getpid(), repo=self.repo)
+        self.record(NIGHT, pid=os.getpid(), repo=self.repo)
         self.log(
-            f"queue: {snap['tickets']}, cap {self.cfg['cap']}, model {self.cfg['model']}"
-            + (f", models {json.dumps(self.cfg['models'])}" if self.cfg["models"] else ""),
+            f"queue: {snap['tickets']}, cap {self.cfg['cap']}, model {self.cfg['model']}",
             not self.view.live,
         )
         if self.cfg["deadline"]:

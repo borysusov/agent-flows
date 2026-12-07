@@ -17,11 +17,9 @@ PLUGIN = Path(__file__).resolve().parents[2]  # bin/nightflow/core.py
 DEFAULTS = {
     "label": "night-flow:tonight",  # set by /night-flow:prep on the tickets it checked with the owner
     "cap": 2,
-    "model": "claude-opus-5-5",  # the default for every role not set in "models"
-    "models": {},  # per role: tests, build, fix (also the rebase and review-fix agents), review
+    "model": "claude-opus-5-5",  # every agent's; the model-sonnet label: a ticket's on SONNET
     "maxBudgetUsd": 5,
     "maxFixTries": 2,  # agent runs per problem on one ticket: a rebase conflict, red CI, a failed gate
-    "maxTicketFixes": 4,  # fix-agent runs on one ticket in all: CI, gate and rebase fixes together
     # None: every GitHub Actions check on the PR, and any a ruleset or branch protection requires
     "requiredChecks": None,
     "gates": [],
@@ -30,9 +28,20 @@ DEFAULTS = {
     "portEnv": ["PORT"],  # the variables that carry each ticket's own free port (#130)
     # the last line of every comment and PR body night-flow writes; null: night-flow's own
     "attribution": None,
-    "testWriter": True,  # false: no /night-flow:tests; the implementer writes the tests
     "ticketReview": True,  # false: no /night-flow:ticket-review before each ticket's push
     "deadline": None,  # "07:00": no new ticket starts after this local time
+}
+
+
+DROPPED = {  # settings no longer read (#197), and what to do instead
+    "testWriter": 'the test writer always runs; the "night-flow:tests-off" label skips it '
+    "for one ticket",
+    "maxTicketFixes": "a ticket's fix runs in all are twice maxFixTries",
+    "models": 'every agent runs on "model"; the "night-flow:model-sonnet" label runs a '
+    "ticket's test writer and implementer on Sonnet",
+    "assetsBranch": "a ticket's images stay in the night folder, linked from its report page",
+    "calmCheck": "a solo ticket starts as soon as no other ticket is in flight",
+    "calmWaitMinutes": "a solo ticket starts as soon as no other ticket is in flight",
 }
 
 
@@ -391,10 +400,6 @@ def try_run(*cmd, cwd=None, env=None):
     One string argument (e.g. a gate from the config) runs through the shell."""
     shell = len(cmd) == 1
     return _exec(cmd[0] if shell else cmd, cwd, shell, env)
-
-
-# the roles a config's `models` may name; "review" covers both reviews unless one has its own
-ROLES = ("tests", "build", "fix", "review", "ticket-review", "night-review")
 
 
 def now():

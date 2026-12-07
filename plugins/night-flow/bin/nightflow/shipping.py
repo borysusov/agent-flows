@@ -136,7 +136,7 @@ def merge_result(state, refused, pr):
 
 class FixBudget:
     """One ticket's fix tries: `per` for each problem (ci, gate, rebase: maxFixTries), and
-    `total` fix-agent runs in all (maxTicketFixes). A clean rebase for a conflict counts against
+    `total` fix-agent runs in all (twice maxFixTries). A clean rebase for a conflict counts against
     the rebase tries, not the total: no agent ran."""
 
     def __init__(self, per, total):
@@ -149,7 +149,7 @@ class FixBudget:
         if self.used[problem] >= self.per:
             return f"after {self.per} {'tries' if problem == 'rebase' else 'fix tries'}"
         if agent and self.agents >= self.total:
-            return f"after the ticket's {self.total} fix runs (maxTicketFixes)"
+            return f"after the ticket's {self.total} fix runs (twice maxFixTries)"
         self.used[problem] += 1
         self.agents += agent
         return None
