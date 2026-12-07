@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.8.2
+
+- A network drop while a PR waits on CI (a closed lid, a lost connection) no longer stops its ticket: the CI wait keeps looking until its CI timeout, and a re-run or merge call that fails on the network is tried again on the next look. Only the CI timeout stops the ticket (#290).
+
 ## 0.8.0
 
 Sums up 0.7.1–0.7.25; each line's details are in its own entry below.

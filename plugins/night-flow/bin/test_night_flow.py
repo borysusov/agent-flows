@@ -5328,6 +5328,43 @@ class NetworkDrops(GhClock):
         self.assertIn("Could not resolve host", r["reason"])
         self.assertEqual(len(self.git_calls()), nf.GH_TRIES)
 
+    def ship(self, *answers):
+        """Ship ticket #1 through the fake gh (its PR opens first) and a fake git."""
+        self.git_answers()
+        self.answers({"stdout": self.PR}, *answers)  # gh pr create
+        self.n.rebase = mock.Mock(return_value=None)
+        return self.n.ship(1, Path("."), "ticket/1-x", "t", "b", [], lambda pr: None)
+
+    def test_a_network_drop_during_the_ci_wait_keeps_waiting_and_the_ticket_merges(self):
+        # #290: the poll outlasts its tries twice (a closed lid), then CI shows green
+        down = [{"code": 1, "stderr": NO_HOST}] * (2 * nf.GH_TRIES)
+        green = pr_view("aaa", check("test", "pass"))
+        self.assertEqual(self.ship(*down, green, green, {}, MERGED), (self.PR, None))
+        self.assertEqual(len(self.merges()), 1)
+
+    def test_a_network_drop_on_the_merge_call_looks_again_and_finds_it_merged(self):
+        # the merge may have gone through before the drop: the next look decides
+        green = pr_view("aaa", check("test", "pass"))
+        no_host = {"code": 1, "stderr": NO_HOST}
+        self.assertEqual(self.ship(green, green, no_host, MERGED), (self.PR, None))
+        self.assertEqual(len(self.merges()), 1)
+
+    def test_a_network_drop_on_the_re_run_re_runs_on_the_next_look(self):
+        link = "https://github.com/o/r/actions/runs/5/job/1"
+        red = pr_view("aaa", check("test", "fail", link))
+        green = pr_view("aaa", check("test", "pass", link + "0"))
+        down = [{"code": 1, "stderr": NO_HOST}] * nf.GH_TRIES
+        self.answers(red, *down, red, {}, green, green, {}, MERGED)
+        self.assertEqual(self.n.wait(self.PR), ("merged", None))
+        reruns = [c for c in self.calls() if c.startswith("run rerun")]
+        self.assertEqual(len(reruns), nf.GH_TRIES + 1)
+
+    def test_a_network_drop_that_outlasts_the_ci_timeout_stops_as_slow_ci(self):
+        self.answers(*[{"code": 1, "stderr": NO_HOST}] * 100)
+        with patch_all("POLL", 600):
+            result, reason = self.n.wait(self.PR)
+        self.assertEqual((result, reason.kind), ("stop", "slow-ci"))
+
     def test_a_failed_queue_read_while_a_ticket_runs_leaves_the_night_going(self):
         n = Waiting.night(Waiting(), [1, 2])
         n.base, n.cap, reads = "night/2026-12-07", 2, []

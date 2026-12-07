@@ -5,12 +5,14 @@ from .core import (
     METHOD_REFUSED,
     POLL,
     UNMERGEABLE,
+    NetworkError,
     Stopped,
     clip,
     clock,
     handoff,
     names,
     pause,
+    pr_number,
     run,
     run_ids,
     try_run,
@@ -157,6 +159,8 @@ class ShipMixin:
                     "pr", "merge", pr, f"--{method}", "--match-head-commit", sha, retry=False
                 )
                 return None
+            except NetworkError:  # it may have gone through: the CI wait's next look tells
+                raise
             except RuntimeError as e:
                 error = str(e).split(" failed: ", 1)[-1]
             now_ = self.methods.refused(method) if METHOD_REFUSED.search(error) else None
@@ -165,6 +169,41 @@ class ShipMixin:
             if now_ != method:
                 self.log(f"GitHub refused {method} merging here: night PRs merge with {now_}")
             method = now_
+
+    def look(self, state, pr, n, required, only, own, shown):
+        """One look of the CI wait: `gh pr view`, wait_step(), and its re-run or merge.
+        Return (state, action, outside checks shown); a NetworkError on any call throws."""
+        asked = clock()
+        v = self.github.json(
+            "pr", "view", pr, "--json", "state,mergeStateStatus,headRefOid,statusCheckRollup"
+        )
+        took = clock() - asked
+        state, action = wait_step(state, v, clock(), took, pr, required, only, self.no_ci_wait, own)
+        if state["outside"] != shown:  # outside checks: on the board and in the report
+            shown = state["outside"]
+            if isinstance(n, int):
+                self.record(n, outsideChecks=[f"{c} ({b})" for c, b in shown])
+        if action[0] == "rerun":
+            for run_id in run_ids(action[1]):
+                self.github.gh("run", "rerun", run_id, "--failed")
+            # no gap yet: a red the re-run turns green was a flaky test (#248)
+            self.note(f"{pr} CI red ({names(action[1])}), re-running once")
+        elif action[0] == "merge":
+            edited = self.issue_changed(n, pr)
+            if edited:
+                return state, ("done", "stop", edited), shown
+            refused = self.merge(pr, action[1])
+            if refused:
+                self.merge_refused(pr, refused)
+            state, action = merge_result(state, refused, pr)
+        return state, action, shown
+
+    def offline(self, pr, error):
+        """A GitHub call in the CI wait still failed on the network after its tries: log it,
+        show it, and wait a poll before the next look (#290)."""
+        self.log(f"{pr}: GitHub out of reach, waiting for CI anyway ({clip(str(error), 120)})")
+        self.view.step(f"waiting for GitHub on PR {pr_number(pr)}")
+        pause(POLL)
 
     def fix_ci(self, n, wt, failed, tests, attempt):
         """CI is red after a re-run: one fix-agent run on this branch. Return a reason to stop
@@ -274,35 +313,15 @@ class ShipMixin:
                 raise Stopped
             if clock() >= state["deadline"]:  # no look once the wait is over
                 return timed_out(pr)[1:]
-            asked = clock()
-            v = self.github.json(
-                "pr", "view", pr, "--json", "state,mergeStateStatus,headRefOid,statusCheckRollup"
-            )
-            took = clock() - asked
-            state, action = wait_step(
-                state, v, clock(), took, pr, required, only, self.no_ci_wait, own
-            )
-            if state["outside"] != shown:  # outside checks: on the board and in the report
-                shown = state["outside"]
-                if isinstance(n, int):
-                    self.record(n, outsideChecks=[f"{c} ({b})" for c, b in shown])
+            before = state
+            try:  # a closed lid or a drop: look again, until CI_TIMEOUT (#290)
+                state, action, shown = self.look(state, pr, n, required, only, own, shown)
+            except NetworkError as e:  # the look didn't happen: its state changes neither
+                state = before
+                self.offline(pr, e)
+                continue
             if action[0] == "done":
                 return action[1], action[2]
-            if action[0] == "rerun":
-                for run_id in run_ids(action[1]):
-                    self.github.gh("run", "rerun", run_id, "--failed")
-                # no gap yet: a red the re-run turns green was a flaky test (#248)
-                self.note(f"{pr} CI red ({names(action[1])}), re-running once")
-            elif action[0] == "merge":
-                edited = self.issue_changed(n, pr)
-                if edited:
-                    return "stop", edited
-                refused = self.merge(pr, action[1])
-                if refused:
-                    self.merge_refused(pr, refused)
-                state, action = merge_result(state, refused, pr)
-                if action[0] == "done":
-                    return action[1], action[2]
             outside = ", ".join(f"{c} {b}" for c, b in shown)
             self.view.step(state["step"] + (f" (not gating: {outside})" if outside else ""))
             pause(POLL)
