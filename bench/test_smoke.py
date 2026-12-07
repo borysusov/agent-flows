@@ -1,9 +1,10 @@
-"""Tests for bench/smoke.py. No network: `gh` is faked; the gate runs in a real git repo.
+"""Tests for bench/smoke.py. No network: `gh` is faked; the CI gate runs in a real git repo.
 Run: python3 -m unittest discover -s bench"""
 
 import contextlib
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -307,6 +308,16 @@ class Config(unittest.TestCase):
     def test_night_flow_accepts_it(self):
         self.assertIsNone(nf.config_error({**nf.DEFAULTS, **smoke.CONFIG}))
 
+    def test_the_seed_has_ci_on_night_prs_and_the_gate_runs_in_it(self):
+        # #262: a night needs CI on its PRs; the gate is a CI check, not a setting
+        seed = setup.SEED / ".github" / "workflows" / "ci.yml"
+        base = "night/2026-12-06"
+        self.assertEqual(nf.ci_files([("ci.yml", seed.read_text())], base), ["ci.yml"])
+        path, text = next((p, t) for p, t in smoke.FILES.items() if p.startswith(".github/"))
+        name = path.rsplit("/", 1)[-1]
+        self.assertEqual(nf.ci_files([(name, text)], base), [name])
+        self.assertIn(smoke.GATE, text)
+
     def test_labels_are_the_ones_night_flow_reads(self):
         self.assertEqual(smoke.LABEL, nf.DEFAULTS["label"])
         self.assertIn(nf.TESTS_OFF, smoke.LABELS)
@@ -334,7 +345,7 @@ class Config(unittest.TestCase):
 
 
 class Gate(unittest.TestCase):
-    """The gate in a real git repo, through the shell, as night-flow runs it."""
+    """The CI gate in a real git repo, through the shell, as its workflow step runs it."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -346,9 +357,18 @@ class Gate(unittest.TestCase):
     def git(self, *cmd):
         subprocess.run(["git", *cmd], cwd=self.repo, check=True, capture_output=True)
 
-    def gate(self):
+    def gate(self, env=None):
+        """The gate on this repo's branch; `env` replaces the environment (a PR run's)."""
+        if env is None:  # this repo's own CI sets GITHUB_HEAD_REF: leave it out
+            env = {k: v for k, v in os.environ.items() if k != "GITHUB_HEAD_REF"}
         return subprocess.run(
-            smoke.GATE, shell=True, cwd=self.repo, capture_output=True, text=True, check=False
+            smoke.GATE,
+            shell=True,
+            cwd=self.repo,
+            capture_output=True,
+            text=True,
+            check=False,
+            env=env,
         )
 
     def test_a_ticket_fails_until_changes_has_its_line(self):
@@ -360,6 +380,13 @@ class Gate(unittest.TestCase):
         self.assertNotEqual(self.gate().returncode, 0)
         (self.repo / "CHANGES.md").write_text("# Changes\n\n- #12 filter by tag\n")
         self.assertEqual(self.gate().returncode, 0)
+
+    def test_on_a_pr_it_reads_the_branch_from_github_head_ref(self):
+        # a pull_request run checks out the merge commit, detached: no current branch
+        env = {**os.environ, "GITHUB_HEAD_REF": "ticket/12-filter-by-tag"}
+        self.assertNotEqual(self.gate(env).returncode, 0)
+        env["GITHUB_HEAD_REF"] = "review-fix/2026-12-06-0700"
+        self.assertEqual(self.gate(env).returncode, 0)
 
     def test_other_branches_pass(self):
         self.git("checkout", "-q", "-b", "review-fix/2026-12-06-0700")

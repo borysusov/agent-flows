@@ -1,13 +1,9 @@
-"""Taking a ticket's branch to merged or to a stop: rebase, push, the CI wait, fixes, gates, and a person's changes."""
+"""Taking a ticket's branch to merged or to a stop: rebase, push, the CI wait, fixes, and a person's changes."""
 
 from .core import (
     HANDOFF,
-    MERGE_TRIES,
     METHOD_REFUSED,
-    MOVED,
-    NO_TESTS_STOP,
     POLL,
-    STALL_LIMIT,
     UNMERGEABLE,
     Stopped,
     clip,
@@ -15,9 +11,7 @@ from .core import (
     handoff,
     names,
     pause,
-    ran_over,
     run,
-    run_command,
     run_ids,
     try_run,
     who,
@@ -25,7 +19,6 @@ from .core import (
 from .issues import body_hash
 from .kinds import Reason
 from .report import seen_review
-from .settings import local_tests
 from .shipping import (
     FixBudget,
     MergeMethods,
@@ -39,13 +32,13 @@ from .workspace import broken, close_worktree
 
 
 class ShipMixin:
-    """Taking a ticket's branch to merged or to a stop: rebase, push, the CI wait, fixes, gates, and a person's changes."""
+    """Taking a ticket's branch to merged or to a stop: rebase, push, the CI wait, fixes, and a person's changes."""
 
     def ship(self, n, wt, branch, title, body, tests, on_pr):
         """Rebase, push, open a PR into the night branch, and wait for its checks; wait() merges
         it once they pass. Up to maxFixTries CI fix runs while red, a rebase on conflict; a PR
-        that gets no check at all merges once the gates pass here. Return (pr, None) once
-        merged, else (pr, reason)."""
+        that gets no check at all stops: night-flow merges only what CI checked (#262). Return
+        (pr, None) once merged, else (pr, reason)."""
         pr, settle, budget = None, False, self.budget(wt)
         own = []  # every head commit night-flow pushed to the branch: any other is a person's
         conflict = False  # the PR conflicted on the last look
@@ -90,9 +83,13 @@ class ShipMixin:
                 result, detail = self.wait(pr, n, settle, own or None)
             settle = False
             if result == "no-ci":
-                result, detail = self.without_ci(n, wt, pr, detail, tests)
-                if result == "fixed":
-                    continue  # a gate fix: push it, and its PR waits again
+                minutes = self.no_ci_wait // 60
+                self.note(f"{who(n)} no CI checks ran on {pr}", warn=True, kind="no-ci")
+                return pr, Reason(
+                    "no-ci",
+                    f"no CI checks ran on {pr} within {minutes} minutes: night-flow merges only "
+                    "what CI checked; check that the repo's CI runs on pull requests into night/**",
+                )
             if result == "merged":
                 close_worktree(wt, self.state / "wt")
                 try_run("git", "branch", "-D", branch)
@@ -140,57 +137,6 @@ class ShipMixin:
             self.budgets[wt] = FixBudget(self.cfg["maxFixTries"], 2 * self.cfg["maxFixTries"])
         return self.budgets[wt]
 
-    def local_tests(self, wt):
-        """What runs here on a PR with no CI, in the worktree `wt`: see local_tests()."""
-        return local_tests(self.cfg, wt)
-
-    def without_ci(self, n, wt, pr, sha, tests):
-        """No check ran on the PR's head commit `sha`: the gates, or the repo's own test command,
-        run here instead, with fix tries, then the script merges it. With nothing to run it
-        never merges: untested code never reaches the night branch (#107). Return ("merged",
-        None), ("fixed", None) when a fix left a commit to push, ("conflict", None) when GitHub
-        calls the PR not mergeable (#196), or ("stop", reason)."""
-        cmds, source = self.local_tests(wt)
-        if isinstance(n, int):
-            self.record(n, noCi={"ran": cmds, "from": source})
-        if not cmds:
-            self.note(
-                f"{who(n)} no CI checks ran on {pr}, and no test command to run here",
-                warn=True,
-                kind="no-ci",
-            )
-            return "stop", Reason("no-ci", f"{NO_TESTS_STOP}; set `gates` to a test command ({pr})")
-        self.note(
-            f"{who(n)} no CI checks ran on {pr}: running {', '.join(cmds)} here instead",
-            warn=True,
-            kind="no-ci",
-        )
-        if run("git", "rev-parse", "HEAD", cwd=wt) != sha:
-            return "stop", foreign(pr, sha)
-        reason = self.gates_fixed(n, wt, tests, cmds)
-        if reason:
-            return "stop", reason
-        if run("git", "rev-parse", "HEAD", cwd=wt) != sha:
-            return "fixed", None
-        edited = self.issue_changed(n, pr)
-        if edited:
-            return "stop", edited
-        # the same merge tries and stall window as a PR with CI
-        start, tries = clock(), 0
-        while True:
-            error = self.merge(pr, sha)
-            if not error:
-                return "merged", None
-            tries += 1
-            self.merge_refused(pr, error)
-            if UNMERGEABLE.search(error):
-                return "conflict", None
-            if not MOVED.search(error) or tries >= MERGE_TRIES or clock() - start >= STALL_LIMIT:
-                return "stop", Reason(
-                    "unmerged", f"{pr} not merged: GitHub refused the merge: {error}"
-                )
-            pause(POLL)
-
     def merge_refused(self, pr, error):
         """Log GitHub's refusal. One that calls the PR not mergeable is a conflict, which the
         rebase that follows logs and handles: no gap of its own (#227)."""
@@ -218,51 +164,9 @@ class ShipMixin:
                 self.log(f"GitHub refused {method} merging here: night PRs merge with {now_}")
             method = now_
 
-    def gates(self, wt, cmds=None):
-        """Run the config's gate commands (or `cmds`); return (gate, output) of the first
-        failure, or None; output None when it ran over COMMAND_LIMIT and was stopped (#223)."""
-        for gate in self.cfg["gates"] if cmds is None else cmds:
-            self.view.step(f"running gate `{gate}`")
-            code, output = run_command(gate, wt, self.env(wt), stopping=self.halted)
-            if code != 0:
-                return gate, None if code is None else output
-        return None
-
-    def gates_fixed(self, n, wt, tests, cmds=None):
-        """Run the gates (or `cmds`, the test command of a PR with no CI); while one fails,
-        fix-agent runs, up to maxFixTries in all for this branch (the gates run again after
-        each CI fix, from the same budget). Return a reason to stop the ticket, or None once
-        every gate passes."""
-        budget = self.budget(wt)
-        while True:
-            failed = self.gates(wt, cmds)
-            if not failed:
-                return None
-            gate, output = failed
-            if output is None:  # no fix try: it would run over again, and hold the night
-                return Reason("gate", f"gate `{gate}` {ran_over()}")
-            why = budget.take("gate")
-            if why:
-                return Reason("gate", f"gate `{gate}` failed {why}: {output[-800:]}")
-            attempt = budget.attempt("gate")
-            (wt / handoff("gate-log")).write_text(output[-20000:])
-            self.note(f"#{n} gate `{gate}` failed, fix try {attempt}", kind="gate")
-            reason = self.fix(
-                n,
-                wt,
-                f"The gate `{gate}`, a check this repo's owner runs before every push, failed on "
-                f"this branch. Its output is in {handoff('gate-log')}.",
-                tests,
-                f"gate `{gate}` failed",
-                "gate",
-                attempt=attempt,
-            )
-            if reason:
-                return reason
-
     def fix_ci(self, n, wt, failed, tests, attempt):
-        """CI is red after a re-run: one fix-agent run on this branch, then the gates.
-        Return a reason to stop the ticket, or None when there is a fix commit to push."""
+        """CI is red after a re-run: one fix-agent run on this branch. Return a reason to stop
+        the ticket, or None when there is a fix commit to push."""
         log = "\n".join(
             self.github.quiet("run", "view", run_id, "--log-failed")[-20000:]
             for run_id in run_ids(failed)
@@ -273,9 +177,7 @@ class ShipMixin:
             f"Required CI checks ({names(failed)}) failed on this branch, also after a re-run. "
             f"The failing logs are in {handoff('ci-log')}."
         )
-        return self.fix(
-            n, wt, problem, tests, f"CI red ({names(failed)})", "ci", attempt=attempt
-        ) or self.gates_fixed(n, wt, tests)
+        return self.fix(n, wt, problem, tests, f"CI red ({names(failed)})", "ci", attempt=attempt)
 
     def fix(self, n, wt, problem, tests, what, kind, may_skip=False, attempt=""):
         """One fix-agent run for `problem` on this branch. Return a reason to stop the ticket

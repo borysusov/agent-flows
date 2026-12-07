@@ -28,7 +28,7 @@ from pathlib import Path
 from .core import PLUGIN, Stopped, now, run
 from .github import PLAIN, gh_json, merge_methods, ruleset_checks
 from .night import Night
-from .preflight import baseline_line, run_preflight
+from .preflight import run_preflight
 from .report import render_report
 from .report_html import write_html
 from .settings import (
@@ -38,7 +38,6 @@ from .settings import (
     set_setting,
     settings_file,
     settings_lines,
-    test_command,
 )
 from .workspace import (
     clean_night,
@@ -205,14 +204,6 @@ def config(args):
     print("\n".join(settings_lines(cfg, sources, repo)))
     for line in ignored_files(top, home, repo):
         print(f"WARNING: {line}")
-    found = test_command(top)
-    if cfg["gates"]:
-        tests = f"the gates: {', '.join(cfg['gates'])}"
-    elif found:
-        tests = f"{found[0]} (from {found[1]})"
-    else:
-        tests = "nothing found, so such a PR never merges; set `gates`"
-    print(f"a PR with no CI runs here instead: {tests}")
     return 0
 
 
@@ -228,16 +219,13 @@ def check():
     found = run_preflight(
         repo, day, default, cfg, merge_methods(info), top, Path.home(), PLAIN, run
     )
-    stops, warnings, workflows = found.stops, found.warnings, found.workflows
+    stops, warnings = found.stops, found.warnings
     for line in found.machine:
         print(line)
     for line in stops:
         print(f"STOP: {line}")
     for line in warnings:
         print(f"WARNING: {line}")
-    tests_line = baseline_line(top, default, cfg, workflows)
-    if tests_line:
-        print(tests_line)
     if not stops:
         print(f"ready: a night would start from {default}")
     return 1 if stops else 0

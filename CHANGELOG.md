@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.7.8
+
+- A night needs CI that runs on its PRs (a `pull_request` trigger covering PRs into `night/**`, or a `push` trigger covering `ticket/**`): without one, `check` and `start` stop with one line saying to add a workflow that runs on pull requests. The no-CI path goes: no tests run on this machine before a merge or before the first ticket, a PR that gets no check stops its ticket, and `gates` is no longer a setting (put the check in CI) (#262).
+
 ## 0.7.7
 
 - The night's report no longer lists the night's own commits with a subject over 70 characters as a person's: their full subject is rebuilt from GitHub's cut headline and body (#247).

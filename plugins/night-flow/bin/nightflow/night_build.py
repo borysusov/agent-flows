@@ -1,6 +1,5 @@
 """Building one ticket: its worktree, the test writer, the implementer, the ticket review, and its PR body."""
 
-import json
 import re
 import shutil
 
@@ -13,13 +12,11 @@ from .core import (
     TESTS_SCHEMA,
     TICKET_FIELDS,
     TicketStop,
-    clock,
     cut,
     handoff,
     ran_over,
     run,
     run_command,
-    write_json,
 )
 from .issues import (
     all_by_hand,
@@ -34,9 +31,6 @@ from .issues import (
 from .kinds import Reason
 from .preflight import (
     ALREADY_FAILING,
-    BASELINE_LIMIT,
-    already_failing_md,
-    baseline_stop_text,
 )
 from .report import findings_md, numbered
 from .settings import setup_text, ticket_cfg, ticket_setup, unknown_labels
@@ -45,7 +39,6 @@ from .view import TAGS
 from .workspace import (
     TEST_PATH,
     added_lines,
-    close_worktree,
     copy_files,
     head,
     open_worktree,
@@ -134,7 +127,7 @@ class BuildMixin:
         if problem:
             return self.skip(n, problem)
         self.changed_tests(n, wt, tests_head, tests, start)
-        reason = self.gates_fixed(n, wt, tests) or self.ticket_review(n, wt, tests)
+        reason = self.ticket_review(n, wt, tests)
         if reason:
             return self.skip(n, reason)
         pr, reason = self.ship(
@@ -165,7 +158,7 @@ class BuildMixin:
 
     def ticket_review(self, n, wt, tests):
         """A fresh review agent reads only this ticket's change. Its findings get one fix-agent
-        run (none with maxFixTries 0), then the gates and a second review of those findings.
+        run (none with maxFixTries 0), then a second review of those findings.
         Return a reason to stop the ticket (the findings that still stand), or None to ship."""
         if not self.cfg["ticketReview"]:
             return None
@@ -193,11 +186,11 @@ class BuildMixin:
             "ticket review findings",
             "review",
             may_skip=True,
-        ) or self.gates_fixed(n, wt, tests)
+        )
         if reason:
             return Reason(reason.kind, f"{reason}. The review found: {numbered(findings)}")
         still = self.reviewed(n, wt)
-        # kept: a later fix agent (CI, gate, rebase) reads them as context for its own problem
+        # kept: a later fix agent (CI, rebase) reads them as context for its own problem
         self.record(n, reviewAfterFix=still)
         if still:
             return Reason(
@@ -332,84 +325,6 @@ class BuildMixin:
         if found.is_file():
             (wt / handoff("already-failing")).parent.mkdir(exist_ok=True)
             (wt / handoff("already-failing")).write_text(found.read_text())
-
-    def baseline(self):
-        """Once a night, before any agent: the default branch's own setup and tests, in a
-        worktree of their own, at most BASELINE_LIMIT. A failure is saved for every agent as
-        not theirs; a cut-off run or a failing setup is a warning (#112)."""
-        done = self.state / "baseline.json"
-        if done.exists():  # an earlier start of this night ran them
-            stop = json.loads(done.read_text()).get("stop")
-            if stop:
-                self.baseline_stop(stop)
-            return
-        root = self.state / "wt"
-        wt = root / "baseline"
-        open_worktree(wt, root, "--detach", f"origin/{self.default}")
-        result = {"ran": [], "failing": None}
-        try:
-            cmds, _ = self.local_tests(wt)
-            if cmds:
-                self.log(f"running the tests on {self.default} once, before any ticket")
-                result = self.baseline_run(wt, cmds)
-        finally:
-            close_worktree(wt, root)
-        write_json(done, result)
-        if result.get("stop"):
-            self.baseline_stop(result["stop"])
-
-    def baseline_stop(self, text):
-        """Setup or a command that decides merges fails on the default branch: every ticket
-        would run, then stop at its merge, so the night stops before any agent runs (#181)."""
-        reason = Reason("setup", text)
-        if reason in self.tickets.night.get("stops", []):  # a resumed night: said once
-            with self.lock:
-                self.stops.append(reason)
-        else:
-            self.stop_night(reason)
-
-    def decides_merges(self):
-        """Whether the tests run here decide merges: the `gates`, or the repo's own test
-        command when it has no CI."""
-        return bool(self.cfg["gates"]) or not getattr(self, "ci", True)
-
-    def baseline_run(self, wt, cmds):
-        setup = [self.cfg["setup"]] if self.cfg["setup"] else []
-        end, result = clock() + BASELINE_LIMIT, {"ran": [], "failing": None}
-        self.copy_files(wt)
-        for cmd in setup + cmds:
-            env = self.env(wt, setup=cmd in setup)
-            code, output = run_command(cmd, wt, env, max(1, end - clock()), self.halted)
-            result["ran"].append(cmd)
-            if code is None:
-                self.warn(
-                    f"WARNING: the tests on {self.default} took over "
-                    f"{BASELINE_LIMIT // 60} minutes and were cut off: the agents get no list "
-                    "of failures already there",
-                    kind="config",
-                )
-                return result
-            if code and self.decides_merges():
-                result["failing"] = cmd
-                result["stop"] = baseline_stop_text(self.default, cmd, cmd in setup, output)
-                return result
-            if code and cmd in setup:
-                self.warn(
-                    f"WARNING: setup fails on {self.default} ({cmd}): its tests didn't run",
-                    kind="config",
-                )
-                return result
-            if code:
-                result["failing"] = cmd
-                (self.state / ALREADY_FAILING).write_text(
-                    already_failing_md(self.default, cmd, output)
-                )
-                self.warn(
-                    f"WARNING: {cmd} already fails on {self.default}: the agents are told "
-                    "those failures aren't theirs",
-                    kind="config",
-                )
-        return result
 
     def write_spec(self, wt, spec):
         """The spec the ticket belongs to, with trusted comments, as .night-flow/spec.md, and prep's

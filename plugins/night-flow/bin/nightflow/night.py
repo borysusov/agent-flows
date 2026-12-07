@@ -17,7 +17,6 @@ from .core import (
     LIMIT_GRACE,
     MAX_WAIT,
     NIGHT,
-    NO_CI_QUICK,
     NO_CI_WAIT,
     QUEUE_FIELDS,
     QUEUE_LIMIT,
@@ -66,7 +65,7 @@ class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):
         self.cfg, self.sources = cfg, sources
         # the script merges each PR itself once its checks pass: no auto-merge, no ruleset
         self.methods = MergeMethods(methods)
-        self.no_ci_wait = NO_CI_WAIT  # preflight shortens it in a repo with no workflow
+        self.no_ci_wait = NO_CI_WAIT  # a PR with no check by then stops (#262)
         self.state = repo_dir(Path.home(), self.repo) / self.date
         (self.state / "runs").mkdir(parents=True, exist_ok=True)
         self.lock = threading.Lock()
@@ -201,11 +200,8 @@ class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):
             self.warn(f"WARNING: {line}", kind=None if line == LAPTOP else "config")
         if found.stops:
             sys.exit("\n".join(f"STOP: {line}" for line in found.stops))
-        self.ci = bool(found.workflows or self.cfg["requiredChecks"])  # else the tests here decide
         if found.ci_names:
             self.log(f"CI: {', '.join(found.ci_names)}")
-        if found.no_ci:
-            self.no_ci_wait = NO_CI_QUICK
 
     def protection(self):
         """Add the checks classic branch protection requires on the night branch, once it
@@ -367,7 +363,7 @@ class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):
         )
 
     def halted(self):
-        """Whether Ctrl+C is stopping the night: a gate, setup or test command stops too."""
+        """Whether Ctrl+C is stopping the night: a setup command stops too."""
         return getattr(self, "stopping", False)
 
     def halt(self):

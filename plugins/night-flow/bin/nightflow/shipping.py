@@ -135,7 +135,7 @@ def merge_result(state, refused, pr):
 
 
 class FixBudget:
-    """One ticket's fix tries: `per` for each problem (ci, gate, rebase: maxFixTries), and
+    """One ticket's fix tries: `per` for each problem (ci, review, rebase: maxFixTries), and
     `total` fix-agent runs in all (twice maxFixTries). A clean rebase for a conflict counts against
     the rebase tries, not the total: no agent ran."""
 

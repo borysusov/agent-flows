@@ -275,7 +275,6 @@ SHORT_STEPS = (  # a step's text -> its short name in the view
     (re.compile(r"^merging PR .*"), "merging"),
     (re.compile(r"^setting up its worktree$"), "worktree"),
     (re.compile(r"^running setup$"), "setup"),
-    (re.compile(r"^running gate `(.*)`$"), r"gate \1"),
     (re.compile(r"^pushing.*"), "push"),
 )
 

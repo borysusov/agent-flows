@@ -1,5 +1,5 @@
-"""The checks before a night (#112): what stops it before any agent runs, what only warns,
-and the default branch's own tests, run once so the agents know which failures aren't theirs."""
+"""The checks before a night (#112): what stops it before any agent runs (a repo without CI
+on night PRs among them, #262), and what only warns."""
 
 import collections
 import os
@@ -10,12 +10,10 @@ import sys
 from .agents import claude_signed_in
 from .core import QUEUE_LIMIT, STOP_LABEL, try_run
 from .github import PLAIN, ci_workflows
-from .settings import ignored_files, local_tests, test_command
+from .settings import ignored_files
 from .workspace import taken_ports
 
 MIN_GH = (2, 94, 0)  # the issue fields blockedBy, parent, subIssuesSummary in --json came in 2.94.0
-BASELINE_LIMIT = 15 * 60  # the default branch's tests: cut off after this, with a warning
-BASELINE_TAIL = 150  # lines of a failing run's output the agents get
 ALREADY_FAILING = "already-failing.md"  # in the night's folder; each worktree gets a copy
 
 
@@ -256,42 +254,6 @@ def awake_problem(platform=sys.platform, which=shutil.which):
     )
 
 
-def already_failing_md(default, cmd, output):
-    """The note each agent gets when `cmd` fails on the default branch before tonight."""
-    tail = "\n".join(output.rstrip().splitlines()[-BASELINE_TAIL:])
-    return (
-        f"# Already failing on {default}\n\n"
-        f"Before tonight's changes, `{cmd}` fails on the default branch ({default}). These "
-        "failures are not yours: don't fix them, don't stop on them, and don't report them as "
-        "findings. Every other failure is.\n\n"
-        f"Its last {BASELINE_TAIL} lines:\n\n```\n{tail}\n```\n"
-    )
-
-
-def baseline_stop_text(default, cmd, setup, output):
-    """The night's stop when `cmd` (`setup` or not) fails on the default branch and the tests
-    run here decide merges: every ticket would run, then stop at its merge (#181)."""
-    tail = "\n".join(output.rstrip().splitlines()[-10:])
-    return (
-        f"{'setup' if setup else cmd} fails on {default}, before any ticket, and the tests run "
-        f"here decide merges: no ticket would merge. Fix it on {default} or change "
-        f"`setup`/`gates` (`night-flow config`). `{cmd}`, its last lines:\n{tail}"
-    )
-
-
-def baseline_line(top, default, cfg, workflows):
-    """`night-flow check`'s line when the tests run here decide merges (the `gates`, or the
-    repo's own test command with no CI): they run at start, not here, so check stays fast
-    (#112), and a failure there stops the night before any agent (#181). Else None."""
-    if not (cfg["gates"] or not (workflows or cfg["requiredChecks"])):
-        return None
-    if not (cfg["gates"] or test_command(top)):
-        return None  # no_ci_lines() stops it already
-    return (
-        f"the tests run on {default} at start; if they fail there, the night stops before any agent"
-    )
-
-
 GH_SIGNED_OUT = "gh isn't signed in to GitHub: run `gh auth login`"
 
 
@@ -355,18 +317,15 @@ def stop_lines(repo, base, tag, default, github=PLAIN, run_cmd=None):
 NO_WORKFLOW = "no CI in this repo (no GitHub Actions workflow)"
 
 
-def no_ci_lines(workflows, cfg, tests, why=NO_WORKFLOW):
-    """(stop, warning) for a repo with no CI on night PRs, `why` (#222): `tests` is
-    (commands, where from) of what would run here instead. Both None when the repo has CI."""
+def no_ci_stop(workflows, cfg, why=NO_WORKFLOW):
+    """The night's stop for a repo with no CI on night PRs, `why` (#222), or None when it has
+    CI: night-flow merges only what CI checked, and runs no tests here instead (#262)."""
     if workflows or cfg["requiredChecks"]:
-        return None, None
-    cmds, source = tests
-    if not cmds:  # every ticket would stop at its merge: none would land (#107)
-        return (
-            f"{why} and no test command found, so no PR would merge: night-flow never merges "
-            "untested code. Set one with `night-flow config set gates '[\"<test command>\"]'`"
-        ), None
-    return None, f"{why}: a PR merges after {', '.join(cmds)} ({source}) passes here"
+        return None
+    return (
+        f"{why}: add a workflow that runs on pull requests (`on: pull_request`); night-flow "
+        "merges only what CI checked"
+    )
 
 
 def night_pr_ci(workflows, base, default, run_cmd):
@@ -382,33 +341,31 @@ def night_pr_ci(workflows, base, default, run_cmd):
             [],
             (
                 f"no CI on night PRs (no workflow on {default} runs on pull requests into "
-                "night/** or on pushes to ticket/**; add `night/**` to your CI's pull_request "
-                "branches to have it check them)"
+                "night/** or on pushes to ticket/**)"
             ),
         )
     return workflows, names, NO_WORKFLOW
 
 
-Preflight = collections.namedtuple("Preflight", "stops warnings workflows no_ci machine ci_names")
+Preflight = collections.namedtuple("Preflight", "stops warnings workflows machine ci_names")
 
 
 def run_preflight(repo, day, default, cfg, methods, top, home, github=PLAIN, run_cmd=None):
     """The one check before a night (#112, #205): `night-flow check` prints it, and
     `night-flow start` prints it and exits on any stop. Return Preflight: the stops and the
-    warnings, one line each, the repo's CI workflow count, the no-CI warning (or None), and
-    `check`'s lines for the machine checks that passed (#206). With no stop it creates the
-    night's label and the stop label, so prep can add them to tickets."""
+    warnings, one line each, the repo's CI workflow count, and `check`'s lines for the
+    machine checks that passed (#206). With no stop it creates the night's label and the
+    stop label, so prep can add them to tickets."""
     base = f"night/{day}"
     stops = stop_lines(repo, base, f"night-start-{day}", default, github, run_cmd)
     if GH_SIGNED_OUT in stops:  # every check below asks GitHub
-        return Preflight(stops, [], 0, None, [], [])
+        return Preflight(stops, [], 0, [], [])
     try_run("git", "fetch", "origin")  # the default branch and the earlier night branches
     workflows, ci_names, why = night_pr_ci(ci_workflows(repo, github), base, default, run_cmd)
-    stop, no_ci = no_ci_lines(workflows, cfg, local_tests(cfg, top), why)
+    stop = no_ci_stop(workflows, cfg, why)
     stops += [stop] if stop else []
     warnings = warning_lines(run_cmd)
     warnings += unmerged_nights(default, base, github, run_cmd)
-    warnings += [no_ci] if no_ci else []
     if methods[0] != "rebase":
         warnings.append(f"rebase merging is off in this repo: night PRs merge with {methods[0]}")
     warnings += ignored_files(top, home, repo)
@@ -442,7 +399,7 @@ def run_preflight(repo, day, default, cfg, methods, top, home, github=PLAIN, run
     machine += filter(None, [token_line()])
     if not stops:
         night_labels(github, cfg["label"])
-    return Preflight(stops, warnings, workflows, no_ci, machine, ci_names)
+    return Preflight(stops, warnings, workflows, machine, ci_names)
 
 
 def night_labels(github, label):

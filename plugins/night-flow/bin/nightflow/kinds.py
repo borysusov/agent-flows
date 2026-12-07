@@ -87,12 +87,6 @@ GAPS = {  # kind -> Gap, in the order the report lists them
         "if the agent's own checks pass there, they don't run what CI runs.",
         "night-flow: the agent's checks miss what CI catches",
     ),
-    "gate": Gap(
-        "A gate failed after the agent said done",
-        "Run the gate on the agent's commit before the fix: if it fails, the agent didn't run "
-        "the gates before it answered.",
-        "night-flow: the agents run the gates before they say done",
-    ),
     "rebase": Gap(
         "Tickets conflicted on the night branch",
         "`gh pr diff <pr> --name-only` for the tickets that ran side by side: shared files mean "
@@ -108,8 +102,8 @@ GAPS = {  # kind -> Gap, in the order the report lists them
     "no-ci": Gap(
         "A PR got no CI checks",
         "Read the triggers in .github/workflows: does `pull_request` run for PRs into night/**, "
-        "or `push` for ticket/** branches? "
-        "Without it the night merges on the gates alone.",
+        "or `push` for ticket/** branches, with no `paths` filter that skips the change? "
+        "Without a check the ticket stops.",
         "night-flow: PRs into night branches get no CI",
     ),
     "slow-ci": Gap(

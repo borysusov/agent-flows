@@ -20,10 +20,9 @@ DEFAULTS = {
     "cap": 2,
     "model": "claude-opus-5-5",  # every agent's; the model-sonnet label: a ticket's on SONNET
     "maxBudgetUsd": 5,
-    "maxFixTries": 2,  # agent runs per problem on one ticket: a rebase conflict, red CI, a failed gate
+    "maxFixTries": 2,  # agent runs per problem on one ticket: a rebase conflict, red CI
     # None: every GitHub Actions check on the PR, and any a ruleset or branch protection requires
     "requiredChecks": None,
-    "gates": [],
     "setup": "",
     "copyFiles": [],  # git-ignored files (.env) copied from the checkout into each worktree
     "portEnv": ["PORT"],  # the variables that carry each ticket's own free port (#130)
@@ -43,6 +42,7 @@ DROPPED = {  # settings no longer read (#197), and what to do instead
     "assetsBranch": "a ticket's images stay in the night folder, linked from its report page",
     "calmCheck": "a solo ticket starts as soon as no other ticket is in flight",
     "calmWaitMinutes": "a solo ticket starts as soon as no other ticket is in flight",
+    "gates": "put the check in CI: a night merges only what CI checked (#262)",
 }
 
 
@@ -185,13 +185,7 @@ MERGE_TRIES = 3  # merge calls per head commit GitHub may refuse before the scri
 SLOW_CALL = 60  # seconds: a gh call that took longer waited out a rate limit, unwatched
 
 
-NO_CI_WAIT = 5 * 60  # seconds a PR may show no check at all before it counts as having no CI
-
-
-NO_CI_QUICK = 60  # the same, in a repo with no GitHub Actions workflow
-
-
-NO_TESTS_STOP = "no CI and no test command: won't merge untested"  # #107
+NO_CI_WAIT = 5 * 60  # seconds a PR may show no check at all before its ticket stops
 
 
 STALL_LIMIT = 12 * 60  # seconds a PR may sit with its checks done and nothing changing
@@ -219,7 +213,6 @@ HANDOFF = {
     "review-findings": "review-findings.md",  # the ticket review's findings, for the fix
     "protected-tests": "protected-tests.md",  # the test writer's lines, for the later agents
     "changed-tests": "changed-tests.md",  # existing tests the builder changed, for the review
-    "gate-log": "gate.log",  # a failed gate's output, for the fix agent
     "ci-log": "ci.log",  # failed CI logs, for the fix agent
 }
 
@@ -370,7 +363,7 @@ def _exec(cmd, cwd, shell, env=None):
         with GIT_LOCK:
             r = subprocess.run(cmd, check=False, cwd=cwd, capture_output=True, text=True, env=env)  # noqa: S603
     else:
-        # a gate or setup string from the owner's config runs through the shell on purpose
+        # a setup string from the owner's config runs through the shell on purpose
         r = subprocess.run(  # noqa: S603
             cmd, check=False, cwd=cwd, capture_output=True, text=True, shell=shell, env=env
         )
@@ -379,12 +372,12 @@ def _exec(cmd, cwd, shell, env=None):
     return r
 
 
-COMMAND_LIMIT = 30 * 60  # a gate, setup or test command is stopped after this (#223)
+COMMAND_LIMIT = 30 * 60  # a setup command is stopped after this (#223)
 KILLED_OUTPUT_WAIT = 5  # seconds to read what a stopped command wrote, then give up on the rest
 
 
 def run_command(cmd, cwd, env=None, limit=None, stopping=lambda: False):
-    """Run the shell command `cmd` (a gate, setup or test command from the config) in `cwd`
+    """Run the shell command `cmd` (the setup command from the config) in `cwd`
     with no stdin, so a test runner's watch mode can't wait for input (#223), `env` added to
     its environment (a None value takes a variable out), for at most `limit` seconds
     (COMMAND_LIMIT). Return (returncode, output); returncode None when it ran over. It runs
@@ -457,7 +450,7 @@ def run(*cmd, cwd=None, env=None):
 
 def try_run(*cmd, cwd=None, env=None):
     """Run a command; never throw. Return the result (.returncode, .stdout, .stderr).
-    One string argument (e.g. a gate from the config) runs through the shell."""
+    One string argument (e.g. `setup` from the config) runs through the shell."""
     shell = len(cmd) == 1
     return _exec(cmd[0] if shell else cmd, cwd, shell, env)
 
