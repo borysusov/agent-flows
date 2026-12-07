@@ -140,18 +140,22 @@ def protection_stops(repo, base, github=PLAIN):
     return out
 
 
-def pull_request_block(text):
-    """The `pull_request` trigger of a workflow file's text: None when it has none, "" when
-    it runs on every pull request, else the lines nested under it."""
+TICKET_BRANCH = "ticket/1-x"  # the shape of a ticket's branch, ticket/<n>-<slug>
+
+
+def trigger_block(text, event):
+    """The `event` trigger (pull_request, push) of a workflow file's text: None when it has
+    none, "" when it has no filter, else the lines nested under it."""
     on = re.search(r"^(?:on|\"on\"|'on'|true)\s*:(.*)$", text, re.M)
     if not on:
         return None
+    word = rf"\b{event}\b(?!_)"
     inline = on.group(1).split("#")[0].strip()
     if inline:  # on: pull_request, or on: [push, pull_request]
-        return "" if re.search(r"\bpull_request\b(?!_)", inline) else None
-    m = re.search(r"^(\s+)pull_request\s*(?::(.*))?$", text[on.end() :], re.M)
+        return "" if re.search(word, inline) else None
+    m = re.search(rf"^(\s+){event}\s*(?::(.*))?$", text[on.end() :], re.M)
     if not m:
-        m = re.search(r"^\s*-\s*pull_request\s*$", text[on.end() :], re.M)
+        m = re.search(rf"^\s*-\s*{event}\s*$", text[on.end() :], re.M)
         return "" if m else None
     if (m.group(2) or "").split("#")[0].strip() not in ("", "{}", "null"):
         return ""
@@ -184,31 +188,51 @@ def branch_list(block, key):
     return out
 
 
+def trigger_covers(text, event, branch):
+    """The `event` trigger of a workflow file's text runs for branch `branch`: the base of a
+    pull request, or the branch pushed to."""
+    block = trigger_block(text, event)
+    if block is None:
+        return False
+    only, ignore = branch_list(block, "branches"), branch_list(block, "branches-ignore")
+    if only is not None:
+        hit = [p for p in only if not p.startswith("!") and glob_match(p, branch)]
+        return bool(hit) and not any(glob_match(p[1:], branch) for p in only if p.startswith("!"))
+    if ignore is not None:
+        return not any(glob_match(p, branch) for p in ignore)
+    # a push filtered by tags alone runs on no branch
+    tags = ("tags", "tags-ignore")
+    return event != "push" or all(branch_list(block, k) is None for k in tags)
+
+
 def runs_on_night_prs(texts, base):
     """Some workflow among `texts` runs on a pull request into `base`."""
-    for text in texts:
-        block = pull_request_block(text)
-        if block is None:
-            continue
-        only, ignore = branch_list(block, "branches"), branch_list(block, "branches-ignore")
-        if only is not None:
-            hit = [p for p in only if not p.startswith("!") and glob_match(p, base)]
-            if hit and not any(glob_match(p[1:], base) for p in only if p.startswith("!")):
-                return True
-            continue
-        if ignore is not None and any(glob_match(p, base) for p in ignore):
-            continue
-        return True
-    return False
+    return any(trigger_covers(text, "pull_request", base) for text in texts)
+
+
+def ci_files(files, base):
+    """The names of the workflow `files` ((name, text) pairs) that count as CI on a night
+    (#238): their pull_request trigger covers PRs into `base`, or their push trigger covers
+    ticket branches, which run on every ticket push."""
+    return [
+        name
+        for name, text in files
+        if trigger_covers(text, "pull_request", base) or trigger_covers(text, "push", TICKET_BRANCH)
+    ]
 
 
 def workflow_texts(ref, show):
-    """The workflow files' texts on `ref`, read through `show` (a git command's output)."""
+    """The workflow files on `ref` as (file name, text) pairs, read through `show` (a git
+    command's output)."""
     try:
         names = show("git", "ls-tree", "--name-only", ref, ".github/workflows/").split()
     except RuntimeError:
         return []
-    return [show("git", "show", f"{ref}:{n}") for n in names if n.endswith((".yml", ".yaml"))]
+    return [
+        (n.rsplit("/", 1)[-1], show("git", "show", f"{ref}:{n}"))
+        for n in names
+        if n.endswith((".yml", ".yaml"))
+    ]
 
 
 def assigned_elsewhere(issues, me):
@@ -346,19 +370,26 @@ def no_ci_lines(workflows, cfg, tests, why=NO_WORKFLOW):
 
 
 def night_pr_ci(workflows, base, default, run_cmd):
-    """(workflows that count, why there is no CI): a repo whose workflows on `default` all
-    skip pull requests into `base` has no CI on night PRs, like a repo with none (#222).
-    Workflows that can't be read count."""
-    texts = workflow_texts(f"origin/{default}", run_cmd) if workflows else []
-    if texts and not runs_on_night_prs(texts, base):
-        return 0, (
-            f"no CI on night PRs (no workflow on {default} runs on pull requests into "
-            "night/**; add `night/**` to your CI's pull_request branches to have it check them)"
+    """(workflows that count, their file names, why there is no CI): a repo whose workflows
+    on `default` all skip pull requests into `base` and pushes to ticket branches has no CI
+    on night PRs, like a repo with none (#222, #238). Workflows that can't be read count, with
+    no names."""
+    files = workflow_texts(f"origin/{default}", run_cmd) if workflows else []
+    names = ci_files(files, base)
+    if files and not names:
+        return (
+            0,
+            [],
+            (
+                f"no CI on night PRs (no workflow on {default} runs on pull requests into "
+                "night/** or on pushes to ticket/**; add `night/**` to your CI's pull_request "
+                "branches to have it check them)"
+            ),
         )
-    return workflows, NO_WORKFLOW
+    return workflows, names, NO_WORKFLOW
 
 
-Preflight = collections.namedtuple("Preflight", "stops warnings workflows no_ci machine")
+Preflight = collections.namedtuple("Preflight", "stops warnings workflows no_ci machine ci_names")
 
 
 def run_preflight(repo, day, default, cfg, methods, top, home, github=PLAIN, run_cmd=None):
@@ -370,9 +401,9 @@ def run_preflight(repo, day, default, cfg, methods, top, home, github=PLAIN, run
     base = f"night/{day}"
     stops = stop_lines(repo, base, f"night-start-{day}", default, github, run_cmd)
     if GH_SIGNED_OUT in stops:  # every check below asks GitHub
-        return Preflight(stops, [], 0, None, [])
+        return Preflight(stops, [], 0, None, [], [])
     try_run("git", "fetch", "origin")  # the default branch and the earlier night branches
-    workflows, why = night_pr_ci(ci_workflows(repo, github), base, default, run_cmd)
+    workflows, ci_names, why = night_pr_ci(ci_workflows(repo, github), base, default, run_cmd)
     stop, no_ci = no_ci_lines(workflows, cfg, local_tests(cfg, top), why)
     stops += [stop] if stop else []
     warnings = warning_lines(run_cmd)
@@ -404,12 +435,14 @@ def run_preflight(repo, day, default, cfg, methods, top, home, github=PLAIN, run
         warnings.append(short)
     else:
         machine.insert(0, "short command: `night-flow` runs in your terminal")
-    if workflows:
+    if ci_names:
+        machine.append(f"CI: {', '.join(ci_names)}")
+    elif workflows:
         machine.append(f"CI: {workflows} GitHub Actions workflow{'s' if workflows > 1 else ''}")
     machine += filter(None, [token_line()])
     if not stops:
         night_labels(github, cfg["label"])
-    return Preflight(stops, warnings, workflows, no_ci, machine)
+    return Preflight(stops, warnings, workflows, no_ci, machine, ci_names)
 
 
 def night_labels(github, label):

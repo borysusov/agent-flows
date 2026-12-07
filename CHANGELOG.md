@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.7.3
+
+- A workflow whose `push` trigger covers `ticket/**` branches (no `branches` filter, or one that matches, and no `branches-ignore` that excludes them) counts as CI, like one whose `pull_request` trigger covers PRs into `night/**`; `check` and `start` name the workflows that count (#238).
+
 ## 0.7.2
 
 - A ticket's build agent runs the acceptance checks and the fast tests near its change, plus any named check CI can't run; e2e and the full suite are left to CI (#258).

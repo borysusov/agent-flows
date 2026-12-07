@@ -5299,7 +5299,8 @@ class FreshRepo(RepoAndHome):
         self.assertIn(nf.ATTRIBUTION, body)  # the PR body night-flow opened ends signed (#119)
         self.assertFalse(any("--auto" in c or "--method" in c for c in calls), calls)
         self.assertEqual(sorted(x.name for x in self.top.iterdir()), ["package-lock.json"])
-        self.assertEqual(self.logged, [f"#1 PR {self.PR}"])
+        shipped = [x for x in self.logged if not x.startswith("CI: ")]  # #238: start names CI
+        self.assertEqual(shipped, [f"#1 PR {self.PR}"])
 
     def test_the_laptop_warning_alone_is_no_gap(self):
         # #227: it is advice for the owner before the night, not something that went wrong
@@ -6792,7 +6793,10 @@ class PreFlight(unittest.TestCase):
         with (
             mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "x"}),
             patch_all("awake_problem", lambda *a: "nothing keeps this machine awake tonight"),
-            patch_all("workflow_texts", lambda ref, show: ["on:\n  push:\n    branches: [main]\n"]),
+            patch_all(
+                "workflow_texts",
+                lambda ref, show: [("ci.yml", "on:\n  push:\n    branches: [main]\n")],
+            ),
         ):
             n.preflight()
         self.assertEqual(len(n.warned), 3, n.warned)
@@ -6805,7 +6809,7 @@ class PreFlight(unittest.TestCase):
     def test_ci_only_on_prs_into_main_takes_the_no_ci_path(self):
         # #222: a workflow exists, but none runs on a PR into night/**: the tests here decide
         n = self.night()
-        with patch_all("workflow_texts", lambda ref, show: [self.MAIN_ONLY]):
+        with patch_all("workflow_texts", lambda ref, show: [("ci.yml", self.MAIN_ONLY)]):
             n.preflight()
         self.assertFalse(n.ci)
         self.assertEqual(n.no_ci_wait, nf.NO_CI_QUICK)
@@ -6834,6 +6838,47 @@ class PreFlight(unittest.TestCase):
             self.assertTrue(nf.runs_on_night_prs([text], base), text)
         for text in no:
             self.assertFalse(nf.runs_on_night_prs([text], base), text)
+
+    def test_which_workflows_count_as_ci(self):
+        # #238: a push trigger that covers ticket/** branches runs on every ticket push
+        base = "night/2026-12-06"
+        yes = [
+            "on: push\n",
+            "on: [push]\n",
+            "on:\n  - push\n",
+            "on:\n  push:\n",
+            "on:\n  push:\n    branches: ['**']\n",
+            "on:\n  push:\n    branches: ['ticket/**']\n",
+            "on:\n  push:\n    branches:\n      - main\n      - 'ticket/*'\n",
+            "on:\n  push:\n    branches-ignore: [main]\n",
+            "on:\n  push:\n    paths: ['src/**']\n",
+            "on:\n  pull_request:\n    branches: ['night/**']\n",
+        ]
+        no = [
+            "on:\n  push:\n    branches: [main]\n",
+            "on:\n  push:\n    branches-ignore: ['ticket/**']\n",
+            "on:\n  push:\n    branches: ['**', '!ticket/**']\n",
+            "on:\n  push:\n    tags: ['v*']\n",
+            "on:\n  pull_request:\n    branches: [main]\n",
+            "on: workflow_dispatch\n",
+        ]
+        for text in yes:
+            self.assertEqual(nf.ci_files([("ci.yml", text)], base), ["ci.yml"], text)
+        for text in no:
+            self.assertEqual(nf.ci_files([("ci.yml", text)], base), [], text)
+
+    def test_start_counts_a_push_workflow_as_ci_and_names_it(self):
+        # #238: on: push runs on each ticket branch: no no-CI path; start names what counts
+        n = self.night()
+        files = [("main.yml", self.MAIN_ONLY), ("push.yml", "on: push\n")]
+        logged = []
+        n.log = lambda msg, *a, **k: logged.append(msg)
+        with patch_all("workflow_texts", lambda ref, show: files):
+            n.preflight()
+        self.assertTrue(n.ci)
+        self.assertEqual(n.no_ci_wait, nf.NO_CI_WAIT)
+        self.assertFalse([x for x in n.warned if "no CI" in x], n.warned)
+        self.assertIn("CI: push.yml", logged)
 
     def test_tickets_assigned_to_someone_else_warn_and_the_night_goes_on(self):
         issues = [
@@ -6985,7 +7030,7 @@ class PreFlight(unittest.TestCase):
         # #222: CI only on PRs into main, no gates, no test command: no PR could merge
         case = self.same_repo({}, [], False)
         main_only = "on:\n  pull_request:\n    branches: [main]\n"
-        with patch_all("workflow_texts", lambda ref, show: [main_only]):
+        with patch_all("workflow_texts", lambda ref, show: [("ci.yml", main_only)]):
             checked = self.check_lines(*case)
             started, went_on = self.start_lines(*case)
         self.assertFalse(went_on)
@@ -7070,6 +7115,22 @@ class PreFlight(unittest.TestCase):
         self.assertIn(
             "token: CLAUDE_CODE_OAUTH_TOKEN is set, so a long night stays signed in", lines
         )
+
+    def test_check_names_the_workflows_that_count_as_ci(self):
+        # #238: which workflow files run on a ticket push or a night PR
+        files = [
+            ("ci.yml", "on:\n  push:\n    branches: ['ticket/**']\n"),
+            ("deploy.yml", "on:\n  push:\n    branches: [main]\n"),
+            ("pr.yml", "on: pull_request\n"),
+        ]
+        with patch_all("workflow_texts", lambda ref, show: files):
+            _, lines, _ = self.machine()
+        self.assertIn("CI: ci.yml, pr.yml", lines)
+        self.assertFalse([x for x in lines if "no CI" in x], lines)
+        with patch_all("workflow_texts", lambda ref, show: files[1:2]):
+            _, lines, _ = self.machine()
+        self.assertFalse([x for x in lines if x.startswith("CI: ")], lines)
+        self.assertTrue([x for x in lines if x.startswith("WARNING: no CI on night PRs")], lines)
 
     def test_each_machine_problem_says_what_to_do(self):
         _, lines, _ = self.machine(installed=False)
