@@ -735,6 +735,7 @@ def fix_night(cap=nf.CAP, **cfg):
     n.date, n.base = "2026-12-06", "night/2026-12-06"
     n.log = lambda msg, *a, **k: None
     n.gate_fixes, n.stopping = {}, False
+    n.state = Path(tempfile.mkdtemp())
     return n
 
 
@@ -7436,6 +7437,44 @@ class FollowUps(unittest.TestCase):
             [(f["ticket"], f["role"], f["title"]) for f in nf.read_night(n.state).follow],
             [(3, "build", "Fix A"), ("night", "night-review", "Fix B")],
         )
+
+    def test_a_follow_up_a_later_fix_resolved_is_not_listed_as_open(self):
+        """#249: a later run sees the open follow-ups in .night-flow/follow-ups.md and names in
+        `resolved` those its change addressed; the report no longer lists them."""
+        state = night_state({"3": {"title": "a"}})
+        n = types.SimpleNamespace(claude=None, broken=None, lock=threading.Lock(), state=state)
+        wt = Path(tempfile.mkdtemp())
+        seen = []
+
+        def run_role(claude, role, t, wt, prompt, **kw):
+            md = wt / nf.handoff("follow-ups")
+            seen.append(md.read_text() if md.exists() else None)
+            return answers.pop(0)
+
+        answers = [
+            nf.Outcome(
+                self.answer(
+                    {"title": "Add a test for parse", "why": "untested"},
+                    {"title": "Rename the config key", "why": "confusing"},
+                ),
+                None,
+            ),
+            nf.Outcome({**self.answer(), "resolved": ["add a test for parse."]}, None),
+        ]
+        with patch_all("run_role", side_effect=run_role):
+            nf.Night.role(n, "build", 3, wt, "prompt")
+            nf.Night.role(n, "fix", "night", wt, "prompt")
+        self.assertIsNone(seen[0])  # nothing open yet: no file
+        self.assertIn("Add a test for parse (#3): untested", seen[1])
+        self.assertIn("Rename the config key (#3)", seen[1])
+        report = nf.render_report(state)
+        self.assertIn("## Follow-ups (1)", report)
+        self.assertIn("- Rename the config key (#3): confusing\n", report)
+        self.assertNotIn("Add a test for parse", report)
+        resolved = nf.STATUS_SCHEMA["properties"]["resolved"]
+        self.assertEqual(resolved["items"], {"type": "string"})
+        self.assertNotIn("resolved", nf.STATUS_SCHEMA["required"])
+        self.assertIn("`resolved`", nf.NIGHT_RULES)
 
     def test_the_end_box_shows_a_few_and_counts_the_rest(self):
         b = fake_board()._replace(tickets=())

@@ -16,6 +16,7 @@ from .core import (
     NightStop,
     Stopped,
     clock,
+    handoff,
     now,
     pause,
     role,
@@ -23,7 +24,7 @@ from .core import (
     write_json,
 )
 from .kinds import Reason
-from .nightfiles import FOLLOW_UPS, follow_ups
+from .nightfiles import FOLLOW_UPS, follow_up_line, follow_ups, merged_follow_ups, resolved
 from .workspace import (
     RUN_MARK,
     setup_env,
@@ -44,14 +45,22 @@ class AgentsMixin:
     def role(self, role, n, wt, prompt, **kw):
         """One agent run for `role`, checked as run_role() says; return Outcome. The
         follow-ups in its answer are kept for the report (#118)."""
+        path = self.state / FOLLOW_UPS
+        md = wt / handoff("follow-ups")
+        with self.lock:
+            open_ = merged_follow_ups(json.loads(path.read_text()) if path.exists() else [])
+        if open_:  # the agent names in `resolved` those its change addressed (#249)
+            md.parent.mkdir(parents=True, exist_ok=True)
+            md.write_text("".join(f"- {follow_up_line(f)}\n" for f in open_))
+        elif md.exists():
+            md.unlink()
         outcome = run_role(self.claude, role, n, wt, prompt, guard=self.broken, **kw)
-        found = follow_ups(outcome.answer)
+        found = [{"ticket": n, "role": role, "resolved": t} for t in resolved(outcome.answer)]
+        found += [{"ticket": n, "role": role, **f} for f in follow_ups(outcome.answer)]
         if found:
             with self.lock:
-                path = self.state / FOLLOW_UPS
                 kept = json.loads(path.read_text()) if path.exists() else []
-                kept += [{"ticket": n, "role": role, **f} for f in found]
-                write_json(path, kept)
+                write_json(path, kept + found)
         return outcome
 
     def wait_for_usage(self, label, at):

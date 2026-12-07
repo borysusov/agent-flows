@@ -37,17 +37,31 @@ def follow_ups(answer):
     return out
 
 
+def follow_up_key(title):
+    """A follow-up's title with case, spaces and end punctuation aside."""
+    return re.sub(r"[\s.:;!]+$", "", " ".join(title.lower().split()))
+
+
 def merged_follow_ups(found):
-    """Follow-ups from every agent, the same title (case, spaces and end punctuation aside)
-    once: [{title, why, tickets}], in the order first found."""
+    """The open follow-ups from every agent, the same title once: [{title, why, tickets}], in
+    the order first found. One a later run named in `resolved` is left out (#249)."""
     merged = {}
     for f in found:
-        key = re.sub(r"[\s.:;!]+$", "", " ".join(f["title"].lower().split()))
+        if "resolved" in f:
+            merged.pop(follow_up_key(f["resolved"]), None)
+            continue
+        key = follow_up_key(f["title"])
         m = merged.setdefault(key, {"title": f["title"], "why": f["why"], "tickets": []})
         if f["ticket"] not in m["tickets"]:
             m["tickets"].append(f["ticket"])
         m["why"] = m["why"] or f["why"]
     return list(merged.values())
+
+
+def resolved(answer):
+    """The follow-up titles an agent's answer says its change addressed (#249)."""
+    items = (answer or {}).get("resolved") if isinstance(answer, dict) else None
+    return [x for x in items if isinstance(x, str) and x.strip()] if isinstance(items, list) else []
 
 
 def follow_up_line(f):

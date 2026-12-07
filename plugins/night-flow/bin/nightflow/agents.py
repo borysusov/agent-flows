@@ -45,7 +45,8 @@ cleanup step (`rm`, `kill`) as a command of its own, never chained with `&&` or 
 - Worth doing but outside your task (a bug in code it doesn't touch, a missing test \
 elsewhere, a cleanup)? Don't do it, and don't make it a finding: put it in `followUps`, each \
 with `title` (a short issue title) and `why` (one line). The morning review offers to file \
-each one."""
+each one. If your commits addressed one listed in `.night-flow/follow-ups.md`, put its title \
+in `resolved`."""
 
 
 def agent_cmd(cfg, prompt, kind, wt, schema=STATUS_SCHEMA):
