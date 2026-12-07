@@ -349,6 +349,24 @@ METHOD_REFUSED = re.compile(
 MOVED = re.compile(r"(head|base) branch was modified", re.I)
 
 
+# GitHub refusing a merge because the PR conflicts, before it says so on the PR (#196): a
+# conflict, so the ticket rebases
+UNMERGEABLE = re.compile(r"is not mergeable|merge commit cannot be cleanly created", re.I)
+
+
+def clip(text, limit=300):
+    """The end of `text` in at most `limit` characters, cut at a word or line boundary and
+    marked with "…" (#196); one word longer than that is cut where it must be."""
+    if len(text) <= limit:
+        return text
+    cut = text[len(text) - limit + 1 :]
+    if not text[-len(cut) - 1].isspace():
+        space = re.search(r"\s", cut)
+        if space:
+            cut = cut[space.end() :]
+    return "…" + cut.lstrip()
+
+
 TRANSIENT = re.compile(
     r"HTTP 5\d\d|timeout|timed out|connection (reset|refused)|could not resolve|no such host"
     r"|unexpected EOF|TLS handshake|network is unreachable|broken pipe",

@@ -11,6 +11,7 @@ from .core import (
     NO_CI_WAIT,
     SLOW_CALL,
     STALL_LIMIT,
+    UNMERGEABLE,
     pr_number,
 )
 from .github import pr_checks
@@ -119,8 +120,11 @@ def timed_out(pr):
 
 def merge_result(state, refused, pr):
     """After a merge call: GitHub's refusal, if any, decides. A head or base that moved under
-    it waits for the next look; any other rule GitHub enforces stops (waiting won't help)."""
+    it waits for the next look; a PR GitHub calls not mergeable conflicts, so it rebases
+    (#196); any other rule GitHub enforces stops (waiting won't help)."""
     s = dict(state, refused=refused or state["refused"])
+    if refused and UNMERGEABLE.search(refused):
+        return s, ("done", "conflict", None)
     if refused and not MOVED.search(refused):
         return s, (
             "done",

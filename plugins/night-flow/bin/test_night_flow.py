@@ -4657,6 +4657,145 @@ class ShipLimits(unittest.TestCase):
         self.assertIsNone(nf.MergeMethods(["merge"]).refused("merge"))
 
 
+class NotMergeable(unittest.TestCase):
+    """#196: two tickets finish close together; the second one's merge call runs before GitHub
+    marks its PR as conflicting, and GitHub refuses it as not mergeable. That is a conflict:
+    the ticket rebases within its rebase budget, it doesn't stop as unmerged."""
+
+    PR = "https://github.com/o/r/pull/7"
+    REFUSED = (
+        "Pull request https://github.com/o/r/pull/7 is not mergeable: "
+        "the merge commit cannot be cleanly created."
+    )
+
+    def night(self, **cfg):
+        n = fix_night(**cfg)
+        n.state = Path(tempfile.mkdtemp())
+        n.view = nf.View(live=False)
+        n.rebase = mock.Mock(return_value=None)
+        n.note = mock.Mock()
+        return n
+
+    def ship_with_ci(self, refusals):
+        """A green PR with CI; GitHub refuses its first `refusals` merges as not mergeable."""
+        n = self.night(requiredChecks=["test"])
+        t, merged, tries = [0.0], [], [0]
+        view = {
+            "state": "OPEN",
+            "mergeStateStatus": "BLOCKED",
+            "headRefOid": "abc1234",
+            "statusCheckRollup": [GREEN],
+        }
+
+        def gh(*a, **k):
+            if a[:2] == ("pr", "merge"):
+                tries[0] += 1
+                if tries[0] <= refusals:
+                    raise RuntimeError(f"gh pr merge failed: {self.REFUSED}")
+                merged.append(a)
+                return ""
+            return self.PR
+
+        with (
+            patch_all("run", lambda *c, cwd=None: "abc1234"),
+            patch_all("try_run", mock.Mock()),
+            patch_all("close_worktree", lambda *a: None),
+            patch_all("gh", gh),
+            patch_all("gh_json", lambda *a, **k: dict(view, state="MERGED" if merged else "OPEN")),
+            patch_all("clock", lambda: t[0]),
+            patch_all("pause", lambda s: t.__setitem__(0, t[0] + s)),
+        ):
+            pr, reason = n.ship(1, Path("."), "ticket/1-x", "t", "b", [], lambda pr: None)
+        return n, pr, reason, tries[0]
+
+    def test_ci_a_not_mergeable_refusal_rebases_then_merges(self):
+        n, _, reason, tries = self.ship_with_ci(refusals=1)
+        self.assertIsNone(reason)
+        self.assertEqual(tries, 2)
+        self.assertEqual(n.rebase.call_count, 2)  # the first push's, then the conflict's
+        self.assertEqual(n.budget(Path(".")).attempt("rebase"), "1/2")
+
+    def test_ci_a_refusal_that_keeps_coming_stops_with_the_rebase_budget(self):
+        _, pr, reason, tries = self.ship_with_ci(refusals=99)
+        self.assertEqual(reason.kind, "rebase")
+        self.assertIn(f"{pr} still conflicts with night/2026-12-06 after 2 tries", reason)
+        self.assertEqual(tries, 3)
+
+    def test_merge_result_takes_it_as_a_conflict(self):
+        _, action = nf.merge_result(nf.wait_start(0), self.REFUSED, self.PR)
+        self.assertEqual(action, ("done", "conflict", None))
+        _, action = nf.merge_result(nf.wait_start(0), "Required approving review", self.PR)
+        self.assertEqual(action[:2], ("done", "stop"))
+        self.assertEqual(action[2].kind, "unmerged")
+
+    def ship_no_ci(self, merges):
+        n = self.night()
+        n.results, n.lock = {}, threading.Lock()
+        n.local_tests = lambda wt: (["make test"], "gates")
+        n.gates_fixed = mock.Mock(return_value=None)
+        n.merge = mock.Mock(side_effect=merges)
+        n.wait = mock.Mock(return_value=("no-ci", "abc"))
+        n.github = mock.Mock()
+        n.github.gh = mock.Mock(return_value=self.PR)
+        with (
+            patch_all("run", mock.Mock(return_value="abc")),
+            patch_all("try_run", mock.Mock()),
+            patch_all("close_worktree", lambda *a: None),
+            patch_all("pause", lambda s: None),
+        ):
+            pr, reason = n.ship(1, Path("."), "ticket/1-x", "t", "b", [], lambda pr: None)
+        return n, pr, reason
+
+    def test_no_ci_a_not_mergeable_refusal_rebases_then_merges(self):
+        n, _, reason = self.ship_no_ci([self.REFUSED, None])
+        self.assertIsNone(reason)
+        self.assertEqual(n.merge.call_count, 2)
+        self.assertEqual(n.rebase.call_count, 2)
+
+    def test_no_ci_a_refusal_that_keeps_coming_stops_with_the_rebase_budget(self):
+        n, pr, reason = self.ship_no_ci([self.REFUSED] * 9)
+        self.assertEqual(reason.kind, "rebase")
+        self.assertIn(f"{pr} still conflicts with night/2026-12-06 after 2 tries", reason)
+        self.assertEqual(n.merge.call_count, 3)
+
+    def test_a_long_refusal_keeps_whole_words(self):
+        n = fix_night()
+        n.methods = ["rebase"]
+        words = " ".join(f"word{i}" for i in range(200))
+        n.github = mock.Mock()
+        n.github.gh = mock.Mock(side_effect=RuntimeError(f"gh pr merge failed: {words}"))
+        error = n.merge(self.PR, "abc")
+        self.assertLessEqual(len(error), 300)
+        self.assertTrue(error.startswith("…word"), error)
+        self.assertTrue(error.endswith("word199"))
+        self.assertTrue(set(error[1:].split()) <= set(words.split()))
+
+
+class Clip(unittest.TestCase):
+    """#196: a long text cut for a reason keeps its end, from a word or line boundary on."""
+
+    def test_short_text_is_kept(self):
+        self.assertEqual(nf.clip("a short reason"), "a short reason")
+
+    def test_a_cut_starts_at_a_whole_word_and_is_marked(self):
+        self.assertEqual(nf.clip("alpha beta gamma delta", 12), "…gamma delta")
+        self.assertEqual(nf.clip("alpha beta\ngamma delta", 13), "…gamma delta")
+        self.assertEqual(nf.clip("alpha beta gamma delta", 11), "…delta")
+
+    def test_one_long_word_is_cut_where_it_must(self):
+        self.assertEqual(nf.clip("x" * 20, 5), "…xxxx")
+
+    def test_a_crash_reason_keeps_whole_words(self):
+        n = fix_night()
+        n.state, n.lock = Path(tempfile.mkdtemp()), threading.Lock()
+        n.halt = lambda: (None, [])
+        n.stop_night, n.finish = mock.Mock(), mock.Mock()
+        n.crashed(RuntimeError(" ".join(f"word{i}" for i in range(200))))
+        reason = n.stop_night.call_args.args[0]
+        self.assertIn("unexpected error: …word", reason)
+        self.assertNotIn("error: ord", reason)
+
+
 class MachineWhileCi(unittest.TestCase):
     """#115: a ticket whose PR waits on CI frees its slot; its fix waits for the machine."""
 

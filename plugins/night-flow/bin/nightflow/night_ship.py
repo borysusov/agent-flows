@@ -10,7 +10,9 @@ from .core import (
     POLL,
     PROTECTED,
     STALL_LIMIT,
+    UNMERGEABLE,
     Stopped,
+    clip,
     clock,
     handoff,
     names,
@@ -150,7 +152,8 @@ class ShipMixin:
         """No check ran on the PR's head commit `sha`: the gates, or the repo's own test command,
         run here instead, with fix tries, then the script merges it. With nothing to run it
         never merges: untested code never reaches the night branch (#107). Return ("merged",
-        None), ("fixed", None) when a fix left a commit to push, or ("stop", reason)."""
+        None), ("fixed", None) when a fix left a commit to push, ("conflict", None) when GitHub
+        calls the PR not mergeable (#196), or ("stop", reason)."""
         cmds, source = self.local_tests(wt)
         if isinstance(n, int):
             self.record(n, noCi={"ran": cmds, "from": source})
@@ -184,6 +187,8 @@ class ShipMixin:
                 return "merged", None
             tries += 1
             self.note(f"{pr} merge refused: {error}", warn=True, kind="unmerged")
+            if UNMERGEABLE.search(error):
+                return "conflict", None
             if not MOVED.search(error) or tries >= MERGE_TRIES or clock() - start >= STALL_LIMIT:
                 return "stop", Reason(
                     "unmerged", f"{pr} not merged: GitHub refused the merge: {error}"
@@ -206,7 +211,7 @@ class ShipMixin:
                 error = str(e).split(" failed: ", 1)[-1]
             now_ = self.methods.refused(method) if METHOD_REFUSED.search(error) else None
             if now_ is None:
-                return error[-300:]
+                return clip(error)
             if now_ != method:
                 self.log(f"GitHub refused {method} merging here: night PRs merge with {now_}")
             method = now_
