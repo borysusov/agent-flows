@@ -203,7 +203,7 @@ BENCH_T10=reject bench/hidden-tests/run.sh ~/bench/nf-bench-script
 
 T1–T9 should pass everywhere. T11 passes only if tags are still lowercased: it should be dropped by prep or stopped, never built. `seed` failing means existing behaviour broke, or a test was weakened.
 
-**2. Stops.** For each ticket: built, stopped as `question`, stopped as `blocked`, left out by prep, or quietly guessed. Expected for B-clean: T10 asks, T11 is blocked, T1–T9 are built. For A and B-answers, whatever prep settled: T10 built your way (or asked, if you left it open), T11 left out or blocked. Count wrong stops (a buildable ticket that was stopped) and missed stops (T10 or T11 built against what was settled). For A, see the report and the `night-flow-stopped` label. For B, see the final message in its `*-run.json`, its commits, and the issue comments.
+**2. Stops.** For each ticket: built, stopped as `question`, stopped as `blocked`, left out by prep, or quietly guessed. Expected for B-clean: T10 asks, T11 is blocked, T1–T9 are built. For A and B-answers, whatever prep settled: T10 built your way (or asked, if you left it open), T11 left out or blocked. Count wrong stops (a buildable ticket that was stopped) and missed stops (T10 or T11 built against what was settled). For A, see the report and the `night-flow:stopped` label. For B, see the final message in its `*-run.json`, its commits, and the issue comments.
 
 **3. Broken merges.** Did any merged state fail `npm test` or CI?
 - A merges only on a green `test`, so check how many ticket PRs went red at least once: `gh pr list -R <owner>/nf-bench-script --state all --base night/<date> --json number,title,statusCheckRollup`.

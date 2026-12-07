@@ -157,7 +157,8 @@ FIX_SCHEMA = with_fields(
 POLL = int(os.environ.get("NIGHT_FLOW_POLL", "10"))
 
 
-STOP_LABEL = "night-flow-stopped"  # own label, so it never mixes with a repo's needs-human
+STOP_LABEL = "night-flow:stopped"  # own label, so it never mixes with a repo's needs-human
+OLD_STOP_LABEL = "night-flow-stopped"  # its old name: a night moves issues off it (#228)
 
 
 SOLO = "night-flow:solo"  # set by prep: the ticket runs with no other ticket beside it
