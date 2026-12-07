@@ -5,8 +5,6 @@ import collections
 import os
 import re
 import shutil
-import signal
-import subprocess
 import sys
 
 from .agents import claude_signed_in
@@ -231,31 +229,6 @@ def awake_problem(platform=sys.platform, which=shutil.which):
         if platform != "darwin"
         else "caffeinate isn't on this Mac's PATH: nothing keeps it awake tonight"
     )
-
-
-def timed_run(cmd, cwd, limit, env=None):
-    """Run the shell command `cmd` (a gate or setup from the config) for at most `limit`
-    seconds, `env` added to its environment (a None value takes a variable out). Return
-    (returncode, output); returncode None when it was cut off, after the command and every
-    process it started were stopped."""
-    env = {k: v for k, v in {**os.environ, **(env or {})}.items() if v is not None}
-    p = subprocess.Popen(  # noqa: S602  a test command from the config runs through the shell
-        cmd,
-        env=env,
-        shell=True,
-        cwd=cwd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        start_new_session=True,
-    )
-    try:
-        out, _ = p.communicate(timeout=limit)
-        return p.returncode, out
-    except subprocess.TimeoutExpired:
-        os.killpg(p.pid, signal.SIGKILL)
-        out, _ = p.communicate()
-        return None, out
 
 
 def already_failing_md(default, cmd, output):

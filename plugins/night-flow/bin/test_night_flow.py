@@ -630,16 +630,17 @@ class ReviewFix(unittest.TestCase):
         if fix_review:
             n.fix_review = mock.Mock()
 
-        def try_run(*cmd, cwd=None, env=None):
-            if cmd == ("npm ci",):
+        def run_command(cmd, cwd, env=None, limit=None, stopping=None):
+            if cmd == "npm ci":
                 n.events.append(("setup", cwd))
-                return mock.Mock(returncode=setup_code, stdout="", stderr="npm ERR! 404")
-            return mock.Mock(returncode=0)
+                return setup_code, "npm ERR! 404"
+            return 0, ""
 
         issue = {"number": 3, "title": "t3", "body": "", "comments": [], "parent": None}
         with (
             patch_all("run", fake_git),
-            patch_all("try_run", try_run),
+            patch_all("try_run", mock.Mock(return_value=mock.Mock(returncode=0))),
+            patch_all("run_command", run_command),
             patch_all("gh_json", lambda *a, **k: issue),
         ):
             n.review()
@@ -685,11 +686,11 @@ class ReviewFix(unittest.TestCase):
         n = self.night()
         n.cfg["setup"] = "npm ci"
         n.claude.side_effect = nf.TicketStop("review agent run hit maxBudgetUsd ($5)")
-        failed = mock.Mock(return_value=mock.Mock(returncode=1, stdout="", stderr="npm ERR! 404"))
         issue = {"number": 3, "title": "t3", "body": "", "comments": [], "parent": None}
         with (
             patch_all("run", fake_git),
-            patch_all("try_run", failed),
+            patch_all("try_run", mock.Mock()),
+            patch_all("run_command", lambda *a, **k: (1, "npm ERR! 404")),
             patch_all("gh_json", lambda *a, **k: issue),
         ):
             n.review()
@@ -1312,8 +1313,8 @@ class CiAndGateTries(unittest.TestCase):
         n.fix = mock.Mock(return_value=None)
         wt = Path(tempfile.mkdtemp())
         (wt / ".night-flow").mkdir()
-        rs = [mock.Mock(returncode=rc, stdout="out", stderr="") for rc in gate_results]
-        with patch_all("try_run", mock.Mock(side_effect=rs)):
+        rs = [(rc, "out") for rc in gate_results]
+        with patch_all("run_command", mock.Mock(side_effect=rs)):
             return n, n.gates_fixed(1, wt, {"t.js": [["x"]]})
 
     def test_the_gate_budget_is_per_ticket_not_per_check(self):
@@ -1322,8 +1323,8 @@ class CiAndGateTries(unittest.TestCase):
         n.fix = mock.Mock(return_value=None)
         wt = Path(tempfile.mkdtemp())
         (wt / ".night-flow").mkdir()
-        rs = [mock.Mock(returncode=rc, stdout="out", stderr="") for rc in (1, 0, 1, 1)]
-        with patch_all("try_run", mock.Mock(side_effect=rs)):
+        rs = [(rc, "out") for rc in (1, 0, 1, 1)]
+        with patch_all("run_command", mock.Mock(side_effect=rs)):
             self.assertIsNone(n.gates_fixed(1, wt, {"t.js": [["x"]]}))  # one fix used
             reason = n.gates_fixed(1, wt, {"t.js": [["x"]]})  # after a CI fix: one left
         self.assertEqual(n.fix.call_count, 2)
@@ -5300,6 +5301,57 @@ class NeverUntested(GhClock):
         ):
             n.preflight()
         self.assertIn("no test command found, so no PR would merge", str(e.exception))
+
+
+class CommandsCantHang(GhClock):
+    """#223: a gate, setup or test command runs with no stdin, CI=1 and a 30-minute limit, so a
+    test runner in watch mode can't hold the night: one that runs over stops only its ticket."""
+
+    def setUp(self):
+        super().setUp()
+        self.wt = Path(tempfile.mkdtemp())
+        self.n.fix = mock.Mock(return_value=None)
+        self.n.cfg["maxFixTries"] = 1
+
+    def test_a_gate_that_never_ends_stops_its_ticket_without_a_fix(self):
+        self.assertEqual(nf.COMMAND_LIMIT, 30 * 60)
+        self.n.cfg["gates"] = ["sleep 30"]
+        with patch_all("COMMAND_LIMIT", 1):
+            reason = self.n.gates_fixed(1, self.wt, {})
+        self.assertEqual(reason.kind, "gate")
+        self.assertIn("gate `sleep 30` ran over", reason)
+        self.n.fix.assert_not_called()
+
+    def test_a_setup_that_never_ends_stops_only_its_ticket(self):
+        self.n.cfg["setup"] = "sleep 30"
+        self.n.copy_files = lambda wt: None
+        with patch_all("COMMAND_LIMIT", 1), self.assertRaises(nf.TicketStop) as stop:
+            self.n.run_setup(self.wt)
+        reason = nf.reason_of(stop.exception)
+        self.assertEqual(reason.kind, "setup")
+        self.assertIn("setup `sleep 30` ran over", reason)
+
+    def test_ctrl_c_stops_a_running_gate(self):
+        self.n.cfg["gates"] = ["sleep 30"]
+        self.n.stopping = True  # Ctrl+C: the command runs in a process group of its own
+        start = time.monotonic()
+        with self.assertRaises(nf.Stopped):
+            self.n.gates_fixed(1, self.wt, {})
+        self.assertLess(time.monotonic() - start, 10)
+
+    def test_a_gate_gets_no_stdin_and_ci_set(self):
+        # the night's own stdin: a terminal that never sends anything, here a pipe kept open
+        read, write = os.pipe()
+        saved = os.dup(0)
+        os.dup2(read, 0)
+        try:
+            self.n.cfg["gates"] = ['cat && test "$CI" = 1']
+            with patch_all("COMMAND_LIMIT", 5):
+                self.assertIsNone(self.n.gates_fixed(1, self.wt, {}))
+        finally:
+            os.dup2(saved, 0)
+            for fd in (saved, read, write):
+                os.close(fd)
 
 
 class BranchProtection(GhClock):

@@ -15,7 +15,9 @@ from .core import (
     handoff,
     names,
     pause,
+    ran_over,
     run,
+    run_command,
     run_ids,
     try_run,
     who,
@@ -212,12 +214,12 @@ class ShipMixin:
 
     def gates(self, wt, cmds=None):
         """Run the config's gate commands (or `cmds`); return (gate, output) of the first
-        failure, or None."""
+        failure, or None; output None when it ran over COMMAND_LIMIT and was stopped (#223)."""
         for gate in self.cfg["gates"] if cmds is None else cmds:
             self.view.step(f"running gate `{gate}`")
-            r = try_run(gate, cwd=wt, env=self.env(wt))
-            if r.returncode:
-                return gate, r.stdout + r.stderr
+            code, output = run_command(gate, wt, self.env(wt), stopping=self.halted)
+            if code != 0:
+                return gate, None if code is None else output
         return None
 
     def gates_fixed(self, n, wt, tests, cmds=None):
@@ -231,6 +233,8 @@ class ShipMixin:
             if not failed:
                 return None
             gate, output = failed
+            if output is None:  # no fix try: it would run over again, and hold the night
+                return Reason("gate", f"gate `{gate}` {ran_over()}")
             why = budget.take("gate")
             if why:
                 return Reason("gate", f"gate `{gate}` failed {why}: {output[-800:]}")

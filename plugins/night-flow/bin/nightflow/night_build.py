@@ -16,8 +16,9 @@ from .core import (
     clock,
     cut,
     handoff,
+    ran_over,
     run,
-    try_run,
+    run_command,
     write_json,
 )
 from .issues import (
@@ -36,7 +37,6 @@ from .preflight import (
     BASELINE_LIMIT,
     already_failing_md,
     baseline_stop_text,
-    timed_run,
 )
 from .report import findings_md, numbered
 from .settings import setup_text, ticket_cfg, ticket_setup, unknown_labels
@@ -224,10 +224,13 @@ class BuildMixin:
         if not self.cfg["setup"]:
             return None
         self.view.step("running setup")
-        r = try_run(self.cfg["setup"], cwd=wt, env=self.env(wt, setup=True))
-        if not r.returncode:
+        setup = self.cfg["setup"]
+        code, output = run_command(setup, wt, self.env(wt, setup=True), stopping=self.halted)
+        if code is None:  # it may hang on this ticket only: the night goes on (#223)
+            raise TicketStop(Reason("setup", f"setup `{setup}` {ran_over()}"))
+        if not code:
             return None
-        return Reason("setup", f"setup failed: {r.stdout[-500:]}{r.stderr[-500:]}")
+        return Reason("setup", f"setup failed: {output[-1000:]}")
 
     def pr_body(self, n, wt, summary, changed=()):
         """The PR body from the agent's pr.md, or without one from its done summary, listing
@@ -365,7 +368,7 @@ class BuildMixin:
         self.copy_files(wt)
         for cmd in setup + cmds:
             env = self.env(wt, setup=cmd in setup)
-            code, output = timed_run(cmd, wt, max(1, end - clock()), env)
+            code, output = run_command(cmd, wt, env, max(1, end - clock()), self.halted)
             result["ran"].append(cmd)
             if code is None:
                 self.warn(
