@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.7.2
+
+- A ticket's build agent runs the acceptance checks and the fast tests near its change, plus any named check CI can't run; e2e and the full suite are left to CI (#258).
+
 ## 0.7.1
 
 - Every night agent's prompt says which repo rules apply at night: the repo's checks and coding rules, not its PR procedure (assets branches, PR monitors, claiming, attribution lines), which night-flow does itself, so a PR body ends with night-flow's attribution line only (#257).
