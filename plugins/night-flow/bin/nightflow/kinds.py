@@ -107,7 +107,8 @@ GAPS = {  # kind -> Gap, in the order the report lists them
     ),
     "no-ci": Gap(
         "A PR got no CI checks",
-        "Read the triggers in .github/workflows: does `pull_request` run for PRs into night/**? "
+        "Read the triggers in .github/workflows: does `pull_request` run for PRs into night/**, "
+        "or `push` for ticket/** branches? "
         "Without it the night merges on the gates alone.",
         "night-flow: PRs into night branches get no CI",
     ),

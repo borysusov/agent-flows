@@ -202,6 +202,8 @@ class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):
         if found.stops:
             sys.exit("\n".join(f"STOP: {line}" for line in found.stops))
         self.ci = bool(found.workflows or self.cfg["requiredChecks"])  # else the tests here decide
+        if found.ci_names:
+            self.log(f"CI: {', '.join(found.ci_names)}")
         if found.no_ci:
             self.no_ci_wait = NO_CI_QUICK
 
