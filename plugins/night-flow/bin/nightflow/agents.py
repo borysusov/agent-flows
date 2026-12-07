@@ -23,7 +23,6 @@ from .core import (
     who,
 )
 from .kinds import Reason
-from .settings import model_for
 from .workspace import broken, head
 
 # what every night agent shares, added once to each prompt (#208): its skill says the rest
@@ -68,7 +67,7 @@ def agent_cmd(cfg, prompt, kind, wt, schema=STATUS_SCHEMA):
         "--plugin-dir",
         str(PLUGIN),
         "--model",
-        model_for(cfg, kind),
+        cfg["model"],
         "--permission-mode",
         "auto",
         "--permission-prompts",

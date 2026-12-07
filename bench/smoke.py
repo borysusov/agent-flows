@@ -65,7 +65,6 @@ CONFIG = {  # the cheapest settings that still take every path; the rest night-f
     "maxBudgetUsd": 2,
     "maxFixTries": 1,
     "gates": [GATE],
-    "testWriter": True,
     "ticketReview": True,
 }
 FILES = {"CHANGES.md": "# Changes\n"}  # seed files the smoke adds; nothing night-flow specific

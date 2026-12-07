@@ -7,33 +7,32 @@ from pathlib import Path
 
 from .core import (
     DEFAULTS,
+    DROPPED,
     HOME_DIR,
     IGNORED_CONFIG,
     LAPTOP_CONFIG,
     LOCKFILES,
     MODEL_SONNET,
     REPO_SETTINGS,
-    ROLES,
     SOLO,
     SONNET,
     TESTS_OFF,
 )
 
 
-def models_error(cfg):
-    """Why `models` in the config is wrong, or None. A typo'd role would silently use `model`."""
-    models = cfg["models"]
-    if not isinstance(models, dict):
-        return '"models" must be an object like {"build": "<model>"}'
-    bad = sorted(set(models) - set(ROLES))
-    if bad:
-        return f'unknown role in "models": {", ".join(bad)} (roles: {", ".join(ROLES)})'
-    empty = sorted(role for role, m in models.items() if not (isinstance(m, str) and m))
-    return f'"models" needs a model name for: {", ".join(empty)}' if empty else None
+def dropped_error(key):
+    """Why a dropped setting (#197) is refused: what to do instead, and how to remove it."""
+    return (
+        f'"{key}" is no longer a setting: {DROPPED[key]}. Remove it with '
+        f"`night-flow config set {key} null`"
+    )
 
 
 def config_error(cfg):
     """Why the config is wrong, or None."""
+    for key in DROPPED:
+        if key in cfg:
+            return dropped_error(key)
     cap = cfg["cap"]
     if type(cap) is not int or cap < 1:
         return '"cap" must be a whole number, 1 or more'
@@ -45,12 +44,8 @@ def config_error(cfg):
     tries = cfg["maxFixTries"]
     if type(tries) is not int or tries < 0:  # not isinstance: True is an int too
         return '"maxFixTries" must be a whole number, 0 or more'
-    total = cfg["maxTicketFixes"]
-    if type(total) is not int or total < 0:
-        return '"maxTicketFixes" must be a whole number, 0 or more'
-    for key in ("testWriter", "ticketReview"):
-        if not isinstance(cfg[key], bool):
-            return f'"{key}" must be true or false'
+    if not isinstance(cfg["ticketReview"], bool):
+        return '"ticketReview" must be true or false'
     checks = cfg["requiredChecks"]
     if checks is not None and not (
         isinstance(checks, list) and all(isinstance(c, str) and c for c in checks)
@@ -80,7 +75,7 @@ def config_error(cfg):
         isinstance(deadline, str) and re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", deadline)
     ):
         return '"deadline" must be a time like "07:00"'
-    return models_error(cfg)
+    return None
 
 
 def read_config(path):
@@ -274,20 +269,22 @@ def set_setting(path, key, text):
     """`night-flow config set KEY VALUE`: write one setting to this repo's file under
     ~/.night-flow (VALUE as JSON, else as a string; null removes the key). Return the line
     that says what changed; exit with one line on an unknown key or a wrong value."""
-    if key not in DEFAULTS:
+    if key in DROPPED and text != "null":
+        sys.exit(f"night-flow: {key} not set: {dropped_error(key)}")
+    if key not in DEFAULTS and key not in DROPPED:
         sys.exit(f"night-flow: unknown setting {key!r}; settings: {', '.join(DEFAULTS)}")
     try:
         value = json.loads(text)
     except ValueError:
         value = text  # a plain word, like a branch name or a command
     data = read_config(path)
-    if value is None:
+    if value is None:  # removing a key can't make the file wrong
         data.pop(key, None)
     else:
         data[key] = value
-    error = config_error({**DEFAULTS, **data})
-    if error:
-        sys.exit(f"night-flow: {key} not set: {error}")
+        error = config_error({**DEFAULTS, **data})
+        if error:
+            sys.exit(f"night-flow: {key} not set: {error}")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, indent=2) + "\n")
     if value is None:
@@ -295,25 +292,10 @@ def set_setting(path, key, text):
     return f"set {key} to {json.dumps(value)} in {path}"
 
 
-def model_for(cfg, kind):
-    """The model for one agent run: the role's own, else `model`. A rebase agent is a fix agent;
-    each review has its own name, and "review" still sets both."""
-    models = cfg["models"]
-    if kind == "rebase":
-        kind = "fix"
-    if kind.endswith("review") and kind not in models:
-        kind = "review"
-    return models.get(kind, cfg["model"])
-
-
 def ticket_cfg(cfg, labels):
-    """The config for one ticket: its labels override the night's, for this ticket only."""
-    out = dict(cfg)
-    if MODEL_SONNET in labels:
-        out["models"] = {**cfg["models"], "tests": SONNET, "build": SONNET}
-    if TESTS_OFF in labels:
-        out["testWriter"] = False
-    return out
+    """The config of one ticket's test writer and implementer: the model-sonnet label runs them
+    on SONNET, for this ticket only."""
+    return {**cfg, "model": SONNET} if MODEL_SONNET in labels else dict(cfg)
 
 
 def unknown_labels(cfg, labels):
@@ -341,13 +323,10 @@ def made_by_night(cfg, name, description):
     )
 
 
-def ticket_setup(cfg):
+def ticket_setup(cfg, labels):
     """What a ticket runs with, for results.json and the report: the test writer's model (None:
-    no test writer) and the implementer's."""
-    return {
-        "tests": model_for(cfg, "tests") if cfg["testWriter"] else None,
-        "build": model_for(cfg, "build"),
-    }
+    the tests-off label, no test writer) and the implementer's. `cfg`: the ticket's."""
+    return {"tests": None if TESTS_OFF in labels else cfg["model"], "build": cfg["model"]}
 
 
 def setup_text(setup):
