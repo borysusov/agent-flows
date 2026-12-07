@@ -8,10 +8,9 @@ import shutil
 import sys
 
 from .agents import claude_signed_in
-from .core import QUEUE_LIMIT, STOP_LABEL, try_run
+from .core import QUEUE_LIMIT, STOP_LABEL, TONIGHT, try_run
 from .github import PLAIN, ci_workflows
 from .settings import ignored_files
-from .workspace import taken_ports
 
 MIN_GH = (2, 94, 0)  # the issue fields blockedBy, parent, subIssuesSummary in --json came in 2.94.0
 ALREADY_FAILING = "already-failing.md"  # in the night's folder; each worktree gets a copy
@@ -369,16 +368,13 @@ def run_preflight(repo, day, default, cfg, methods, top, home, github=PLAIN, run
     if methods[0] != "rebase":
         warnings.append(f"rebase merging is off in this repo: night PRs merge with {methods[0]}")
     warnings += ignored_files(top, home, repo)
-    warnings += [
-        f"{t}. While it is, each ticket stops before its agents run" for t in taken_ports(top)
-    ]
     queue = github.json(
         "issue",
         "list",
         "--state",
         "open",
         "--label",
-        cfg["label"],
+        TONIGHT,
         "--json",
         "number,assignees",
         "--limit",
@@ -398,11 +394,11 @@ def run_preflight(repo, day, default, cfg, methods, top, home, github=PLAIN, run
         machine.append(f"CI: {workflows} GitHub Actions workflow{'s' if workflows > 1 else ''}")
     machine += filter(None, [token_line()])
     if not stops:
-        night_labels(github, cfg["label"])
+        night_labels(github)
     return Preflight(stops, warnings, workflows, machine, ci_names)
 
 
-def night_labels(github, label):
+def night_labels(github):
     """Create (or update) the stop label and the night's label, before prep or the night
     adds them to tickets."""
     github.gh(
@@ -418,7 +414,7 @@ def night_labels(github, label):
     github.gh(
         "label",
         "create",
-        label,
+        TONIGHT,
         "--color",
         "0e8a16",
         "--force",

@@ -25,9 +25,7 @@ from .core import (
 from .kinds import Reason
 from .nightfiles import FOLLOW_UPS, follow_ups
 from .workspace import (
-    PORT_LOCK,
     RUN_MARK,
-    free_port,
     setup_env,
     stop_agent,
     stop_marked,
@@ -83,18 +81,9 @@ class AgentsMixin:
             return self.paused_until is not None and now() < self.paused_until
 
     def env(self, wt, setup=False):
-        """What a command or agent run in the worktree `wt` runs with: its own venv (#116), a
-        free port of its own in each `portEnv` variable (#130), one per variable (#184), the
-        same for every run there, and CI=1, so test tools skip watch modes and prompts (#223)."""
-        with PORT_LOCK:
-            ports = self.__dict__.setdefault("ports", {})
-            taken = self.__dict__.setdefault("ports_taken", set())
-        mine = ports.setdefault(str(wt), {})
-        for name in self.cfg["portEnv"]:
-            if name not in mine:
-                mine[name] = str(free_port(taken))
-        own = {name: mine[name] for name in self.cfg["portEnv"]}
-        return {**(setup_env(wt) if setup else worktree_env(wt)), **own, "CI": "1"}
+        """What a command or agent run in the worktree `wt` runs with: its own venv (#116), and
+        CI=1, so test tools skip watch modes and prompts (#223)."""
+        return {**(setup_env(wt) if setup else worktree_env(wt)), "CI": "1"}
 
     def agent_run(self, n, kind, wt, cmd):
         """Run one claude -p; save its output under runs/."""

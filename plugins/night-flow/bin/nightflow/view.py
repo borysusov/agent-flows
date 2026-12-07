@@ -201,12 +201,7 @@ class View:
             others=others,
             stops=tuple(stops),
             settings=settings,
-            warnings=warnings
-            + (
-                (f"deadline {night['deadlinePassed']} passed: no new ticket starts",)
-                if night.get("deadlinePassed")
-                else ()
-            ),
+            warnings=warnings,
         )
 
     def print(self, text):

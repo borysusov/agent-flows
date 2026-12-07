@@ -4,7 +4,7 @@
   night-flow start [--cap N] [--resume]
                               run tonight's queue as a new night (from the target repo's
                               checkout); --resume continues the latest night that was cut off;
-                              --cap N runs at most N tickets at once, whatever the config says.
+                              --cap N runs at most N tickets at once (default 3).
                               A new night first deletes reviewed nights beyond the last 5
   night-flow check            what would stop a night here, or might hurt it, without starting one
   night-flow config           print the settings a night would run on, each with its source
@@ -25,7 +25,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .core import PLUGIN, Stopped, now, run
+from .core import CAP, PLUGIN, Stopped, now, run
 from .github import PLAIN, gh_json, merge_methods, ruleset_checks
 from .night import Night
 from .preflight import run_preflight
@@ -85,8 +85,9 @@ def start_night(date=None, cap=None, resume=False):
                 f"it. Starting a new night, {date}.",
                 flush=True,
             )
-    cfg, sources = load_config(top, Path.home(), cap, repo, ruleset_checks(repo, f"night/{date}"))
-    return Night(repo, date, cfg, sources, merge_methods(info), continued, default_branch(info))
+    cfg, sources = load_config(top, Path.home(), repo, ruleset_checks(repo, f"night/{date}"))
+    methods, default = merge_methods(info), default_branch(info)
+    return Night(repo, date, cfg, sources, methods, continued, default, cap or CAP)
 
 
 def default_branch(info):
@@ -200,7 +201,7 @@ def config(args):
     if args:
         sys.exit("night-flow: usage: night-flow config [set KEY VALUE]")
     base = f"night/{datetime.date.today().isoformat()}"
-    cfg, sources = load_config(top, home, None, repo, ruleset_checks(repo, base))
+    cfg, sources = load_config(top, home, repo, ruleset_checks(repo, base))
     print("\n".join(settings_lines(cfg, sources, repo)))
     for line in ignored_files(top, home, repo):
         print(f"WARNING: {line}")
@@ -215,7 +216,7 @@ def check():
     repo, default = info["nameWithOwner"], default_branch(info)
     day = datetime.date.today().isoformat()
     base = f"night/{day}"
-    cfg, _ = load_config(top, Path.home(), None, repo, ruleset_checks(repo, base))
+    cfg, _ = load_config(top, Path.home(), repo, ruleset_checks(repo, base))
     found = run_preflight(
         repo, day, default, cfg, merge_methods(info), top, Path.home(), PLAIN, run
     )

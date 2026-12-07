@@ -157,7 +157,7 @@ class EndMixin:
         snap = getattr(self, "snap", None) or {}  # none if the night stopped before its queue
         for n in snap.get("tickets", []):
             info = self.github.json("issue", "view", str(n), "--json", "labels")
-            mine = night_labels(self.cfg, [x["name"] for x in info["labels"]])
+            mine = night_labels([x["name"] for x in info["labels"]])
             if mine:
                 self.github.quiet("issue", "edit", str(n), "--remove-label", ",".join(mine))
                 removed.update(mine)
@@ -167,7 +167,7 @@ class EndMixin:
             if removed
             else []
         )
-        made = {x["name"] for x in repo if made_by_night(self.cfg, x["name"], x["description"])}
+        made = {x["name"] for x in repo if made_by_night(x["name"], x["description"])}
         deleted = []
         for label in sorted(removed & made):
             used = self.github.json(
@@ -281,7 +281,7 @@ class EndMixin:
                     (self.state / "fix.json").unlink()  # a re-run's findings replace the last ones
                 if done and out.get("findings"):
                     self.fix_review(wt, out["findings"], setup_error)
-            except (TicketStop, NightStop) as e:  # the cap, or a usage limit past the deadline
+            except (TicketStop, NightStop) as e:  # the cap, or a usage limit that resets too late
                 if isinstance(e, NightStop):
                     self.stop_night(reason_of(e))
                 (self.state / "review.md").write_text(f"{note}Review stopped: {e}")

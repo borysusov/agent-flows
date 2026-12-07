@@ -39,12 +39,11 @@ from .view import TAGS
 from .workspace import (
     TEST_PATH,
     added_lines,
-    copy_files,
+    copy_env_files,
     head,
     open_worktree,
     protected_md,
     repo_top,
-    taken_ports,
 )
 
 
@@ -64,7 +63,7 @@ class BuildMixin:
         self.github.gh("issue", "edit", str(n), "--add-assignee", "@me")
         run("git", "fetch", "origin", self.base)
         open_worktree(wt, self.state / "wt", "-B", branch, f"origin/{self.base}")
-        unknown = unknown_labels(self.cfg, issue["labels"])
+        unknown = unknown_labels(issue["labels"])
         if unknown:
             self.note(
                 f"#{n} ignoring unknown label(s): {', '.join(unknown)}", warn=True, kind="config"
@@ -75,9 +74,6 @@ class BuildMixin:
         changed = self.write_ticket(n, wt)
         if changed:
             return self.skip(n, changed)
-        taken = taken_ports(wt)
-        if taken:  # before any agent run: its e2e tests would test the wrong server (#226)
-            return self.skip(n, Reason("port", "; ".join(taken)))
         setup_error = self.run_setup(wt)
         if setup_error:
             return self.stop_night(Reason("setup", f"#{n} {setup_error}"), n)
@@ -160,8 +156,6 @@ class BuildMixin:
         """A fresh review agent reads only this ticket's change. Its findings get one fix-agent
         run (none with maxFixTries 0), then a second review of those findings.
         Return a reason to stop the ticket (the findings that still stand), or None to ship."""
-        if not self.cfg["ticketReview"]:
-            return None
         findings = self.reviewed(n, wt)
         self.record(n, review=findings)
         if not findings:
@@ -217,9 +211,9 @@ class BuildMixin:
         return out["findings"]
 
     def run_setup(self, wt):
-        """Copy `copyFiles` into a new worktree and run the config's `setup` there; return why
-        it failed, or None. A path not copied is a warning."""
-        self.copy_files(wt)
+        """Copy the git-ignored .env* files into a new worktree and run the config's `setup`
+        there; return why it failed, or None."""
+        copy_env_files(repo_top(), wt)
         if not self.cfg["setup"]:
             return None
         self.view.step("running setup")
@@ -309,15 +303,6 @@ class BuildMixin:
         (wt / handoff("tonight")).write_text(tonight_markdown(self.snap, n))
         self.give_baseline(wt)
         return None
-
-    def copy_files(self, wt):
-        """The `copyFiles` from the checkout into the worktree `wt`, once per night warning
-        about each one it can't copy."""
-        warned = self.__dict__.setdefault("copy_warned", set())
-        for line in copy_files(repo_top(), wt, self.cfg["copyFiles"]):
-            if line not in warned:
-                warned.add(line)
-                self.warn(f"WARNING: copyFiles: not copied: {line}", kind="config")
 
     def give_baseline(self, wt):
         """The default branch's failures before tonight, if any, into the worktree `wt`."""

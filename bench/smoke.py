@@ -25,7 +25,7 @@ What the night goes through, while every ticket gets that far:
   runs (an agent that reads the workflow first may add the line itself and skip this path).
   Both tickets end up adding a line at the end of CHANGES.md, so the second one's rebase
   conflicts and the rebase agent runs;
-- each ticket gets its own review (`ticketReview`), and a fix try if it has findings;
+- each ticket gets its own review, and a fix try if it has findings;
 - T10 waits for T2 (blocked by), then stops on its open question;
 - the review reads the night, and its fix agent acts on any findings.
 
@@ -63,11 +63,9 @@ GATE = (
     '- #$n <what changed>"; exit 1; };; esac'
 )
 CONFIG = {  # the cheapest settings that still take every path; the rest night-flow finds itself
-    "cap": 2,
     "model": "claude-sonnet-5-5",  # every role: a cheaper model would stop more tickets early
     "maxBudgetUsd": 2,
     "maxFixTries": 1,
-    "ticketReview": True,
 }
 CHANGES_CI = f"""name: changes
 on:

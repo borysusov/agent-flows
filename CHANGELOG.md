@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.7.12
+
+- Seven settings go: `attribution`, `label`, `portEnv`, `ticketReview`, `copyFiles`, `deadline` and `cap`. A per-repo file that still has one stops `config`, `check` and `start` with a line saying what to do instead. Tickets run 3 at once (`start --cap N` changes it for one night); the night's label is always `night-flow:tonight`; every ticket is reviewed; every git-ignored `.env*` file in the checkout is copied into each ticket's worktree; what night-flow posts ends with its own line, and nothing reads AGENTS.md or CLAUDE.md for one; agents get no ports of their own, and the e2e fixed-port check and its warnings go. Settings left: `model`, `maxBudgetUsd`, `maxFixTries`, `setup` and `requiredChecks` (#263).
+
 ## 0.7.11
 
 - A required check that failed once and passed on night-flow's automatic re-run is no longer a "CI went red" gap in the report; the re-run stays a note on its ticket. A red that stayed red, or needed a fix try, still is (#248).

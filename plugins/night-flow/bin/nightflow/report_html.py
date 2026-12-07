@@ -306,7 +306,7 @@ def render_html(state):
     titles = t.snap.get("titles") or {}
     for n in t.snap["tickets"]:
         if str(n) not in t.results:
-            why = reasons.get(str(n)) or ("deadline" if t.night.get("deadlinePassed") else "")
+            why = reasons.get(str(n)) or ""
             v = {"title": titles.get(str(n), ""), "status": "not run"}
             page += card(t, str(n), v, [], repo, labels)[:-1]
             page += [f"<p>{esc(why)}</p>" if why else "", "</div>"]

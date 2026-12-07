@@ -208,7 +208,7 @@ class Smoke(unittest.TestCase):
         cli("me/nf-smoke", "--yes", home=self.home)
         self.assertEqual(self.settings, nf.repo_dir(self.home, "me/nf-smoke") / nf.REPO_SETTINGS)
         self.assertEqual(json.loads(self.settings.read_text()), smoke.CONFIG)
-        cfg, sources = nf.load_config(self.home / "clone", self.home, None, "me/nf-smoke")
+        cfg, sources = nf.load_config(self.home / "clone", self.home, "me/nf-smoke")
         self.assertEqual(cfg["model"], "claude-sonnet-5-5")
         self.assertEqual(sources["model"], "per-repo")
         self.assertIsNone(cfg["requiredChecks"])  # every check that runs on the PR
@@ -319,7 +319,7 @@ class Config(unittest.TestCase):
         self.assertIn(smoke.GATE, text)
 
     def test_labels_are_the_ones_night_flow_reads(self):
-        self.assertEqual(smoke.LABEL, nf.DEFAULTS["label"])
+        self.assertEqual(smoke.LABEL, nf.TONIGHT)
         self.assertIn(nf.TESTS_OFF, smoke.LABELS)
 
     def test_every_ticket_label_has_a_color(self):
@@ -335,13 +335,13 @@ class Config(unittest.TestCase):
                 "labels": [smoke.LABEL, *t["labels"]],
                 "assignees": [],
                 "has_branch": False,
-                "blockedBy": [{"state": "OPEN"}] if t["blockedBy"] else [],
+                "blockedBy": [{"number": 2, "state": "OPEN"}] if t["blockedBy"] else [],
                 "body": "",
                 "title": key,
             }
             for n, (key, t) in enumerate(smoke.TICKETS.items(), 2)
         ]
-        self.assertEqual(nf.pick(issues, {}, smoke.CONFIG["cap"], smoke.LABEL), [2, 3])
+        self.assertEqual(nf.pick(issues, {}, nf.CAP, smoke.LABEL), [2, 3])
 
 
 class Gate(unittest.TestCase):
