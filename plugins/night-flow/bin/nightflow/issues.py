@@ -106,7 +106,8 @@ def ticket_body(n, base, text, images=(), changed=()):
     parts = [f"Closes #{n}", text.strip()]
     if changed:
         parts.append(
-            f"Changed existing tests: {', '.join(changed)} (none of the test writer's lines)."
+            f"Changed existing tests: {', '.join(changed)} (the test writer's own lines are "
+            "unchanged)."
         )
     if images:
         names = ", ".join(f"`{name}`" for name in images)

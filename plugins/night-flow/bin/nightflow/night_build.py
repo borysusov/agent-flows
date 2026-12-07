@@ -88,9 +88,9 @@ class BuildMixin:
         setup_error = self.run_setup(wt)
         if setup_error:
             return self.stop_night(Reason("setup", f"#{n} {setup_error}"), n)
+        start = head(wt)
         if setup["tests"]:
             # 1. a test writer commits failing acceptance tests from the ticket alone (no code yet)
-            start = head(wt)
             out, problem = self.role(
                 "tests", n, wt, f"/night-flow:tests {n}", schema=TESTS_SCHEMA, cfg=cfg
             )
@@ -133,7 +133,7 @@ class BuildMixin:
         out, problem = self.role("build", n, wt, f"/night-flow:ticket {n}", cfg=cfg, tests=tests)
         if problem:
             return self.skip(n, problem)
-        self.changed_tests(n, wt, tests_head, tests)
+        self.changed_tests(n, wt, tests_head, tests, start)
         reason = self.gates_fixed(n, wt, tests) or self.ticket_review(n, wt, tests)
         if reason:
             return self.skip(n, reason)
@@ -142,7 +142,9 @@ class BuildMixin:
             wt,
             branch,
             f"{issue['title']} (#{n})",
-            self.pr_body(n, wt, out["message"], self.changed_tests(n, wt, tests_head, tests)),
+            self.pr_body(
+                n, wt, out["message"], self.changed_tests(n, wt, tests_head, tests, start)
+            ),
             tests,
             lambda pr: self.record(n, pr=pr),
         )
@@ -265,30 +267,35 @@ class BuildMixin:
                 shutil.copyfile(f, kept / f.name)
         return [f.name for f in files]
 
-    def changed_tests(self, n, wt, since, protected):
-        """Existing tests the builder changed since `since` (none of the test writer's lines:
-        broken() checked): recorded for the report, written for the ticket review, and
+    def changed_tests(self, n, wt, since, protected, start=None):
+        """Existing tests this ticket changed: those the test writer extended (`start..since`,
+        #253) and those the builder changed since `since` (none of the test writer's lines:
+        broken() checked). Recorded for the report, written for the ticket review, and
         returned for the PR body. A test file is one the test writer wrote in, or one whose
         path says so."""
-        rows = run("git", "diff", "--name-status", "--no-renames", f"{since}..HEAD", cwd=wt)
-        files = [
-            name
-            for status, _, name in (r.partition("\t") for r in rows.splitlines())
-            if status in ("M", "D") and (name in protected or TEST_PATH.search(name))
-        ]
+
+        def changed(a, b):
+            rows = run("git", "diff", "--name-status", "--no-renames", f"{a}..{b}", cwd=wt)
+            return [
+                name
+                for status, _, name in (r.partition("\t") for r in rows.splitlines())
+                if status in ("M", "D") and (name in protected or TEST_PATH.search(name))
+            ]
+
+        extended = changed(start, since) if start and start != since else []
+        files = extended + [f for f in changed(since, "HEAD") if f not in extended]
         if files and files != self.results.get(str(n), {}).get("changedTests"):
-            self.note(
-                f"#{n} changed existing tests: {', '.join(files)} (not the test writer's lines)"
-            )
+            self.note(f"#{n} changed existing tests: {', '.join(files)}")
         self.record(n, changedTests=files)
         note = wt / handoff("changed-tests")
         if files:
             note.write_text(
                 "# Existing tests this ticket changed\n\n"
-                "The builder changed these tests that existed before it ran. None of the test "
-                "writer's own lines changed: the script checked. Check that each change is "
-                "what the ticket asks for; a check made weaker than the ticket says is a "
-                "finding.\n\n" + "".join(f"- {f}\n" for f in files)
+                "These tests existed before this ticket. The test writer may have extended "
+                "them, and the builder may have changed them; the script checked that the test "
+                "writer's own lines are intact. Check that each change is what the ticket asks "
+                "for; a check made weaker than the ticket says is a finding.\n\n"
+                + "".join(f"- {f}\n" for f in files)
             )
         elif note.exists():
             note.unlink()

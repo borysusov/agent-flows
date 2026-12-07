@@ -928,6 +928,62 @@ class TestGuard(unittest.TestCase):
         self.assertFalse(nf.intact(["a"], [["a", "b"]]))
 
 
+class TestWriterExtends(unittest.TestCase):
+    """#253: a fake night in a real repo where the test writer extends an existing test
+    instead of adding a near-copy. The ticket goes on, its PR lists the test under "Changed
+    existing tests", and the guard protects only the lines the test writer wrote."""
+
+    FILE = "test/app.test.js"
+    EXTRA = "  expect(size(big)).toBeLessThan(500)\n"
+
+    def setUp(self):
+        identity(self)
+        root = Path(tempfile.mkdtemp())
+        origin, self.top = root / "origin", root / "top"
+        git("init", "-q", "--bare", "-b", "main", str(origin), cwd=root)
+        git("clone", "-q", str(origin), str(self.top), cwd=root)
+        commit(self.top, {"app.js": "x = 1\n", self.FILE: OLD_TEST}, "base")
+        git("push", "-q", "origin", "HEAD:refs/heads/night/2026-12-06", cwd=self.top)
+        here = os.getcwd()
+        os.chdir(self.top)
+        self.addCleanup(os.chdir, here)
+
+    def night(self, claude):
+        n = fix_night()
+        n.state = self.top.parent / "state"
+        n.state.mkdir()
+        n.results, n.stops, n.warn = {}, [], lambda *a, **k: None
+        n.write_ticket = lambda num, wt: (wt / ".night-flow").mkdir() and None
+        n.claude = mock.Mock(side_effect=claude)
+        n.gates_fixed = mock.Mock(return_value=None)
+        n.ship = mock.Mock(return_value=("https://pr/1", None))
+        with patch_all("gh", mock.Mock(return_value="")):
+            n.build_ticket({"number": 1, "title": "Size cap", "labels": []})
+        return n
+
+    def extend(self, num, wt, prompt, kind, **kw):
+        if kind == "tests":  # the new check goes inside the existing test that covers the area
+            commit(wt, {self.FILE: OLD_TEST.replace("})\n", self.EXTRA + "})\n")}, "test: #1")
+        elif kind == "build":
+            commit(wt, {"app.js": "x = 2\n"}, "build (#1)")
+        return {"status": "done", "message": "ok", "findings": []}
+
+    def test_an_extended_existing_test_is_listed_and_the_ticket_goes_on(self):
+        n = self.night(self.extend)
+        self.assertNotEqual(n.results["1"].get("status"), "stopped", n.results["1"])
+        body = n.ship.call_args.args[4]
+        self.assertIn(f"Changed existing tests: {self.FILE}", body)
+        self.assertIn(self.FILE, n.results["1"]["changedTests"])
+        # only the test writer's own line is guarded, not the older test around it
+        self.assertEqual(n.ship.call_args.args[5], {self.FILE: [[self.EXTRA.rstrip("\n")]]})
+
+    def test_the_test_writer_skill_says_to_extend_an_existing_test(self):
+        text = (HERE.parent / "skills" / "tests" / "SKILL.md").read_text()
+        self.assertIn("extend that test", text)
+        self.assertIn("Changed existing tests", text)
+        self.assertNotIn("change, skip or delete an existing test", text)
+
+
 class Roles(unittest.TestCase):
     """#144: one agent run per role with its checks inside, in a real repo, no night object.
     The fake agent edits the repo the way the role's agent would."""
