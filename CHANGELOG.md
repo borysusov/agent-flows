@@ -4,7 +4,7 @@ night-flow versions. Numbers in brackets are issues in this repo.
 
 ## 0.8.9
 
-- `Night` has no mixins: it keeps the night's state (log, notes, records, stops, Ctrl+C, a crash) and holds its parts as plain objects, each with every field set in its constructor: `runner` (AgentRunner: each `claude -p`, its temp folder, usage-limit waits), `queue` (Queue: which tickets start, their machine slots), `shipper` (Shipper: push, CI wait, fixes, merge), `builder` (TicketBuilder: one ticket to its PR) and `end` (NightEnd: the night's review, its fix and cleanup). No field is asked for with `hasattr` or `getattr` any more. Every step, and the shared runner, takes a `Ticket` record (number, worktree, branch, PR) instead of loose arguments; the live view's ticket row is now `BoardTicket`. No behaviour change (#308).
+- `Night` has no mixins: it keeps the night's state (log, notes, records, stops, Ctrl+C, a crash) and holds its parts as plain objects, each with every field set in its constructor: `runner` (AgentRunner: each `claude -p`, its temp folder, usage-limit waits), `queue` (Queue: which tickets start, their machine slots), `shipper` (Shipper: push, CI wait, fixes, merge), `builder` (TicketBuilder: one ticket to its PR) and `end` (NightEnd: the night's review, its fix and cleanup). No field is asked for with `hasattr` or `getattr` any more. Every step, and the shared runner, takes a `Ticket` record (number, worktree, branch, PR; in the glossary) instead of loose arguments, and so does `Shipper.ship`; the live view's ticket row is now `BoardTicket`. No behaviour change (#308).
 
 ## 0.8.8
 

@@ -267,10 +267,9 @@ class NightEnd:
                 findings, covered = proved(out) if done else ([], "")
                 text = out["message"] + covered if done else f"Review stopped: {problem}"
                 (self.night.state / "review.md").write_text(note + text)
-                if (self.night.state / "fix.json").exists():
-                    (
-                        self.night.state / "fix.json"
-                    ).unlink()  # a re-run's findings replace the last ones
+                fix = self.night.state / "fix.json"
+                if fix.exists():
+                    fix.unlink()  # a re-run's findings replace the last ones
                 if findings:
                     self.fix_review(wt, findings, setup_error)
             except (TicketStop, NightStop) as e:  # the cap, or a usage limit that resets too late
@@ -337,9 +336,7 @@ class NightEnd:
         checked = verified(findings, out, changed)
         save(verified=checked)
         _, reason = self.night.shipper.ship(
-            "night",
-            wt,
-            branch,
+            ticket,
             f"Fixes from the review of {self.night.base}",
             fix_body(self.night.base, findings, out, checked),
             tests,

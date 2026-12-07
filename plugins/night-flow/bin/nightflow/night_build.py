@@ -108,9 +108,7 @@ class TicketBuilder:
         if reason:
             return self.night.skip(n, reason)
         pr, reason = self.night.shipper.ship(
-            n,
-            wt,
-            branch,
+            ticket,
             f"{issue['title']} (#{n})",
             self.pr_body(
                 n, wt, out["message"], self.changed_tests(n, wt, tests_head, tests, start), partial
