@@ -388,7 +388,6 @@ class Waiting(unittest.TestCase):
         n.preflight = lambda: None
         n.retry_cut_off = lambda: None  # Resume tests it, with no real git or GitHub
         n.protection = lambda: None  # BranchProtection tests it
-        n.baseline = lambda: None  # DefaultBranchTests tests it
         n.branch_state = lambda: None  # NightBranch tests it
         n.open_night = lambda: {"started": "x", "tickets": tickets}
         n.started, n.reviewed = {}, []
@@ -486,7 +485,6 @@ class ReviewFix(unittest.TestCase):
             }
         )
         n.broken = mock.Mock(return_value="")
-        n.gates_fixed = mock.Mock(return_value=None)
         n.ship_reason = None
 
         def ship(num, wt, branch, title, body, tests, on_pr):
@@ -577,9 +575,8 @@ class ReviewFix(unittest.TestCase):
         n.ship.assert_not_called()
         self.assert_all_left(report, "test/api.test.js")
 
-    def test_failed_gate_blocked_agent_or_no_commits_is_not_shipped(self):
+    def test_a_blocked_agent_or_no_commits_is_not_shipped(self):
         for setup, reason in (
-            (lambda n: setattr(n.gates_fixed, "return_value", "gate `lint` failed"), "gate `lint`"),
             (
                 lambda n: setattr(n.claude, "return_value", {"status": "blocked", "message": "no"}),
                 "blocked",
@@ -955,7 +952,6 @@ class TestWriterExtends(unittest.TestCase):
         n.results, n.stops, n.warn = {}, [], lambda *a, **k: None
         n.write_ticket = lambda num, wt: (wt / ".night-flow").mkdir() and None
         n.claude = mock.Mock(side_effect=claude)
-        n.gates_fixed = mock.Mock(return_value=None)
         n.ship = mock.Mock(return_value=("https://pr/1", None))
         with patch_all("gh", mock.Mock(return_value="")):
             n.build_ticket({"number": 1, "title": "Size cap", "labels": []})
@@ -1336,7 +1332,7 @@ print(json.dumps({"structured_output": {"status": "done", "message": "ok"}}))
         self.assertIn("temp folder removed", nf.render_report(state))
 
 
-class CiAndGateTries(unittest.TestCase):
+class CiTries(unittest.TestCase):
     def ship(self, results, **cfg):
         n = fix_night(**cfg)
         n.rebase = mock.Mock(return_value=None)
@@ -1364,40 +1360,6 @@ class CiAndGateTries(unittest.TestCase):
         n, reason = self.ship([self.RED, self.RED, ("merged", None)], maxFixTries=2)
         self.assertIsNone(reason)
         self.assertEqual(n.fix_ci.call_count, 2)
-
-    def gates_fixed(self, gate_results, **cfg):
-        n = fix_night(gates=["lint"], **cfg)
-        n.fix = mock.Mock(return_value=None)
-        wt = Path(tempfile.mkdtemp())
-        (wt / ".night-flow").mkdir()
-        rs = [(rc, "out") for rc in gate_results]
-        with patch_all("run_command", mock.Mock(side_effect=rs)):
-            return n, n.gates_fixed(1, wt, {"t.js": [["x"]]})
-
-    def test_the_gate_budget_is_per_ticket_not_per_check(self):
-        # gates run again after every CI fix: that must not hand out a fresh budget each time
-        n = fix_night(gates=["lint"], maxFixTries=2)
-        n.fix = mock.Mock(return_value=None)
-        wt = Path(tempfile.mkdtemp())
-        (wt / ".night-flow").mkdir()
-        rs = [(rc, "out") for rc in (1, 0, 1, 1)]
-        with patch_all("run_command", mock.Mock(side_effect=rs)):
-            self.assertIsNone(n.gates_fixed(1, wt, {"t.js": [["x"]]}))  # one fix used
-            reason = n.gates_fixed(1, wt, {"t.js": [["x"]]})  # after a CI fix: one left
-        self.assertEqual(n.fix.call_count, 2)
-        self.assertIn("2 fix tries", reason)
-
-    def test_a_failed_gate_gets_max_fix_tries_then_stops(self):
-        n, reason = self.gates_fixed([1, 1, 1], maxFixTries=2)
-        self.assertEqual(n.fix.call_count, 2)
-        self.assertIn("gate `lint` failed", reason)
-        self.assertIn("2 fix tries", reason)
-
-    def test_a_fixed_gate_goes_on(self):
-        n, reason = self.gates_fixed([1, 0])
-        self.assertIsNone(reason)
-        self.assertEqual(n.fix.call_count, 1)
-        self.assertIn("`lint`", n.fix.call_args.args[2])
 
     def test_max_fix_tries_must_be_a_whole_number(self):
         for bad in (-1, "2", 1.5, None, True):
@@ -1438,7 +1400,6 @@ def build(
         return {"status": "done", "message": "# Review", "findings": list(next(answers))}
 
     n.claude = mock.Mock(side_effect=agent)
-    n.gates_fixed = mock.Mock(return_value=None)
     n.ship = mock.Mock(return_value=ship)
     n.broken = mock.Mock(return_value="")
     n.git = []
@@ -1925,16 +1886,14 @@ class LaptopConfig(unittest.TestCase):
         out = self.config("config")
         self.assertEqual(
             out,
-            "\n".join(nf.settings_lines(*self.load(ruleset=["test"]), "o/app"))
-            + "\na PR with no CI runs here instead: nothing found, so such a PR never merges; "
-            "set `gates`\n",
+            "\n".join(nf.settings_lines(*self.load(ruleset=["test"]), "o/app")) + "\n",
         )
         self.assertIn("(per-repo)", out)
         self.assertIn('requiredChecks  ["test"]  (ruleset)', out)
         self.assertIn('setup           "npm ci"  (package-lock.json)', out)
 
     def test_a_requirements_repo_whose_tests_run_with_pytest_gets_pytest_in_its_venv(self):
-        # #224: requirements.txt often leaves pytest out, so the baseline failed at start
+        # #224: requirements.txt often leaves pytest out, so the tests failed in a worktree
         (self.top / "requirements.txt").write_text("requests\n")
         (self.top / "pytest.ini").write_text("[pytest]\n")
         (self.top / "tests").mkdir()
@@ -1961,16 +1920,16 @@ class LaptopConfig(unittest.TestCase):
         return out.getvalue()
 
     def test_this_repos_file_under_home_holds_any_key_and_the_flag_wins(self):
-        self.write(mine={"cap": 1, "label": "pics", "gates": ["npm run lint"], "setup": "make"})
+        self.write(mine={"cap": 1, "label": "pics", "maxFixTries": 1, "setup": "make"})
         (self.top / "package-lock.json").write_text("{}")
         cfg, sources = self.load(cap=None)
-        got = {k: (cfg[k], sources[k]) for k in ("cap", "label", "gates", "setup")}
+        got = {k: (cfg[k], sources[k]) for k in ("cap", "label", "maxFixTries", "setup")}
         self.assertEqual(
             got,
             {
                 "cap": (1, "per-repo"),
                 "label": ("pics", "per-repo"),
-                "gates": (["npm run lint"], "per-repo"),
+                "maxFixTries": (1, "per-repo"),
                 "setup": ("make", "per-repo"),
             },
         )
@@ -2012,10 +1971,10 @@ class LaptopConfig(unittest.TestCase):
         out = self.config("config", "set", "label", "pics")
         self.assertEqual(out, f'set label to "pics" in {self.mine}\n')
         self.config("config", "set", "cap", "3")
-        self.config("config", "set", "gates", '["npm run lint"]')
+        self.config("config", "set", "maxFixTries", "1")
         self.assertEqual(
             json.loads(self.mine.read_text()),
-            {"label": "pics", "cap": 3, "gates": ["npm run lint"]},
+            {"label": "pics", "cap": 3, "maxFixTries": 1},
         )
         self.config("config", "set", "cap", "null")
         self.assertNotIn("cap", json.loads(self.mine.read_text()))
@@ -2027,7 +1986,7 @@ class LaptopConfig(unittest.TestCase):
             with self.assertRaises(SystemExit) as e:
                 self.config("config", "set", *bad)
             self.assertIn(why, str(e.exception.code))
-        self.assertEqual(set(json.loads(self.mine.read_text())), {"label", "gates"})
+        self.assertEqual(set(json.loads(self.mine.read_text())), {"label", "maxFixTries"})
         self.assertFalse((self.top / ".night-flow.json").exists())  # nothing in the repo
 
     DROPPED = (  # #204: each dropped key, and a word of what to do instead
@@ -2037,6 +1996,7 @@ class LaptopConfig(unittest.TestCase):
         ("assetsBranch", "night folder"),
         ("calmCheck", "solo"),
         ("calmWaitMinutes", "solo"),
+        ("gates", "put the check in CI"),
     )
 
     def test_a_dropped_key_in_the_per_repo_file_stops_with_its_replacement(self):
@@ -2185,9 +2145,8 @@ class TicketReview(unittest.TestCase):
         self.assertEqual(runs[3][1], self.FIX)
         self.assertIn("review-findings.md", runs[3][0])
         self.assertIn(f"1. {self.F1}\n2. {self.F2}\n", n.findings_seen[-1])
-        # kept for later fix agents (CI, gate, rebase), as context
+        # kept for later fix agents (CI, rebase), as context
         self.assertIn(f"1. {self.F1}", (self.wt(n) / nf.handoff("review-findings")).read_text())
-        self.assertEqual(n.gates_fixed.call_count, 2)  # after the code, and after the fix
         self.assertEqual(n.results["1"]["reviewAfterFix"], [])
         self.assertEqual(n.results["1"]["status"], "merged")
 
@@ -2212,7 +2171,6 @@ class TicketReview(unittest.TestCase):
         n = fix_night()
         n.claude = mock.Mock(return_value={"status": fix_status, "message": "1 is wrong"})
         n.reviewed = mock.Mock(side_effect=[[self.F1], second_look])
-        n.gates_fixed = mock.Mock(return_value=None)
         wt = Path(tempfile.mkdtemp())
         (wt / ".night-flow").mkdir()
         n.state, n.lock, n.results = wt, threading.Lock(), {}
@@ -3131,7 +3089,6 @@ class Board(unittest.TestCase):
                     "fix agent running",
                     "rebasing onto night/2026-12-06",
                     "waiting for CI on PR 9",
-                    "running gate `npm run lint`",
                     "pushing and opening its PR",
                     "something else",
                 )
@@ -3142,7 +3099,6 @@ class Board(unittest.TestCase):
                 "fix",
                 "rebase",
                 "waiting for CI",
-                "gate npm run lint",
                 "push",
                 "something else",
             ],
@@ -3258,11 +3214,11 @@ class EveryStateOnTheBoard(unittest.TestCase):
         n.snap = {"tickets": [3], "titles": {"3": "t3"}}
         n.log = lambda *a, **k: None
         with n.view.owner(3):
-            n.note("#3 gate `lint` failed, fix try 1/2")
-            n.view.step("running gate `lint`")
+            n.note("#3 CI red (lint), fix try 1/2")
+            n.view.step("running setup")
             n.running = {3: "default"}
             board = n.board()
-        self.assertEqual(board.tickets[0].notes, (("gate `lint` failed, fix try 1/2", False),))
+        self.assertEqual(board.tickets[0].notes, (("CI red (lint), fix try 1/2", False),))
 
     def test_a_long_night_stop_wraps_under_the_header(self):
         rows = self.board(
@@ -4614,33 +4570,18 @@ class WaitTable(unittest.TestCase):
 class TicketFixBudget(unittest.TestCase):
     """#145: maxFixTries per problem, and (#204) twice maxFixTries in all for a ticket."""
 
-    def test_the_total_caps_ci_gate_and_rebase_fixes_together(self):
+    def test_the_total_caps_ci_and_rebase_fixes_together(self):
         b = nf.FixBudget(2, 4)
-        for problem in ("ci", "gate", "rebase", "gate"):
+        for problem in ("ci", "rebase", "rebase", "ci"):
             self.assertIsNone(b.take(problem))
-        self.assertEqual(b.take("ci"), "after the ticket's 4 fix runs (twice maxFixTries)")
-        self.assertEqual(b.take("gate"), "after 2 fix tries")
+        self.assertEqual(b.take("review"), "after the ticket's 4 fix runs (twice maxFixTries)")
+        self.assertEqual(b.take("ci"), "after 2 fix tries")
 
     def test_a_clean_rebase_for_a_conflict_counts_only_as_a_rebase_try(self):
         b = nf.FixBudget(2, 1)
         self.assertIsNone(b.take("rebase", agent=False))
         self.assertIsNone(b.take("ci"))
         self.assertEqual(b.attempt("rebase"), "1/2")
-
-    def test_max_ticket_fixes_stops_the_gate_fix(self):
-        n = fix_night(maxFixTries=1)  # 2 fix runs in all
-        wt = Path(tempfile.mkdtemp())
-        (wt / ".night-flow").mkdir()
-        n.budget(wt).take("ci")
-        n.budget(wt).take("rebase")
-        n.gates = lambda wt, cmds=None: ("pnpm check", "1 failed")
-        n.fix = mock.Mock()
-        reason = n.gates_fixed(1, wt, {})
-        n.fix.assert_not_called()
-        self.assertEqual(reason.kind, "gate")
-        self.assertIn(
-            "gate `pnpm check` failed after the ticket's 2 fix runs (twice maxFixTries)", reason
-        )
 
     def test_the_total_is_twice_max_fix_tries(self):
         n = fix_night(maxFixTries=3)
@@ -4650,7 +4591,7 @@ class TicketFixBudget(unittest.TestCase):
 
 
 class ShipLimits(unittest.TestCase):
-    """#145: a conflict that stays dirty, and a PR with no CI that GitHub refuses once."""
+    """#145: a conflict that stays dirty."""
 
     def night(self, **cfg):
         n = fix_night(**cfg)
@@ -4698,23 +4639,6 @@ class ShipLimits(unittest.TestCase):
         self.assertEqual(n.role.call_count, 1)
         self.assertEqual(n.role.call_args.args[0], "rebase")
         self.assertEqual(n.budget(wt).attempt("rebase"), "1/1")
-
-    def test_a_no_ci_pr_survives_one_refused_merge(self):
-        n = self.night()
-        n.results, n.lock = {}, threading.Lock()
-        n.local_tests = lambda wt: (["make test"], "gates")
-        n.gates_fixed = mock.Mock(return_value=None)
-        n.merge = mock.Mock(side_effect=["Head branch was modified. Try again.", None])
-        with (
-            patch_all("run", mock.Mock(return_value="abc")),
-            patch_all("pause", lambda s: None),
-        ):
-            self.assertEqual(n.without_ci(1, Path("."), "u", "abc", {}), ("merged", None))
-        self.assertEqual(n.merge.call_count, 2)
-        n.merge = mock.Mock(return_value="Repository rule violations")
-        with patch_all("run", mock.Mock(return_value="abc")):
-            result, reason = n.without_ci(1, Path("."), "u", "abc", {})
-        self.assertEqual((result, reason.kind), ("stop", "unmerged"))
 
     def test_two_tickets_refused_at_once_keep_the_right_method(self):
         methods = nf.MergeMethods(["rebase", "squash", "merge"])
@@ -4815,9 +4739,6 @@ class NotMergeable(unittest.TestCase):
         n, _, reason, _ = self.ship_with_ci(refusals=1)
         self.assertIsNone(reason)
         self.assertNotIn("unmerged", self.gaps_after(n))
-        n, _, reason = self.ship_no_ci([self.REFUSED, None])
-        self.assertIsNone(reason)
-        self.assertNotIn("unmerged", self.gaps_after(n))
 
     def test_merge_result_takes_it_as_a_conflict(self):
         _, action = nf.merge_result(nf.wait_start(0), self.REFUSED, self.PR)
@@ -4825,36 +4746,6 @@ class NotMergeable(unittest.TestCase):
         _, action = nf.merge_result(nf.wait_start(0), "Required approving review", self.PR)
         self.assertEqual(action[:2], ("done", "stop"))
         self.assertEqual(action[2].kind, "unmerged")
-
-    def ship_no_ci(self, merges):
-        n = self.night()
-        n.results, n.lock = {}, threading.Lock()
-        n.local_tests = lambda wt: (["make test"], "gates")
-        n.gates_fixed = mock.Mock(return_value=None)
-        n.merge = mock.Mock(side_effect=merges)
-        n.wait = mock.Mock(return_value=("no-ci", "abc"))
-        n.github = mock.Mock()
-        n.github.gh = mock.Mock(return_value=self.PR)
-        with (
-            patch_all("run", mock.Mock(return_value="abc")),
-            patch_all("try_run", mock.Mock()),
-            patch_all("close_worktree", lambda *a: None),
-            patch_all("pause", lambda s: None),
-        ):
-            pr, reason = n.ship(1, Path("."), "ticket/1-x", "t", "b", [], lambda pr: None)
-        return n, pr, reason
-
-    def test_no_ci_a_not_mergeable_refusal_rebases_then_merges(self):
-        n, _, reason = self.ship_no_ci([self.REFUSED, None])
-        self.assertIsNone(reason)
-        self.assertEqual(n.merge.call_count, 2)
-        self.assertEqual(n.rebase.call_count, 2)
-
-    def test_no_ci_a_refusal_that_keeps_coming_stops_with_the_rebase_budget(self):
-        n, pr, reason = self.ship_no_ci([self.REFUSED] * 9)
-        self.assertEqual(reason.kind, "rebase")
-        self.assertIn(f"{pr} still conflicts with night/2026-12-06 after 2 tries", reason)
-        self.assertEqual(n.merge.call_count, 3)
 
     def test_a_long_refusal_keeps_whole_words(self):
         n = fix_night()
@@ -5405,181 +5296,41 @@ class FreshRepo(RepoAndHome):
         self.assertIn(lid, (n.state / "night.log").read_text())
         self.assertEqual(nf.gaps(nf.read_night(n.state)), {})
 
-    def test_a_repo_without_ci_merges_after_the_gates_pass_here(self):
-        self.answers(
-            {"stdout": '{"nameWithOwner": "o/app", "defaultBranchRef": {"name": "main"}}'},
-            {"stdout": "[]"},
-            {"stdout": "gh version 2.94.0 (2026-06-10)"},
-            {},  # gh auth status: signed in
-            {"stdout": "[]"},
-            {"stdout": "{}"},
-            {"stdout": "0"},  # no workflow
-            {"stdout": "[]"},  # the queue
-            {},
-            {},
-            {"stdout": self.PR},
-            *[pr_view("abc")] * 3,
-            {},  # the merge
-        )
-        n = nf.start_night(date="2026-12-06")
-        n.log = lambda msg, *a, **k: self.logged.append(msg)
-        n.cfg["gates"] = ["true"]
-        n.preflight()
-        self.assertEqual(n.no_ci_wait, nf.NO_CI_QUICK)
+
+class CiRequired(GhClock):
+    """#262: CI decides every merge; a PR that gets no check stops and nothing runs here."""
+
+    def test_a_pr_that_gets_no_check_stops_its_ticket_and_runs_no_tests_here(self):
+        self.answers({"stdout": self.PR}, *[pr_view("abc")] * 3)
+        n = self.n
+        n.no_ci_wait = 60
         n.rebase = mock.Mock(return_value=None)
-        n.record = mock.Mock()
+        ran = []
         with (
             patch_all("run", lambda *c, cwd=None: "abc" if "rev-parse" in c else ""),
+            patch_all("run_command", lambda *a, **k: ran.append(a) or (0, "")),
             patch_all("POLL", 30),
         ):
-            pr, reason = n.ship(1, self.top, "ticket/1-x", "t", "b", [], lambda pr: None)
-        self.assertEqual((pr, reason), (self.PR, None))
-        self.assertEqual(self.merges(), [f"pr merge {self.PR} --rebase --match-head-commit abc"])
-        n.record.assert_called_with(1, noCi={"ran": ["true"], "from": "gates"})
-        self.assertEqual(
-            self.logged,
-            [
-                "WARNING: no CI in this repo (no GitHub Actions workflow): a PR merges after "
-                "true (gates) passes here",
-                f"#1 PR {self.PR}",
-                f"#1 no CI checks ran on {self.PR}: running true here instead",
-            ],
-        )
-
-    def test_without_ci_a_failing_gate_never_merges(self):
-        n = self.n
-        n.cfg["gates"] = ["false"]
-        n.cfg["maxFixTries"] = 0
-        with patch_all("run", lambda *c, cwd=None: "abc"):
-            result = n.without_ci("night", self.top, self.PR, "abc", [])
-        self.assertEqual(result[0], "stop")
-        self.assertIn("gate `false` failed", result[1])
-        self.assertEqual(self.merges() if (self.dir / "calls").exists() else [], [])
-
-    def test_the_report_says_a_ticket_merged_without_ci(self):
-        ran = {"ran": ["npm test"], "from": "package.json"}
-        state = night_state(
-            {
-                "1": {"title": "a", "status": "merged", "pr": self.PR, "noCi": ran},
-            },
-            snapshot={"tickets": [1]},
-        )
-        report = nf.render_report(state)
-        self.assertIn("no CI checks ran on its PR: `npm test` (package.json) ran here", report)
-
-
-class NeverUntested(GhClock):
-    """#107: a PR with no CI merges only after a test command passes here: the gates, or the
-    repo's own; with neither, it never merges."""
-
-    def setUp(self):
-        super().setUp()
-        identity(self)
-        self.wt = Path(tempfile.mkdtemp())
-        git("init", "-q", cwd=self.wt)
-        (self.wt / ".night-flow").mkdir()  # git-ignored in a real worktree; untracked here
-        self.n.record = mock.Mock()
-        self.n.fix = mock.Mock(return_value=None)
-        self.n.cfg["maxFixTries"] = 1
-
-    def repo(self, files):
-        commit(self.wt, files, "base")
-        return git("rev-parse", "HEAD", cwd=self.wt)
-
-    def without_ci(self, sha):
-        self.answers({})  # the merge
-        return self.n.without_ci(1, self.wt, self.PR, sha, {})
-
-    def test_no_ci_and_gates_that_pass_merges(self):
-        self.n.cfg["gates"] = ["true"]
-        sha = self.repo({"a.txt": "a"})
-        self.assertEqual(self.without_ci(sha), ("merged", None))
-        self.assertEqual(self.merges(), [f"pr merge {self.PR} --rebase --match-head-commit {sha}"])
-
-    def test_no_ci_and_a_found_test_command_that_fails_never_merges_and_gets_a_fix(self):
-        pkg = {"scripts": {"test": "exit 1"}}
-        sha = self.repo({"package.json": json.dumps(pkg)})
-        result = self.n.without_ci(1, self.wt, self.PR, sha, {})
-        self.assertEqual(result[0], "stop")
-        self.assertIn("gate `npm test` failed after 1 fix tries", result[1])
-        self.n.fix.assert_called_once()
-        self.assertEqual(self.merges() if (self.dir / "calls").exists() else [], [])
-        self.n.record.assert_called_with(1, noCi={"ran": ["npm test"], "from": "package.json"})
-
-    def test_no_ci_and_no_test_command_stops_and_never_merges(self):
-        sha = self.repo({"README.md": "hi"})
-        result = self.n.without_ci(1, self.wt, self.PR, sha, {})
-        self.assertEqual(result[0], "stop")
-        self.assertTrue(result[1].startswith("no CI and no test command: won't merge untested"))
-        self.assertEqual(result[1].kind, "no-ci")
-        self.assertFalse((self.dir / "calls").exists())  # no merge, no GitHub call at all
-        self.n.fix.assert_not_called()
-
-    def test_test_commands_found_from_the_repos_files(self):
-        def found(files):
-            top = Path(tempfile.mkdtemp())
-            for name, text in files.items():
-                (top / name).parent.mkdir(parents=True, exist_ok=True)
-                (top / name).write_text(text)
-            return nf.test_command(top)
-
-        test = json.dumps({"scripts": {"test": "vitest run"}})
-        placeholder = json.dumps({"scripts": {"test": 'echo "Error: no test specified" && exit 1'}})
-        cases = [
-            ({"package.json": test}, ("npm test", "package.json")),
-            ({"package.json": test, "pnpm-lock.yaml": ""}, ("pnpm test", "package.json")),
-            ({"package.json": test, "yarn.lock": ""}, ("yarn test", "package.json")),
-            ({"package.json": placeholder}, None),
-            ({"package.json": "{not json"}, None),
-            ({"Cargo.toml": ""}, ("cargo test", "Cargo.toml")),
-            ({"go.mod": ""}, ("go test ./...", "go.mod")),
-            (
-                {"pyproject.toml": "", "tests/test_a.py": ""},
-                ("python3 -m pytest", "pyproject.toml"),
-            ),
-            ({"pyproject.toml": ""}, None),  # Python config, but no tests folder
-            ({"Makefile": "build:\n\tcc a.c\ntest:\n\t./t\n"}, ("make test", "Makefile")),
-            ({"Makefile": "build:\n\tcc a.c\n"}, None),
-            ({"README.md": ""}, None),
-        ]
-        for files, want in cases:
-            self.assertEqual(found(files), want, files)
-
-    def test_a_repo_with_no_workflow_and_no_test_command_doesnt_start(self):
-        n = fix_night()
-        n.repo = "o/app"
-        with (
-            patch_all("run", lambda *c, cwd=None: '{"loggedIn": true}'),
-            patch_all("gh_json", lambda *a, **k: 0),
-            patch_all("repo_top", lambda: self.wt),
-            self.assertRaises(SystemExit) as e,
-        ):
-            n.preflight()
-        self.assertIn("no test command found, so no PR would merge", str(e.exception))
+            pr, reason = n.ship(1, Path("."), "ticket/1-x", "t", "b", [], lambda pr: None)
+        self.assertEqual(pr, self.PR)
+        self.assertEqual(reason.kind, "no-ci")
+        self.assertIn(f"no CI checks ran on {self.PR}", reason)
+        self.assertEqual(self.merges(), [])
+        self.assertEqual(ran, [])
 
 
 class CommandsCantHang(GhClock):
-    """#223: a gate, setup or test command runs with no stdin, CI=1 and a 30-minute limit, so a
-    test runner in watch mode can't hold the night: one that runs over stops only its ticket."""
+    """#223: a setup command runs with no stdin, CI=1 and a 30-minute limit, so a test runner
+    in watch mode can't hold the night: one that runs over stops only its ticket."""
 
     def setUp(self):
         super().setUp()
         self.wt = Path(tempfile.mkdtemp())
-        self.n.fix = mock.Mock(return_value=None)
-        self.n.cfg["maxFixTries"] = 1
-
-    def test_a_gate_that_never_ends_stops_its_ticket_without_a_fix(self):
-        self.assertEqual(nf.COMMAND_LIMIT, 30 * 60)
-        self.n.cfg["gates"] = ["sleep 30"]
-        with patch_all("COMMAND_LIMIT", 1):
-            reason = self.n.gates_fixed(1, self.wt, {})
-        self.assertEqual(reason.kind, "gate")
-        self.assertIn("gate `sleep 30` ran over", reason)
-        self.n.fix.assert_not_called()
+        self.n.copy_files = lambda wt: None
 
     def test_a_setup_that_never_ends_stops_only_its_ticket(self):
+        self.assertEqual(nf.COMMAND_LIMIT, 30 * 60)
         self.n.cfg["setup"] = "sleep 30"
-        self.n.copy_files = lambda wt: None
         with patch_all("COMMAND_LIMIT", 1), self.assertRaises(nf.TicketStop) as stop:
             self.n.run_setup(self.wt)
         reason = nf.reason_of(stop.exception)
@@ -5598,23 +5349,23 @@ class CommandsCantHang(GhClock):
         self.assertIsNone(code)
         self.assertIn("started", output)
 
-    def test_ctrl_c_stops_a_running_gate(self):
-        self.n.cfg["gates"] = ["sleep 30"]
+    def test_ctrl_c_stops_a_running_setup(self):
+        self.n.cfg["setup"] = "sleep 30"
         self.n.stopping = True  # Ctrl+C: the command runs in a process group of its own
         start = time.monotonic()
         with self.assertRaises(nf.Stopped):
-            self.n.gates_fixed(1, self.wt, {})
+            self.n.run_setup(self.wt)
         self.assertLess(time.monotonic() - start, 10)
 
-    def test_a_gate_gets_no_stdin_and_ci_set(self):
+    def test_a_setup_gets_no_stdin_and_ci_set(self):
         # the night's own stdin: a terminal that never sends anything, here a pipe kept open
         read, write = os.pipe()
         saved = os.dup(0)
         os.dup2(read, 0)
         try:
-            self.n.cfg["gates"] = ['cat && test "$CI" = 1']
+            self.n.cfg["setup"] = 'cat && test "$CI" = 1'
             with patch_all("COMMAND_LIMIT", 5):
-                self.assertIsNone(self.n.gates_fixed(1, self.wt, {}))
+                self.assertIsNone(self.n.run_setup(self.wt))
         finally:
             os.dup2(saved, 0)
             for fd in (saved, read, write):
@@ -6730,12 +6481,11 @@ PF_BLOCKED = {
     "rulesets/7": BLOCKING_RULESET,
 }
 PF_ASSIGNED = {"issue": [{"number": 4, "assignees": [{"login": "x"}]}], "user": "me"}
-PF_CASES = (  # name, GitHub's answers, the gates, a committed .night-flow.json
-    ("no CI, gates run here", {"actions/workflows": DYNAMIC}, ["true"], False),
-    ("no CI, nothing to run", {"actions/workflows": DYNAMIC}, [], False),
-    ("assigned issue", PF_ASSIGNED, ["true"], False),
-    ("protection rule", PF_BLOCKED, ["true"], False),
-    ("rule and ignored file", {**PF_BLOCKED, **PF_ASSIGNED}, [], True),
+PF_CASES = (  # name, GitHub's answers, a committed .night-flow.json
+    ("no CI", {"actions/workflows": DYNAMIC}, False),
+    ("assigned issue", PF_ASSIGNED, False),
+    ("protection rule", PF_BLOCKED, False),
+    ("rule and ignored file", {**PF_BLOCKED, **PF_ASSIGNED}, True),
 )
 
 
@@ -6743,7 +6493,7 @@ class PreFlight(unittest.TestCase):
     """#112: one check before the night, before any agent runs or money is spent."""
 
     def night(self, answers=None, run=signed_in):
-        n = fix_night(gates=["true"])
+        n = fix_night()
         n.repo, n.state = "o/app", Path(tempfile.mkdtemp())
         n.github = FakeGitHub({"actions/workflows": CI, **(answers or {})})
         n.warned = []
@@ -6768,12 +6518,10 @@ class PreFlight(unittest.TestCase):
         n.agent_run.assert_not_called()
         return str(e.exception).splitlines()
 
-    def test_only_githubs_own_workflows_and_no_test_command_stops(self):
-        n = self.night({"actions/workflows": DYNAMIC})
-        n.cfg["gates"] = []
-        n.local_tests = lambda top: ([], None)
-        (line,) = self.stops(n)
+    def test_only_githubs_own_workflows_stops(self):
+        (line,) = self.stops(self.night({"actions/workflows": DYNAMIC}))
         self.assertIn("no CI in this repo", line)
+        self.assertIn("add a workflow that runs on pull requests", line)
         self.assertEqual(nf.ci_workflows("o/app", FakeGitHub({"actions/workflows": DYNAMIC})), 0)
         self.assertEqual(nf.ci_workflows("o/app", FakeGitHub({"actions/workflows": CI})), 1)
 
@@ -6874,27 +6622,15 @@ class PreFlight(unittest.TestCase):
             patch_all("awake_problem", lambda *a: "nothing keeps this machine awake tonight"),
             patch_all(
                 "workflow_texts",
-                lambda ref, show: [("ci.yml", "on:\n  push:\n    branches: [main]\n")],
+                lambda ref, show: [("ci.yml", "on: pull_request\n")],
             ),
         ):
             n.preflight()
-        self.assertEqual(len(n.warned), 3, n.warned)
+        self.assertEqual(len(n.warned), 2, n.warned)
         self.assertIn("ANTHROPIC_API_KEY is set", n.warned[0])
         self.assertIn("nothing keeps this machine awake", n.warned[1])
-        self.assertIn("no workflow on main runs on pull requests into night/**", n.warned[2])
 
     MAIN_ONLY = "on:\n  pull_request:\n    branches: [main]\n"
-
-    def test_ci_only_on_prs_into_main_takes_the_no_ci_path(self):
-        # #222: a workflow exists, but none runs on a PR into night/**: the tests here decide
-        n = self.night()
-        with patch_all("workflow_texts", lambda ref, show: [("ci.yml", self.MAIN_ONLY)]):
-            n.preflight()
-        self.assertFalse(n.ci)
-        self.assertEqual(n.no_ci_wait, nf.NO_CI_QUICK)
-        (line,) = [x for x in n.warned if "night/**" in x]
-        self.assertIn("no workflow on main runs on pull requests into night/**", line)
-        self.assertIn("a PR merges after true (gates) passes here", line)
 
     def test_which_workflows_run_on_a_night_pr(self):
         base = "night/2026-12-06"
@@ -6947,15 +6683,13 @@ class PreFlight(unittest.TestCase):
             self.assertEqual(nf.ci_files([("ci.yml", text)], base), [], text)
 
     def test_start_counts_a_push_workflow_as_ci_and_names_it(self):
-        # #238: on: push runs on each ticket branch: no no-CI path; start names what counts
+        # #238: on: push runs on each ticket branch: the night starts and names what counts
         n = self.night()
         files = [("main.yml", self.MAIN_ONLY), ("push.yml", "on: push\n")]
         logged = []
         n.log = lambda msg, *a, **k: logged.append(msg)
         with patch_all("workflow_texts", lambda ref, show: files):
             n.preflight()
-        self.assertTrue(n.ci)
-        self.assertEqual(n.no_ci_wait, nf.NO_CI_WAIT)
         self.assertFalse([x for x in n.warned if "no CI" in x], n.warned)
         self.assertIn("CI: push.yml", logged)
 
@@ -6990,16 +6724,14 @@ class PreFlight(unittest.TestCase):
                 patch_all("run", signed_in),
                 patch_all("try_run", lambda *c, **k: subprocess.CompletedProcess(c, 0, "", "")),
                 patch_all("repo_top", lambda: Path(tempfile.mkdtemp())),
-                patch_all("load_config", lambda *a, **k: ({**nf.DEFAULTS, "gates": ["t"]}, {})),
+                patch_all("load_config", lambda *a, **k: (dict(nf.DEFAULTS), {})),
                 patch_all("awake_problem", lambda *a: None),
                 contextlib.redirect_stdout(out),
             ):
                 self.assertEqual(nf.main(["night-flow", "check"]), code)
             lines = out.getvalue().splitlines()
             self.assertIn("WARNING: #4 won't start: assigned to x", lines)
-            # #181: the gates decide merges; they run at start, not in check
-            tests = "the tests run on master at start; if they fail there, the night stops "
-            self.assertIn(tests + "before any agent", lines)
+            self.assertFalse([x for x in lines if "tests run" in x], lines)  # #262: none here
             if blocked:
                 stops = [x for x in lines if x.startswith("STOP: ")]
                 self.assertTrue(stops[0].startswith('STOP: the ruleset "protect all"'), lines)
@@ -7040,7 +6772,7 @@ class PreFlight(unittest.TestCase):
         self.assertIn(str(top / ".night-flow.json"), warned[0])
         self.assertIn(str(home / ".night-flow" / "config.json"), warned[1])
 
-    def same_repo(self, answers, gates, ignored):
+    def same_repo(self, answers, ignored):
         """A fake repo checkout and home for one case; return (top, home, github, cfg)."""
         root = Path(tempfile.mkdtemp())
         top, home = root / "repo", root / "home"
@@ -7049,7 +6781,7 @@ class PreFlight(unittest.TestCase):
         if ignored:
             (top / ".night-flow.json").write_text('{"cap": 3}')
         github = FakeGitHub({"nameWithOwner": PF_REPO, "actions/workflows": CI, **answers})
-        return top, home, github, {**nf.DEFAULTS, "gates": gates}
+        return top, home, github, dict(nf.DEFAULTS)
 
     def check_lines(self, top, home, github, cfg):
         """`night-flow check`'s STOP and WARNING lines."""
@@ -7093,9 +6825,9 @@ class PreFlight(unittest.TestCase):
 
     def test_check_and_start_give_the_same_stops_and_warnings(self):
         # #205: one preflight; check prints it, start prints it and exits on a stop
-        for name, answers, gates, ignored in PF_CASES:
+        for name, answers, ignored in PF_CASES:
             with self.subTest(name):
-                case = self.same_repo(answers, gates, ignored)
+                case = self.same_repo(answers, ignored)
                 checked = self.check_lines(*case)
                 started, went_on = self.start_lines(*case)
                 self.assertEqual(sorted(checked), sorted(started))
@@ -7105,18 +6837,29 @@ class PreFlight(unittest.TestCase):
                     assigned = [x for x in started if "assigned to x" in x]
                     self.assertEqual(assigned, ["WARNING: #4 won't start: assigned to x"])
 
-    def test_check_and_start_stop_when_ci_skips_night_prs_and_nothing_runs_here(self):
-        # #222: CI only on PRs into main, no gates, no test command: no PR could merge
-        case = self.same_repo({}, [], False)
+    def test_check_and_start_stop_with_one_line_on_a_repo_without_ci_on_night_prs(self):
+        # #262: a night needs CI; with none on night PRs nothing starts and nothing runs here
         main_only = "on:\n  pull_request:\n    branches: [main]\n"
-        with patch_all("workflow_texts", lambda ref, show: [("ci.yml", main_only)]):
-            checked = self.check_lines(*case)
-            started, went_on = self.start_lines(*case)
-        self.assertFalse(went_on)
-        self.assertEqual(sorted(checked), sorted(started))
-        (stop,) = [x for x in checked if x.startswith("STOP: ")]
-        self.assertIn("no workflow on master runs on pull requests into night/**", stop)
-        self.assertIn("no test command found", stop)
+        for name, answers, files in (
+            ("no workflow", {"actions/workflows": DYNAMIC}, []),
+            ("CI only on PRs into main", {}, [("ci.yml", main_only)]),
+        ):
+            with self.subTest(name):
+                top, home, github, cfg = self.same_repo(answers, False)
+                ran = []
+                (top / "package.json").write_text('{"scripts": {"test": "jest"}}')
+                with (
+                    patch_all("workflow_texts", lambda ref, show, f=files: f),
+                    patch_all("run_command", lambda *a, r=ran, **k: r.append(a) or (0, "")),
+                ):
+                    checked = self.check_lines(top, home, github, cfg)
+                    started, went_on = self.start_lines(top, home, github, cfg)
+                self.assertFalse(went_on)
+                self.assertEqual(sorted(checked), sorted(started))
+                (stop,) = [x for x in checked if x.startswith("STOP: ")]
+                self.assertIn("add a workflow that runs on pull requests", stop)
+                self.assertFalse([x for x in checked if "no CI" in x and x != stop], checked)
+                self.assertEqual(ran, [])
 
     def test_check_and_start_warn_once_about_a_taken_fixed_e2e_port(self):
         # #226: the owner sees it before the night; a ticket that starts while it's taken stops
@@ -7125,7 +6868,7 @@ class PreFlight(unittest.TestCase):
         server.listen()
         self.addCleanup(server.close)
         port = server.getsockname()[1]
-        top, home, github, cfg = self.same_repo({}, ["t"], False)
+        top, home, github, cfg = self.same_repo({}, False)
         (top / "playwright.config.ts").write_text(f"baseURL: 'http://localhost:{port}'")
         for lines in (
             self.check_lines(top, home, github, cfg),
@@ -7167,7 +6910,7 @@ class PreFlight(unittest.TestCase):
             patch_all("run", run),
             patch_all("try_run", try_run),
             patch_all("repo_top", lambda: top),
-            patch_all("load_config", lambda *a, **k: ({**nf.DEFAULTS, "gates": ["t"]}, {})),
+            patch_all("load_config", lambda *a, **k: (dict(nf.DEFAULTS), {})),
             patch_all("awake_problem", lambda *a: None),
             mock.patch.object(nf.Path, "home", lambda: home),
             mock.patch.dict(os.environ, env or {}),
@@ -7209,7 +6952,7 @@ class PreFlight(unittest.TestCase):
         with patch_all("workflow_texts", lambda ref, show: files[1:2]):
             _, lines, _ = self.machine()
         self.assertFalse([x for x in lines if x.startswith("CI: ")], lines)
-        self.assertTrue([x for x in lines if x.startswith("WARNING: no CI on night PRs")], lines)
+        self.assertTrue([x for x in lines if x.startswith("STOP: no CI on night PRs")], lines)
 
     def test_each_machine_problem_says_what_to_do(self):
         _, lines, _ = self.machine(installed=False)
@@ -7225,7 +6968,7 @@ class PreFlight(unittest.TestCase):
         self.assertIn("~/.local/bin/night-flow start", line)
         _, lines, _ = self.machine(workflows=DYNAMIC)
         self.assertFalse(any(x.startswith("CI: ") for x in lines))
-        self.assertTrue(any(x.startswith("WARNING: no CI in this repo") for x in lines))
+        self.assertTrue(any(x.startswith("STOP: no CI in this repo") for x in lines))
         _, lines, _ = self.machine(env={"ANTHROPIC_API_KEY": "k"})
         self.assertFalse(any(x.startswith("token: ") for x in lines))
         self.assertTrue(any("ANTHROPIC_API_KEY is set" in x for x in lines))
@@ -7264,7 +7007,7 @@ class PreFlight(unittest.TestCase):
 
 
 class DefaultBranch(unittest.TestCase):
-    """#112: a repo whose default branch isn't `main`, and its tests run once before the night."""
+    """#112: a repo whose default branch isn't `main`; its tests don't run here (#262)."""
 
     def setUp(self):
         identity(self)
@@ -7314,55 +7057,22 @@ class DefaultBranch(unittest.TestCase):
         n.open_night()
         self.assertEqual(n.warned, [])
 
-    def test_a_failing_gate_on_the_default_branch_stops_the_night_before_any_agent(self):
-        # #181: a command that decides merges fails already: every ticket would stop at merge
-        for cfg, ci in (({"gates": ["echo 'FAIL test_old_bug'; exit 1"]}, True), ({}, False)):
-            n = self.night(**cfg)
-            n.results, n.ci, n.stops = {}, ci, []
-            if not cfg:  # no CI: the repo's own test command decides merges
-                n.local_tests = lambda wt: (["echo 'FAIL test_old_bug'; exit 1"], "Makefile")
-            n.baseline()
-            (reason,) = n.stops
-            self.assertEqual(reason.kind, "setup")
-            self.assertIn("echo 'FAIL test_old_bug'; exit 1 fails on master", reason)
-            self.assertIn("FAIL test_old_bug", reason)  # its last lines
-            self.assertEqual(n.results["_night"]["stops"], [reason])
-            n.stops = []
-            n.baseline()  # a resumed night stops again, without running them or a 2nd entry
-            self.assertEqual(n.stops, [reason])
-            self.assertEqual(n.results["_night"]["stops"], [reason])
-
-    def test_check_only_says_they_run_at_start(self):
-        cfg = {**nf.DEFAULTS, "gates": ["make test"]}
-        self.assertIn("night stops before any agent", nf.baseline_line(self.top, "master", cfg, 1))
-        no_gates = {**cfg, "gates": []}
-        self.assertIsNone(nf.baseline_line(self.top, "master", no_gates, 1))  # CI decides
-        self.assertIsNone(nf.baseline_line(self.top, "master", no_gates, 0))  # nothing to run
-
-    def test_a_failing_setup_stops_the_night_when_the_tests_here_decide_merges(self):
-        n = self.night(gates=["true"], setup="echo 'no such package'; exit 1")
-        n.results, n.ci, n.stops = {}, True, []
-        n.baseline()
-        (reason,) = n.stops
-        self.assertIn("setup fails on master", reason)
-        self.assertIn("no such package", reason)
-
-    def test_a_test_failing_on_the_default_branch_reaches_the_agents_as_not_theirs(self):
-        n = self.night()
-        n.ci = True  # CI decides merges: the repo's own test command only informs the agents
-        n.local_tests = lambda wt: (["echo 'FAIL test_old_bug'; exit 1"], "Makefile")
-        n.baseline()
-        note = (n.state / "already-failing.md").read_text()
-        self.assertIn("FAIL test_old_bug", note)
-        self.assertIn("not yours", note)
-        self.assertEqual(len(n.warned), 1)
-        self.assertIn("already fails on master", n.warned[0])
-        self.assertFalse((n.state / "wt" / "baseline").exists())  # its worktree is gone
-        wt = Path(tempfile.mkdtemp())
-        n.give_baseline(wt)
-        self.assertEqual((wt / ".night-flow" / "already-failing.md").read_text(), note)
-        n.baseline()  # a resumed night doesn't run them again
-        self.assertEqual(len(n.warned), 1)
+    def test_no_test_command_runs_before_the_first_ticket(self):
+        # #262: the default branch's tests no longer run here; CI's last run says what fails
+        (self.top / "package.json").write_text('{"scripts": {"test": "exit 1"}}')
+        n = Waiting.night(Waiting(), [1])
+        n.default = "master"
+        ran = []
+        with (
+            patch_all("run_command", lambda *a, **k: ran.append(a) or (0, "")),
+            patch_all("POLL", 0.01),
+            patch_all("gh_json", lambda *a, **k: []),
+            patch_all("render_report", lambda state: ""),
+        ):
+            n.run()
+        self.assertEqual(n.results["1"]["status"], "merged")
+        self.assertEqual(ran, [])
+        self.assertFalse((n.state / "already-failing.md").exists())
 
     def test_every_agent_and_review_is_told_those_failures_are_not_theirs(self):
         skills = HERE.parent / "skills"
@@ -7372,22 +7082,6 @@ class DefaultBranch(unittest.TestCase):
         for name in ("ticket-review", "review"):
             text = (skills / name / "SKILL.md").read_text()
             self.assertIn("unless it already failed before tonight", text, name)
-
-    def test_a_test_run_over_the_limit_is_cut_off_with_a_warning(self):
-        n = self.night(gates=["sleep 30"])
-        started = time.monotonic()
-        with patch_all("BASELINE_LIMIT", 1):
-            n.baseline()
-        self.assertLess(time.monotonic() - started, 10)
-        self.assertEqual(len(n.warned), 1)
-        self.assertIn("were cut off", n.warned[0])
-        self.assertFalse((n.state / "already-failing.md").exists())
-
-    def test_passing_tests_on_the_default_branch_leave_no_note(self):
-        n = self.night(gates=["true"])
-        n.baseline()
-        self.assertEqual(n.warned, [])
-        self.assertFalse((n.state / "already-failing.md").exists())
 
 
 class WorktreeFiles(unittest.TestCase):
@@ -7561,9 +7255,6 @@ class Ports(unittest.TestCase):
         seen = {n: int((wt / "port.txt").read_text()) for n, wt in wts.items()}
         self.assertNotEqual(seen[1], seen[2])
         for n, wt in wts.items():
-            (wt / "port.txt").unlink()
-            self.assertIsNone(self.n.gates(wt, ["echo $PORT > port.txt"]))  # a gate: the same
-            self.assertEqual(int((wt / "port.txt").read_text()), seen[n])
             self.assertEqual(self.n.env(wt)["PORT"], str(seen[n]))
 
     def test_parallel_tickets_never_get_the_same_port(self):

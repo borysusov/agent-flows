@@ -105,7 +105,7 @@ def read_night(state):
 
 def read_log(state):
     """night.log's timed lines. A line without a time (a traceback, or a message with gh's or a
-    gate's output in it) belongs to the timed line before it. Past midnight the seconds go on
+    command's output in it) belongs to the timed line before it. Past midnight the seconds go on
     growing."""
     p = state / "night.log"
     out, day, last = [], 0, None

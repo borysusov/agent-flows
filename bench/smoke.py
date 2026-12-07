@@ -20,8 +20,9 @@ with nf-, the only repos the cleanup deletes.
 What the night goes through, while every ticket gets that far:
 - T2 merges first (test writer, then implementer);
 - T3 edits the same function in another lane, at the same time, so it rebases after T2 merges;
-- a gate in the settings fails on a ticket until CHANGES.md has a line for it. Nothing in the
-  repo asks for that line (the settings are outside it), so the gate fix agent runs.
+- a CI check the smoke adds fails on a ticket's PR until CHANGES.md has a line for it. Nothing
+  else in the repo asks for that line, so CI goes red, is re-run once, and the CI fix agent
+  runs (an agent that reads the workflow first may add the line itself and skip this path).
   Both tickets end up adding a line at the end of CHANGES.md, so the second one's rebase
   conflicts and the rebase agent runs;
 - each ticket gets its own review (`ticketReview`), and a fix try if it has findings;
@@ -54,8 +55,10 @@ LABELS = {  # every label TICKETS uses, with its color
     "night-flow:tests-off": "fbca04",
 }
 # Fails on a ticket branch until CHANGES.md has a line for its issue; any other branch passes.
+# A pull_request run checks out a detached merge commit: the branch comes from GITHUB_HEAD_REF.
 GATE = (
-    'b=$(git branch --show-current); case "$b" in ticket/*) n=${b#ticket/}; n=${n%%-*}; '
+    "b=${GITHUB_HEAD_REF:-$(git branch --show-current)}; "
+    'case "$b" in ticket/*) n=${b#ticket/}; n=${n%%-*}; '
     'grep -q "^- #$n " CHANGES.md || { echo "CHANGES.md needs a line for this ticket: '
     '- #$n <what changed>"; exit 1; };; esac'
 )
@@ -64,10 +67,24 @@ CONFIG = {  # the cheapest settings that still take every path; the rest night-f
     "model": "claude-sonnet-5-5",  # every role: a cheaper model would stop more tickets early
     "maxBudgetUsd": 2,
     "maxFixTries": 1,
-    "gates": [GATE],
     "ticketReview": True,
 }
-FILES = {"CHANGES.md": "# Changes\n"}  # seed files the smoke adds; nothing night-flow specific
+CHANGES_CI = f"""name: changes
+on:
+  pull_request:
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          {GATE}
+"""
+FILES = {  # seed files the smoke adds; nothing night-flow specific
+    "CHANGES.md": "# Changes\n",
+    ".github/workflows/changes.yml": CHANGES_CI,
+}
 SETTINGS = "config.json"  # night-flow's own file for one repo, in ~/.night-flow/<owner>-<name>/
 
 

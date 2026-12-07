@@ -338,9 +338,6 @@ class EndMixin:
             save(left={str(x["finding"]): x["why"] for x in out["left"]})
         if problem:
             return str(problem)
-        reason = self.gates_fixed("night", wt, tests)
-        if reason:
-            return reason
         # "fixed" only where the script sees a change for the finding (#136)
         changed = run("git", "diff", "--name-only", f"{before}..HEAD", cwd=wt).splitlines()
         checked = verified(findings, out, changed)

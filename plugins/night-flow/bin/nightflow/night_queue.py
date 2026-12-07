@@ -59,7 +59,6 @@ class QueueMixin:
         self.preflight()
         snap = self.open_night()
         self.protection()
-        self.baseline()
         self.clear_tmp()
         self.retry_cut_off()
         # the pid tells a later report whether a ticket still `running` lost its night

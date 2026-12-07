@@ -52,8 +52,6 @@ def config_error(cfg):
         isinstance(checks, list) and all(isinstance(c, str) and c for c in checks)
     ):
         return '"requiredChecks" must be a list of check names, like ["test"], or null'
-    if not (isinstance(cfg["gates"], list) and all(isinstance(g, str) for g in cfg["gates"])):
-        return '"gates" must be a list of commands, like ["npm run lint"]'
     copy = cfg["copyFiles"]
     if not (isinstance(copy, list) and all(isinstance(c, str) and c for c in copy)):
         return '"copyFiles" must be a list of paths, like [".env"]'
@@ -97,19 +95,7 @@ def repo_dir(home, repo):
     return home / HOME_DIR / repo.replace("/", "-")
 
 
-# package.json's runner by lockfile, for its `test` script; npm when there's none
-JS_RUNNERS = (
-    ("pnpm-lock.yaml", "pnpm test"),
-    ("yarn.lock", "yarn test"),
-    ("bun.lock", "bun run test"),
-    ("bun.lockb", "bun run test"),
-)
-
-
 PY_CONFIGS = ("pyproject.toml", "pytest.ini", "setup.cfg", "setup.py", "tox.ini")
-
-
-NPM_PLACEHOLDER = "no test specified"  # `npm init`'s test script, which only fails
 
 
 E2E_CONFIGS = ("playwright.config.", "cypress.config.")  # at the repo's root, any extension
@@ -136,32 +122,6 @@ def e2e_ports(top):
     return found
 
 
-def test_command(top):
-    """The repo's own test command, found from its files, for a PR with no CI and no `gates`:
-    (command, the file it came from), or None. Never guessed beyond these (#107)."""
-    pkg = top / "package.json"
-    if pkg.is_file():
-        try:
-            scripts = json.loads(pkg.read_text()).get("scripts")
-        except (OSError, ValueError, AttributeError):
-            scripts = None
-        test = scripts.get("test") if isinstance(scripts, dict) else None
-        if isinstance(test, str) and test.strip() and NPM_PLACEHOLDER not in test:
-            cmd = next((c for f, c in JS_RUNNERS if (top / f).is_file()), "npm test")
-            return cmd, "package.json"
-    if (top / "Cargo.toml").is_file():
-        return "cargo test", "Cargo.toml"
-    if (top / "go.mod").is_file():
-        return "go test ./...", "go.mod"
-    py = next((f for f in PY_CONFIGS if (top / f).is_file()), None)
-    if py and any((top / d).is_dir() for d in ("tests", "test")):
-        return "python3 -m pytest", py
-    make = top / "Makefile"
-    if make.is_file() and re.search(r"^test:", make.read_text(errors="ignore"), re.M):
-        return "make test", "Makefile"
-    return None
-
-
 def lockfile_setup(top):
     """`setup` from the first lockfile at the repo's root: (command, lockfile), or None.
     Every requirements*.txt there goes into one install, with pytest when it runs the tests
@@ -180,10 +140,11 @@ def lockfile_setup(top):
 
 
 def with_pytest(cmd, top):
-    """A Python install plus pytest when pytest runs the repo's tests: a project's
-    requirements or package often leave it out (#181, #224)."""
-    found = test_command(top)
-    return cmd + " pytest" if found and "pytest" in found[0] else cmd
+    """A Python install plus pytest when pytest runs the repo's tests (a Python config and a
+    tests folder): a project's requirements or package often leave it out (#181, #224)."""
+    py = any((top / f).is_file() for f in PY_CONFIGS)
+    tests = any((top / d).is_dir() for d in ("tests", "test"))
+    return cmd + " pytest" if py and tests else cmd
 
 
 def pyproject_install(cmd, top):
@@ -230,15 +191,6 @@ def attribution_rule(top):
 def settings_file(home, repo):
     """This repo's settings file: ~/.night-flow/<owner>-<repo>/config.json."""
     return repo_dir(home, repo) / REPO_SETTINGS
-
-
-def local_tests(cfg, top):
-    """What runs here on a PR with no CI: the `gates`, else the repo's own test command in
-    `top`. Return (commands, where they come from); ([], None) when there's nothing to run."""
-    if cfg["gates"]:
-        return list(cfg["gates"]), "gates"
-    found = test_command(top)
-    return ([found[0]], found[1]) if found else ([], None)
 
 
 def ignored_files(top, home, repo):

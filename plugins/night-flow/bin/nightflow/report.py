@@ -8,14 +8,6 @@ from .settings import setup_text
 from .tickets import BY_YOU
 
 
-def no_ci_text(no_ci):
-    """A ticket whose PR got no CI, for the report: what ran here instead."""
-    if not no_ci.get("ran"):
-        return " — no CI checks ran on its PR and no test command was found"
-    ran = ", ".join(f"`{c}`" for c in no_ci["ran"])
-    return f" — no CI checks ran on its PR: {ran} ({no_ci.get('from')}) ran here instead"
-
-
 def next_step(entry):
     """What happens to a stopped ticket, after its reason in the report."""
     if entry.get("reason") == BY_YOU:
@@ -24,11 +16,9 @@ def next_step(entry):
 
 
 def ticket_notes(v):
-    """What the report says after a ticket's line, in order: no CI, changed tests,
+    """What the report says after a ticket's line, in order: changed tests,
     by-hand criteria, its stop reason and what comes next, outside checks."""
     notes = []
-    if "noCi" in v:
-        notes.append(no_ci_text(v["noCi"])[3:])  # without its leading " — "
     if v.get("changedTests"):
         notes.append(f"changed existing tests: {', '.join(v['changedTests'])}")
     if v.get("noTests"):
