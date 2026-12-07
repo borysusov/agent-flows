@@ -10,6 +10,7 @@ import json
 import os
 import re
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -1348,16 +1349,25 @@ class CiAndGateTries(unittest.TestCase):
         self.assertIsNone(nf.config_error({**nf.DEFAULTS, "maxFixTries": 0}))
 
 
-def build(reviews=((),), ship=("https://pr/1", None), dirty="", labels=(), claude=None, **cfg):
+def build(
+    reviews=((),), ship=("https://pr/1", None), dirty="", labels=(), claude=None, files=(), **cfg
+):
     """build_ticket(#1) with fake agents and git: each ticket review answers the next of
     `reviews` (its findings), every other agent run is `claude` (else a plain done);
-    `dirty` is what `git status` shows once a review ran."""
+    `dirty` is what `git status` shows once a review ran; `files` (name: text) are in the
+    worktree."""
     n = fix_night(**cfg)
     n.state = Path(tempfile.mkdtemp())
     n.lock, n.results, n.stops = threading.Lock(), {}, []
     n.lines = []
     n.log = lambda msg, *a, **k: n.lines.append(msg)
-    n.write_ticket = lambda num, wt: (wt / ".night-flow").mkdir(parents=True) and None
+
+    def write_ticket(num, wt):
+        (wt / ".night-flow").mkdir(parents=True)
+        for name, text in dict(files).items():
+            (wt / name).write_text(text)
+
+    n.write_ticket = write_ticket
     answers = iter(reviews)
     n.findings_seen = []  # review-findings.md, as each fix agent saw it
 
@@ -1408,6 +1418,59 @@ def bare(prompt):
 
 def agent_runs(n):
     return [(bare(c.args[2]), c.args[3]) for c in n.claude.call_args_list]
+
+
+class FixedE2ePorts(unittest.TestCase):
+    """#226: a Playwright or Cypress config with a fixed port would test whatever already
+    listens there, such as the owner's own dev server: a ticket stops before its agents run
+    when that port is taken."""
+
+    def listening(self):
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        s.listen()
+        self.addCleanup(s.close)
+        return s.getsockname()[1]
+
+    def test_a_taken_fixed_port_stops_the_ticket_before_any_agent(self):
+        port = self.listening()
+        config = f"webServer: {{ url: 'http://localhost:{port}', reuseExistingServer: true }}"
+        n = build(files={"playwright.config.ts": config})
+        n.claude.assert_not_called()
+        stop = next(line for line in n.lines if line.startswith("TICKET STOPPED: #1"))
+        self.assertIn(f"port {port} (playwright.config.ts) is in use", stop)
+
+    def test_a_free_fixed_port_lets_the_ticket_run(self):
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            free = s.getsockname()[1]
+        n = build(files={"cypress.config.js": f"baseUrl: 'http://localhost:{free}'"})
+        n.claude.assert_called()
+        self.assertFalse([line for line in n.lines if line.startswith("TICKET STOPPED")])
+
+    def test_the_fixed_ports_found_in_an_e2e_config(self):
+        def found(files):
+            top = Path(tempfile.mkdtemp())
+            for name, text in files.items():
+                (top / name).write_text(text)
+            return nf.e2e_ports(top)
+
+        cases = [
+            (
+                {"playwright.config.ts": "url: 'http://localhost:3000',\nport: 4000"},
+                [(3000, "playwright.config.ts"), (4000, "playwright.config.ts")],
+            ),
+            (
+                {"cypress.config.mjs": "baseUrl: 'http://127.0.0.1:8080'"},
+                [(8080, "cypress.config.mjs")],
+            ),
+            ({"playwright.config.ts": "port: Number(process.env.PORT) || 3000"}, []),
+            ({"playwright.config.ts": "url: `http://localhost:${PORT}`"}, []),
+            ({"vite.config.ts": "port: 3000"}, []),  # not an e2e config
+            ({"README.md": "hi"}, []),
+        ]
+        for files, ports in cases:
+            self.assertEqual(found(files), ports, files)
 
 
 class SharedRules(unittest.TestCase):
@@ -5375,6 +5438,18 @@ class CommandsCantHang(GhClock):
         self.assertEqual(reason.kind, "setup")
         self.assertIn("setup `sleep 30` ran over", reason)
 
+    def test_a_server_that_left_the_group_cant_hold_a_command_past_its_limit(self):
+        # a daemonised server: its own session, our output pipe still open
+        daemon = (
+            f'{sys.executable} -c "import subprocess; '
+            "subprocess.Popen(['sleep', '20'], start_new_session=True)\"; echo started; sleep 20"
+        )
+        start = time.monotonic()
+        code, output = nf.run_command(daemon, self.wt, limit=1)
+        self.assertLess(time.monotonic() - start, 10)
+        self.assertIsNone(code)
+        self.assertIn("started", output)
+
     def test_ctrl_c_stops_a_running_gate(self):
         self.n.cfg["gates"] = ["sleep 30"]
         self.n.stopping = True  # Ctrl+C: the command runs in a process group of its own
@@ -6824,6 +6899,23 @@ class PreFlight(unittest.TestCase):
                 if answers is PF_ASSIGNED:  # the assigned warning comes once, from preflight
                     assigned = [x for x in started if "assigned to x" in x]
                     self.assertEqual(assigned, ["WARNING: #4 won't start: assigned to x"])
+
+    def test_check_and_start_warn_once_about_a_taken_fixed_e2e_port(self):
+        # #226: the owner sees it before the night; a ticket that starts while it's taken stops
+        server = socket.socket()
+        server.bind(("127.0.0.1", 0))
+        server.listen()
+        self.addCleanup(server.close)
+        port = server.getsockname()[1]
+        top, home, github, cfg = self.same_repo({}, ["t"], False)
+        (top / "playwright.config.ts").write_text(f"baseURL: 'http://localhost:{port}'")
+        for lines in (
+            self.check_lines(top, home, github, cfg),
+            self.start_lines(top, home, github, cfg)[0],
+        ):
+            warned = [x for x in lines if f"port {port}" in x]
+            self.assertEqual(len(warned), 1, lines)
+            self.assertTrue(warned[0].startswith(f"WARNING: port {port} (playwright.config.ts)"))
 
     def machine(self, installed=True, on_path=True, gh_auth=True, workflows=CI, env=None):
         """`night-flow check` on a fake machine (#206); return (exit code, its lines, the GitHub

@@ -51,6 +51,7 @@ from .workspace import (
     open_worktree,
     protected_md,
     repo_top,
+    taken_ports,
 )
 
 
@@ -81,6 +82,9 @@ class BuildMixin:
         changed = self.write_ticket(n, wt)
         if changed:
             return self.skip(n, changed)
+        taken = taken_ports(wt)
+        if taken:  # before any agent run: its e2e tests would test the wrong server (#226)
+            return self.skip(n, Reason("port", "; ".join(taken)))
         setup_error = self.run_setup(wt)
         if setup_error:
             return self.stop_night(Reason("setup", f"#{n} {setup_error}"), n)

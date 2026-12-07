@@ -11,6 +11,7 @@ from .agents import claude_signed_in
 from .core import QUEUE_LIMIT, STOP_LABEL, try_run
 from .github import PLAIN, ci_workflows
 from .settings import ignored_files, local_tests, test_command
+from .workspace import taken_ports
 
 MIN_GH = (2, 94, 0)  # the issue fields blockedBy, parent, subIssuesSummary in --json came in 2.94.0
 BASELINE_LIMIT = 15 * 60  # the default branch's tests: cut off after this, with a warning
@@ -368,6 +369,9 @@ def run_preflight(repo, day, default, cfg, methods, top, home, github=PLAIN, run
     if methods[0] != "rebase":
         warnings.append(f"rebase merging is off in this repo: night PRs merge with {methods[0]}")
     warnings += ignored_files(top, home, repo)
+    warnings += [
+        f"{t}. While it is, each ticket stops before its agents run" for t in taken_ports(top)
+    ]
     queue = github.json(
         "issue",
         "list",

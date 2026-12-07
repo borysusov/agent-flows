@@ -379,6 +379,7 @@ def _exec(cmd, cwd, shell, env=None):
 
 
 COMMAND_LIMIT = 30 * 60  # a gate, setup or test command is stopped after this (#223)
+KILLED_OUTPUT_WAIT = 5  # seconds to read what a stopped command wrote, then give up on the rest
 
 
 def run_command(cmd, cwd, env=None, limit=None, stopping=lambda: False):
@@ -416,7 +417,13 @@ def run_command(cmd, cwd, env=None, limit=None, stopping=lambda: False):
         _kill_group(p)
         raise
     _kill_group(p)
-    return None, p.communicate()[0]
+    try:
+        return None, p.communicate(timeout=KILLED_OUTPUT_WAIT)[0]
+    except subprocess.TimeoutExpired as e:  # a server that left the group holds the pipe open
+        p.stdout.close()
+        p.wait()
+        out = e.stdout or ""
+        return None, out.decode(errors="replace") if isinstance(out, bytes) else out
 
 
 def ran_over():
