@@ -4,13 +4,14 @@
   night-flow start [--cap N] [--resume]
                               run tonight's queue as a new night (from the target repo's
                               checkout); --resume continues the latest night that was cut off;
-                              --cap N runs at most N tickets at once, whatever the config says
+                              --cap N runs at most N tickets at once, whatever the config says.
+                              A new night first deletes reviewed nights beyond the last 5
   night-flow check            what would stop a night here, or might hurt it, without starting one
   night-flow config           print the settings a night would run on, each with its source
   night-flow config set K V   set one for this repo, in ~/.night-flow/<owner>-<repo>/config.json
   night-flow review [night]   review a night's branch again and fix what it finds (default: the latest night)
   night-flow report [night]   print a night's report (default: the latest night)
-  night-flow clean [night]    after the morning: delete a finished night's files but its report
+  night-flow clean [night]    by hand: delete a finished night's files but its report
 
 The script decides (next ticket, how many, rebase, push, merge, stop); a fresh
 `claude -p` per ticket writes the code. See the plugin README.
@@ -41,6 +42,7 @@ from .settings import (
 )
 from .workspace import (
     clean_night,
+    drop_old_nights,
     latest_night,
     need_repo,
     new_night_id,
@@ -72,6 +74,10 @@ def start_night(date=None, cap=None, resume=False):
             sys.exit("night-flow: no night was cut off; `night-flow start` starts a new one")
         date = continued = cut
     elif not date:
+        gone = drop_old_nights(root)
+        if gone:
+            s = "s" if len(gone) > 1 else ""
+            print(f"night-flow: deleted {len(gone)} old night{s}: {', '.join(gone)}", flush=True)
         date = new_night_id(root, now().date())
         if cut:
             print(

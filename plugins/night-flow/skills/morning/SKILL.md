@@ -17,7 +17,6 @@ The night's **state folder** is `~/.night-flow/<owner>-<repo>/<date>/` (`<owner>
 7. Answer the owner's questions by reading the code at `origin/night/<date>`.
 8. **Retro.** When the owner is done reviewing, run a subagent on [retro.md](retro.md), so the night's logs stay out of this session. Give it that file's path, the state folder, the report as you showed it, and what the owner found or asked this morning. Show its proposals and ask which to file. File only those, as issues in this repo: the lesson and its evidence, the change, and when it is done. Create the first, show its link, then the rest. Lessons about night-flow itself are for night-flow's own repo: show them, file nothing there. Done when the owner has answered for every proposal.
 9. **Morning notes.** Write `morning.md` in the state folder, one line each: the owner's decision for each stopped ticket, each follow-up filed (its link) or skipped, each retro issue filed, and the night PR's state. Then run `night-flow report <date>` again: it adds these notes, and `morning-risk.md`, to `report.html`, so one page holds the night and the morning. Done when the page shows a Morning section.
-10. **Clean.** Run `night-flow clean <date>`. The night's folder then keeps only `report.md`, `report.html`, `morning.md` and `morning-risk.md`: its worktrees, logs and status files go.
 
 Then offer to open the PR `night/<date>` → the default branch, unless one is open. Never merge it: the owner does.
 
