@@ -391,6 +391,32 @@ def night_running(results):
     return pid if "night-flow" in r.stdout else None  # not a reused pid
 
 
+def unfinished_line(state):
+    """`night-flow report`'s first line for a night with no end report (#225): it still runs,
+    or it was cut off and `--resume` continues it. None for a finished night."""
+    if (state / "report.md").exists():
+        return None
+    results = {}
+    with contextlib.suppress(OSError, ValueError):
+        results = json.loads((state / "results.json").read_text())
+    pid = night_running(results)
+    if pid:
+        return (
+            f"night-flow: the night of {state.name} is still running (pid {pid}); this report "
+            "is partial: wait for it to end."
+        )
+    if unfinished_night(state.parent) != state.name:
+        return (
+            f"night-flow: the night of {state.name} was cut off before its end and can't be "
+            "continued: `night-flow start --resume` continues only the latest night, once it "
+            "got its queue."
+        )
+    return (
+        f"night-flow: the night of {state.name} was cut off before its end; "
+        "`night-flow start --resume` continues it."
+    )
+
+
 # what a cleaned night keeps: the report, its page and the images it links, and the morning's
 # notes and risk split
 KEPT = ("report.md", "report.html", IMAGES, "morning.md", "morning-risk.md")

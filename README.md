@@ -29,6 +29,8 @@ In the morning, in Claude:
 
     /night-flow:morning
 
+If the night is still running, it says to wait; if it was cut off (a crash, a dead battery), it offers `night-flow start --resume`, which continues it.
+
 ## What a night does
 
 - Each ticket gets its own branch and PR into `night/<date>`.

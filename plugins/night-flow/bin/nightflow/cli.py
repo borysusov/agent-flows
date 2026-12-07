@@ -49,6 +49,7 @@ from .workspace import (
     repo_name,
     repo_top,
     state_root,
+    unfinished_line,
     unfinished_night,
 )
 
@@ -272,6 +273,9 @@ def command(argv):
         return 0
     if cmd == "report":
         state = state_root() / latest_night(argv[2] if len(argv) > 2 else None)
+        unfinished = unfinished_line(state)
+        if unfinished:
+            print(unfinished)
         print(render_report(state))
         page = write_html(state)
         if page:

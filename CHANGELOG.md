@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.6.2
+
+- The morning handles a night that hasn't ended: `night-flow report` says first whether it is still running (wait) or was cut off (and whether `night-flow start --resume` continues it), and `/night-flow:morning` acts on that (#225).
+
 ## 0.6.1
 
 - A `requirements*.txt` repo whose tests run with pytest gets pytest in its venv, so the baseline no longer fails at start (#224).
