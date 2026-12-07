@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.5.11
+
+- Docs say each fact once: the root README links to how a PR merges instead of repeating it, "no ruleset, no repo setting, no file in the repo" lives in PRINCIPLES (the README and prep link to it), "Before the night" points to `night-flow check`, and the live-board paragraph is gone (#209).
+
 ## 0.5.10
 
 - `night-flow check` does prep's machine checks: a line each for the short command on your terminal's PATH, `gh` sign-in, the CI count and the claude token, with a warning or stop that says what to do. A signed-out `gh` stops `check` and `start` before any other GitHub call. The preflight creates the night's label, so prep runs `night-flow check` once and no longer creates that label, re-checks the attribution or works out memory: `cap` stays 2 unless a ticket runs e2e or a heavy build (#206).
