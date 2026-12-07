@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.7.4
+
+- The ticket review reviews the code only; the build agent writes the PR text by the repo's PR rules (#255).
+
 ## 0.7.3
 
 - A workflow whose `push` trigger covers `ticket/**` branches (no `branches` filter, or one that matches, and no `branches-ignore` that excludes them) counts as CI, like one whose `pull_request` trigger covers PRs into `night/**`; `check` and `start` name the workflows that count (#238).
