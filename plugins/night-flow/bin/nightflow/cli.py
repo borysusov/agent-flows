@@ -38,7 +38,6 @@ from .preflight import (
 from .report import render_report
 from .report_html import write_html
 from .settings import (
-    assets_error,
     load_config,
     repo_dir,
     set_setting,
@@ -225,7 +224,6 @@ def check():
     base = f"night/{day}"
     cfg, _ = load_config(top, Path.home(), None, repo, ruleset_checks(repo, base))
     stops = stop_lines(repo, base, f"night-start-{day}", default, PLAIN, run)
-    stops += filter(None, [assets_error(cfg["assetsBranch"], default)])
     workflows = ci_workflows(repo)
     found = test_command(top)
     if cfg["gates"]:

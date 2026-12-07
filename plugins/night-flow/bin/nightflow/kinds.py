@@ -181,11 +181,6 @@ GAPS = {  # kind -> Gap, in the order the report lists them
         "label table.",
         "night-flow: check config and labels before the night",
     ),
-    "images": Gap(
-        "A ticket's images were not published",
-        "Push one image to the assets branch by hand and read git's error.",
-        "night-flow: PR images that don't reach the assets branch",
-    ),
     "not-started": Gap(
         "Tickets in tonight's queue never started",
         "Open each ticket: prep should have caught why it couldn't start, or left it out.",
@@ -239,7 +234,6 @@ LOG_KINDS = (  # night.log lines that show a gap even when the ticket went on
     (r"^GitHub rate limit, retrying|^gh \S+ \S+ .*failed", "github"),  # a retry, or given up
     (r"^\S+ \w+: usage limit, retrying", "usage"),  # "#3 build: …", "night review: …"
     (r"^WARNING: ANTHROPIC_API_KEY|^#\d+ ignoring unknown label", "config"),
-    (r"^#\S+ images not published", "images"),
     (r"^review: .*reading only|^review (failed|stopped): ", "review-run"),
 )
 

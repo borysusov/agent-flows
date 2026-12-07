@@ -12,7 +12,7 @@ import threading
 import time
 from pathlib import Path
 
-from .core import NIGHT, VENV, run, try_run
+from .core import IMAGES, NIGHT, VENV, run, try_run
 from .github import gh_json
 from .settings import repo_dir
 
@@ -390,8 +390,9 @@ def night_running(results):
     return pid if "night-flow" in r.stdout else None  # not a reused pid
 
 
-# what a cleaned night keeps: the report, its page, and the morning's notes and risk split
-KEPT = ("report.md", "report.html", "morning.md", "morning-risk.md")
+# what a cleaned night keeps: the report, its page and the images it links, and the morning's
+# notes and risk split
+KEPT = ("report.md", "report.html", IMAGES, "morning.md", "morning-risk.md")
 
 
 def clean_night(state):

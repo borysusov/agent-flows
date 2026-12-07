@@ -2,10 +2,10 @@
 
 import json
 import re
-from urllib.parse import quote
+import shutil
 
 from .core import (
-    ASSETS_LOCK,
+    IMAGES,
     MAX_BODY,
     NO_TESTS,
     REVIEW_SCHEMA,
@@ -23,9 +23,7 @@ from .core import (
 from .issues import (
     all_by_hand,
     body_hash,
-    evidence,
     is_notes,
-    link_evidence,
     parent_number,
     ticket_body,
     ticket_markdown,
@@ -232,68 +230,33 @@ class BuildMixin:
         return Reason("setup", f"setup failed: {r.stdout[-500:]}{r.stderr[-500:]}")
 
     def pr_body(self, n, wt, summary, changed=()):
-        """The PR body from the agent's pr.md, its images pushed to the assets branch and linked
-        there; without pr.md, from its done summary. `changed`: existing tests it changed."""
+        """The PR body from the agent's pr.md, or without one from its done summary, listing
+        its images, which stay in the night folder. `changed`: existing tests it changed."""
         pr = wt / handoff("pr")
+        images = self.keep_images(n, wt)
         if not pr.is_file():
-            return ticket_body(n, self.base, summary, changed=changed)
+            return ticket_body(n, self.base, summary, images, changed)
         text = pr.read_text()
-        if len(text) > MAX_BODY:  # cut before the links grow, so no URL is cut in half
+        if len(text) > MAX_BODY:
             text = text[:MAX_BODY] + f"\n\n(cut at {MAX_BODY} characters)"
-        images, left = evidence(wt)
-        urls = {}
-        if images:
-            try:
-                urls = self.publish(n, wt, images)
-            except RuntimeError as e:  # the PR still opens, without its images
-                self.note(f"#{n} images not published: {e}", warn=True, kind="images")
-                left = [f"{f.name} (push failed)" for f in images] + left
-        return ticket_body(n, self.base, link_evidence(text, urls), left, changed)
+        return ticket_body(n, self.base, text, images, changed)
 
-    def publish(self, n, wt, images):
-        """Push the images to the assets branch under <n>/: one commit on top of it, or an
-        orphan commit if the branch doesn't exist yet. Return {file name: its URL}. Nothing
-        else goes to that branch; the ticket's branch, index and files stay as they are."""
-        branch = self.cfg["assetsBranch"]
-        ref = f"refs/heads/{branch}"
-        index = wt / handoff("assets-index")  # a scratch index: the worktree's is untouched
-        env = {"GIT_INDEX_FILE": str(index)}
-        self.view.step("pushing its images")
-        with ASSETS_LOCK:
-            try:
-                parent = []
-                if run("git", "ls-remote", "--heads", "origin", ref, cwd=wt):
-                    run("git", "fetch", "origin", ref, cwd=wt)
-                    tip = run(
-                        "git", "rev-parse", "FETCH_HEAD", cwd=wt
-                    )  # what came, not what was listed
-                    parent = ["-p", tip]
-                    run("git", "read-tree", tip, cwd=wt, env=env)
-                for f in images:
-                    blob = run("git", "hash-object", "-w", str(f), cwd=wt)
-                    path = f"{n}/{f.name}"
-                    run(
-                        "git",
-                        "update-index",
-                        "--add",
-                        "--cacheinfo",
-                        "100644",
-                        blob,
-                        path,
-                        cwd=wt,
-                        env=env,
-                    )
-                tree = run("git", "write-tree", cwd=wt, env=env)
-                sha = run("git", "commit-tree", tree, *parent, "-m", f"Images for #{n}", cwd=wt)
-                run("git", "push", "origin", f"{sha}:{ref}", cwd=wt)
-            finally:
-                if index.exists():
-                    index.unlink()
-        self.log(f"#{n} {len(images)} images pushed to {branch}")
-        return {
-            f.name: f"https://github.com/{self.repo}/blob/{quote(branch)}/{n}/{quote(f.name)}?raw=true"
-            for f in images
-        }
+    def keep_images(self, n, wt):
+        """Copy the agent's evidence files to the night folder (IMAGES/<n>/), where the report
+        page links them; return their names. Nothing is pushed: night-flow pushes only night/*
+        and ticket/* branches."""
+        folder = wt / handoff("evidence")
+        files = (
+            [f for f in sorted(folder.iterdir()) if f.is_file() and not f.is_symlink()]
+            if folder.is_dir()
+            else []
+        )
+        if files:
+            kept = self.state / IMAGES / str(n)
+            kept.mkdir(parents=True, exist_ok=True)
+            for f in files:
+                shutil.copyfile(f, kept / f.name)
+        return [f.name for f in files]
 
     def changed_tests(self, n, wt, since, protected):
         """Existing tests the builder changed since `since` (none of the test writer's lines:

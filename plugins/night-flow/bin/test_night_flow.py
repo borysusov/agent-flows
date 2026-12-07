@@ -1817,15 +1817,15 @@ class LaptopConfig(unittest.TestCase):
         self.write(
             repo={"setup": "make", "cap": 3},
             laptop={"cap": 4},
-            mine={"cap": 1, "assetsBranch": "pics", "gates": ["npm run lint"]},
+            mine={"cap": 1, "label": "pics", "gates": ["npm run lint"]},
         )
         cfg, sources = self.load(cap=None)
-        got = {k: (cfg[k], sources[k]) for k in ("cap", "assetsBranch", "gates", "setup")}
+        got = {k: (cfg[k], sources[k]) for k in ("cap", "label", "gates", "setup")}
         self.assertEqual(
             got,
             {
                 "cap": (1, "per-repo"),
-                "assetsBranch": ("pics", "per-repo"),
+                "label": ("pics", "per-repo"),
                 "gates": (["npm run lint"], "per-repo"),
                 "setup": ("make", "repo"),
             },
@@ -1864,13 +1864,13 @@ class LaptopConfig(unittest.TestCase):
 
     def test_config_set_writes_this_repos_file_and_checks_the_value(self):
         self.write()
-        out = self.config("config", "set", "assetsBranch", "pics")
-        self.assertEqual(out, f'set assetsBranch to "pics" in {self.mine}\n')
+        out = self.config("config", "set", "label", "pics")
+        self.assertEqual(out, f'set label to "pics" in {self.mine}\n')
         self.config("config", "set", "cap", "3")
         self.config("config", "set", "gates", '["npm run lint"]')
         self.assertEqual(
             json.loads(self.mine.read_text()),
-            {"assetsBranch": "pics", "cap": 3, "gates": ["npm run lint"]},
+            {"label": "pics", "cap": 3, "gates": ["npm run lint"]},
         )
         self.config("config", "set", "cap", "null")
         self.assertNotIn("cap", json.loads(self.mine.read_text()))
@@ -1882,7 +1882,7 @@ class LaptopConfig(unittest.TestCase):
             with self.assertRaises(SystemExit) as e:
                 self.config("config", "set", *bad)
             self.assertIn(why, str(e.exception.code))
-        self.assertEqual(set(json.loads(self.mine.read_text())), {"assetsBranch", "gates"})
+        self.assertEqual(set(json.loads(self.mine.read_text())), {"label", "gates"})
         self.assertFalse((self.top / ".night-flow.json").exists())  # nothing in the repo
 
     def test_nights_ignore_the_repos_config_file(self):
@@ -1894,10 +1894,8 @@ class LaptopConfig(unittest.TestCase):
 
 
 class PrBody(unittest.TestCase):
-    """A real origin and a ticket worktree: the agent's pr.md becomes the PR body, its images
-    go to the assets branch and nowhere else."""
-
-    URL = "https://github.com/o/r/blob/{}/{}/{}?raw=true"
+    """A real origin and a ticket worktree: the agent's pr.md becomes the PR body; its images
+    stay in the night folder, and the body lists them. No branch but the night's gets a push."""
 
     def setUp(self):
         identity(self)
@@ -1910,12 +1908,12 @@ class PrBody(unittest.TestCase):
         git("switch", "-qc", "ticket/7-x", cwd=self.wt)
         commit(self.wt, {"app.js": "x = 2\n"}, "build (#7)")
         self.head = git("rev-parse", "HEAD", cwd=self.wt)
-        self.lines = []
+        self.state = root / "state"
+        self.state.mkdir()
 
     def night(self, **cfg):
         n = fix_night(**cfg)
-        n.repo = "o/r"
-        n.log = lambda msg, *a, **k: self.lines.append(msg)
+        n.repo, n.state = "o/r", self.state
         return n
 
     def agent_wrote(self, pr, evidence):
@@ -1927,98 +1925,56 @@ class PrBody(unittest.TestCase):
         for name, data in evidence.items():
             (out / "evidence" / name).write_bytes(data)
 
-    def branch_files(self, branch):
-        return git("ls-tree", "-r", "--name-only", branch, cwd=self.origin).splitlines()
-
-    def test_the_body_is_pr_md_with_its_image_linked_on_the_assets_branch(self):
-        self.agent_wrote(
-            "## Summary\n\nSums.\n\n![chart](evidence/chart.png)\n", {"chart.png": b"PNG"}
-        )
+    def test_the_body_is_pr_md_and_lists_its_images(self):
+        self.agent_wrote("## Summary\n\nSums.\n", {"chart.png": b"PNG", "b.gif": b"GIF"})
         body = self.night().pr_body(7, self.wt, "summary")
-        url = self.URL.format("night-flow-assets", 7, "chart.png")
         self.assertEqual(
             body,
-            f"Closes #7\n\n## Summary\n\nSums.\n\n![chart]({url})\n\n"
+            "Closes #7\n\n## Summary\n\nSums.\n\n"
+            "Images, kept in the night folder and linked from its report page: "
+            "`b.gif`, `chart.png`.\n\n"
             "Opened by night-flow for night/2026-12-06.",
         )
-        self.assertEqual(self.branch_files("night-flow-assets"), ["7/chart.png"])
-        self.assertEqual(git("show", "night-flow-assets:7/chart.png", cwd=self.origin), "PNG")
 
-    def test_images_go_only_to_the_assets_branch(self):
-        self.agent_wrote("![a](./evidence/a.jpg)", {"a.jpg": b"JPG"})
+    def test_images_stay_in_the_night_folder_and_nothing_else_is_pushed(self):
+        self.agent_wrote("![a](evidence/a.jpg)", {"a.jpg": b"JPG", "run.log": b"log"})
         self.night().pr_body(7, self.wt, "summary")
-        # an orphan: none of the repo's history, and nothing else on it
-        self.assertEqual(git("rev-list", "--count", "night-flow-assets", cwd=self.origin), "1")
-        self.assertEqual(self.branch_files("night/2026-12-06"), ["app.js"])
+        kept = self.state / nf.IMAGES / "7"
+        self.assertEqual(sorted(p.name for p in kept.iterdir()), ["a.jpg", "run.log"])
+        self.assertEqual((kept / "a.jpg").read_bytes(), b"JPG")
+        # night-flow pushes only night/* and ticket/* branches: no assets branch
         self.assertEqual(
             git("for-each-ref", "--format=%(refname)", cwd=self.origin).splitlines(),
-            ["refs/heads/night-flow-assets", "refs/heads/night/2026-12-06"],
+            ["refs/heads/night/2026-12-06"],
         )
         # the ticket's branch, index and files as they were
         self.assertEqual(git("rev-parse", "HEAD", cwd=self.wt), self.head)
-        self.assertEqual(git("status", "--porcelain", "--", "app.js", cwd=self.wt), "")
         self.assertEqual(git("diff", "--cached", "--name-only", cwd=self.wt), "")
 
-    def test_a_non_image_or_too_big_file_is_not_pushed_and_the_body_says_so(self):
-        self.agent_wrote(
-            "![a](evidence/a.png) [log](evidence/run.log)", {"a.png": b"x", "run.log": b"x"}
-        )
-        (self.wt / ".night-flow" / "evidence" / "big.gif").write_bytes(b"x" * (2**20 + 1))
-        with patch_all("MAX_IMAGE", 2**20):
-            body = self.night().pr_body(7, self.wt, "summary")
-        self.assertEqual(self.branch_files("night-flow-assets"), ["7/a.png"])
-        self.assertIn("[log](evidence/run.log)", body)
-        self.assertIn(
-            "Not published from `.night-flow/evidence/`: big.gif (over 1 MB), run.log (not an image).",
-            body,
-        )
-
-    def test_a_long_pr_md_is_cut_and_no_link_is_cut_in_half(self):
-        self.agent_wrote("![a](evidence/a.png) " + "x" * 30, {"a.png": b"x"})
+    def test_a_long_pr_md_is_cut(self):
+        self.agent_wrote("x" * 50, {})
         with patch_all("MAX_BODY", 40):
             body = self.night().pr_body(7, self.wt, "summary")
-        self.assertIn(self.URL.format("night-flow-assets", 7, "a.png") + ")", body)
-        self.assertIn("(cut at 40 characters)", body)
+        self.assertIn("x" * 40 + "\n\n(cut at 40 characters)", body)
 
-    def test_a_second_ticket_adds_to_the_assets_branch(self):
-        self.agent_wrote("![a](evidence/a.png)", {"a.png": b"one"})
-        self.night().pr_body(7, self.wt, "summary")
-        self.night().pr_body(8, self.wt, "summary")
-        self.assertEqual(self.branch_files("night-flow-assets"), ["7/a.png", "8/a.png"])
-        self.assertEqual(git("rev-list", "--count", "night-flow-assets", cwd=self.origin), "2")
-
-    def test_a_custom_assets_branch(self):
-        self.agent_wrote("![a](evidence/a.png)", {"a.png": b"x"})
-        body = self.night(assetsBranch="pr-images").pr_body(7, self.wt, "summary")
-        self.assertIn(self.URL.format("pr-images", 7, "a.png"), body)
-        self.assertEqual(self.branch_files("pr-images"), ["7/a.png"])
-        self.assertNotIn("night-flow-assets", git("branch", cwd=self.origin))
-
-    def test_no_pr_md_the_done_summary_and_no_push(self):
+    def test_no_pr_md_the_done_summary_still_lists_the_images(self):
         self.agent_wrote(None, {"a.png": b"x"})
         body = self.night().pr_body(7, self.wt, "Adds sum.")
         self.assertEqual(
-            body, "Closes #7\n\nAdds sum.\n\nOpened by night-flow for night/2026-12-06."
+            body,
+            "Closes #7\n\nAdds sum.\n\n"
+            "Images, kept in the night folder and linked from its report page: `a.png`.\n\n"
+            "Opened by night-flow for night/2026-12-06.",
         )
-        self.assertEqual(git("branch", cwd=self.origin), "night/2026-12-06")
 
-    def test_a_failed_push_still_gives_a_body(self):
-        self.agent_wrote("![a](evidence/a.png)", {"a.png": b"x"})
-        git("remote", "set-url", "origin", str(self.origin) + "-gone", cwd=self.wt)
+    def test_no_images_no_line(self):
+        self.agent_wrote("Sums.", {})
         body = self.night().pr_body(7, self.wt, "summary")
-        self.assertIn("![a](evidence/a.png)", body)
-        self.assertIn("a.png (push failed)", body)
-        self.assertIn("#7 images not published", self.lines[0])
+        self.assertNotIn("Images", body)
+        self.assertFalse((self.state / nf.IMAGES).exists())
 
-    def test_assets_branch_default_and_bad_names(self):
-        self.assertEqual(nf.DEFAULTS["assetsBranch"], "night-flow-assets")
-        for good in ("x", "assets/pr"):
-            self.assertIsNone(nf.config_error({**nf.DEFAULTS, "assetsBranch": good}), good)
-        for bad in ("", "a..b", "has space", "main", "master", "night/x", "ticket/1-x", 5, None):
-            self.assertIsNotNone(nf.config_error({**nf.DEFAULTS, "assetsBranch": bad}), bad)
-        # #185: never the repo's default branch, whatever its name
-        self.assertIsNone(nf.assets_error("trunk"))
-        self.assertIn("trunk", nf.assets_error("trunk", "trunk"))
+    def test_assets_branch_is_not_a_setting(self):
+        self.assertNotIn("assetsBranch", nf.DEFAULTS)
 
 
 class TicketReview(unittest.TestCase):
@@ -6344,12 +6300,6 @@ class PreFlight(unittest.TestCase):
         self.assertEqual(nf.ci_workflows("o/app", FakeGitHub({"actions/workflows": DYNAMIC})), 0)
         self.assertEqual(nf.ci_workflows("o/app", FakeGitHub({"actions/workflows": CI})), 1)
 
-    def test_an_assets_branch_that_is_the_default_branch_stops(self):
-        n = self.night()
-        n.default, n.cfg["assetsBranch"] = "trunk", "trunk"
-        (line,) = self.stops(n)
-        self.assertIn("the default branch (trunk)", line)
-
     def test_claude_signed_out_stops_before_any_agent(self):
         def out(*cmd, **k):
             return '{"loggedIn": false}' if cmd[0] == "claude" else signed_in(*cmd, **k)
@@ -7278,15 +7228,28 @@ class ReportPage(unittest.TestCase):
         self.assertIn("<h2>Morning: risk</h2>", page)
         self.assertLess(page.index("<h2>Morning</h2>"), page.index("<h2>Tickets</h2>"))
 
-    def test_write_html_and_clean_keep_the_page(self):
+    def test_each_tickets_images_are_linked_from_the_night_folder(self):
+        state = self.night()
+        (state / nf.IMAGES / "3").mkdir(parents=True)
+        for name in ("chart.png", "a b.gif"):
+            (state / nf.IMAGES / "3" / name).write_bytes(b"x")
+        page = nf.render_html(state)
+        self.assertIn('href="images/3/a%20b.gif"', page)
+        self.assertIn('href="images/3/chart.png"', page)
+        self.assertNotIn("images/4/", page)
+
+    def test_write_html_and_clean_keep_the_page_and_its_images(self):
         state = self.night()
         (state / "report.md").write_text("# report")
+        (state / nf.IMAGES / "3").mkdir(parents=True)
+        (state / nf.IMAGES / "3" / "a.png").write_bytes(b"x")
         self.assertEqual(nf.write_html(state), state / "report.html")
         (state / "morning.md").write_text("notes")
         with patch_all("try_run", lambda *a, **k: None):
             nf.clean_night(state)
         self.assertEqual(
-            sorted(p.name for p in state.iterdir()), ["morning.md", "report.html", "report.md"]
+            sorted(p.name for p in state.iterdir()),
+            ["images", "morning.md", "report.html", "report.md"],
         )
         self.assertIsNone(nf.write_html(state))  # cleaned: the page it has stays
         self.assertIn("<h2>Tickets</h2>", (state / "report.html").read_text())

@@ -33,7 +33,6 @@ DEFAULTS = {
     "testWriter": True,  # false: no /night-flow:tests; the implementer writes the tests
     "ticketReview": True,  # false: no /night-flow:ticket-review before each ticket's push
     "deadline": None,  # "07:00": no new ticket starts after this local time
-    "assetsBranch": "night-flow-assets",  # where the script pushes the images a ticket PR shows
 }
 
 
@@ -211,7 +210,7 @@ HANDOFF = {
     "already-failing": "already-failing.md",  # failures on the default branch before tonight
     "no-test-writer": "no-test-writer.md",  # tells /night-flow:ticket to write the tests
     "pr": "pr.md",  # the ticket agent's PR body, if it wrote one
-    "evidence": "evidence",  # the ticket agent's images, linked from pr.md as evidence/<file>
+    "evidence": "evidence",  # the ticket agent's images, copied to the night folder's IMAGES
     "setup-failed": "setup-failed.md",  # tells /night-flow:review to review by reading
     "diff": "diff.patch",  # the ticket's own change, for /night-flow:ticket-review
     "review-findings": "review-findings.md",  # the ticket review's findings, for the fix
@@ -219,7 +218,6 @@ HANDOFF = {
     "changed-tests": "changed-tests.md",  # existing tests the builder changed, for the review
     "gate-log": "gate.log",  # a failed gate's output, for the fix agent
     "ci-log": "ci.log",  # failed CI logs, for the fix agent
-    "assets-index": "assets.index",  # a scratch git index for pushing images
 }
 
 
@@ -228,18 +226,12 @@ def handoff(name):
     return f".night-flow/{HANDOFF[name]}"
 
 
-IMAGE_TYPES = (".png", ".jpg", ".jpeg", ".gif", ".webp")
-
-
-MAX_IMAGE = 10 * 2**20  # bytes; a bigger evidence file isn't published
+IMAGES = "images"  # in the night folder: a ticket's evidence files, images/<n>/<file>
 
 
 # characters of pr.md in a PR body: GitHub takes 65,536, and Linux one argument (gh's --body)
 # of 128 KiB, which 30,000 characters of up to 4 bytes each stay under
 MAX_BODY = 30000
-
-
-ASSETS_LOCK = threading.Lock()  # one ticket at a time pushes to the assets branch
 
 
 NOTES_MARKER = "## night-flow notes"  # first line of prep's notes comment on the spec issue

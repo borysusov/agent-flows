@@ -3,7 +3,7 @@
 import hashlib
 import re
 
-from .core import ATTRIBUTION, IMAGE_TYPES, MAX_IMAGE, NOTES_MARKER, TRUSTED, handoff
+from .core import ATTRIBUTION, NOTES_MARKER, TRUSTED
 
 
 def body_hash(body):
@@ -87,33 +87,6 @@ def tonight_markdown(snap, n):
     return "\n".join(lines) + "\n"
 
 
-def evidence(wt):
-    """The ticket agent's images to publish, and a note for each other file in its evidence
-    folder: only plain image files up to MAX_IMAGE go out."""
-    folder = wt / handoff("evidence")
-    images, left = [], []
-    for f in sorted(folder.iterdir()) if folder.is_dir() else []:
-        if f.is_symlink() or not f.is_file() or f.suffix.lower() not in IMAGE_TYPES:
-            left.append(f"{f.name} (not an image)")
-        elif f.stat().st_size > MAX_IMAGE:
-            left.append(f"{f.name} (over {MAX_IMAGE // 2**20} MB)")
-        else:
-            images.append(f)
-    return images, left
-
-
-def link_evidence(text, urls):
-    """pr.md with each `evidence/<file>` link (also `./evidence/`, `.night-flow/evidence/`)
-    replaced by that file's URL on the assets branch."""
-    for name, url in urls.items():
-        text = re.sub(
-            r"(?<![\w./-])(?:\.night-flow/|\./)?evidence/" + re.escape(name) + r"(?![\w-]|\.\w)",
-            lambda m, url=url: url,
-            text,
-        )
-    return text
-
-
 def signed(text, attribution=None):
     """`text` as night-flow posts it on GitHub: it says it is from night-flow, and its last
     line is the repo's attribution line (`attribution`), or night-flow's own (#119)."""
@@ -126,15 +99,17 @@ def signed(text, attribution=None):
     return f"{body}\n\n{line}"
 
 
-def ticket_body(n, base, text, left=(), changed=()):
+def ticket_body(n, base, text, images=(), changed=()):
     """A ticket PR's body: Closes, the agent's text (pr.md or its done summary), the existing
-    tests it changed, the evidence left out, and the line that night-flow opened it."""
+    tests it changed, its images (kept in the night folder), and the line that night-flow
+    opened it."""
     parts = [f"Closes #{n}", text.strip()]
     if changed:
         parts.append(
             f"Changed existing tests: {', '.join(changed)} (none of the test writer's lines)."
         )
-    if left:
-        parts.append(f"Not published from `{handoff('evidence')}/`: {', '.join(left)}.")
+    if images:
+        names = ", ".join(f"`{name}`" for name in images)
+        parts.append(f"Images, kept in the night folder and linked from its report page: {names}.")
     parts.append(f"Opened by night-flow for {base}.")
     return "\n\n".join(p for p in parts if p)

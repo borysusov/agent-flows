@@ -1,11 +1,12 @@
 """report.html: the night (and the morning, once it adds its notes) on one self-contained page,
 built by the script from the same files as report.md (#110). Inline CSS, no JavaScript, no
-outside assets; links go to GitHub and to the night's raw files beside it."""
+outside assets; links go to GitHub and to the night's raw files and images beside it."""
 
 import html
 import re
+from urllib.parse import quote
 
-from .core import elapsed
+from .core import IMAGES, elapsed
 from .nightfiles import FOLLOW_UPS, follow_up_line, merged_follow_ups, read_night, timeline
 from .report import fix_state, ticket_notes
 from .report_gaps import gap_lines, gaps
@@ -176,9 +177,9 @@ def header(t, date, repo):
     ]
 
 
-def card(t, k, v, steps, repo, labels):
+def card(t, k, v, steps, repo, labels, images=()):
     """One ticket: status, title, labels, links, its steps, notes, its stop reason in full, its
-    ticket review and what the fix did."""
+    ticket review, what the fix did, and its images in the night folder."""
     status = v.get("status", "not run")
     css = status.replace(" ", "-")
     mark = {"merged": "✓", "stopped": "✗"}.get(status, "…")
@@ -219,6 +220,9 @@ def card(t, k, v, steps, repo, labels):
             )
             if still:
                 out.append("<ul>" + "".join(f"<li>{inline(f)}</li>" for f in still) + "</ul>")
+    if images:
+        files = (link(f"{IMAGES}/{quote(k)}/{quote(name)}", name) for name in images)
+        out.append(f"<p><b>Images:</b> {' · '.join(files)}</p>")
     return [*out, "</div>"]
 
 
@@ -281,6 +285,12 @@ def morning(state, name, title):
     return [f"<h2>{title}</h2>", md_html(path.read_text())] if path.exists() else []
 
 
+def images(state, k):
+    """The names of ticket `k`'s images in the night folder."""
+    folder = state / IMAGES / k
+    return sorted(p.name for p in folder.iterdir()) if folder.is_dir() else []
+
+
 def render_html(state):
     """report.html for the night in `state`, as a string."""
     t = read_night(state)
@@ -291,7 +301,7 @@ def render_html(state):
     for status in ("stopped", "merged", "running"):
         for k, v in sorted(t.results.items(), key=lambda kv: int(kv[0])):
             if v.get("status") == status:
-                page += card(t, k, v, steps.get(k, []), repo, labels)
+                page += card(t, k, v, steps.get(k, []), repo, labels, images(state, k))
     reasons = t.night.get("notReady", {})
     titles = t.snap.get("titles") or {}
     for n in t.snap["tickets"]:

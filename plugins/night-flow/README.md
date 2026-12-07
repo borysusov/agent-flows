@@ -44,7 +44,6 @@ You rarely need any. Each setting comes from the last place that sets it:
 | `maxTicketFixes` | `4` | Fix runs in all on a ticket: its CI, gate and rebase fixes together. Each rebase for a conflict also counts as a rebase try |
 | `testWriter` | `true` | `false`: the implementer writes the tests too |
 | `ticketReview` | `true` | `false`: no review of each ticket before its push |
-| `assetsBranch` | `"night-flow-assets"` | Where PR screenshots are pushed |
 | `deadline` | none | `"HH:MM"`. No new ticket starts after it; running ones finish |
 
 A bad value stops `night-flow start` with one line. An unknown key in a file is ignored, so check the spelling (`night-flow config set` refuses one).
