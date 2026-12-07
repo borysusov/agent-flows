@@ -1,4 +1,4 @@
-"""Worktrees, the night's folders, the test guard on the test writer's lines, a calm machine, and the processes an agent run leaves."""
+"""Worktrees, the night's folders, the test guard on the test writer's lines, and the processes an agent run leaves."""
 
 import contextlib
 import os
@@ -12,7 +12,7 @@ import threading
 import time
 from pathlib import Path
 
-from .core import NIGHT, VENV, elapsed, run, try_run
+from .core import NIGHT, VENV, run, try_run
 from .github import gh_json
 from .settings import repo_dir
 
@@ -245,68 +245,6 @@ def protected_md(protected):
         for block in blocks:
             lines += ["````", *block, "````"]
     return "\n".join(lines) + "\n"
-
-
-CALM_LOAD = 0.5  # 1-minute load per CPU above which the machine is busy
-
-
-CALM_POLL = 30  # seconds between readings while a solo ticket waits for a calm machine
-
-
-CALM_SAMPLE = 60  # seconds between readings while a solo ticket runs
-
-
-def machine_reading():
-    """The machine now: 1-minute load, CPUs, and on macOS the CPU speed limit (`pmset -g
-    therm`, 100 when not throttled, None where it isn't shown), a recorded thermal warning
-    level and low power mode (#102). Tests replace it with fake readings."""
-    reading = {"load": round(os.getloadavg()[0], 2), "cpus": os.cpu_count() or 1}
-    reading.update(speed=None, warning=0, lowPower=False)
-    if sys.platform == "darwin":
-        therm = try_run("pmset", "-g", "therm").stdout
-        m = re.search(r"CPU_Speed_Limit\s*=\s*(\d+)", therm)
-        reading["speed"] = int(m.group(1)) if m else None
-        m = re.search(r"warning level\s*(?:is|set to|=|:)\s*(\d+)", therm, re.I)
-        reading["warning"] = int(m.group(1)) if m else 0
-        power = try_run("pmset", "-g").stdout
-        reading["lowPower"] = bool(re.search(r"lowpowermode\s+1", power))
-    return reading
-
-
-def throttled(r):
-    """Why the machine runs slower than it can (heat, low power mode), or None."""
-    why = []
-    if r.get("speed") is not None and r["speed"] < 100:
-        why.append(f"CPU speed limited to {r['speed']}%")
-    if r.get("warning"):
-        why.append(f"thermal warning level {r['warning']}")
-    if r.get("lowPower"):
-        why.append("low power mode on")
-    return ", ".join(why) or None
-
-
-def busy(r):
-    """Why the machine isn't calm enough to measure timing on (load or throttling), or None."""
-    load = f"load {r['load']:.1f} on {r['cpus']} CPUs" if r["load"] > CALM_LOAD * r["cpus"] else ""
-    return ", ".join(x for x in (load, throttled(r)) if x) or None
-
-
-def calm_text(calm):
-    """A solo ticket's machine, in one line for its PR body and the report, or ""."""
-    if not calm:
-        return ""
-    worst = calm.get("worst") or {}
-    if calm.get("busy") or calm.get("throttled"):
-        why = "; ".join(x for x in (calm.get("busy"), calm.get("throttled")) if x)
-        return (
-            f"Timing measured while busy: {why} (worst load {worst.get('load', 0):.1f} on "
-            f"{worst.get('cpus', '?')} CPUs). Compare its numbers side by side, not on their own."
-        )
-    waited = f" after a {elapsed(calm['waited'])} wait" if calm.get("waited") else ""
-    return (
-        f"Timing ran on a calm machine{waited} (worst load {worst.get('load', 0):.1f} on "
-        f"{worst.get('cpus', '?')} CPUs, no throttling)."
-    )
 
 
 def stop_agent(p):

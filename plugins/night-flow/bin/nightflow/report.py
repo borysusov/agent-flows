@@ -6,7 +6,6 @@ from .preflight import branch_line
 from .report_gaps import gap_lines, gaps
 from .settings import setup_text
 from .tickets import BY_YOU
-from .workspace import calm_text
 
 
 def no_ci_text(no_ci):
@@ -29,15 +28,13 @@ def next_step(entry):
 
 
 def ticket_notes(v):
-    """What the report says after a ticket's line, in order: no CI, changed tests, a calm
-    machine, by-hand criteria, its stop reason and what comes next, outside checks."""
+    """What the report says after a ticket's line, in order: no CI, changed tests,
+    by-hand criteria, its stop reason and what comes next, outside checks."""
     notes = []
     if "noCi" in v:
         notes.append(no_ci_text(v["noCi"])[3:])  # without its leading " — "
     if v.get("changedTests"):
         notes.append(f"changed existing tests: {', '.join(v['changedTests'])}")
-    if v.get("calm"):
-        notes.append(calm_text(v["calm"]))
     if v.get("noTests"):
         notes.append("no automated tests: criteria are by hand")
     if v.get("status") == "stopped":

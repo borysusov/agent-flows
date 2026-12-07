@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.5.2
+
+- A `night-flow:solo` ticket starts as soon as no other ticket is in flight: no calm-machine wait or load sampling, no timing note in its PR or the report. The `calmCheck` and `calmWaitMinutes` settings are gone (#201).
+
 ## 0.5.1
 
 - The core module's one-use aliases of handoff file names are gone; callers name the handoff file directly. No change to what a night does (#199).

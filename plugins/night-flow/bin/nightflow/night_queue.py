@@ -1,4 +1,4 @@
-"""The night's queue: starting tickets, a ticket's thread, a solo ticket's calm machine, and the machine slot a ticket gives up while its PR waits on CI."""
+"""The night's queue: starting tickets, a ticket's thread, and the machine slot a ticket gives up while its PR waits on CI."""
 
 import contextlib
 import json
@@ -18,18 +18,15 @@ from .core import (
     TicketStop,
     clock,
     deadline_at,
-    elapsed,
     now,
-    pause,
     run,
 )
 from .kinds import Reason, crash, reason_of
 from .queue import fits, lane, not_ready, pick, queue_waits, slot
-from .workspace import CALM_POLL, CALM_SAMPLE, busy, machine_reading, throttled
 
 
 class QueueMixin:
-    """The night's queue: starting tickets, a ticket's thread, a solo ticket's calm machine, and the machine slot a ticket gives up while its PR waits on CI."""
+    """The night's queue: starting tickets, a ticket's thread, and the machine slot a ticket gives up while its PR waits on CI."""
 
     def candidates(self, tickets):
         branches = run("git", "ls-remote", "--heads", "origin", "ticket/*")
@@ -191,67 +188,12 @@ class QueueMixin:
         active = {k: v for k, v in self.running.items() if k not in parked}
         return active, {self.lanes.get(k, self.running[k]) for k in parked if k in self.running}
 
-    # -- a calm machine for a solo ticket's timing (#102) -----------------------
-    def wait_calm(self, n):
-        """Before a solo ticket starts: wait, up to calmWaitMinutes, until the machine is calm
-        (low load, no throttling). Still busy at the limit: start anyway, marked."""
-        limit, start = self.cfg["calmWaitMinutes"] * 60, clock()
-        while True:
-            reading = machine_reading()
-            why = busy(reading)
-            waited = round(clock() - start)
-            if not why:
-                if waited:
-                    self.note(f"#{n} the machine is calm after {elapsed(waited)}: starting")
-                break
-            if waited >= limit:
-                self.note(
-                    f"#{n} WARNING: still busy after {elapsed(waited)} ({why}): starting "
-                    "anyway, its timing measured while busy",
-                    warn=True,
-                )
-                self.record(n, calm={"waited": waited, "busy": why, "worst": reading})
-                return
-            if not waited:
-                self.note(f"#{n} waiting for a calm machine before a solo ticket: {why}", warn=True)
-            self.view.step(f"waiting for a calm machine: {why}")
-            if self.stopping:
-                raise Stopped
-            pause(CALM_POLL)
-        self.record(n, calm={"waited": waited, "busy": None, "worst": reading})
-
-    def sample_calm(self, n, stop):
-        """While a solo ticket runs: a reading every CALM_SAMPLE seconds; the worst load and the
-        first throttling seen go to its result."""
-        while not stop.wait(CALM_SAMPLE):
-            self.calm_reading(n, machine_reading())
-
-    def calm_reading(self, n, reading):
-        with self.lock:
-            calm = dict(self.results.get(str(n), {}).get("calm") or {})
-        worst = calm.get("worst") or reading
-        if reading["load"] >= worst["load"]:
-            calm["worst"] = reading
-        why = throttled(reading)
-        if why and not calm.get("throttled"):
-            calm["throttled"] = why
-            self.note(
-                f"#{n} WARNING: the machine is throttled while a solo ticket runs: {why}", warn=True
-            )
-        self.record(n, calm=calm)
-
     # -- one ticket ----------------------------------------------------------
     def work(self, issue):
         n = issue["number"]
-        sampling = threading.Event()  # set: a solo ticket's sampler stops
         with self.view.owner(n):
             try:
                 self.open_tmp(n)
-                if SOLO in issue["labels"] and self.cfg["calmCheck"]:
-                    self.wait_calm(n)
-                    threading.Thread(
-                        target=self.sample_calm, args=(n, sampling), daemon=True
-                    ).start()
                 self.build_ticket(issue)
             except Stopped:
                 pass  # Ctrl+C: stopped_by_you reports it
@@ -265,7 +207,6 @@ class QueueMixin:
                 if not self.stopping:  # after Ctrl+C an error is its echo, not the ticket's
                     self.stop_night(crash(f"#{n} error: {e}"), n)
             finally:
-                sampling.set()
                 self.close_tmp(n)
                 with self.lock:
                     self.running.pop(n, None)

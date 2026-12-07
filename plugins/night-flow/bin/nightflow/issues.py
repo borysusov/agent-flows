@@ -126,11 +126,10 @@ def signed(text, attribution=None):
     return f"{body}\n\n{line}"
 
 
-def ticket_body(n, base, text, left=(), changed=(), timing=""):
-    """A ticket PR's body: Closes, the agent's text (pr.md or its done summary), a solo
-    ticket's machine, the existing tests it changed, the evidence left out, and the line that
-    night-flow opened it."""
-    parts = [f"Closes #{n}", text.strip(), timing]
+def ticket_body(n, base, text, left=(), changed=()):
+    """A ticket PR's body: Closes, the agent's text (pr.md or its done summary), the existing
+    tests it changed, the evidence left out, and the line that night-flow opened it."""
+    parts = [f"Closes #{n}", text.strip()]
     if changed:
         parts.append(
             f"Changed existing tests: {', '.join(changed)} (none of the test writer's lines)."

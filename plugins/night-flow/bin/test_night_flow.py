@@ -393,7 +393,7 @@ class Waiting(unittest.TestCase):
 
     def night(self, tickets):
         n = bare_night()
-        n.cfg = {**nf.DEFAULTS, "cap": 1, "calmCheck": False}  # CalmMachine tests it
+        n.cfg = {**nf.DEFAULTS, "cap": 1}
         n.state = Path(tempfile.mkdtemp())
         n.lock, n.wake, n.running, n.results, n.stops = (
             threading.Lock(),
@@ -1181,113 +1181,35 @@ class FixVerified(unittest.TestCase):
         self.assertIn("2. fixed — list.js:9 ignores a repeat", old)
 
 
-CALM = {"load": 1.0, "cpus": 8, "speed": 100, "warning": 0, "lowPower": False}
-BUSY = {**CALM, "load": 7.5}
-HOT = {**CALM, "speed": 70}
+class SoloStartsAtOnce(unittest.TestCase):
+    """#201: a solo ticket starts as soon as no other ticket is in flight: no calm-machine wait,
+    no load sampling, and no timing note in its PR body or the report."""
 
-
-class CalmMachine(unittest.TestCase):
-    """#102: a solo ticket waits for a calm machine, up to calmWaitMinutes, and its PR and the
-    report say whether its timing ran on one. Fake readings and a fake clock."""
-
-    def night(self, readings, **cfg):
+    def test_a_solo_ticket_builds_without_reading_the_machine(self):
         n = Waiting.night(Waiting(), [])
-        n.cfg.update({"calmCheck": True, **cfg})
-        n.lines = []
-        n.log = lambda msg, terminal=True, kind=None: n.lines.append(msg)
-        t = [0.0]
-        for p in (
-            patch_all("machine_reading", mock.Mock(side_effect=list(readings))),
-            patch_all("clock", lambda: t[0]),
-            patch_all("pause", lambda s: t.__setitem__(0, t[0] + s)),
+        n.build_ticket = mock.Mock()
+        with (
+            mock.patch.object(os, "getloadavg") as load,
+            patch_all("try_run", mock.Mock()) as tried,
         ):
-            p.start()
-            self.addCleanup(p.stop)
-        n.t = t
-        return n
+            n.work({"number": 3, "title": "t", "labels": ["night-flow:solo"]})
+        n.build_ticket.assert_called_once()
+        self.assertFalse(load.called)
+        self.assertNotIn(("pmset", "-g", "therm"), [c.args for c in tried.call_args_list])
+        self.assertNotIn("calm", n.results.get("3", {}))
 
-    def test_calm_starts_at_once(self):
-        n = self.night([CALM])
-        n.wait_calm(3)
-        self.assertEqual(n.t[0], 0)
-        self.assertEqual(n.results["3"]["calm"], {"waited": 0, "busy": None, "worst": CALM})
-        self.assertEqual(n.lines, [])
-        self.assertIn(
-            "Timing ran on a calm machine (worst load 1.0 on 8 CPUs",
-            nf.calm_text(n.results["3"]["calm"]),
-        )
+    def test_the_calm_settings_are_gone(self):
+        for key in ("calmCheck", "calmWaitMinutes"):
+            self.assertNotIn(key, nf.DEFAULTS)
 
-    def test_busy_then_calm_waits_then_starts(self):
-        n = self.night([BUSY, HOT, CALM])
-        n.wait_calm(3)
-        self.assertEqual(n.t[0], 2 * nf.CALM_POLL)
-        self.assertIsNone(n.results["3"]["calm"]["busy"])
-        self.assertEqual(
-            n.lines,
-            [
-                "#3 waiting for a calm machine before a solo ticket: load 7.5 on 8 CPUs",
-                "#3 the machine is calm after 1 min: starting",
-            ],
-        )
-        self.assertIn("after a 1 min wait", nf.calm_text(n.results["3"]["calm"]))
-
-    def test_busy_to_the_limit_starts_and_marks_it(self):
-        n = self.night([BUSY] * 100, calmWaitMinutes=2)
-        n.wait_calm(3)
-        self.assertEqual(n.t[0], 120)
-        calm = n.results["3"]["calm"]
-        self.assertEqual(calm["busy"], "load 7.5 on 8 CPUs")
-        self.assertIn("still busy after 2 min (load 7.5 on 8 CPUs)", n.lines[-1])
-        text = nf.calm_text(calm)
-        self.assertTrue(text.startswith("Timing measured while busy: load 7.5 on 8 CPUs"))
-        body = nf.ticket_body(3, "night/x", "Adds frames.", timing=text)
-        self.assertIn("Timing measured while busy", body)
-
-    def test_throttling_while_it_runs_is_flagged_with_its_numbers(self):
-        n = self.night([CALM])
-        n.wait_calm(3)
-        n.calm_reading(3, {**HOT, "load": 3.0})
-        n.calm_reading(3, CALM)
-        calm = n.results["3"]["calm"]
-        self.assertEqual(calm["throttled"], "CPU speed limited to 70%")
-        self.assertEqual(calm["worst"]["load"], 3.0)
+    def test_an_old_nights_calm_entry_adds_no_timing_note(self):
+        calm = {"waited": 0, "busy": "load 7.5 on 8 CPUs", "worst": {"load": 7.5, "cpus": 8}}
         state = night_state(
             {"3": {"title": "fps", "status": "merged", "pr": "u", "calm": calm}},
             snapshot={"tickets": [3]},
         )
-        self.assertIn(
-            "Timing measured while busy: CPU speed limited to 70% (worst load 3.0 on 8 CPUs)",
-            nf.render_report(state),
-        )
-
-    def test_only_solo_tickets_wait_and_the_check_can_be_off(self):
-        for labels, cfg, waits in (
-            (["night-flow:solo"], {}, True),
-            ([], {}, False),
-            (["night-flow:solo"], {"calmCheck": False}, False),
-        ):
-            n = self.night([CALM], **cfg)
-            n.wait_calm = mock.Mock()
-            n.build_ticket = mock.Mock()
-            n.work({"number": 3, "title": "t", "labels": labels})
-            self.assertEqual(n.wait_calm.called, waits, (labels, cfg))
-
-    def test_the_settings_are_checked(self):
-        for bad in (-1, "15", None):
-            self.assertIsNotNone(nf.config_error({**nf.DEFAULTS, "calmWaitMinutes": bad}))
-        self.assertIsNotNone(nf.config_error({**nf.DEFAULTS, "calmCheck": "no"}))
-        self.assertIsNone(nf.config_error({**nf.DEFAULTS, "calmWaitMinutes": 0}))
-
-    def test_readings_on_macos(self):
-        therm = "Note: No thermal warning level has been recorded\nCPU_Speed_Limit = 80\n"
-        outs = {("pmset", "-g", "therm"): therm, ("pmset", "-g"): " lowpowermode         1\n"}
-        with (
-            mock.patch.object(nf.sys, "platform", "darwin"),
-            patch_all("try_run", lambda *c, **k: mock.Mock(stdout=outs[c])),
-        ):
-            r = nf.machine_reading()
-        self.assertEqual((r["speed"], r["warning"], r["lowPower"]), (80, 0, True))
-        self.assertEqual(nf.throttled(r), "CPU speed limited to 80%, low power mode on")
+        self.assertNotIn("Timing", nf.render_report(state))
+        self.assertNotIn("Timing", nf.ticket_body(3, "night/x", "Adds frames."))
 
 
 class Cleanup(unittest.TestCase):
@@ -1873,8 +1795,8 @@ class LaptopConfig(unittest.TestCase):
             "set `gates`\n",
         )
         self.assertIn("(laptop)", out)
-        self.assertIn('requiredChecks   ["test"]  (ruleset)', out)
-        self.assertIn('setup            "npm ci"  (package-lock.json)', out)
+        self.assertIn('requiredChecks  ["test"]  (ruleset)', out)
+        self.assertIn('setup           "npm ci"  (package-lock.json)', out)
 
     def config(self, *args, rules=("test",)):
         """`night-flow <args>` on the fake repo and home, GitHub's ruleset requiring `rules`;
@@ -1952,7 +1874,11 @@ class LaptopConfig(unittest.TestCase):
         )
         self.config("config", "set", "cap", "null")
         self.assertNotIn("cap", json.loads(self.mine.read_text()))
-        for bad, why in ((["kap", "3"], "unknown setting"), (["cap", "0"], '"cap" must be')):
+        for bad, why in (
+            (["kap", "3"], "unknown setting"),
+            (["calmCheck", "false"], "unknown setting"),  # #201: no calm-machine wait
+            (["cap", "0"], '"cap" must be'),
+        ):
             with self.assertRaises(SystemExit) as e:
                 self.config("config", "set", *bad)
             self.assertIn(why, str(e.exception.code))
@@ -3155,7 +3081,6 @@ class EveryStateOnTheBoard(unittest.TestCase):
             ["    · CI red (e2e), fix try 1/2", "    ! merge refused: Required approving review"],
         )
         for text in (
-            "waiting for a calm machine: load 7.5 on 8 CPUs",
             "usage limit, retrying at 05:00",
             "GitHub rate limit, retrying at 04:10",
         ):
