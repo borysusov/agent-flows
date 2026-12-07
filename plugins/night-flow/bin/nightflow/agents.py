@@ -144,14 +144,12 @@ def usage_reset(data, at):
         return None
 
 
-REVIEWERS = ("ticket-review", "night-review")  # roles that may only read the code
+REVIEWERS = ("night-review",)  # roles that may only read the code
 
 
 ROLE_NAMES = {
-    "build": "implementer",
     "fix": "fix agent",
     "rebase": "rebase agent",
-    "ticket-review": "ticket review",
     "night-review": "night review",
 }
 
@@ -176,26 +174,25 @@ def run_role(  # noqa: PLR0913
     tests=None,
     what="",
     kind="question",
-    may_skip=False,
     guard=broken,
     known="",
 ):
-    """Run the agent for `role` (tests, build, fix, rebase, ticket-review, night-review) in
-    worktree `wt` and check its work as that role's rules say. Return Outcome(answer, problem):
-    problem is a Reason to stop on, or None. `tests` are the test writer's lines the agent may
-    not change; `what` leads each problem's text; `kind` is the kind of a not-done answer (and,
-    for a fix, of no commit); a fix with `may_skip` may commit nothing. A budget hit, a usage
+    """Run the agent for `role` (a CI or night fix, rebase, night-review) in worktree `wt` and
+    check its work as that role's rules say; the other roles are steps (see run_step()). Return
+    Outcome(answer, problem): problem is a Reason to stop on, or None. `tests` are the test
+    writer's lines the agent may not change; `what` leads each problem's text; `kind` is the
+    kind of a not-done answer (and, for a fix, of no commit). A budget hit, a usage
     limit, Ctrl+C or a crash still raises from `ask`. `known` lists the checks already failing
     on the default branch (#254), after the rules."""
     before = head(wt)
     answer = ask(
         n, wt, with_rules(prompt, known), role, schema=schema, **({"cfg": cfg} if cfg else {})
     )
-    problem = role_problem(role, wt, before, answer, tests or {}, what, kind, may_skip, guard)
+    problem = role_problem(role, wt, before, answer, tests or {}, what, kind, guard)
     return Outcome(answer, problem)
 
 
-def role_problem(role, wt, before, answer, tests, what, kind, may_skip, guard):  # noqa: C901, PLR0913
+def role_problem(role, wt, before, answer, tests, what, kind, guard):  # noqa: PLR0913
     """Why the agent's work for `role` stops its ticket (or the review), or None."""
     name = ROLE_NAMES.get(role, f"{role} agent")
     lead = f"{what}; " if what else ""
@@ -217,13 +214,8 @@ def role_problem(role, wt, before, answer, tests, what, kind, may_skip, guard): 
         return Reason("test-wrong", f"{lead}the {name} says a test is wrong: {message}")
     if status != "done":
         return Reason(kind, f"{lead}the {name} says {status}: {message}")
-    if role in ("build", "fix") and not committed(wt, before):
-        if role == "fix" and may_skip:
-            return None
-        return Reason(
-            kind if role == "fix" else "no-change",
-            f"{lead}the {name} said done but made no commits",
-        )
+    if role == "fix" and not committed(wt, before):
+        return Reason(kind, f"{lead}the {name} said done but made no commits")
     return None
 
 

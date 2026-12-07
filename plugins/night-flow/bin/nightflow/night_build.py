@@ -3,15 +3,7 @@
 import re
 import shutil
 
-from .core import (
-    BUILD_SCHEMA,
-    IMAGES,
-    MAX_BODY,
-    REVIEW_SCHEMA,
-    SPEC_FIELDS,
-    TICKET_FIELDS,
-    handoff,
-)
+from .core import IMAGES, MAX_BODY, SPEC_FIELDS, TICKET_FIELDS, handoff
 from .errors import TicketStop
 from .issues import (
     body_hash,
@@ -32,7 +24,7 @@ from .protected_lines import TEST_PATH, added_lines, protected_md
 from .report import findings_md, numbered
 from .settings import setup_text, ticket_cfg, ticket_setup, unknown_labels
 from .stale_docs import stale_docs
-from .steps import test_writer
+from .steps import build, review_fix, test_writer, ticket_review
 from .text import cut
 from .tickets import BY_YOU
 from .view import TAGS
@@ -100,9 +92,7 @@ class BuildMixin:
             tests = {}
         # 2. a separate implementer makes them pass, and may not touch the test writer's lines
         tests_head = head(wt)
-        out, problem = self.role(
-            "build", n, wt, f"/night-flow:ticket {n}", schema=BUILD_SCHEMA, cfg=cfg, tests=tests
-        )
+        out, problem = self.run_step(build, n, wt, cfg=cfg, tests=tests)
         if problem:
             return self.skip(n, problem)
         partial = (out.get("partial") or "").strip()
@@ -159,21 +149,11 @@ class BuildMixin:
             f"#{n} ticket review: {len(findings)} findings, one fix try; worst: "
             f"{cut(findings[0], 100)}"
         )
-        reason = self.fix(
-            n,
-            wt,
-            "A reviewer read this ticket's change and found the problems numbered in "
-            f"{handoff('review-findings')}. Fix each one that is right. If none is, commit "
-            "nothing and say why in your message: a second review decides. If a fix changes "
-            f"what the PR body in {handoff('pr')} says, update that file to match the code "
-            "(it is git-ignored: don't commit it); night-flow publishes it.",
-            tests,
-            "ticket review findings",
-            "review",
-            may_skip=True,
-        )
+        what = "ticket review findings"
+        self.view.thread.trying = what  # the board shows "fix agent running (<what>)"
+        _, reason = self.run_step(review_fix, n, wt, tests=tests)
         if reason:
-            return Reason(reason.kind, f"{reason}. The review found: {numbered(findings)}")
+            return Reason(reason.kind, f"{what}; {reason}. The review found: {numbered(findings)}")
         still = self.reviewed(n, wt)
         # kept: a later fix agent (CI, rebase) reads them as context for its own problem
         self.record(n, reviewAfterFix=still)
@@ -194,14 +174,7 @@ class BuildMixin:
             stale.write_text(found)
         elif stale.exists():
             stale.unlink()
-        out, problem = self.role(
-            "ticket-review",
-            n,
-            wt,
-            f"/night-flow:ticket-review {n}",
-            schema=REVIEW_SCHEMA,
-            kind="review",
-        )
+        out, problem = self.run_step(ticket_review, n, wt)
         if problem:
             raise TicketStop(problem)
         return out["findings"]

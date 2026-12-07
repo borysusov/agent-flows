@@ -170,10 +170,10 @@ class ShipMixin:
         )
         return self.fix(n, wt, problem, tests, f"CI red ({names(failed)})", "ci", attempt=attempt)
 
-    def fix(self, n, wt, problem, tests, what, kind, may_skip=False, attempt=""):  # noqa: PLR0913
+    def fix(self, n, wt, problem, tests, what, kind, attempt=""):  # noqa: PLR0913
         """One fix-agent run for `problem` on this branch. Return a reason to stop the ticket
-        (the agent is blocked, made no commit unless `may_skip`, or changed an acceptance
-        test: "tests-changed", else of the problem's `kind`), or None. The board shows the run
+        (the agent is blocked, made no commit, or changed an acceptance test: "tests-changed",
+        else of the problem's `kind`), or None. The board shows the run
         as "fix <attempt>: <what>"."""
         self.view.thread.trying = f"{attempt}: {what}" if attempt else what
         keep = (
@@ -197,7 +197,6 @@ class ShipMixin:
             tests=tests,
             what=what,
             kind=kind,
-            may_skip=may_skip,
         ).problem
 
     def broken(self, wt, since, protected):

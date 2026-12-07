@@ -877,16 +877,10 @@ class Roles(unittest.TestCase):
     def commit_files(self, files):
         return lambda wt: commit(wt, files, "agent")
 
-    def test_a_fix_with_no_commit_stops_unless_it_may_skip(self):
+    def test_a_fix_with_no_commit_stops(self):
         problem = self.role("fix", what="CI red (unit)", kind="ci").problem
         self.assertEqual(problem.kind, "ci")
         self.assertEqual(str(problem), "CI red (unit); the fix agent said done but made no commits")
-        self.assertIsNone(self.role("fix", may_skip=True).problem)
-
-    def test_a_ticket_review_whose_test_run_rewrites_a_snapshot_passes(self):
-        out = self.role("ticket-review", lambda wt: (wt / "snap.txt").write_text("new\n"))
-        self.assertIsNone(out.problem)
-        self.assertEqual((self.wt / "snap.txt").read_text(), "old\n")  # undone
 
     def test_a_night_review_that_commits_stops(self):
         problem = self.role(
@@ -894,27 +888,6 @@ class Roles(unittest.TestCase):
         ).problem
         self.assertEqual(problem.kind, "review")
         self.assertIn("the night review committed; it may only read the code", str(problem))
-
-    def test_a_test_moved_unchanged_passes(self):
-        def move(wt):
-            (wt / self.TEST).write_text(OLD_TEST)
-            (wt / "test/sum.test.js").write_text("// moved\n" + NEW_TEST)
-            (wt / "app.js").write_text("x = 2\n")
-            git("add", "-A", cwd=wt)
-            git("commit", "-qm", "build (#1)", cwd=wt)
-
-        self.assertIsNone(self.role("build", move).problem)
-
-    def test_a_test_moved_and_changed_stops(self):
-        def move(wt):
-            (wt / self.TEST).write_text(OLD_TEST)
-            (wt / "test/sum.test.js").write_text(NEW_TEST.replace("toBe(3)", "toBeTruthy()"))
-            git("add", "-A", cwd=wt)
-            git("commit", "-qm", "build (#1)", cwd=wt)
-
-        problem = self.role("build", move).problem
-        self.assertEqual(problem.kind, "tests-changed")
-        self.assertIn(self.TEST, str(problem))
 
     def test_a_deleted_test_writer_line_stops_naming_the_file(self):
         drop = NEW_TEST.replace("  expect(sum(1, 2)).toBe(3)\n", "")
@@ -925,20 +898,6 @@ class Roles(unittest.TestCase):
         self.assertIn(
             f"gate; the fix agent changed the acceptance tests: {self.TEST}", str(problem)
         )
-
-    def test_a_test_is_wrong_answer_stops_with_its_own_kind(self):
-        answer = {
-            "status": nf.TEST_WRONG,
-            "message": "test/app.test.js 'sums' expects 3; criterion 2 says 4",
-        }
-        problem = self.role("build", answer=answer).problem
-        self.assertEqual(problem.kind, "test-wrong")
-        self.assertIn("the implementer says a test is wrong: test/app.test.js 'sums'", str(problem))
-        state = night_state(
-            {"1": {"title": "a", "status": "stopped", "reason": str(problem), "kind": problem.kind}}
-        )
-        self.assertIn("An agent said a test is wrong", nf.render_report(state))
-        self.assertIn(nf.TEST_WRONG, nf.STATUS_SCHEMA["properties"]["status"]["enum"])
 
     def test_a_rebase_left_unfinished_is_aborted(self):
         git("switch", "-qc", "other", "HEAD~1", cwd=self.wt)
@@ -7448,12 +7407,12 @@ class Attribution(unittest.TestCase):
         n = fix_night()
         n.base = "night/x"
         finding = "src/sum.py:3: spec: sum([]) raises; the ticket says it returns 0"
-        n.role = mock.Mock(return_value=({"findings": [finding]}, None))
+        n.claude = mock.Mock(return_value={"status": "done", "findings": [finding]})
         wt = Path(tempfile.mkdtemp())
         (wt / ".night-flow").mkdir()
         with patch_all("run", lambda *c, cwd=None: ""):
             self.assertEqual(n.reviewed(3, wt), [finding])
-        prompt = n.role.call_args[0][3]
+        prompt = bare(n.claude.call_args[0][2])
         self.assertEqual(prompt, "/night-flow:ticket-review 3")  # the skill above is its prompt
 
 

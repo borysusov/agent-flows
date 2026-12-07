@@ -1,0 +1,72 @@
+"""The review fix step's verify: given a ticket's worktree, the state before and an answer,
+the problem it reports, or none; and its work through the shared runner."""
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from fakes import NEW_TEST, OLD_TEST, commit, git, identity, nf
+
+review_fix = nf.review_fix
+
+TEST = "test/app.test.js"
+DONE = {"status": "done", "message": "ok"}
+
+
+class ReviewFixVerify(unittest.TestCase):
+    def setUp(self):
+        identity(self)
+        self.wt = Path(tempfile.mkdtemp())
+        git("init", "-q", cwd=self.wt)
+        commit(self.wt, {"app.js": "x = 1\n", TEST: OLD_TEST}, "base")
+        start = git("rev-parse", "HEAD", cwd=self.wt)
+        commit(self.wt, {TEST: OLD_TEST + "\n" + NEW_TEST}, "test: acceptance tests for #1")
+        self.tests = nf.added_lines(self.wt, start)
+        self.before = git("rev-parse", "HEAD", cwd=self.wt)
+
+    def test_a_fix_commit_is_no_problem(self):
+        commit(self.wt, {"app.js": "x = 2\n"}, "fix: review findings")
+        self.assertIsNone(review_fix.verify(self.wt, self.before, DONE))
+
+    def test_no_commit_is_no_problem_either_the_second_review_decides(self):
+        self.assertIsNone(review_fix.verify(self.wt, self.before, DONE))
+
+    def test_its_brief_names_the_findings_and_the_pr_body(self):
+        brief = review_fix.brief(4)
+        self.assertEqual((brief.skill, brief.handoffs), ("review-fix", {}))
+        self.assertIn(nf.handoff("review-findings"), brief.line)
+        self.assertIn(nf.handoff("pr"), brief.line)
+
+    def test_its_skill_leaves_the_shared_rules_and_the_full_suite_to_others(self):
+        text = (Path(__file__).parent.parent / "skills" / "review-fix" / "SKILL.md").read_text()
+        self.assertIn("a second review decides", text)
+        for repeated in ("followUps", "$TMPDIR", "already-failing.md", "full suite", "e2e"):
+            self.assertNotIn(repeated, text)
+
+    def run_step(self, edit=None, answer=None):
+        def ask(n, wt, prompt, kind, schema=None, cfg=None):
+            self.assertEqual((kind, schema), ("fix", nf.STATUS_SCHEMA))
+            self.assertTrue(prompt.startswith("/night-flow:review-fix 1\n\n"), prompt)
+            if edit:
+                edit(wt)
+            return answer or DONE
+
+        return nf.run_step(ask, review_fix, 1, self.wt, tests=self.tests)
+
+    def test_a_fix_that_stops_is_a_review_problem(self):
+        problem = self.run_step(answer={"status": "blocked", "message": "1 is wrong"}).problem
+        self.assertEqual(
+            (problem.kind, str(problem)), ("review", "the fix agent says blocked: 1 is wrong")
+        )
+
+    def test_a_deleted_test_writer_line_stops_naming_the_file(self):
+        drop = NEW_TEST.replace("  expect(sum(1, 2)).toBe(3)\n", "")
+        problem = self.run_step(
+            lambda wt: commit(wt, {TEST: OLD_TEST + "\n" + drop}, "fix")
+        ).problem
+        self.assertEqual(problem.kind, "tests-changed")
+        self.assertIn(f"the fix agent changed the acceptance tests: {TEST}", str(problem))
+
+
+if __name__ == "__main__":
+    unittest.main()

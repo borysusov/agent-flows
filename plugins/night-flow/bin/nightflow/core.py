@@ -113,14 +113,6 @@ def with_fields(**fields):
     }
 
 
-# the build agent may also say its ticket is only partly done, and why: its PR then closes
-# nothing and the issue stays open after the merge (#251)
-BUILD_SCHEMA = {
-    **STATUS_SCHEMA,
-    "properties": {**STATUS_SCHEMA["properties"], "partial": {"type": "string"}},
-}
-
-
 # the review's findings, one self-contained string each; the script numbers them for the fix agent
 REVIEW_SCHEMA = with_fields(findings={"type": "array", "items": {"type": "string"}})
 

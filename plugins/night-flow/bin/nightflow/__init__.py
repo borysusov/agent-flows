@@ -27,7 +27,10 @@ from .report_html import *  # noqa: F403
 from .settings import *  # noqa: F403
 from .shipping import *  # noqa: F403
 from .stale_docs import *  # noqa: F403
-from .steps import test_writer as test_writer  # each step is a module: nf.test_writer.verify
+from .steps import build as build  # each step is a module: nf.build.verify
+from .steps import review_fix as review_fix
+from .steps import test_writer as test_writer
+from .steps import ticket_review as ticket_review
 from .text import *  # noqa: F403
 from .tickets import *  # noqa: F403
 from .view import *  # noqa: F403
