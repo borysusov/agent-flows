@@ -16,33 +16,34 @@ class TicketReviewVerify(unittest.TestCase):
     def setUp(self):
         identity(self)
         self.wt = Path(tempfile.mkdtemp())
+        self.ticket = nf.Ticket(1, self.wt, "ticket/1-x", None)
         git("init", "-q", cwd=self.wt)
         commit(self.wt, {"app.js": "x = 1\n", "snap.txt": "old\n"}, "base")
         self.before = git("rev-parse", "HEAD", cwd=self.wt)
 
     def test_a_review_that_only_read_the_code_is_no_problem(self):
-        self.assertIsNone(ticket_review.verify(self.wt, self.before, DONE))
+        self.assertIsNone(ticket_review.verify(self.ticket, self.before, DONE))
 
     def test_a_review_whose_test_run_rewrites_a_snapshot_passes_and_is_undone(self):
         (self.wt / "snap.txt").write_text("new\n")
-        self.assertIsNone(ticket_review.verify(self.wt, self.before, DONE))
+        self.assertIsNone(ticket_review.verify(self.ticket, self.before, DONE))
         self.assertEqual((self.wt / "snap.txt").read_text(), "old\n")
 
     def test_a_review_that_commits_is_a_review_problem(self):
         commit(self.wt, {"app.js": "x = 2\n"}, "review")
-        problem = ticket_review.verify(self.wt, self.before, DONE)
+        problem = ticket_review.verify(self.ticket, self.before, DONE)
         self.assertEqual(problem.kind, "review")
         self.assertEqual(str(problem), "the ticket review committed; it may only read the code")
 
     def test_its_brief_runs_the_ticket_review_skill(self):
-        self.assertEqual(ticket_review.brief(4), nf.Brief("ticket-review", "", {}))
+        self.assertEqual(ticket_review.brief(self.ticket), nf.Brief("ticket-review", "", {}))
 
     def test_a_review_that_stops_is_a_review_problem(self):
         def ask(n, wt, prompt, kind, schema=None, cfg=None):
             self.assertEqual((kind, schema), ("ticket-review", nf.REVIEW_SCHEMA))
             return {"status": "blocked", "message": "empty diff"}
 
-        problem = nf.run_step(ask, ticket_review, 1, self.wt).problem
+        problem = nf.run_step(ask, ticket_review, self.ticket).problem
         self.assertEqual(
             (problem.kind, str(problem)), ("review", "the ticket review says blocked: empty diff")
         )

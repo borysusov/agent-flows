@@ -17,6 +17,7 @@ class CiFixVerify(unittest.TestCase):
     def setUp(self):
         identity(self)
         self.wt = Path(tempfile.mkdtemp())
+        self.ticket = nf.Ticket(1, self.wt, "ticket/1-x", None)
         git("init", "-q", cwd=self.wt)
         commit(self.wt, {"app.js": "x = 1\n", TEST: OLD_TEST}, "base")
         start = git("rev-parse", "HEAD", cwd=self.wt)
@@ -27,16 +28,16 @@ class CiFixVerify(unittest.TestCase):
 
     def test_a_fix_commit_is_no_problem(self):
         commit(self.wt, {"app.js": "x = 2\n"}, "fix: CI")
-        self.assertIsNone(ci_fix.verify(self.wt, self.before, DONE))
+        self.assertIsNone(ci_fix.verify(self.ticket, self.before, DONE))
 
     def test_done_without_a_commit_is_a_ci_problem(self):
-        problem = ci_fix.verify(self.wt, self.before, DONE)
+        problem = ci_fix.verify(self.ticket, self.before, DONE)
         self.assertEqual(
             (problem.kind, str(problem)), ("ci", "the fix agent said done but made no commits")
         )
 
     def test_its_brief_names_the_red_checks_and_hands_over_their_logs(self):
-        brief = ci_fix.brief(4, checks="unit, lint", log="FAIL sums\n")
+        brief = ci_fix.brief(self.ticket, checks="unit, lint", log="FAIL sums\n")
         self.assertEqual(brief.skill, "ci-fix")
         self.assertEqual(brief.handoffs, {"ci-log": "FAIL sums\n"})
         self.assertEqual(
@@ -63,7 +64,7 @@ class CiFixVerify(unittest.TestCase):
             return answer or DONE
 
         facts = {"checks": "unit", "log": "FAIL sums\n"}
-        return nf.run_step(ask, ci_fix, 1, self.wt, tests=self.tests, facts=facts)
+        return nf.run_step(ask, ci_fix, self.ticket, tests=self.tests, facts=facts)
 
     def test_a_fix_that_stops_is_a_ci_problem(self):
         problem = self.run_step(answer={"status": "blocked", "message": "flaky service"}).problem

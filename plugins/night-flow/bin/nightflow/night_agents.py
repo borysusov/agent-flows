@@ -4,6 +4,7 @@ import collections
 import datetime
 import json
 import os
+import shutil
 import subprocess
 import threading
 import time
@@ -24,6 +25,7 @@ from .nightfiles import (
 )
 from .preflight import ALREADY_FAILING
 from .process import clock, now, pause
+from .protected_lines import broken
 from .text import role, who
 from .worktrees import setup_env, worktree_env
 
@@ -32,47 +34,63 @@ from .worktrees import setup_env, worktree_env
 Agent = collections.namedtuple("Agent", "ticket kind start process")
 
 
-class AgentsMixin:
+class AgentRunner:
     """A night's agent runs: the process, its temp folder, usage-limit waits."""
+
+    def __init__(self, night):
+        self.night = night  # its log, view, lock and Ctrl+C
+        self.agents = {}  # pid -> Agent of each running claude -p
+        self.paused_until = None  # a usage limit's reset: no new ticket starts before it
 
     def claude(self, n, wt, prompt, kind, schema=STATUS_SCHEMA, cfg=None):
         """One agent run (see Runner.ask): tests replace this to script the agents."""
-        runner = Runner(self.cfg, self.agent_run, self.wait_for_usage, self.log, self.view.spend)
+        runner = Runner(
+            self.night.cfg,
+            self.agent_run,
+            self.wait_for_usage,
+            self.night.log,
+            self.night.view.spend,
+        )
         return runner.ask(n, wt, prompt, kind, schema, cfg)
 
-    def run_step(self, step, n, wt, **kw):
-        """One agent run for `step` through the shared runner (see run_step()); return Outcome.
-        The follow-ups in its answer are kept for the report (#118)."""
-        give_follow_ups(self.state, self.lock, wt)
-        known = already_failing(self.state)
-        outcome = run_step(self.claude, step, n, wt, guard=self.broken, known=known, **kw)
-        keep_follow_ups(self.state, self.lock, n, step.ROLE, outcome.answer)
+    def run_step(self, step, ticket, **kw):
+        """One agent run for `step` on `ticket` (a Ticket) through the shared runner (see
+        run_step()); return Outcome. The follow-ups in its answer are kept for the report (#118)."""
+        state, lock = self.night.state, self.night.lock
+        give_follow_ups(state, lock, ticket.worktree)
+        known = already_failing(state)
+        outcome = run_step(self.claude, step, ticket, guard=self.broken, known=known, **kw)
+        keep_follow_ups(state, lock, ticket.number, step.ROLE, outcome.answer)
         return outcome
+
+    def broken(self, wt, since, protected):
+        """The test guard (see broken() outside the class): one seam tests replace."""
+        return broken(wt, since, protected)
 
     def wait_for_usage(self, label, at):
         """A run hit the subscription's usage limit: wait for the reset (no new ticket starts
         meanwhile), or raise NightStop if it comes too late or its time is unknown."""
         if at is None:
             raise NightStop(Reason("usage", "usage limit, reset time unknown"))
-        late = self.too_late(at)
+        late = self.night.too_late(at)
         if late:
             raise NightStop(Reason("usage", f"usage limit, resets at {at:%H:%M}{late}"))
-        with self.lock:
+        with self.night.lock:
             self.paused_until = max(self.paused_until or at, at)
-        self.note(
+        self.night.note(
             f"{label}: usage limit, retrying at {at:%H:%M}; no new ticket starts before",
             warn=True,
             kind="usage",
         )
-        with self.view.waiting(f"usage limit, retrying at {at:%H:%M}"):
+        with self.night.view.waiting(f"usage limit, retrying at {at:%H:%M}"):
             while now() < at + USAGE_MARGIN:
-                if self.stopping:
+                if self.night.stopping:
                     raise Stopped
                 pause(min(POLL, (at + USAGE_MARGIN - now()).total_seconds()))
 
     def paused(self):
         """A usage limit hasn't reset yet."""
-        with self.lock:
+        with self.night.lock:
             return self.paused_until is not None and now() < self.paused_until
 
     def env(self, wt, setup=False):
@@ -83,9 +101,9 @@ class AgentsMixin:
     def agent_run(self, n, kind, wt, cmd):
         """Run one claude -p; save its output under runs/."""
         # the view's history keeps its time; a fix or rebase run says which try, for what
-        trying = getattr(self.view.thread, "trying", None)
-        self.view.thread.trying = None
-        self.view.doing(f"{role(n, kind)} agent running" + (f" ({trying})" if trying else ""))
+        trying = getattr(self.night.view.thread, "trying", None)
+        self.night.view.thread.trying = None
+        self.night.view.doing(f"{role(n, kind)} agent running" + (f" ({trying})" if trying else ""))
         tmp = self.tmp(n)
         tmp.mkdir(parents=True, exist_ok=True)
         stamp = datetime.datetime.now().strftime("%H%M%S")
@@ -97,8 +115,8 @@ class AgentsMixin:
         # its output goes to files, not pipes: a server the run leaves behind would hold a
         # pipe open, and the wait for the run's end would never end
         out, err = tmp / f".{kind}-{stamp}.out", tmp / f".{kind}-{stamp}.err"
-        with self.lock, open(out, "w+") as fo, open(err, "w+") as fe:
-            if self.stopping:  # with the check, so Ctrl+C sees every agent that starts
+        with self.night.lock, open(out, "w+") as fo, open(err, "w+") as fe:
+            if self.night.stopping:  # with the check, so Ctrl+C sees every agent that starts
                 raise Stopped
             # its own process group: Ctrl+C reaches only the script, which stops the whole group
             started = time.monotonic()
@@ -113,20 +131,56 @@ class AgentsMixin:
         stdout, stderr = (f.read_text(errors="replace") for f in (out, err))
         for f in (out, err):
             f.unlink()
-        with self.lock:
+        with self.night.lock:
             self.agents.pop(p.pid, None)
         # what the run left running: anything with its mark, then its process group (#109)
         left = stop_marked(mark)
         stop_agent(p)
         if left:
-            self.note(f"{who(n)} {kind} run left {left} process(es) running: stopped them")
-        if self.stopping:
+            self.night.note(f"{who(n)} {kind} run left {left} process(es) running: stopped them")
+        if self.night.stopping:
             raise Stopped
-        self.view.doing(f"checking the {role(n, kind)} agent's work")
-        (self.state / "runs" / f"{n}-{kind}-{stamp}.json").write_text(
+        self.night.view.doing(f"checking the {role(n, kind)} agent's work")
+        (self.night.state / "runs" / f"{n}-{kind}-{stamp}.json").write_text(
             with_wall_time(stdout or stderr, wall_ms)
         )
         return subprocess.CompletedProcess(cmd, p.returncode, stdout, stderr)
+
+    # -- temp folders and leftover processes (#109) ------------------------------
+    def mark(self, key=""):
+        """The RUN_MARK prefix of this night's agent runs, or of one ticket's (`key`)."""
+        night = f"{self.night.repo.replace('/', '-')}.{self.night.date}."
+        return night + (f"{key}." if key != "" else "")
+
+    def tmp(self, key):
+        """A ticket's own temp folder (or the review's, key "night"): TMPDIR of its agents."""
+        return self.night.state / "tmp" / str(key)
+
+    def open_tmp(self, key):
+        shutil.rmtree(self.tmp(key), ignore_errors=True)
+        self.tmp(key).mkdir(parents=True)
+
+    def close_tmp(self, key):
+        """The ticket ended (merged, stopped, or an error): stop what its agent runs left
+        running, delete its temp folder, and record both for the report."""
+        left = stop_marked(self.mark(key))
+        folder = self.tmp(key)
+        shutil.rmtree(folder, ignore_errors=True)
+        done = "removed" if not folder.exists() else f"not removed: {folder} is still there"
+        if left:
+            self.night.note(f"{who(key)} stopped {left} process(es) its agents left running")
+        if isinstance(key, int):
+            self.night.record(key, tmp=done)
+
+    def clear_tmp(self):
+        """Temp folders and processes an earlier start of this night left (it died, or was
+        cut off): none of its agents runs now, so they all go."""
+        left = stop_marked(self.mark())
+        if left:
+            self.night.log(
+                f"stopped {left} process(es) an earlier start of this night left running"
+            )
+        shutil.rmtree(self.night.state / "tmp", ignore_errors=True)
 
 
 def give_follow_ups(state, lock, wt):

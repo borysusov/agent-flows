@@ -17,6 +17,7 @@ class TestWriterVerify(unittest.TestCase):
     def setUp(self):
         identity(self)
         self.wt = Path(tempfile.mkdtemp())
+        self.record = nf.Ticket(1, self.wt, "ticket/1-x", None)
         git("init", "-q", cwd=self.wt)
         commit(self.wt, {"app.js": "x = 1\n"}, "base")
         self.before = git("rev-parse", "HEAD", cwd=self.wt)
@@ -28,10 +29,10 @@ class TestWriterVerify(unittest.TestCase):
     def test_done_with_committed_tests_is_no_problem(self):
         commit(self.wt, {"test/sum.test.js": "it('sums')\n"}, "test: acceptance tests")
         answer = {"status": "done", "message": "one test"}
-        self.assertIsNone(test_writer.verify(self.wt, self.before, answer))
+        self.assertIsNone(test_writer.verify(self.record, self.before, answer))
 
     def test_done_without_a_commit_is_a_no_change_problem(self):
-        problem = test_writer.verify(self.wt, self.before, {"status": "done", "message": "ok"})
+        problem = test_writer.verify(self.record, self.before, {"status": "done", "message": "ok"})
         self.assertEqual(problem.kind, "no-change")
         self.assertEqual(str(problem), "the test writer said done but made no commits")
 
@@ -40,7 +41,9 @@ class TestWriterVerify(unittest.TestCase):
         commit(self.wt, {"test/sum.test.js": "it('sums')\n"}, "test: acceptance tests")
         (self.wt / "app.js").write_text("x = 9\n")
         for status in ("done", test_writer.NO_TESTS):
-            problem = test_writer.verify(self.wt, self.before, {"status": status, "message": ""})
+            problem = test_writer.verify(
+                self.record, self.before, {"status": status, "message": ""}
+            )
             self.assertEqual(problem.kind, "no-change")
             self.assertIn("the test writer left changes it didn't commit", str(problem))
             self.assertIn("app.js", str(problem))
@@ -48,12 +51,12 @@ class TestWriterVerify(unittest.TestCase):
     def test_no_tests_on_a_ticket_checked_all_by_hand_is_no_problem(self):
         self.ticket(BY_HAND)
         answer = {"status": test_writer.NO_TESTS, "message": "every criterion is by hand"}
-        self.assertIsNone(test_writer.verify(self.wt, self.before, answer))
+        self.assertIsNone(test_writer.verify(self.record, self.before, answer))
 
     def test_no_tests_on_a_ticket_a_test_could_check_is_a_question(self):
         self.ticket(TESTABLE)
         answer = {"status": test_writer.NO_TESTS, "message": "nothing to test"}
-        problem = test_writer.verify(self.wt, self.before, answer)
+        problem = test_writer.verify(self.record, self.before, answer)
         self.assertEqual(problem.kind, "question")
         self.assertEqual(
             str(problem),

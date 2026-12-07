@@ -17,17 +17,17 @@ DONE = ("done",)  # the statuses that say its job is done; any other is the agen
 tidy = untouched  # nothing to put back after its agent, before the checks
 
 
-def brief(n):
-    """Ticket `n`'s review runs its skill on the diff and the ticket files the script wrote."""
+def brief(ticket):
+    """The `ticket`'s review runs its skill on the diff and the ticket files the script wrote."""
     return Brief(skill="ticket-review", line="", handoffs={})
 
 
-def verify(wt, before, answer):
-    """The facts behind the review's answer, in the ticket's worktree `wt`, where HEAD was at
+def verify(ticket, before, answer):
+    """The facts behind the review's answer, in the ticket's worktree, where HEAD was at
     `before`: a problem (a Reason), or None. A review only reads the code, so a commit is a
     problem; its test run may rewrite tracked files (a snapshot, a lockfile), which is undone
     here and is not one."""
-    if head(wt) != before:
+    if head(ticket.worktree) != before:
         return Reason("review", f"the {NAME} committed; it may only read the code")
-    run("git", "checkout", "--", ".", cwd=wt)
+    run("git", "checkout", "--", ".", cwd=ticket.worktree)
     return None

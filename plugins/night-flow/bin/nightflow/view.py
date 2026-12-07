@@ -171,7 +171,7 @@ class View:
             else:
                 state = "queued"
             tickets.append(
-                Ticket(
+                BoardTicket(
                     n,
                     r.get("title") or snap.get("titles", {}).get(str(n), ""),
                     state,
@@ -290,8 +290,8 @@ SHORT_NAMES = (  # a Doing's text -> its short name in the view
 # a ticket in the live view; state: running, waiting, queued, merged, stopped or unfinished.
 # doing and wait are Doings, done its finished (text, seconds), started a clock(), took seconds
 # notes are (text, warn) from View.note; why is a queued ticket's reason it won't run tonight
-Ticket = collections.namedtuple(
-    "Ticket",
+BoardTicket = collections.namedtuple(
+    "BoardTicket",
     "n title state tags doing done wait reason pr started took cost notes why",
     defaults=((), None, (), None, None, None, None, None, None, (), None),
 )

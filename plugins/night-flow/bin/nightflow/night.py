@@ -14,7 +14,6 @@ from pathlib import Path
 from .agent_processes import stop_agent
 from .core import (
     CAP,
-    DEFAULTS,
     HEARTBEAT,
     MAX_WAIT,
     NIGHT,
@@ -29,12 +28,12 @@ from .errors import NetworkError, Stopped
 from .github import GitHub, protection_checks
 from .issues import body_hash, signed
 from .kinds import GAPS, crash
-from .night_agents import AgentsMixin
-from .night_build import BuildMixin
-from .night_end import EndMixin
+from .night_agents import AgentRunner
+from .night_build import TicketBuilder
+from .night_end import NightEnd
 from .night_folders import night_running
-from .night_queue import QueueMixin
-from .night_ship import ShipMixin
+from .night_queue import Queue
+from .night_ship import Shipper
 from .nightfiles import follow_up_line, merged_follow_ups, read_night, read_runs
 from .preflight import (
     LAPTOP,
@@ -55,7 +54,11 @@ from .view import View, board_rows, summary_box
 from .worktrees import exclude_night_folder, repo_top
 
 
-class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):
+class Night:
+    """One night: its state (log, notes, records, stops, Ctrl+C, a crash), and the parts that
+    run it, each a plain object: the agent runner, the queue, the shipper, the ticket builder
+    and the night's end."""
+
     def __init__(self, repo, date, cfg, sources, methods, continued=None, default="main", cap=CAP):  # noqa: PLR0913
         """A night of `repo` from facts start_night() read: no network here. `continued`: the
         date of the cut-off night this start continues, if any. `default`: the repo's default
@@ -68,8 +71,7 @@ class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):
         self.no_ci_wait = NO_CI_WAIT  # a PR with no check by then stops (#262)
         self.state = repo_dir(Path.home(), self.repo) / self.date
         (self.state / "runs").mkdir(parents=True, exist_ok=True)
-        self.lock = threading.Lock()
-        self.paused_until = None  # a usage limit's reset: no new ticket starts before it
+        self.lock = threading.Lock()  # one lock for every part: the log, the results, the queue
         self.view = View()  # what each ticket is doing now, and the terminal
         for r in read_runs(self.state):  # an earlier start of this night's runs
             self.view.spend(int(r.key) if r.key.isdigit() else r.key, r.cost)
@@ -78,18 +80,18 @@ class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):
             too_late=self.too_late,
             waiting=self.view.waiting,
         )
-        self.running = {}  # number -> slot(): its lane, or SOLO
-        self.lanes = {}  # number -> lane(): a parked solo ticket still holds its lane
-        self.wake = threading.Event()  # a ticket thread ended: the loop need not sleep out its poll
         self.results = self._load_results()
         pid = night_running(self.results)
         if pid:
             sys.exit(f"night-flow: the night of {self.date} is still running (pid {pid})")
+        self.snap = None  # the queue as the night started (open_night): its tickets and texts
         self.stops = []  # night-level stops: once non-empty, no new tickets start
-        self.budgets = {}  # worktree -> its FixBudget
-        self.parked = set()  # tickets whose PR waits on CI: their machine slot is free (#115)
-        self.agents = {}  # pid -> Agent of each running claude -p
         self.stopping = False  # Ctrl+C: no new agent starts
+        self.runner = AgentRunner(self)  # each claude -p, its temp folder, usage-limit waits
+        self.queue = Queue(self)  # which tickets start, and the machine slots they hold
+        self.shipper = Shipper(self)  # a ticket's branch to merged: push, CI wait, fixes
+        self.builder = TicketBuilder(self)  # one ticket from its worktree to its PR
+        self.end = NightEnd(self)  # the night's review and fix, and its cleanup
 
     # -- bookkeeping ---------------------------------------------------------
     def log(self, msg, terminal=True, kind=None):
@@ -281,7 +283,7 @@ class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):
         for name in ("report.md", PAGE):  # from an earlier start: this one isn't done
             with contextlib.suppress(FileNotFoundError):
                 (self.state / name).unlink()
-        if getattr(self, "continued", None):
+        if self.continued:
             snap = json.loads((self.state / "snapshot.json").read_text())
             merged = len(self.tickets.numbers("merged"))
             self.warn(
@@ -291,7 +293,7 @@ class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):
         beat = threading.Thread(target=self.heartbeat, args=(done,), daemon=True)
         beat.start()
         try:
-            return self.run_queue()
+            return self.queue.run_queue()
         except (KeyboardInterrupt, Stopped):
             return self.stopped_by_you()
         except NetworkError as e:  # GitHub out of reach for the night itself, not one ticket
@@ -340,7 +342,7 @@ class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):
         last = clock()
         while not done.wait(VIEW_EVERY if live else HEARTBEAT):
             with self.lock:
-                agents = list(self.agents.values())
+                agents = list(self.runner.agents.values())
             lines = self.view.lines(agents)
             if live:
                 self.view.draw(self.screen())
@@ -352,17 +354,13 @@ class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):
 
     def board(self):
         """What the live view shows now."""
-        cfg = getattr(self, "cfg", DEFAULTS)
         with self.lock:
             results = {k: dict(v) for k, v in self.results.items()}
-            running, agents = set(self.running), list(self.agents.values())
+            running, agents = set(self.queue.running), list(self.runner.agents.values())
             stops = list(self.stops)
-        cap = getattr(self, "cap", CAP)
-        head = (getattr(self, "repo", ""), getattr(self, "date", ""), cap, cfg["model"])
-        snap = getattr(self, "snap", None)
-        sources = getattr(self, "sources", None)
-        settings = settings_short(cfg, sources) if sources else ""
-        return self.view.board(head, snap, results, running, agents, stops, settings)
+        head = (self.repo, self.date, self.cap, self.cfg["model"])
+        settings = settings_short(self.cfg, self.sources)
+        return self.view.board(head, self.snap, results, running, agents, stops, settings)
 
     def screen(self):
         """The live view's rows for this terminal: at most two thirds of its height, so a
@@ -374,14 +372,14 @@ class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):
 
     def halted(self):
         """Whether Ctrl+C is stopping the night: a setup command stops too."""
-        return getattr(self, "stopping", False)
+        return self.stopping
 
     def halt(self):
         """Start no new agent and stop the running ones; return them and the tickets in flight."""
         with self.lock:
             self.stopping = True
-            agents = list(self.agents.values())
-            flight = sorted(self.running)
+            agents = list(self.runner.agents.values())
+            flight = sorted(self.queue.running)
         for a in agents:
             stop_agent(a.process)
         return agents, flight
@@ -395,7 +393,7 @@ class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):
             self.log("Stopped by you")
             for n in flight:
                 self.tickets.stopped_by_you(n)
-            self.clean_stopped()
+            self.end.clean_stopped()
             self.view.print("\n".join(self.stop_lines(flight, agents)))
         finally:
             signal.signal(signal.SIGINT, old)
@@ -426,23 +424,22 @@ class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):
         a merged ticket's issue closes, but its code isn't on the default branch until then."""
         if not self.tickets.numbers("merged"):
             return
-        default = getattr(self, "default", "main")
         try:
-            state = branch_state(self.base, default, night_prs(default, self.github), run)
+            state = branch_state(self.base, self.default, night_prs(self.default, self.github), run)
         except RuntimeError as e:
-            self.log(f"can't tell if {self.base} is on {default}: {e}")
+            self.log(f"can't tell if {self.base} is on {self.default}: {e}")
             return
         self.record(NIGHT, nightBranch=state)
 
     def finish(self, review=True):
         """The review if any ticket merged, then the report; return the exit code."""
         if review and self.tickets.numbers("merged"):
-            self.review()
-        self.clean_stopped()
-        self.clear_worktrees()
-        self.clear_labels()
-        self.person_commits()
-        self.clear_tmp()
+            self.end.review()
+        self.end.clean_stopped()
+        self.end.clear_worktrees()
+        self.end.clear_labels()
+        self.end.person_commits()
+        self.runner.clear_tmp()
         self.branch_state()
         (self.state / "report.md").write_text(render_report(self.state))
         page = write_html(self.state) or self.state / "report.md"

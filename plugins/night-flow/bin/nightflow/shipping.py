@@ -39,7 +39,7 @@ def wait_start(now):
 def wait_step(state, v, now, took, pr, required=(), only=None, no_ci_wait=NO_CI_WAIT, own=None):  # noqa: C901, PLR0912, PLR0913
     """One look at the PR (`v`, `gh pr view` at `now`, which took `took` seconds), decided with
     no side effect. Return (state, action), action one of ("done", result, detail), ("rerun",
-    failed checks), ("merge", sha) or ("poll",). Results as Night.wait returns them. `own`: the
+    failed checks), ("merge", sha) or ("poll",). Results as Shipper.wait returns them. `own`: the
     head commits night-flow pushed; any other head is a person's, and the PR never merges."""
     s = dict(state, stale=dict(state["stale"]))
     if took > SLOW_CALL:  # a rate-limit wait: the PR wasn't watched meanwhile

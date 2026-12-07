@@ -17,6 +17,7 @@ class ReviewFixVerify(unittest.TestCase):
     def setUp(self):
         identity(self)
         self.wt = Path(tempfile.mkdtemp())
+        self.ticket = nf.Ticket(1, self.wt, "ticket/1-x", None)
         git("init", "-q", cwd=self.wt)
         commit(self.wt, {"app.js": "x = 1\n", TEST: OLD_TEST}, "base")
         start = git("rev-parse", "HEAD", cwd=self.wt)
@@ -26,13 +27,13 @@ class ReviewFixVerify(unittest.TestCase):
 
     def test_a_fix_commit_is_no_problem(self):
         commit(self.wt, {"app.js": "x = 2\n"}, "fix: review findings")
-        self.assertIsNone(review_fix.verify(self.wt, self.before, DONE))
+        self.assertIsNone(review_fix.verify(self.ticket, self.before, DONE))
 
     def test_no_commit_is_no_problem_either_the_second_review_decides(self):
-        self.assertIsNone(review_fix.verify(self.wt, self.before, DONE))
+        self.assertIsNone(review_fix.verify(self.ticket, self.before, DONE))
 
     def test_its_brief_names_the_findings_and_the_pr_body(self):
-        brief = review_fix.brief(4)
+        brief = review_fix.brief(self.ticket)
         self.assertEqual((brief.skill, brief.handoffs), ("review-fix", {}))
         self.assertIn(nf.handoff("review-findings"), brief.line)
         self.assertIn(nf.handoff("pr"), brief.line)
@@ -51,7 +52,7 @@ class ReviewFixVerify(unittest.TestCase):
                 edit(wt)
             return answer or DONE
 
-        return nf.run_step(ask, review_fix, 1, self.wt, tests=self.tests)
+        return nf.run_step(ask, review_fix, self.ticket, tests=self.tests)
 
     def test_a_fix_that_stops_is_a_review_problem(self):
         problem = self.run_step(answer={"status": "blocked", "message": "1 is wrong"}).problem

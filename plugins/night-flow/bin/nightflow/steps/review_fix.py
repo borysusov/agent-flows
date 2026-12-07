@@ -14,8 +14,8 @@ DONE = ("done",)  # the statuses that say its job is done; any other is the agen
 tidy = untouched  # nothing to put back after its agent, before the checks
 
 
-def brief(n):
-    """Ticket `n`'s fix agent runs its skill on the findings the script wrote, and keeps the
+def brief(ticket):
+    """The `ticket`'s fix agent runs its skill on the findings the script wrote, and keeps the
     PR body true to the code."""
     return Brief(
         skill="review-fix",
@@ -25,7 +25,7 @@ def brief(n):
     )
 
 
-def verify(wt, before, answer):
+def verify(ticket, before, answer):
     """The facts behind the fix agent's answer: none to check. It may commit nothing when it
     finds no finding right; a second review of the findings decides."""
     return None
