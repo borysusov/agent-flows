@@ -1,15 +1,25 @@
-"""Reading a night's files back: results, runs, night.log."""
+"""A night's files: results, runs and night.log, written whole and read back."""
 
 import collections
 import json
+import os
 import re
 
-from .core import NIGHT, usd
+from .core import NIGHT
+from .text import usd
 
 LOG_LINE = re.compile(r"(\d\d):(\d\d):(\d\d) (?:\[([a-z-]+)\] )?(.*)")  # time, [kind], text
 
 
 REVIEW_NOT_DONE = re.compile(r"(The review read the code .*?\n\n)?Review \w+: ", re.S)
+
+
+def write_json(path, data):
+    """Write `data` as JSON all at once: to a temporary file beside `path`, then renamed over it,
+    so a write cut off half-way leaves the previous file whole."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2))
+    os.replace(tmp, path)
 
 
 Run = collections.namedtuple("Run", "name key kind when cost data")

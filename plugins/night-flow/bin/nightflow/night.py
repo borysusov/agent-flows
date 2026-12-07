@@ -11,6 +11,7 @@ import threading
 import traceback
 from pathlib import Path
 
+from .agent_processes import stop_agent
 from .core import (
     CAP,
     DEFAULTS,
@@ -23,20 +24,15 @@ from .core import (
     STOP_LABEL,
     TONIGHT,
     VIEW_EVERY,
-    NetworkError,
-    Stopped,
-    clip,
-    clock,
-    cut,
-    now,
-    run,
 )
+from .errors import NetworkError, Stopped
 from .github import GitHub, protection_checks
 from .issues import body_hash, signed
 from .kinds import GAPS, crash
 from .night_agents import AgentsMixin
 from .night_build import BuildMixin
 from .night_end import EndMixin
+from .night_folders import night_running
 from .night_queue import QueueMixin
 from .night_ship import ShipMixin
 from .nightfiles import follow_up_line, merged_follow_ups, read_night, read_runs
@@ -47,14 +43,16 @@ from .preflight import (
     night_prs,
     run_preflight,
 )
+from .process import clock, now, run
 from .queue import lane
 from .report import render_report
 from .report_html import PAGE, write_html
 from .settings import repo_dir, settings_lines, settings_short
 from .shipping import MergeMethods
+from .text import clip, cut
 from .tickets import Tickets
 from .view import View, board_rows, summary_box
-from .workspace import exclude_night_folder, night_running, repo_top, stop_agent
+from .worktrees import exclude_night_folder, repo_top
 
 
 class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):

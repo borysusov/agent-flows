@@ -12,13 +12,9 @@ from .core import (
     SPEC_FIELDS,
     TESTS_SCHEMA,
     TICKET_FIELDS,
-    TicketStop,
-    cut,
     handoff,
-    ran_over,
-    run,
-    run_command,
 )
+from .errors import TicketStop
 from .issues import (
     all_by_hand,
     body_hash,
@@ -34,20 +30,15 @@ from .kinds import Reason
 from .preflight import (
     ALREADY_FAILING,
 )
+from .process import ran_over, run, run_command
+from .protected_lines import TEST_PATH, added_lines, protected_md
 from .report import findings_md, numbered
 from .settings import setup_text, ticket_cfg, ticket_setup, unknown_labels
 from .stale_docs import stale_docs
+from .text import cut
 from .tickets import BY_YOU
 from .view import TAGS
-from .workspace import (
-    TEST_PATH,
-    added_lines,
-    copy_env_files,
-    head,
-    open_worktree,
-    protected_md,
-    repo_top,
-)
+from .worktrees import copy_env_files, head, open_worktree, repo_top
 
 
 class BuildMixin:

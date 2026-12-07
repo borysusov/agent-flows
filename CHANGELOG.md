@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.8.4
+
+- The core module holds only the shared constants; errors, running commands and short text each have their own module. The workspace module is split into worktrees, the test guard (`protected_lines`), the night folders and the agent processes. Their tests moved out of the big test file into a test file per module, beside a small `fakes.py` of shared test helpers. No behaviour change (#303).
+
 ## 0.8.3
 
 - A glossary (`GLOSSARY.md`) and coding standards (`CODING-STANDARDS.md`) sit beside the principles. ruff now wants a docstring on every module and caps a function's statements, branches, complexity and arguments; today's functions over a cap are listed by a `noqa` on their `def` line. No behaviour change (#302).
