@@ -4945,6 +4945,60 @@ class MachineWhileCi(unittest.TestCase):
         self.assertEqual(n.start_ready({"tickets": [1, 2]}, True, {"issues": nf.clock()}), [])
         n.candidates.assert_not_called()
 
+    def test_a_merge_is_recorded_while_a_solo_ticket_builds(self):
+        """#246: #1's PR merges while solo #2 builds: its merge is logged and its issue closed
+        then, not once #2 ends, and the report times #1 to its merge."""
+        n = Waiting.night(Waiting(), [1, 2])
+        n.cap, n.parked, n.base = 3, set(), "night/x"
+        n.candidates = lambda ts: [
+            issue(t, f"l{t}", solo=t == 2)
+            for t in ts
+            if str(t) not in n.results and t not in n.running
+        ]
+        solo_builds, recorded = threading.Event(), threading.Event()
+        beside_solo = {}  # what happened while #2 was still on the machine
+
+        def log(msg, *a, **k):
+            if msg == "#1 merged":
+                beside_solo["logged"] = 2 in n.running
+            nf.Night.log(n, msg, *a, **k)
+            if msg == "#1 merged":
+                recorded.set()
+
+        def gh(*args, **k):
+            if args[:2] == ("issue", "close"):
+                beside_solo["closed"] = 2 in n.running
+            return "https://pr/1"
+
+        def build_ticket(i):
+            if i["number"] == 2:  # the solo ticket builds until #1's merge is recorded (or 3 s)
+                solo_builds.set()
+                recorded.wait(3)
+                n.tickets.merged(2)
+                n.log("#2 merged")
+                return
+            n.tickets.start(1)
+            pr, _ = n.ship(1, Path("."), "ticket/1-x", "t", "b", {}, lambda pr: None)
+            n.close_merged(1, pr, "")
+
+        n.build_ticket, n.log = build_ticket, log
+        n.rebase = mock.Mock(return_value=None)
+        n.wait = lambda *a, **k: (solo_builds.wait(3), ("merged", None))[1]
+        with (
+            patch_all("POLL", 0.01),
+            patch_all("run", lambda *c, cwd=None: "abc"),
+            patch_all("gh", gh),
+            patch_all("try_run", mock.Mock()),
+            patch_all("gh_json", lambda *a, **k: []),
+            patch_all("render_report", lambda state: ""),
+        ):
+            n.run()
+        self.assertEqual(beside_solo, {"logged": True, "closed": True})
+        order = [line.msg for line in nf.read_log(n.state) if line.msg.endswith(" merged")]
+        self.assertEqual(order, ["#1 merged", "#2 merged"])
+        took = nf.spans(nf.read_log(n.state))
+        self.assertLessEqual(took["1"], took["2"])
+
     def test_parking_frees_the_slot_and_an_error_leaves_it(self):
         n = fix_night()
         n.lock, n.wake = threading.Lock(), threading.Event()

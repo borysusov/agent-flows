@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.7.22
+
+- A ticket's merge is recorded when its CI wait sees it: the merge is logged, its issue closed and the board updated at once, not after a machine slot frees (up to a solo ticket's whole build). Only a CI fix or a rebase waits for the machine, and the report times the ticket to its merge (#246).
+
 ## 0.7.21
 
 - The night review names, for each reader it marks covered and each finding it calls fixed, the `file:line` that shows it; the report's Covered section shows that proof, and an item without one is reported as open and goes to the review's fix as a finding (#260).

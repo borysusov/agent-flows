@@ -82,6 +82,8 @@ class ShipMixin:
             with self.parked_while(n):  # the machine is free for another ticket meanwhile
                 result, detail = self.wait(pr, n, settle, own or None)
             settle = False
+            if result in ("red", "conflict"):  # a fix or a rebase runs on the machine
+                self.take_slot(n)
             if result == "no-ci":
                 minutes = self.no_ci_wait // 60
                 self.note(f"{who(n)} no CI checks ran on {pr}", warn=True, kind="no-ci")
