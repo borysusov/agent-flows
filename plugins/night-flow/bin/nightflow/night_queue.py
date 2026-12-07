@@ -20,6 +20,7 @@ from .core import (
     run,
 )
 from .kinds import Reason, crash, reason_of
+from .preflight import ALREADY_FAILING, known_failures
 from .queue import fits, lane, not_ready, pick, queue_waits, slot
 
 
@@ -60,6 +61,7 @@ class QueueMixin:
         self.protection()
         self.clear_tmp()
         self.retry_cut_off()
+        self.record_known_failures()
         # the pid tells a later report whether a ticket still `running` lost its night
         self.record(NIGHT, pid=os.getpid(), repo=self.repo)
         self.log(
@@ -90,6 +92,22 @@ class QueueMixin:
                 break
             woke = self.wake.wait(POLL)
         return self.finish()
+
+    def record_known_failures(self):
+        """What already fails on the default branch, from its last CI run (no tests run
+        here, #262), into the night's folder: each agent's prompt and worktree get it (#254).
+        GitHub not answering lists nothing."""
+        path = self.state / ALREADY_FAILING
+        try:
+            text = known_failures(self.default, self.github)
+        except RuntimeError as e:
+            self.log(f"the last CI run on {self.default} is unknown: {e}", kind="github")
+            text = ""
+        if text:
+            path.write_text(text)
+            self.log(text.strip(), not self.view.live)
+        elif path.exists():
+            path.unlink()
 
     def due(self, checked, key):
         """True once every ISSUE_POLL seconds per key, and the first time."""

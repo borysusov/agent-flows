@@ -35,8 +35,8 @@ GitHub.
 night-flow claims issues, writes `Closes` and its own attribution line, and publishes, so \
 skip the repo's PR procedure (assets branches, PR monitors, claiming, attribution lines): \
 your PR text ends with your own last line of content.
-- `.night-flow/already-failing.md`, if it exists, lists what already fails on the default \
-branch before tonight. Those failures aren't yours: don't fix them, don't stop on them, and \
+- Checks listed after these rules as failing in the default branch's last CI run (also in \
+`.night-flow/already-failing.md`) already failed before tonight. Those failures aren't yours: don't fix them, don't stop on them, and \
 don't count them as findings; name them as already failing where you give the test results.
 - Temporary files and copies (of data, of a build) go inside `$TMPDIR`: night-flow gives each \
 run its own, deletes it at the end, and stops any process your run leaves running. Run each \
@@ -174,15 +174,17 @@ def run_role(
     kind="question",
     may_skip=False,
     guard=broken,
+    known="",
 ):
     """Run the agent for `role` (tests, build, fix, rebase, ticket-review, night-review) in
     worktree `wt` and check its work as that role's rules say. Return Outcome(answer, problem):
     problem is a Reason to stop on, or None. `tests` are the test writer's lines the agent may
     not change; `what` leads each problem's text; `kind` is the kind of a not-done answer (and,
     for a fix, of no commit); a fix with `may_skip` may commit nothing. A budget hit, a usage
-    limit, Ctrl+C or a crash still raises from `ask`."""
+    limit, Ctrl+C or a crash still raises from `ask`. `known` lists the checks already failing
+    on the default branch (#254), after the rules."""
     before = head(wt)
-    prompt = f"{prompt}\n\n{NIGHT_RULES}"
+    prompt = f"{prompt}\n\n{NIGHT_RULES}" + (f"\n\n{known.strip()}" if known else "")
     answer = ask(n, wt, prompt, role, schema=schema, **({"cfg": cfg} if cfg else {}))
     problem = role_problem(role, wt, before, answer, tests or {}, what, kind, may_skip, guard)
     return Outcome(answer, problem)

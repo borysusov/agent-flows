@@ -14,6 +14,39 @@ from .settings import ignored_files
 
 MIN_GH = (2, 94, 0)  # the issue fields blockedBy, parent, subIssuesSummary in --json came in 2.94.0
 ALREADY_FAILING = "already-failing.md"  # in the night's folder; each worktree gets a copy
+PASSED = ("success", "skipped", "neutral")  # a check's conclusion that is no failure
+
+
+def known_failures(default, github=PLAIN):
+    """The checks that failed in the default branch's latest completed CI run (#254), as the
+    lines every night agent gets, or "" when it passed. That run is every workflow run on the
+    latest commit with a completed run; only a run that didn't pass is opened for its jobs."""
+    runs = github.json(
+        "run",
+        "list",
+        "--branch",
+        default,
+        "--status",
+        "completed",
+        "--limit",
+        "20",
+        "--json",
+        "databaseId,headSha,conclusion",
+    )
+    runs = runs or []
+    failed = []
+    for r in runs:
+        if r["headSha"] != runs[0]["headSha"] or r.get("conclusion") in PASSED:
+            continue
+        jobs = (github.json("run", "view", str(r["databaseId"]), "--json", "jobs") or {})["jobs"]
+        failed += [j for j in jobs if j.get("conclusion") not in PASSED]
+    if not failed:
+        return ""
+    head = (
+        f"Checks that failed in {default}'s last CI run ({runs[0]['headSha'][:7]}), "
+        "already failing before tonight:\n"
+    )
+    return head + "".join(f"- {j['name']}: {j['conclusion']}\n" for j in failed)
 
 
 def gh_version_problem(text):
