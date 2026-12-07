@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.4.43
+
+- A merge GitHub refuses as not mergeable ("the merge commit cannot be cleanly created"), which happens when another ticket merged seconds before, is a conflict: the ticket rebases within its rebase tries instead of stopping as unmerged. A stop reason cut for length starts at a whole word, marked with "…" (#196).
+
 ## 0.4.42
 
 - On a Mac with a battery, `check` and `start` warn: keep the lid open and the charger in. The README no longer lists a closed lid as something `--resume` recovers from, and says `night-flow start --resume` continues a stopped night (#185).

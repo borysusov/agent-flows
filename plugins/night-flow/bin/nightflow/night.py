@@ -25,6 +25,7 @@ from .core import (
     STOP_LABEL,
     VIEW_EVERY,
     Stopped,
+    clip,
     clock,
     cut,
     now,
@@ -345,7 +346,7 @@ class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):
         with self.lock, open(self.state / "night.log", "a") as f:
             f.write("".join(traceback.format_exception(type(e), e, e.__traceback__)))
         # no full path: the reason also goes into comments on the issues
-        reason = crash(f"unexpected error: {str(e)[-300:]} (traceback in night.log)")
+        reason = crash(f"unexpected error: {clip(str(e))} (traceback in night.log)")
         self.stop_night(reason)
         for n in flight:
             self.skip(
