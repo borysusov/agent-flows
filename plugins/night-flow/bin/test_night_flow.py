@@ -1586,6 +1586,22 @@ class TestWriterSwitch(unittest.TestCase):
             "Closes #1\n\n## Summary\n\nAdds sum.\n\nOpened by night-flow for night/2026-12-06.",
         )
 
+    def test_a_ticket_review_fix_s_updated_pr_md_is_the_published_body(self):
+        # #250: the fix agent rewrites the body handoff when its fix changes what it says
+        def agent(num, wt, prompt, kind, **kw):
+            pr = wt / nf.handoff("pr")
+            if kind == "build":
+                pr.write_text("## Summary\n\nAdds sum, off by one.\n")
+            elif kind == "fix" and nf.handoff("pr") in prompt:
+                pr.write_text("## Summary\n\nAdds sum.\n")
+            return {"status": "done", "message": "ok"}
+
+        n = build(reviews=(["sum.js:3 (spec): off by one"], []), claude=agent)
+        self.assertEqual(
+            n.ship.call_args.args[4],
+            "Closes #1\n\n## Summary\n\nAdds sum.\n\nOpened by night-flow for night/2026-12-06.",
+        )
+
     def test_the_test_writer_always_runs_and_the_night_records_no_switch(self):
         # #204: no `testWriter` setting; only the tests-off label skips it, per ticket
         self.assertNotIn("testWriter", nf.DEFAULTS)
