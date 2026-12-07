@@ -2,6 +2,17 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.6.0
+
+Sums up 0.5.1–0.5.11, the simplify plan (#197); each line's details are in its own entry below.
+
+- Settings come from one per-repo file under `~/.night-flow/`, written by prep or `night-flow config set`; a committed `.night-flow.json` or the laptop-wide file is ignored with a warning. Six settings are gone (`testWriter`, `maxTicketFixes`, `models`, `assetsBranch`, `calmCheck`, `calmWaitMinutes`), and a file that still holds one stops with what to do instead (0.5.4, 0.5.7).
+- One preflight for `check` and `start`, and `check` does prep's machine checks (short command, `gh` sign-in, CI count, token line) and creates the night's label, so prep runs one command (0.5.8, 0.5.10).
+- A solo ticket starts as soon as no other ticket is in flight: no calm-machine wait (0.5.2).
+- No assets branch: night-flow pushes only `night/*` and `ticket/*`; a ticket's images stay in the night folder, linked from the report page (0.5.3).
+- `start` deletes finished nights beyond the last 5; the morning skill no longer cleans (0.5.9).
+- The rules every night agent shares are added once to each prompt; docs say each fact once; code for nights before 0.4.18 and one-use path aliases are gone (0.5.6, 0.5.11, 0.5.5, 0.5.1).
+
 ## 0.5.11
 
 - Docs say each fact once: the root README links to how a PR merges instead of repeating it, "no ruleset, no repo setting, no file in the repo" lives in PRINCIPLES (the README and prep link to it), "Before the night" points to `night-flow check`, and the live-board paragraph is gone (#209).
