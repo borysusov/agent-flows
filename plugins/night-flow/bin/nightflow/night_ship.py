@@ -1,6 +1,5 @@
 """Taking a ticket's branch to merged or to a stop: rebase, push, the CI wait, fixes, and a person's changes."""
 
-from .agent_step import Ticket
 from .core import METHOD_REFUSED, POLL, UNMERGEABLE
 from .errors import Stopped
 from .issues import body_hash
@@ -26,13 +25,13 @@ class Shipper:
         self.night = night  # its records, its GitHub, its runner and its queue's machine slots
         self.budgets = {}  # worktree -> its FixBudget
 
-    def ship(self, n, wt, branch, title, body, tests, on_pr):  # noqa: C901, PLR0912, PLR0913, PLR0915
-        """Rebase ticket `n`'s `branch` in its worktree `wt`, push it, open a PR into the night
+    def ship(self, ticket, title, body, tests, on_pr):  # noqa: C901, PLR0912, PLR0915
+        """Rebase `ticket`'s branch (a Ticket with no PR yet), push it, open a PR into the night
         branch, and wait for its checks; wait() merges it once they pass. Up to maxFixTries CI
         fix runs while red, a rebase on conflict; a PR that gets no check at all stops:
         night-flow merges only what CI checked (#262). Return (pr, None) once merged, else
         (pr, reason)."""
-        ticket = Ticket(n, wt, branch, None)  # what its rebase and CI fix steps run on
+        n, wt, branch = ticket.number, ticket.worktree, ticket.branch
         pr, settle, budget = None, False, self.budget(wt)
         own = []  # every head commit night-flow pushed to the branch: any other is a person's
         conflict = False  # the PR conflicted on the last look
@@ -76,9 +75,8 @@ class Shipper:
                 on_pr(pr)
                 ticket = ticket._replace(pr=pr)
                 self.night.log(f"{who(n)} PR {pr}")
-            with self.night.queue.parked_while(
-                n
-            ):  # the machine is free for another ticket meanwhile
+            # the machine is free for another ticket meanwhile
+            with self.night.queue.parked_while(n):
                 result, detail = self.wait(pr, n, settle, own or None)
             settle = False
             if result in ("red", "conflict"):  # a fix or a rebase runs on the machine
