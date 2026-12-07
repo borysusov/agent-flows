@@ -34,7 +34,7 @@ def ticket_notes(v):
     return notes
 
 
-def render_report(state):
+def render_report(state):  # noqa: C901, PLR0912, PLR0915
     t = read_night(state)
     results, night, snap = t.results, t.night, t.snap
     costs = {}

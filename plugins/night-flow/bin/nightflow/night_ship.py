@@ -34,7 +34,7 @@ from .workspace import broken, close_worktree
 class ShipMixin:
     """Taking a ticket's branch to merged or to a stop: rebase, push, the CI wait, fixes, and a person's changes."""
 
-    def ship(self, n, wt, branch, title, body, tests, on_pr):
+    def ship(self, n, wt, branch, title, body, tests, on_pr):  # noqa: C901, PLR0912, PLR0913, PLR0915
         """Rebase, push, open a PR into the night branch, and wait for its checks; wait() merges
         it once they pass. Up to maxFixTries CI fix runs while red, a rebase on conflict; a PR
         that gets no check at all stops: night-flow merges only what CI checked (#262). Return
@@ -181,7 +181,7 @@ class ShipMixin:
         )
         return self.fix(n, wt, problem, tests, f"CI red ({names(failed)})", "ci", attempt=attempt)
 
-    def fix(self, n, wt, problem, tests, what, kind, may_skip=False, attempt=""):
+    def fix(self, n, wt, problem, tests, what, kind, may_skip=False, attempt=""):  # noqa: PLR0913
         """One fix-agent run for `problem` on this branch. Return a reason to stop the ticket
         (the agent is blocked, made no commit unless `may_skip`, or changed an acceptance
         test: "tests-changed", else of the problem's `kind`), or None. The board shows the run
@@ -252,7 +252,7 @@ class ShipMixin:
             if try_run("git", "merge-base", "--is-ancestor", onto, "HEAD", cwd=wt).returncode == 0:
                 return None
 
-    def wait(self, pr, n=None, settle=False, own=None):
+    def wait(self, pr, n=None, settle=False, own=None):  # noqa: C901, PLR0912
         """Wait for the checks on the PR's head commit, with one GitHub call per poll, and merge
         it once they pass; wait_step() decides each look, this performs it. The checks: every
         GitHub Actions check, each check a ruleset or branch protection requires, and with

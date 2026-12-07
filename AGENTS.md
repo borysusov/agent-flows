@@ -6,7 +6,7 @@ This repo is public. In code, commits, issues, PRs and comments, write generic c
 
 ## night-flow principles
 
-When you design or review a night-flow change, read [plugins/night-flow/PRINCIPLES.md](plugins/night-flow/PRINCIPLES.md): a review uses it as night-flow's standards.
+When you design or review a night-flow change, read [plugins/night-flow/PRINCIPLES.md](plugins/night-flow/PRINCIPLES.md): a review uses it as night-flow's standards. Use the words in [GLOSSARY.md](plugins/night-flow/GLOSSARY.md), and shape code by [CODING-STANDARDS.md](plugins/night-flow/CODING-STANDARDS.md).
 
 ## Installed plugins
 

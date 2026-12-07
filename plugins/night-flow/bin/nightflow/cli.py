@@ -247,7 +247,7 @@ def past_costs(root, last=3):
     return lines
 
 
-def command(argv):
+def command(argv):  # noqa: C901, PLR0912
     cmd = argv[1] if len(argv) >= 2 else None
     if cmd == "setup":
         return setup(PLUGIN, Path.home(), os.environ.get("PATH", ""))

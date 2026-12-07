@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.8.3
+
+- A glossary (`GLOSSARY.md`) and coding standards (`CODING-STANDARDS.md`) sit beside the principles. ruff now wants a docstring on every module and caps a function's statements, branches, complexity and arguments; today's functions over a cap are listed by a `noqa` on their `def` line. No behaviour change (#302).
+
 ## 0.8.1
 
 - CI is the judge: every night agent runs fast checks only (lint, types, the unit tests for the files it touched), a rule all agents now share. No prompt or skill asks for e2e or the full suite any more, and the test writer only writes its tests: it doesn't run, fix or judge them (#289).

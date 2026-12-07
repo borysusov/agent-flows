@@ -164,7 +164,7 @@ def committed(wt, before):
     return run("git", "rev-list", "--count", f"{before}..HEAD", cwd=wt) != "0"
 
 
-def run_role(
+def run_role(  # noqa: PLR0913
     ask,
     role,
     n,
@@ -194,7 +194,7 @@ def run_role(
     return Outcome(answer, problem)
 
 
-def role_problem(role, wt, before, answer, tests, what, kind, may_skip, guard):
+def role_problem(role, wt, before, answer, tests, what, kind, may_skip, guard):  # noqa: C901, PLR0913
     """Why the agent's work for `role` stops its ticket (or the review), or None."""
     name = ROLE_NAMES.get(role, f"{role} agent")
     lead = f"{what}; " if what else ""
@@ -254,7 +254,7 @@ class Runner:
     cmd)` starts the process and returns its CompletedProcess (the seam tests replace);
     `wait_for_usage(label, at)` waits out a usage limit or raises NightStop."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913
         self,
         cfg,
         launch,

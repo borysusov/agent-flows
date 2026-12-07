@@ -50,7 +50,7 @@ def _git_sub(tokens):
     return (tokens[i], tokens[i + 1 :]) if i < len(tokens) else (None, [])
 
 
-def _segment_reason(tokens, defaults):
+def _segment_reason(tokens, defaults):  # noqa: C901, PLR0912
     if not tokens:
         return None
     if tokens[:3] == ["gh", "pr", "merge"] and "--admin" in tokens:
@@ -103,7 +103,7 @@ PUSH_VALUE_FLAGS = ("-o", "--push-option", "--repo", "--receive-pack", "--exec")
 PREP_MARK = "<command-name>/night-flow:prep</command-name>"
 
 
-def pushes_to(command, branch, current):
+def pushes_to(command, branch, current):  # noqa: C901
     """True if `command` has a git push that updates `branch`. `current` is the checked-out
     branch, which a push with no refspec (or HEAD) goes to."""
     for tokens in _segments(command):
