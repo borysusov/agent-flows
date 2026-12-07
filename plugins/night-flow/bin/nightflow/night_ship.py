@@ -8,7 +8,6 @@ from .core import (
     MOVED,
     NO_TESTS_STOP,
     POLL,
-    PROTECTED,
     STALL_LIMIT,
     UNMERGEABLE,
     Stopped,
@@ -280,7 +279,7 @@ class ShipMixin:
         as "fix <attempt>: <what>"."""
         self.view.thread.trying = f"{attempt}: {what}" if attempt else what
         keep = (
-            f"Never change the test writer's lines listed in {PROTECTED} "
+            f"Never change the test writer's lines listed in {handoff('protected-tests')} "
             f"(in {', '.join(tests)}); never"
             if tests
             else "Never"

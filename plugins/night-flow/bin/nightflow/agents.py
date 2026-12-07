@@ -36,7 +36,7 @@ def agent_cmd(cfg, prompt, kind, wt, schema=STATUS_SCHEMA):
         "-p",
         prompt,
         *(["--mcp-config", str(mcp)] if mcp.exists() else []),
-        # the agent reads the ticket from TICKET_FILE, never straight from GitHub
+        # the agent reads the ticket from handoff("ticket"), never straight from GitHub
         "--disallowedTools",
         "Bash(git push:*)",
         "Bash(gh pr merge:*)",

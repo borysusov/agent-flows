@@ -537,7 +537,7 @@ class ReviewFix(unittest.TestCase):
         self.assertTrue(args[2].startswith("review-fix/2026-12-05"))
         # the test writers' lines of tonight's tickets stay guarded
         self.assertEqual(args[5], {"test/api.test.js": [["it('sums')"]]})
-        self.assertIn("it('sums')", (n.wt / nf.PROTECTED).read_text())
+        self.assertIn("it('sums')", (n.wt / nf.handoff("protected-tests")).read_text())
         self.assertIn("https://pr/9", report)
         self.assertIn(f"1. fixed — {self.FINDINGS[0]}", report)
         self.assertIn(f"2. left (needs the owner) — {self.FINDINGS[1]}", report)
@@ -638,7 +638,9 @@ class ReviewFix(unittest.TestCase):
 
         def agent(num, wt, prompt, *a, **k):
             n.events.append(("agent", prompt, wt))
-            failed = wt / nf.SETUP_FAILED  # what the agent reads: the worktree goes at the end
+            failed = wt / nf.handoff(
+                "setup-failed"
+            )  # what the agent reads: the worktree goes at the end
             n.setup_failed = failed.read_text() if failed.exists() else None
             return fixed if prompt.startswith("/night-flow:fix") else review
 
@@ -893,7 +895,7 @@ class TestGuard(unittest.TestCase):
         self.assertEqual(self.build(tightened + "\n" + NEW_TEST), "")
         self.assertEqual(self.n.changed_tests(1, self.wt, self.head, self.protected), [self.FILE])
         self.assertEqual(self.n.results["1"]["changedTests"], [self.FILE])
-        self.assertIn(self.FILE, (self.wt / nf.CHANGED_TESTS).read_text())
+        self.assertIn(self.FILE, (self.wt / nf.handoff("changed-tests")).read_text())
 
     def test_lines_added_around_and_inside_older_tests_carry_on(self):
         text = "import { sum } from '../app'\n" + OLD_TEST + "\n" + NEW_TEST + "// more\n"
@@ -1144,12 +1146,12 @@ class ReviewNames(unittest.TestCase):
         wt = Path(tempfile.mkdtemp())
         (wt / ".night-flow").mkdir()
         self.assertEqual(nf.seen_review(wt), "")
-        (wt / nf.REVIEW_FINDINGS).write_text("1. x\n")
+        (wt / nf.handoff("review-findings")).write_text("1. x\n")
         n = fix_night()
         n.view = nf.View(live=False)
         n.role = mock.Mock(return_value=nf.Outcome({}, None))
         n.fix(1, wt, "CI is red.", {}, "CI red", "ci")
-        self.assertIn(nf.REVIEW_FINDINGS, n.role.call_args.args[3])
+        self.assertIn(nf.handoff("review-findings"), n.role.call_args.args[3])
 
 
 class FixVerified(unittest.TestCase):
@@ -1460,7 +1462,7 @@ def build(reviews=((),), ship=("https://pr/1", None), dirty="", labels=(), claud
 
     def agent(num, wt, prompt, kind, schema=None, cfg=None):
         if not kind.endswith("review"):
-            f = wt / nf.REVIEW_FINDINGS
+            f = wt / nf.handoff("review-findings")
             n.findings_seen.append(f.read_text() if f.exists() else None)
             if claude:
                 return claude(num, wt, prompt, kind, schema=schema, cfg=cfg)
@@ -1578,7 +1580,7 @@ class NoTests(unittest.TestCase):
     def build(self, ticket):
         def agent(num, wt, prompt, kind, **kw):
             if kind == "tests":
-                (wt / nf.TICKET_FILE).write_text(ticket)
+                (wt / nf.handoff("ticket")).write_text(ticket)
                 return {"status": "no-tests", "message": "every criterion is by hand"}
             return {"status": "done", "message": "ok"}
 
@@ -1594,7 +1596,7 @@ class NoTests(unittest.TestCase):
                 ("/night-flow:ticket-review 1", "ticket-review"),
             ],
         )
-        note = (n.state / "wt" / "1" / nf.NO_TEST_WRITER).read_text()
+        note = (n.state / "wt" / "1" / nf.handoff("no-test-writer")).read_text()
         self.assertIn("Write no acceptance tests", note)
         self.assertEqual(n.ship.call_args.args[5], {})  # no acceptance tests to guard
         self.assertEqual(n.results["1"]["status"], "merged")
@@ -2108,7 +2110,7 @@ class TicketReview(unittest.TestCase):
         self.assertEqual(agent_runs(n)[-1], self.REVIEW)
         self.assertEqual(n.claude.call_args.kwargs["schema"], nf.REVIEW_SCHEMA)
         self.assertIn(("git", "diff", "origin/night/2026-12-06...HEAD"), n.git)
-        self.assertEqual((self.wt(n) / nf.TICKET_DIFF).read_text(), "+the ticket's change\n")
+        self.assertEqual((self.wt(n) / nf.handoff("diff")).read_text(), "+the ticket's change\n")
         self.assertEqual(n.results["1"]["review"], [])
         self.assertEqual(n.results["1"]["status"], "merged")
         n.ship.assert_called_once()
@@ -2121,7 +2123,7 @@ class TicketReview(unittest.TestCase):
         self.assertIn("review-findings.md", runs[3][0])
         self.assertIn(f"1. {self.F1}\n2. {self.F2}\n", n.findings_seen[-1])
         # kept for later fix agents (CI, gate, rebase), as context
-        self.assertIn(f"1. {self.F1}", (self.wt(n) / nf.REVIEW_FINDINGS).read_text())
+        self.assertIn(f"1. {self.F1}", (self.wt(n) / nf.handoff("review-findings")).read_text())
         self.assertEqual(n.gates_fixed.call_count, 2)  # after the code, and after the fix
         self.assertEqual(n.results["1"]["reviewAfterFix"], [])
         self.assertEqual(n.results["1"]["status"], "merged")
