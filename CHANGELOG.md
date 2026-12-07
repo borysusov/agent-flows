@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.5.4
+
+- Settings come from one file: `~/.night-flow/<owner>-<repo>/config.json`, which prep and `night-flow config set` write, on top of the defaults and what night-flow detects; `--cap` still wins. A committed `.night-flow.json` and the laptop-wide `~/.night-flow/config.json` are no longer read: `night-flow config` and `night-flow check` warn about each by name and say how to move its keys (#203).
+
 ## 0.5.3
 
 - A ticket's images stay in the night folder (`images/<n>/`): the night's report page links them and the ticket PR lists their names. night-flow pushes only `night/*` and `ticket/*` branches: no assets branch, no `assetsBranch` setting, no image size or type limit, no `images` gap. `night-flow clean` keeps the images with the page (#202).

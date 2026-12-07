@@ -1652,8 +1652,10 @@ class Cap(unittest.TestCase):
 
 
 class LaptopConfig(unittest.TestCase):
-    """Settings from the defaults, the repo's .night-flow.json, this laptop's
-    ~/.night-flow/config.json and `--cap`, against a fake repo and a fake home."""
+    """#203: settings come from the defaults, what night-flow detects, this repo's file under
+    ~/.night-flow and `--cap`. A committed .night-flow.json and the laptop-wide
+    ~/.night-flow/config.json are ignored, and `config` and `check` name them. A fake repo and
+    a fake home."""
 
     def setUp(self):
         root = Path(tempfile.mkdtemp())
@@ -1661,11 +1663,11 @@ class LaptopConfig(unittest.TestCase):
         self.top.mkdir()
         self.laptop = self.home / ".night-flow" / "config.json"
         self.laptop.parent.mkdir(parents=True)
+        self.mine = self.home / ".night-flow" / "o-app" / "config.json"
 
     def write(self, repo=None, laptop=None, mine=None):
         """Each argument a dict (written as JSON), or str or bytes (written as is); None writes
         no file. `mine` is this repo's file under ~/.night-flow."""
-        self.mine = self.home / ".night-flow" / "o-app" / "config.json"
         self.mine.parent.mkdir(parents=True, exist_ok=True)
         for path, data in (
             (self.top / ".night-flow.json", repo),
@@ -1686,91 +1688,51 @@ class LaptopConfig(unittest.TestCase):
             self.load(cap)
         return str(e.exception.code)
 
-    def test_each_layer_wins_over_the_one_before(self):
-        self.write(
-            repo={"cap": 3, "model": "repo-model", "setup": "npm ci", "maxBudgetUsd": 4},
-            laptop={"cap": 4, "maxBudgetUsd": 2, "deadline": "07:00"},
-        )
-        cfg, sources = self.load()
-        got = {k: (cfg[k], sources[k]) for k in ("cap", "maxBudgetUsd", "deadline", "model")}
-        self.assertEqual(
-            got,
-            {
-                "cap": (4, "laptop"),
-                "maxBudgetUsd": (2, "laptop"),
-                "deadline": ("07:00", "laptop"),
-                "model": ("repo-model", "repo"),
-            },
-        )
-        self.assertEqual((cfg["setup"], sources["setup"]), ("npm ci", "repo"))
-        self.assertEqual((cfg["maxFixTries"], sources["maxFixTries"]), (2, "default"))
-        cfg, sources = self.load(cap=5)
-        self.assertEqual((cfg["cap"], sources["cap"]), (5, "flag"))
-        self.assertEqual((cfg["maxBudgetUsd"], sources["maxBudgetUsd"]), (2, "laptop"))
-
-    def test_cap_in_the_laptop_file_wins_over_the_repo_file_and_the_default(self):
-        self.write(laptop={"cap": 1})
-        self.assertEqual(
-            self.load(),
-            ({**nf.DEFAULTS, "cap": 1}, {**dict.fromkeys(nf.DEFAULTS, "default"), "cap": "laptop"}),
-        )
-        self.write(repo={"cap": 3})
-        cfg, sources = self.load()
-        self.assertEqual((cfg["cap"], sources["cap"]), (1, "laptop"))
-
-    def test_a_missing_or_empty_laptop_file_changes_nothing(self):
-        self.write(repo={"cap": 3, "requiredChecks": ["test"]})
-        expected = self.load()  # no laptop file
-        self.assertEqual(expected[1]["cap"], "repo")
-        for empty in ("", "  \n", "{}"):
-            self.write(laptop=empty)
-            self.assertEqual(self.load(), expected, repr(empty))
-
     def test_no_file_at_all_is_the_defaults(self):
         self.assertEqual(self.load(), (nf.DEFAULTS, dict.fromkeys(nf.DEFAULTS, "default")))
 
-    def test_a_wrong_laptop_file_is_refused_with_its_path(self):
-        self.write(repo={"cap": 3})
-        for bad, why in (
-            ("{cap: 3", "can't read it as JSON"),
-            (b"\xff", "can't read it as JSON"),
-            ("[3]", "must be a JSON object"),
-            ({"cap": 0}, '"cap" must be a whole number'),
-            ({"maxBudgetUsd": "5"}, '"maxBudgetUsd" must be a number'),
-            ({"model": ""}, '"model" must be a model name'),
-            ({"deadline": "7am"}, '"deadline" must be a time'),
-            ({"models": {"bild": "m"}}, 'unknown role in "models"'),
-            ({"requiredChecks": ["test"]}, "requiredChecks can't go here"),
-            ({"cap": 2, "setup": "npm ci", "kap": 3}, "kap, setup can't go here"),
+    def test_the_repo_and_laptop_files_are_not_read(self):
+        defaults = self.load()
+        for repo, laptop in (
+            ({"cap": 3, "setup": "make", "requiredChecks": ["x"]}, {"cap": 4, "model": "m"}),
+            ("{", b"\xff"),  # unreadable: ignored all the same, nothing stops
+            ({"cap": 0}, {"kap": 3, "setup": "npm ci"}),  # wrong values or keys: no error
         ):
-            self.write(laptop=bad)
-            line = self.refused()
-            self.assertIn(str(self.laptop), line, bad)
-            self.assertIn(why, line, bad)
+            self.write(repo=repo, laptop=laptop)
+            self.assertEqual(self.load(), defaults, (repo, laptop))
 
-    def test_a_wrong_repo_file_is_refused_with_its_path(self):
-        for bad, why in (("{", "can't read it as JSON"), ("3", "must be a JSON object")):
-            self.write(repo=bad)
-            line = self.refused()
-            self.assertIn(str(self.top / ".night-flow.json"), line)
-            self.assertIn(why, line)
-        self.write(repo={"cap": 0}, laptop={"cap": 2})  # every other laptop reads it too
-        self.assertIn(str(self.top / ".night-flow.json"), self.refused(cap=3))
+    def test_config_warns_about_each_ignored_file_by_name(self):
+        self.write(repo={"cap": 3}, laptop={"cap": 4})
+        out = self.config("config")
+        warned = [x for x in out.splitlines() if x.startswith("WARNING: ")]
+        self.assertEqual(len(warned), 2, out)
+        for path, line in zip((self.top / ".night-flow.json", self.laptop), warned):
+            self.assertIn(str(path), line)
+            self.assertIn("ignored", line)
+            self.assertIn(str(self.mine), line)
+            self.assertIn("night-flow config set", line)
+        self.assertNotIn("(repo)", out)
+        self.assertNotIn("(laptop)", out)
+        self.laptop.unlink()
+        (self.top / ".night-flow.json").unlink()
+        self.assertNotIn("WARNING", self.config("config"))
 
     def test_the_printout_names_every_setting_and_its_source(self):
-        self.write(repo={"setup": "npm ci"}, laptop={"model": "m"})
+        self.write(mine={"model": "m"})
+        (self.top / "package-lock.json").write_text("{}")
         lines = nf.settings_lines(*self.load(cap=3), "o/app")
         self.assertIn(
-            "default < ruleset or lockfile < repo .night-flow.json < laptop "
-            "~/.night-flow/config.json < per-repo ~/.night-flow/o-app/config.json < flag --cap",
+            "default < detected (ruleset, lockfile, AGENTS.md or CLAUDE.md) < per-repo "
+            "~/.night-flow/o-app/config.json < flag --cap",
             lines[0],
         )
+        self.assertNotIn(".night-flow.json", lines[0])
         self.assertEqual(len(lines), 1 + len(nf.DEFAULTS))
         body = {line.split()[0]: line for line in lines[1:]}
         self.assertEqual(set(body), set(nf.DEFAULTS))
         self.assertTrue(body["cap"].endswith("3  (flag)"), body["cap"])
-        self.assertTrue(body["model"].endswith('"m"  (laptop)'), body["model"])
-        self.assertTrue(body["setup"].endswith('"npm ci"  (repo)'), body["setup"])
+        self.assertTrue(body["model"].endswith('"m"  (per-repo)'), body["model"])
+        self.assertTrue(body["setup"].endswith('"npm ci"  (package-lock.json)'), body["setup"])
         self.assertTrue(body["deadline"].endswith("null  (default)"), body["deadline"])
 
     def test_start_logs_the_settings_and_config_prints_them(self):
@@ -1785,7 +1747,7 @@ class LaptopConfig(unittest.TestCase):
             n.run()
         settings = nf.settings_lines(n.cfg, n.sources, n.repo)
         self.assertEqual([x for x in logged if x in settings], settings)
-        self.write(laptop={"cap": 6})
+        self.write(mine={"cap": 6})
         (self.top / "package-lock.json").write_text("{}")
         out = self.config("config")
         self.assertEqual(
@@ -1794,7 +1756,7 @@ class LaptopConfig(unittest.TestCase):
             + "\na PR with no CI runs here instead: nothing found, so such a PR never merges; "
             "set `gates`\n",
         )
-        self.assertIn("(laptop)", out)
+        self.assertIn("(per-repo)", out)
         self.assertIn('requiredChecks  ["test"]  (ruleset)', out)
         self.assertIn('setup           "npm ci"  (package-lock.json)', out)
 
@@ -1813,12 +1775,9 @@ class LaptopConfig(unittest.TestCase):
             self.assertEqual(nf.main(["night-flow", *args]), 0)
         return out.getvalue()
 
-    def test_this_repos_file_under_home_holds_any_key_and_wins_over_the_laptop(self):
-        self.write(
-            repo={"setup": "make", "cap": 3},
-            laptop={"cap": 4},
-            mine={"cap": 1, "label": "pics", "gates": ["npm run lint"]},
-        )
+    def test_this_repos_file_under_home_holds_any_key_and_the_flag_wins(self):
+        self.write(mine={"cap": 1, "label": "pics", "gates": ["npm run lint"], "setup": "make"})
+        (self.top / "package-lock.json").write_text("{}")
         cfg, sources = self.load(cap=None)
         got = {k: (cfg[k], sources[k]) for k in ("cap", "label", "gates", "setup")}
         self.assertEqual(
@@ -1827,10 +1786,11 @@ class LaptopConfig(unittest.TestCase):
                 "cap": (1, "per-repo"),
                 "label": ("pics", "per-repo"),
                 "gates": (["npm run lint"], "per-repo"),
-                "setup": ("make", "repo"),
+                "setup": ("make", "per-repo"),
             },
         )
-        self.assertEqual(self.load(cap=2)[0]["cap"], 2)  # the flag still wins
+        cfg, sources = self.load(cap=2)
+        self.assertEqual((cfg["cap"], sources["cap"]), (2, "flag"))
 
     def test_a_wrong_per_repo_file_is_refused_with_its_path(self):
         self.write(mine={"requiredChecks": "test"})
@@ -6471,6 +6431,39 @@ class PreFlight(unittest.TestCase):
             else:
                 self.assertEqual(lines[-1], "ready: a night would start from master")
             self.assertFalse(any("--method" in c or "create" in c for c in github.calls))
+
+    def test_check_warns_about_an_ignored_repo_or_laptop_file(self):
+        """#203: settings come only from this repo's file under ~/.night-flow."""
+        root = Path(tempfile.mkdtemp())
+        top, home = root / "repo", root / "home"
+        top.mkdir()
+        (home / ".night-flow").mkdir(parents=True)
+        (top / ".night-flow.json").write_text('{"cap": 3}')
+        (home / ".night-flow" / "config.json").write_text('{"cap": 4}')
+        github = FakeGitHub(
+            {
+                "nameWithOwner": {"nameWithOwner": "o/app", "defaultBranchRef": {"name": "main"}},
+                "rulesets?": [],
+                "actions/workflows": CI,
+                "issue": [],
+            }
+        )
+        out = io.StringIO()
+        with (
+            patch_all("gh_json", lambda *a, github=None, g=github: g.json(*a)),
+            patch_all("run", signed_in),
+            patch_all("try_run", lambda *c, **k: subprocess.CompletedProcess(c, 0, "", "")),
+            patch_all("repo_top", lambda: top),
+            patch_all("awake_problem", lambda *a: None),
+            mock.patch.object(nf.Path, "home", lambda: home),
+            contextlib.redirect_stdout(out),
+        ):
+            self.assertEqual(nf.main(["night-flow", "check"]), 0)
+        warned = [x for x in out.getvalue().splitlines() if "is ignored" in x]
+        self.assertEqual(len(warned), 2, out.getvalue())
+        self.assertTrue(all(x.startswith("WARNING: ") for x in warned), warned)
+        self.assertIn(str(top / ".night-flow.json"), warned[0])
+        self.assertIn(str(home / ".night-flow" / "config.json"), warned[1])
 
     def test_a_mac_laptop_warns_about_the_lid(self):
         def pmset(out):

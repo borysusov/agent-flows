@@ -13,7 +13,6 @@ from pathlib import Path
 
 from .core import (
     DEFAULTS,
-    FILE_SOURCES,
     HEARTBEAT,
     LIMIT_GRACE,
     MAX_WAIT,
@@ -235,9 +234,9 @@ class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):
     def protection(self):
         """Add the checks classic branch protection requires on the night branch, once it
         exists, to those a ruleset requires: the night waits for each before it merges (#106).
-        `requiredChecks` from a config file is the owner's list: it stays as it is."""
+        `requiredChecks` from the per-repo file is the owner's list: it stays as it is."""
         found = protection_checks(self.repo, self.base, self.github)
-        if not found or self.sources["requiredChecks"] in FILE_SOURCES:
+        if not found or self.sources["requiredChecks"] == "per-repo":
             return
         have = set(self.cfg["requiredChecks"] or [])
         if set(found) <= have:
