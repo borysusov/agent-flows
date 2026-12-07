@@ -36,6 +36,7 @@ from .preflight import (
 )
 from .report import findings_md, numbered
 from .settings import setup_text, ticket_cfg, ticket_setup, unknown_labels
+from .stale_docs import stale_docs
 from .tickets import BY_YOU
 from .view import TAGS
 from .workspace import (
@@ -205,6 +206,11 @@ class BuildMixin:
         handoff("review-findings") in the worktree, it checks only whether those still stand."""
         diff = run("git", "diff", f"origin/{self.base}...HEAD", cwd=wt)
         (wt / handoff("diff")).write_text(diff + "\n")
+        stale, found = wt / handoff("stale-docs"), stale_docs(wt, diff)
+        if found:
+            stale.write_text(found)
+        elif stale.exists():
+            stale.unlink()
         out, problem = self.role(
             "ticket-review",
             n,

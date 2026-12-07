@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.7.19
+
+- The ticket review gets the Markdown doc lines that still name something the ticket's change removed from the code (a token of 4+ characters no code in the repo uses any more; CHANGELOG files left out), in `.night-flow/stale-docs.md`, and reports each as a finding (#259).
+
 ## 0.7.18
 
 - An agent run refused because the API key has no credit left ("Credit balance is too low") stops the night at once, with a reason that says to add credit: no second try, and no further ticket starts (#241).
