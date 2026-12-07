@@ -35,14 +35,15 @@ def run_step(ask, step, n, wt, *, cfg=None, tests=None, guard=broken, known="", 
         schema=step.SCHEMA,
         **({"cfg": cfg} if cfg else {}),
     )
-    getattr(step, "tidy", untouched)(wt)
+    step.tidy(wt)
     problem = shared_problem(step, wt, answer, guard(wt, before, tests or {}))
     return Outcome(answer, problem or step.verify(wt, before, answer))
 
 
 def untouched(wt):
-    """A step's tidy() when it has none: the script puts nothing back after its agent. A step
-    that has one (the rebase) defines tidy(wt), which runs before any check."""
+    """The tidy(wt) of a step whose agent leaves nothing to put back in its worktree `wt`.
+    Every step has a tidy, run right after its agent, before any check (the rebase's aborts a
+    rebase its agent left unfinished)."""
 
 
 def shared_problem(step, wt, answer, changed):

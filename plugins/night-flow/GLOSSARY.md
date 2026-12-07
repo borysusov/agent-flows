@@ -42,6 +42,10 @@ _Avoid_: result, output, response
 The script's own check of the facts after a step; it trusts no claim in the answer it can check itself.
 _Avoid_: validate, review (a review is a step)
 
+**Tidy**:
+What the script puts back in the worktree right after a step's agent, before any check, such as a rebase the agent left unfinished. It decides nothing.
+_Avoid_: cleanup (that is the end of the night's chores)
+
 **Handoff**:
 The files passed between the script and a step's agent: the brief going in and the answer coming back.
 _Avoid_: context, payload

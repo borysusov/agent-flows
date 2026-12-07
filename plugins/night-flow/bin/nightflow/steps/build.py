@@ -1,6 +1,6 @@
 """The build step: write and commit one ticket's code, on the test writer's tests."""
 
-from ..agent_step import Brief
+from ..agent_step import Brief, untouched
 from ..agents import committed
 from ..core import STATUS_SCHEMA
 from ..kinds import Reason
@@ -17,6 +17,8 @@ SCHEMA = {
 }
 
 DONE = ("done",)  # the statuses that say its job is done; any other is the agent stopping
+
+tidy = untouched  # nothing to put back after its agent, before the checks
 
 
 def brief(n):
