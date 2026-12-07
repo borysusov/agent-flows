@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.7.16
+
+- A ticket the build agent marks `partial` (with what is left) closes nothing: its PR body says `Part of #N` and keeps no closing keyword, its issue stays open after the merge with a comment saying why, and the report lists it as merged with "issue still open" and the reason (#251).
+
 ## 0.7.15
 
 - After a ticket-review fix, the PR body matches the fixed code: the fix agent updates `.night-flow/pr.md` when its fix changes what the body says (#250).

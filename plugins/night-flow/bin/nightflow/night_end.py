@@ -19,7 +19,7 @@ from .core import (
     try_run,
     who,
 )
-from .issues import parent_number, ticket_markdown
+from .issues import merged_comment, parent_number, ticket_markdown
 from .kinds import reason_of
 from .report import findings_md, fix_body, verified
 from .settings import made_by_night, night_labels
@@ -55,15 +55,13 @@ class EndMixin:
         for k, r in self.tickets.cut_off():
             n = int(k)
             if self.undo(k, r) == "MERGED":
-                # a comment that may have gone through is not sent twice
-                self.github.quiet(
-                    "issue",
-                    "close",
-                    k,
-                    "--comment",
-                    self.signed(f"Merged into {self.base} by {r['pr']}."),
-                    retry=False,
-                )
+                # a comment that may have gone through is not sent twice; a partial ticket's
+                # issue stays open (#251)
+                comment = self.signed(merged_comment(self.base, r["pr"], r.get("partial")))
+                if r.get("partial"):
+                    self.github.quiet("issue", "comment", k, "--body", comment, retry=False)
+                else:
+                    self.github.quiet("issue", "close", k, "--comment", comment, retry=False)
                 self.tickets.merged(n, cut_off=True)
                 self.log(f"#{n} merged while the night was cut off")
                 continue

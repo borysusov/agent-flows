@@ -99,11 +99,21 @@ def signed(text):
     return f"{body}\n\n{line}"
 
 
-def ticket_body(n, base, text, images=(), changed=()):
+# a GitHub closing keyword before an issue reference ("Fixes #3", "closes: owner/repo#3")
+CLOSING = re.compile(
+    r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+(?=(?:[\w.-]+/[\w.-]+)?#\d)", re.I
+)
+
+
+def ticket_body(n, base, text, images=(), changed=(), partial=False):
     """A ticket PR's body: Closes, the agent's text (pr.md or its done summary), the existing
     tests it changed, its images (kept in the night folder), and the line that night-flow
-    opened it."""
-    parts = [f"Closes #{n}", text.strip()]
+    opened it. A `partial` ticket's body closes nothing: "Part of" instead, and no closing
+    keyword left in the agent's text (#251)."""
+    if partial:
+        parts = [f"Part of #{n}", CLOSING.sub("Part of ", text.strip())]
+    else:
+        parts = [f"Closes #{n}", text.strip()]
     if changed:
         parts.append(
             f"Changed existing tests: {', '.join(changed)} (the test writer's own lines are "
@@ -114,3 +124,11 @@ def ticket_body(n, base, text, images=(), changed=()):
         parts.append(f"Images, kept in the night folder and linked from its report page: {names}.")
     parts.append(f"Opened by night-flow for {base}.")
     return "\n\n".join(p for p in parts if p)
+
+
+def merged_comment(base, pr, partial=None):
+    """The comment on a merged ticket's issue; a `partial` one's says why it stays open."""
+    text = f"Merged into {base} by {pr}."
+    if partial:
+        text += f" The issue stays open: the change is partial ({partial})."
+    return text

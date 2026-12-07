@@ -4,6 +4,7 @@ import re
 import shutil
 
 from .core import (
+    BUILD_SCHEMA,
     IMAGES,
     MAX_BODY,
     NO_TESTS,
@@ -22,6 +23,7 @@ from .issues import (
     all_by_hand,
     body_hash,
     is_notes,
+    merged_comment,
     parent_number,
     ticket_body,
     ticket_markdown,
@@ -119,9 +121,14 @@ class BuildMixin:
             tests = {}
         # 2. a separate implementer makes them pass, and may not touch the test writer's lines
         tests_head = head(wt)
-        out, problem = self.role("build", n, wt, f"/night-flow:ticket {n}", cfg=cfg, tests=tests)
+        out, problem = self.role(
+            "build", n, wt, f"/night-flow:ticket {n}", schema=BUILD_SCHEMA, cfg=cfg, tests=tests
+        )
         if problem:
             return self.skip(n, problem)
+        partial = (out.get("partial") or "").strip()
+        if partial:
+            self.record(n, partial=partial)
         self.changed_tests(n, wt, tests_head, tests, start)
         reason = self.ticket_review(n, wt, tests)
         if reason:
@@ -132,7 +139,7 @@ class BuildMixin:
             branch,
             f"{issue['title']} (#{n})",
             self.pr_body(
-                n, wt, out["message"], self.changed_tests(n, wt, tests_head, tests, start)
+                n, wt, out["message"], self.changed_tests(n, wt, tests_head, tests, start), partial
             ),
             tests,
             lambda pr: self.record(n, pr=pr),
@@ -142,14 +149,12 @@ class BuildMixin:
         if not self.tickets.merged(n):  # Ctrl+C stopped it first: a resumed night closes it
             self.log(f"#{n} merged into {self.base}, but it stays {BY_YOU}")
             return
-        self.github.gh(
-            "issue",
-            "close",
-            str(n),
-            "--comment",
-            self.signed(f"Merged into {self.base} by {pr}."),
-            retry=False,
-        )
+        comment = self.signed(merged_comment(self.base, pr, partial))
+        if partial:  # its issue stays open, with why (#251)
+            self.github.gh("issue", "comment", str(n), "--body", comment, retry=False)
+            self.log(f"#{n} merged; partial, so its issue stays open")
+            return
+        self.github.gh("issue", "close", str(n), "--comment", comment, retry=False)
         self.log(f"#{n} merged")
 
     def ticket_review(self, n, wt, tests):
@@ -227,17 +232,16 @@ class BuildMixin:
             return None
         return Reason("setup", f"setup failed: {output[-1000:]}")
 
-    def pr_body(self, n, wt, summary, changed=()):
+    def pr_body(self, n, wt, summary, changed=(), partial=""):
         """The PR body from the agent's pr.md, or without one from its done summary, listing
-        its images, which stay in the night folder. `changed`: existing tests it changed."""
+        its images, which stay in the night folder. `changed`: existing tests it changed;
+        `partial`: why the ticket is only partly done, if it is."""
         pr = wt / handoff("pr")
         images = self.keep_images(n, wt)
-        if not pr.is_file():
-            return ticket_body(n, self.base, summary, images, changed)
-        text = pr.read_text()
+        text = pr.read_text() if pr.is_file() else summary
         if len(text) > MAX_BODY:
             text = text[:MAX_BODY] + f"\n\n(cut at {MAX_BODY} characters)"
-        return ticket_body(n, self.base, text, images, changed)
+        return ticket_body(n, self.base, text, images, changed, bool(partial))
 
     def keep_images(self, n, wt):
         """Copy the agent's evidence files to the night folder (IMAGES/<n>/), where the report
