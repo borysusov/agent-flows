@@ -163,6 +163,13 @@ STR, INT = {"type": "string"}, {"type": "integer"}
 # the fix agent's answer: the findings it fixed (with the file and the test that shows it), the
 # ones it left and why, the checks it ran, and what could go wrong; the script renders the PR
 # body from it (#108)
+# the night review also names each item it marks covered or fixed and the `file:line` that shows
+# it; an item without one is an open finding (#260)
+NIGHT_REVIEW_SCHEMA = with_fields(
+    findings=REVIEW_SCHEMA["properties"]["findings"], covered=objects(what=STR, proof=STR)
+)
+
+
 FIX_SCHEMA = with_fields(
     left=objects(finding=INT, why=STR),
     fixed=objects(finding=INT, file=STR, test=STR),

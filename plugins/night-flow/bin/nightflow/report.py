@@ -1,5 +1,7 @@
 """The morning report, and the review fix's PR body and findings."""
 
+import re
+
 from .core import cut, elapsed, handoff
 from .nightfiles import follow_up_line, merged_follow_ups, read_night
 from .preflight import branch_line
@@ -130,6 +132,25 @@ def seen_review(wt):
         f" The ticket review's findings are in {handoff('review-findings')}, for context: the branch "
         "already passed a second review of them."
     )
+
+
+PROOF = re.compile(r"\S+:\d+")  # a file and line, as in `config.js:42`
+
+
+def proved(out):
+    """The night review's findings, plus one open finding per item it marked covered or fixed
+    with no `file:line` that shows it, and the Covered section for review.md (#260)."""
+    findings, lines = list(out.get("findings") or []), []
+    for x in out.get("covered") or []:
+        what, proof = x.get("what", ""), x.get("proof", "")
+        if PROOF.search(proof):
+            lines.append(f"- {what}: covered, {proof}")
+        else:
+            lines.append(f"- {what}: open, no file and line shows it")
+            findings.append(
+                f"{what}: marked covered with no file:line that shows it, so it is open (#260)"
+            )
+    return findings, "\n\n## Covered\n\n" + "\n".join(lines) if lines else ""
 
 
 def verified(findings, out, changed):

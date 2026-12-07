@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.7.21
+
+- The night review names, for each reader it marks covered and each finding it calls fixed, the `file:line` that shows it; the report's Covered section shows that proof, and an item without one is reported as open and goes to the review's fix as a finding (#260).
+
 ## 0.7.20
 
 - A short network drop doesn't end the night: `gh`, `git fetch`, `git push` and `git ls-remote` get 3 tries on a network error (DNS, a refused or reset connection, a timeout, a GitHub 5xx), 5 then 10 seconds apart. One that still fails stops only its ticket, with the command in the reason; when nothing else runs, the night is left as Ctrl+C leaves it, and `night-flow start --resume` continues it (#237).
