@@ -4612,6 +4612,26 @@ class NotMergeable(unittest.TestCase):
         self.assertIn(f"{pr} still conflicts with night/2026-12-06 after 2 tries", reason)
         self.assertEqual(tries, 3)
 
+    def gaps_after(self, n):
+        """The report's gaps for a night whose only ticket #1 merged after the notes `n` made."""
+        log = []
+        for i, c in enumerate(n.note.call_args_list):
+            kind = c.kwargs.get("kind")
+            log.append(f"22:00:{i:02d} {f'[{kind}] ' if kind else ''}{c.args[0]}")
+        state = night_state(
+            {"_night": {"pid": 0}, "1": {"title": "t", "status": "merged", "pr": self.PR}}, log
+        )
+        return nf.gaps(nf.read_night(state))
+
+    def test_a_refusal_the_rebase_handled_is_no_unmerged_gap(self):
+        # #227: the conflict's own lines say what happened; "refused a green PR" isn't true
+        n, _, reason, _ = self.ship_with_ci(refusals=1)
+        self.assertIsNone(reason)
+        self.assertNotIn("unmerged", self.gaps_after(n))
+        n, _, reason = self.ship_no_ci([self.REFUSED, None])
+        self.assertIsNone(reason)
+        self.assertNotIn("unmerged", self.gaps_after(n))
+
     def test_merge_result_takes_it_as_a_conflict(self):
         _, action = nf.merge_result(nf.wait_start(0), self.REFUSED, self.PR)
         self.assertEqual(action, ("done", "conflict", None))
@@ -5149,6 +5169,30 @@ class FreshRepo(RepoAndHome):
         self.assertFalse(any("--auto" in c or "--method" in c for c in calls), calls)
         self.assertEqual(sorted(x.name for x in self.top.iterdir()), ["package-lock.json"])
         self.assertEqual(self.logged, [f"#1 PR {self.PR}"])
+
+    def test_the_laptop_warning_alone_is_no_gap(self):
+        # #227: it is advice for the owner before the night, not something that went wrong
+        self.answers(
+            {"stdout": '{"nameWithOwner": "o/app", "defaultBranchRef": {"name": "main"}}'},
+            {"stdout": "[]"},
+            {"stdout": "gh version 2.94.0 (2026-06-10)"},
+            {},  # gh auth status: signed in
+            {"stdout": "[]"},
+            {"stdout": "{}"},
+            {"stdout": json.dumps(CI)},
+            {"stdout": "[]"},  # the queue
+            {},
+            {},
+        )
+        lid = "a laptop: keep the lid open and the charger in (a closed lid sleeps it all night)"
+        n = nf.start_night(date="2026-12-06")
+        n.state.mkdir(parents=True, exist_ok=True)
+        (n.state / "snapshot.json").write_text(json.dumps({"tickets": []}))
+        (n.state / "results.json").write_text("{}")
+        with patch_all("laptop_problem", lambda *a: lid):
+            n.preflight()
+        self.assertIn(lid, (n.state / "night.log").read_text())
+        self.assertEqual(nf.gaps(nf.read_night(n.state)), {})
 
     def test_a_repo_without_ci_merges_after_the_gates_pass_here(self):
         self.answers(

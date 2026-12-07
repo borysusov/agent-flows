@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.6.4
+
+- The report's gaps leave out what the night handled: a "not mergeable" merge refusal, which the night rebases (its conflict lines stay), and the laptop warning, which is advice (#227).
+
 ## 0.6.3
 
 - Gate, setup and test commands run with no stdin and stop after 30 minutes, stopping only their ticket, and every command and agent run gets `CI=1`: a test runner in watch mode no longer holds the night (#223).
