@@ -2329,6 +2329,61 @@ class TicketReview(unittest.TestCase):
         self.assertIn("ticket review says blocked: empty diff", str(e.exception))
 
 
+STALE_BASE = {
+    "app.py": "def save(user):\n    db.put(user.nickname, user.email)\n",
+    "mail.py": "def send(user):\n    smtp.to(user.email)\n",
+    "README.md": "# App\n\nEach user has a `nickname`.\nMail goes to the `email`.\n",
+    "CHANGELOG.md": "- 0.1: adds `nickname`\n",
+}
+
+
+class StaleDocs(unittest.TestCase):
+    """#259: a real repo whose ticket removes names from the code; the docs that still name
+    one no code uses any more reach the ticket review as findings."""
+
+    def setUp(self):
+        identity(self)
+        root = Path(tempfile.mkdtemp())
+        origin, self.wt = root / "origin", root / "wt"
+        git("init", "-q", "--bare", "-b", "main", str(origin), cwd=root)
+        git("clone", "-q", str(origin), str(self.wt), cwd=root)
+        commit(self.wt, STALE_BASE, "base")
+        git("push", "-q", "origin", "HEAD:refs/heads/night/2026-12-06", cwd=self.wt)
+        git("fetch", "-q", "origin", cwd=self.wt)
+        git("switch", "-qc", "ticket/1-x", cwd=self.wt)
+        (self.wt / ".night-flow").mkdir()
+
+    def review(self, app):
+        """The ticket changes app.py to `app`; return the stale-docs handoff the ticket review
+        saw (None: there was none)."""
+        commit(self.wt, {"app.py": app}, "build (#1)")
+        n = fix_night()
+        seen = []
+
+        def claude(n_, wt, prompt, kind, schema=None, cfg=None):
+            f = wt / nf.handoff("stale-docs")
+            seen.append(f.read_text() if f.exists() else None)
+            return {"status": "done", "message": "ok", "findings": []}
+
+        n.claude = claude
+        n.reviewed(1, self.wt)
+        return seen[0]
+
+    def test_a_removed_field_still_named_in_a_doc_is_a_finding_naming_the_line(self):
+        seen = self.review("def save(user):\n    db.put(user.email)\n")
+        self.assertIn("README.md:3", seen)
+        self.assertIn("`nickname`", seen)
+        self.assertNotIn("CHANGELOG", seen)  # history, not a stale doc
+
+    def test_a_token_still_used_in_code_is_not_reported(self):
+        self.assertIsNone(self.review("def save(user):\n    db.put(user.nickname)\n"))
+
+    def test_the_ticket_review_treats_the_hits_as_findings(self):
+        text = (HERE.parent / "skills" / "ticket-review" / "SKILL.md").read_text()
+        self.assertIn(f"`{nf.handoff('stale-docs')}`", text)
+        self.assertIn("each line in it is a spec finding", text)
+
+
 class Launcher(unittest.TestCase):
     """`night-flow setup` against a fake plugin cache and a fake home, never the real ones."""
 

@@ -227,6 +227,7 @@ HANDOFF = {
     "evidence": "evidence",  # the ticket agent's images, copied to the night folder's IMAGES
     "setup-failed": "setup-failed.md",  # tells /night-flow:review to review by reading
     "diff": "diff.patch",  # the ticket's own change, for /night-flow:ticket-review
+    "stale-docs": "stale-docs.md",  # doc lines naming what the diff removed, for the review
     "review-findings": "review-findings.md",  # the ticket review's findings, for the fix
     "protected-tests": "protected-tests.md",  # the test writer's lines, for the later agents
     "changed-tests": "changed-tests.md",  # existing tests the builder changed, for the review
