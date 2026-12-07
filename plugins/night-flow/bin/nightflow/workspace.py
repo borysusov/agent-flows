@@ -15,7 +15,7 @@ from pathlib import Path
 
 from .core import IMAGES, NIGHT, VENV, run, try_run
 from .github import gh_json
-from .settings import repo_dir
+from .settings import e2e_ports, repo_dir
 
 NO_BYTECODE = {"PYTHONDONTWRITEBYTECODE": "1"}  # no __pycache__ an agent could commit
 
@@ -64,6 +64,30 @@ def free_port(taken):
 def setup_env(wt):
     """worktree_env() for `setup`: poetry makes its venv in the worktree, like uv and pip."""
     return {**worktree_env(wt), "POETRY_VIRTUALENVS_IN_PROJECT": "true"}
+
+
+def port_in_use(port):
+    """Whether something on this machine answers on `port` at localhost."""
+    for family, kind, proto, _, addr in socket.getaddrinfo(
+        "localhost", port, type=socket.SOCK_STREAM
+    ):
+        with socket.socket(family, kind, proto) as s:
+            s.settimeout(0.5)
+            if s.connect_ex(addr) == 0:
+                return True
+    return False
+
+
+def taken_ports(top):
+    """A line for each fixed port in the e2e config under `top` that is in use now: its
+    tests would run against whatever listens there, such as the owner's dev server (#226)."""
+    return [
+        f"port {port} ({name}) is in use on this machine: the e2e tests would run against "
+        f"whatever listens there, not this ticket's code. Stop what listens on it, or make "
+        f"{name} take its port from PORT"
+        for port, name in e2e_ports(top)
+        if port_in_use(port)
+    ]
 
 
 def copy_files(top, wt, paths):

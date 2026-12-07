@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.6.5
+
+- A port written into the repo's Playwright or Cypress config is checked before each ticket: while something listens on it, such as the owner's own dev server, the ticket stops before its agents run, and `check` and `start` warn about it. A command that ran over no longer waits on a server that left its process group (#226).
+
 ## 0.6.4
 
 - The report's gaps leave out what the night handled: a "not mergeable" merge refusal, which the night rebases (its conflict lines stay), and the laptop warning, which is advice (#227).

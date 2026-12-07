@@ -111,6 +111,30 @@ PY_CONFIGS = ("pyproject.toml", "pytest.ini", "setup.cfg", "setup.py", "tox.ini"
 NPM_PLACEHOLDER = "no test specified"  # `npm init`'s test script, which only fails
 
 
+E2E_CONFIGS = ("playwright.config.", "cypress.config.")  # at the repo's root, any extension
+FIXED_PORT = re.compile(
+    r"(?:localhost|127\.0\.0\.1|0\.0\.0\.0):(\d{2,5})\b|\bport\s*[:=]\s*(\d{2,5})\b"
+)
+
+
+def e2e_ports(top):
+    """The fixed ports in the repo's e2e config (#226): (port, file name) for each literal
+    port, like `localhost:3000` or `port: 3000`, on a line that doesn't read the environment.
+    A port from an environment variable or another file isn't found."""
+    found = []
+    top = Path(top)
+    names = sorted(p.name for p in top.iterdir() if p.is_file()) if top.is_dir() else []
+    for name in (n for n in names if n.startswith(E2E_CONFIGS)):
+        for line in (top / name).read_text(errors="replace").splitlines():
+            if "process.env" in line or "environ" in line:
+                continue
+            for m in FIXED_PORT.finditer(line):
+                port = (int(m.group(1) or m.group(2)), name)
+                if port not in found:
+                    found.append(port)
+    return found
+
+
 def test_command(top):
     """The repo's own test command, found from its files, for a PR with no CI and no `gates`:
     (command, the file it came from), or None. Never guessed beyond these (#107)."""
