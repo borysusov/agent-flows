@@ -25,6 +25,7 @@ from .core import (
 )
 from .kinds import Reason
 from .nightfiles import FOLLOW_UPS, follow_up_line, follow_ups, merged_follow_ups, resolved
+from .preflight import ALREADY_FAILING
 from .workspace import (
     RUN_MARK,
     setup_env,
@@ -54,7 +55,9 @@ class AgentsMixin:
             md.write_text("".join(f"- {follow_up_line(f)}\n" for f in open_))
         elif md.exists():
             md.unlink()
-        outcome = run_role(self.claude, role, n, wt, prompt, guard=self.broken, **kw)
+        known = self.state / ALREADY_FAILING
+        known = known.read_text() if known.is_file() else ""
+        outcome = run_role(self.claude, role, n, wt, prompt, guard=self.broken, known=known, **kw)
         found = [{"ticket": n, "role": role, "resolved": t} for t in resolved(outcome.answer)]
         found += [{"ticket": n, "role": role, **f} for f in follow_ups(outcome.answer)]
         if found:

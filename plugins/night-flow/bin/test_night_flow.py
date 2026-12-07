@@ -606,9 +606,12 @@ class ReviewFix(unittest.TestCase):
         n.claude.side_effect = RuntimeError("claude -p exit 1")
         self.assert_all_left(self.fix(n), "claude -p exit 1")
 
-    def review(self, findings, setup_code=None, fix_review=True, **cfg):
-        """Run review(); `setup_code` is the exit code of the config's `setup`, if it has one."""
+    def review(self, findings, setup_code=None, fix_review=True, failing=None, **cfg):
+        """Run review(); `setup_code` is the exit code of the config's `setup`, if it has one;
+        `failing` is the night's already-failing.md, if it has one."""
         n = self.night()
+        if failing is not None:
+            (n.state / "already-failing.md").write_text(failing)
         n.cfg.update(cfg, **({"setup": "npm ci"} if setup_code is not None else {}))
         review = {"status": "done", "message": "# Review", "findings": findings}
         fixed = {"status": "done", "message": "fixed", "left": []}
@@ -1389,14 +1392,21 @@ class CiTries(unittest.TestCase):
 
 
 def build(
-    reviews=((),), ship=("https://pr/1", None), dirty="", labels=(), claude=None, files=(), **cfg
+    reviews=((),),
+    ship=("https://pr/1", None),
+    dirty="",
+    labels=(),
+    claude=None,
+    files=(),
+    state=None,
+    **cfg,
 ):
     """build_ticket(#1) with fake agents and git: each ticket review answers the next of
     `reviews` (its findings), every other agent run is `claude` (else a plain done);
     `dirty` is what `git status` shows once a review ran; `files` (name: text) are in the
-    worktree."""
+    worktree; `state` is the night's folder (else a new one)."""
     n = fix_night(**cfg)
-    n.state = Path(tempfile.mkdtemp())
+    n.state = state or Path(tempfile.mkdtemp())
     n.lock, n.results, n.stops = threading.Lock(), {}, []
     n.lines = []
     n.log = lambda msg, *a, **k: n.lines.append(msg)
@@ -4186,7 +4196,8 @@ class FewerGitHubCalls(unittest.TestCase):
         n.candidates = lambda ts: reads.append(1) or candidates(ts)
 
         def gh_json(*a, **k):
-            lists.append(a)
+            if a[0] == "issue":  # not the default branch's last CI run (#254)
+                lists.append(a)
             return []
 
         with patch_all("gh_json", gh_json), patch_all("POLL", 0.01):
@@ -7210,6 +7221,58 @@ class DefaultBranch(unittest.TestCase):
         self.assertEqual(n.results["1"]["status"], "merged")
         self.assertEqual(ran, [])
         self.assertFalse((n.state / "already-failing.md").exists())
+
+    def known_night(self, runs, jobs):
+        """A night (#254) whose GitHub answers `gh run list` with `runs` and each `gh run view`
+        with `jobs`; return its folder once it ran."""
+        n = Waiting.night(Waiting(), [1])
+        n.default = "master"
+        n.github = FakeGitHub({"jobs": {"jobs": jobs}, "run": runs})
+        ran = []
+        with (
+            patch_all("run_command", lambda *a, **k: ran.append(a) or (0, "")),
+            patch_all("POLL", 0.01),
+            patch_all("gh_json", lambda *a, **k: []),
+            patch_all("render_report", lambda state: ""),
+        ):
+            n.run()
+        self.assertEqual(ran, [])  # no test command runs on the laptop for this
+        return n
+
+    def prompts(self, state):
+        """Every agent prompt of a ticket (tests, build, review, fix) and the night's review and
+        its fix, with the night's folder `state`."""
+        n = build(reviews=(["a.js:1 (spec): x"], []), state=state)
+        r = ReviewFix()
+        failing = state / "already-failing.md"
+        review = r.review(
+            list(r.FINDINGS),
+            fix_review=False,
+            failing=failing.read_text() if failing.exists() else None,
+        )
+        return [c.args[2] for c in n.claude.call_args_list] + review.prompts
+
+    RED_RUN = ({"databaseId": 41, "headSha": "abc1234def", "conclusion": "failure"},)
+    RED_JOBS = (
+        {"name": "lint", "conclusion": "success"},
+        {"name": "e2e (chromium)", "conclusion": "failure"},
+    )
+
+    def test_a_check_that_failed_on_the_default_branch_is_named_once_in_every_prompt(self):
+        n = self.known_night(self.RED_RUN, self.RED_JOBS)
+        self.assertTrue(any("run list" in c and "master" in c for c in n.github.calls))
+        prompts = self.prompts(n.state)
+        self.assertEqual(len(prompts), 7)
+        for prompt in prompts:
+            self.assertEqual(prompt.count("e2e (chromium)"), 1, prompt)
+            self.assertNotIn("lint", prompt.split(nf.NIGHT_RULES)[-1], prompt)
+
+    def test_a_green_last_run_lists_nothing(self):
+        green = [{"databaseId": 42, "headSha": "abc1234def", "conclusion": "success"}]
+        n = self.known_night(green, [{"name": "e2e (chromium)", "conclusion": "success"}])
+        self.assertFalse((n.state / "already-failing.md").exists())
+        for prompt in self.prompts(n.state):
+            self.assertTrue(prompt.endswith(nf.NIGHT_RULES), prompt)
 
     def test_every_agent_and_review_is_told_those_failures_are_not_theirs(self):
         skills = HERE.parent / "skills"
