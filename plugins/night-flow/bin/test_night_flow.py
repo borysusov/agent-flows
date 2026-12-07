@@ -899,19 +899,6 @@ class Roles(unittest.TestCase):
             f"gate; the fix agent changed the acceptance tests: {self.TEST}", str(problem)
         )
 
-    def test_a_rebase_left_unfinished_is_aborted(self):
-        git("switch", "-qc", "other", "HEAD~1", cwd=self.wt)
-        commit(self.wt, {"app.js": "x = 3\n"}, "other")
-        git("switch", "-q", "-", cwd=self.wt)
-        commit(self.wt, {"app.js": "x = 2\n"}, "mine")
-
-        def conflict(wt):
-            subprocess.run(["git", "rebase", "other"], cwd=wt, capture_output=True, check=False)
-
-        self.role("rebase", conflict, answer={"status": "blocked", "message": "no"}, kind="rebase")
-        self.assertFalse((self.wt / ".git" / "rebase-merge").exists())
-        self.assertFalse((self.wt / ".git" / "rebase-apply").exists())
-
 
 class AgentRunner(unittest.TestCase):
     """#144: the budget and usage-limit rules, against the Runner with a fake launcher."""
@@ -995,15 +982,10 @@ class ReviewNames(unittest.TestCase):
         self.assertEqual(nf.role("night", "night-review"), "night review")
 
     def test_later_fix_agents_see_the_ticket_reviews_findings(self):
-        wt = Path(tempfile.mkdtemp())
-        (wt / ".night-flow").mkdir()
-        self.assertEqual(nf.seen_review(wt), "")
-        (wt / nf.handoff("review-findings")).write_text("1. x\n")
-        n = fix_night()
-        n.view = nf.View(live=False)
-        n.role = mock.Mock(return_value=nf.Outcome({}, None))
-        n.fix(1, wt, "CI is red.", {}, "CI red", "ci")
-        self.assertIn(nf.handoff("review-findings"), n.role.call_args.args[3])
+        # the CI fix and rebase skills name the file; it exists only when the review ran
+        for skill in ("ci-fix", "rebase"):
+            text = (HERE.parent / "skills" / skill / "SKILL.md").read_text()
+            self.assertIn(f"If `{nf.handoff('review-findings')}` exists", text)
 
 
 class FixVerified(unittest.TestCase):
@@ -1382,7 +1364,7 @@ class FastChecksOnly(unittest.TestCase):
     """#289: CI is the judge. Every night agent runs fast checks only; none is asked to run
     e2e or the full suite, and the test writer only writes its tests."""
 
-    SKILLS = ("tests", "ticket", "fix", "review", "ticket-review", "morning")
+    SKILLS = ("tests", "ticket", "fix", "review", "ticket-review", "morning", "ci-fix", "rebase")
     FULL = re.compile(r"full (test )?suite|run the suite|run (the )?e2e", re.I)
 
     def ship_prompts(self):
@@ -1390,9 +1372,11 @@ class FastChecksOnly(unittest.TestCase):
         n = fix_night()
         n.view = nf.View(live=False)
         n.view.thread = mock.Mock()
-        n.role = mock.Mock(return_value=nf.Outcome({"status": "done"}, None))
+        n.run_step = mock.Mock(return_value=nf.Outcome({"status": "done"}, None))
+        n.github = mock.Mock()
+        n.github.quiet = mock.Mock(return_value="")
         wt = Path(tempfile.mkdtemp())
-        n.fix(1, wt, "CI is red.", {}, "CI red (e2e)", "ci")
+        n.fix_ci(1, wt, [{"name": "e2e", "link": "x/runs/5/job/1"}], {}, "1/2")
         rebased = iter([1, 0, 0])  # the rebase conflicts, the abort, then HEAD is on the base
 
         def git(*args, **kw):
@@ -1400,8 +1384,10 @@ class FastChecksOnly(unittest.TestCase):
 
         with patch_all("run", mock.Mock(return_value="")), patch_all("try_run", git):
             self.assertIsNone(n.rebase(1, wt, "ticket/1-x", {}))
-        self.assertEqual([c.args[0] for c in n.role.call_args_list], ["fix", "rebase"])
-        return [c.args[3] for c in n.role.call_args_list]
+        runs = n.run_step.call_args_list
+        self.assertEqual([c.args[0].ROLE for c in runs], ["fix", "rebase"])
+        briefs = [c.args[0].brief(1, **c.kwargs["facts"]) for c in runs]
+        return [f"/night-flow:{b.skill} 1\n\n{b.line}" for b in briefs]
 
     def agent_texts(self):
         n = build(reviews=(["a.js:1 (spec): x"], []))
@@ -3773,8 +3759,11 @@ class Kinds(unittest.TestCase):
             return {"status": "done", "message": "ok"}
 
         n = fix_night()
-        n.claude, n.view = claude, mock.Mock()
-        reason = n.fix(1, self.wt, "CI is red.", {self.TEST: [["new"]]}, "CI red (test)", "ci")
+        n.claude, n.view, n.github = claude, mock.Mock(), mock.Mock()
+        n.github.quiet = mock.Mock(return_value="")
+        red = [{"name": "test", "link": "x/runs/5/job/1"}]
+        (self.wt / ".night-flow").mkdir(exist_ok=True)  # the CI log goes there
+        reason = n.fix_ci(1, self.wt, red, {self.TEST: [["new"]]}, "1/2")
         self.assertTrue(reason.startswith("CI red (test); the fix agent changed"))  # as before
         gaps = gaps_of(stopped_on(n, reason))
         self.assertIn("An agent changed the acceptance tests", gaps)
@@ -4604,7 +4593,7 @@ class ShipLimits(unittest.TestCase):
         n = self.night(maxFixTries=1)
         del n.rebase  # the real rebase(): the local git rebase conflicts, the agent fixes it
         n.wait = mock.Mock(side_effect=[("conflict", None), ("merged", None)])
-        n.role = mock.Mock(return_value=(None, None))
+        n.run_step = mock.Mock(return_value=(None, None))
         n.note = lambda *a, **k: None
         n.view.thread = mock.Mock()
         local = iter([0, 1])  # the first push's rebase is clean, the conflict's isn't
@@ -4621,8 +4610,8 @@ class ShipLimits(unittest.TestCase):
         ):
             _, reason = n.ship(1, wt, "ticket/1-x", "t", "b", {}, lambda pr: None)
         self.assertIsNone(reason)
-        self.assertEqual(n.role.call_count, 1)
-        self.assertEqual(n.role.call_args.args[0], "rebase")
+        self.assertEqual(n.run_step.call_count, 1)
+        self.assertEqual(n.run_step.call_args.args[0], nf.rebase)
         self.assertEqual(n.budget(wt).attempt("rebase"), "1/1")
 
     def test_two_tickets_refused_at_once_keep_the_right_method(self):

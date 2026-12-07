@@ -1,12 +1,11 @@
 """Taking a ticket's branch to merged or to a stop: rebase, push, the CI wait, fixes, and a person's changes."""
 
-from .core import HANDOFF, METHOD_REFUSED, POLL, UNMERGEABLE, handoff
+from .core import METHOD_REFUSED, POLL, UNMERGEABLE
 from .errors import Stopped
 from .issues import body_hash
 from .kinds import Reason
 from .process import clock, pause, run, try_run
 from .protected_lines import broken
-from .report import seen_review
 from .shipping import (
     FixBudget,
     MergeMethods,
@@ -16,6 +15,7 @@ from .shipping import (
     wait_start,
     wait_step,
 )
+from .steps import ci_fix, rebase
 from .text import clip, names, run_ids, who
 from .worktrees import close_worktree
 
@@ -162,42 +162,12 @@ class ShipMixin:
             self.github.quiet("run", "view", run_id, "--log-failed")[-20000:]
             for run_id in run_ids(failed)
         )
-        (wt / handoff("ci-log")).write_text(log)
-        self.note(f"#{n} CI red ({names(failed)}), fix try {attempt}", kind="ci")
-        problem = (
-            f"Required CI checks ({names(failed)}) failed on this branch, also after a re-run. "
-            f"The failing logs are in {handoff('ci-log')}."
-        )
-        return self.fix(n, wt, problem, tests, f"CI red ({names(failed)})", "ci", attempt=attempt)
-
-    def fix(self, n, wt, problem, tests, what, kind, attempt=""):  # noqa: PLR0913
-        """One fix-agent run for `problem` on this branch. Return a reason to stop the ticket
-        (the agent is blocked, made no commit, or changed an acceptance test: "tests-changed",
-        else of the problem's `kind`), or None. The board shows the run
-        as "fix <attempt>: <what>"."""
-        self.view.thread.trying = f"{attempt}: {what}" if attempt else what
-        keep = (
-            f"Never change the test writer's lines listed in {handoff('protected-tests')} "
-            f"(in {', '.join(tests)}); never"
-            if tests
-            else "Never"
-        )
-        return self.role(
-            "fix",
-            n,
-            wt,
-            f"{problem} What this branch is for is in .night-flow/ (the ticket in "
-            f"{HANDOFF['ticket']}, or the night review's findings in {HANDOFF['findings']}; the "
-            f"spec in {HANDOFF['spec']} and tonight's shared decisions in {HANDOFF['notes']}, if "
-            f"there are any). Find the cause and fix it on this branch: "
-            f"run the fast checks, then commit. {keep} skip or weaken any test. Do not push. "
-            f"If the cause is outside this branch's work (another ticket's code, the CI setup, a "
-            f"flaky service) or needs its own ticket, change nothing and return status blocked "
-            f"with the cause.{seen_review(wt)}",
-            tests=tests,
-            what=what,
-            kind=kind,
-        ).problem
+        what = f"CI red ({names(failed)})"
+        self.note(f"#{n} {what}, fix try {attempt}", kind="ci")
+        self.view.thread.trying = f"{attempt}: {what}"  # the board: "fix agent running (...)"
+        facts = {"checks": names(failed), "log": log}
+        _, problem = self.run_step(ci_fix, n, wt, tests=tests, facts=facts)
+        return Reason(problem.kind, f"{what}; {problem}") if problem else None
 
     def broken(self, wt, since, protected):
         """The test guard (see broken() outside the class): one seam tests replace."""
@@ -222,21 +192,10 @@ class ShipMixin:
             attempt = budget.attempt("rebase")
             self.note(f"#{n} rebase conflict, rebase agent try {attempt}", kind="rebase")
             self.view.thread.trying = f"{attempt}: conflict with {self.base}"
-            _, problem = self.role(
-                "rebase",
-                n,
-                wt,
-                f"Rebase this branch ({branch}) onto {onto}: run `git rebase {onto}`, resolve every "
-                f"conflict keeping the intent of both sides (tonight's shared decisions are in "
-                f"{handoff('notes')}, if there is one), run the fast checks, and finish the rebase. "
-                f"Do not push. If you cannot resolve it cleanly, run `git rebase --abort` "
-                f"and return status blocked with why.{seen_review(wt)}",
-                tests=tests,
-                what="rebase conflict",
-                kind="rebase",
-            )
+            facts = {"branch": branch, "onto": onto}
+            _, problem = self.run_step(rebase, n, wt, tests=tests, facts=facts)
             if problem:
-                return problem
+                return Reason(problem.kind, f"rebase conflict; {problem}")
             if try_run("git", "merge-base", "--is-ancestor", onto, "HEAD", cwd=wt).returncode == 0:
                 return None
 

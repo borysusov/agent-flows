@@ -14,15 +14,16 @@ from .worktrees import head
 Brief = collections.namedtuple("Brief", "skill line handoffs")
 
 
-def run_step(ask, step, n, wt, *, cfg=None, tests=None, guard=broken, known=""):  # noqa: PLR0913
+def run_step(ask, step, n, wt, *, cfg=None, tests=None, guard=broken, known="", facts=None):  # noqa: PLR0913
     """Run `step`'s agent for ticket `n` in its worktree `wt`, then check its work: first the
     checks every step shares, then the step's own verify. Return Outcome(answer, problem):
     problem is a Reason, or None. `ask` makes the one `claude -p` call (Night.claude); `cfg` is
     the ticket's settings; `tests` the test writer's lines no agent may change; `known` the
-    checks already failing on the default branch. A budget hit, a usage limit, Ctrl+C or a
-    crash still raises from `ask`."""
+    checks already failing on the default branch; `facts` what the step's brief takes besides
+    `n`, as {name: value}. A budget hit, a usage limit, Ctrl+C or a crash still raises from
+    `ask`."""
     before = head(wt)
-    brief = step.brief(n)
+    brief = step.brief(n, **(facts or {}))
     for name, text in brief.handoffs.items():
         (wt / handoff(name)).write_text(text)
     prompt = f"/night-flow:{brief.skill} {n}" + (f"\n\n{brief.line}" if brief.line else "")
@@ -34,8 +35,14 @@ def run_step(ask, step, n, wt, *, cfg=None, tests=None, guard=broken, known=""):
         schema=step.SCHEMA,
         **({"cfg": cfg} if cfg else {}),
     )
+    getattr(step, "tidy", untouched)(wt)
     problem = shared_problem(step, wt, answer, guard(wt, before, tests or {}))
     return Outcome(answer, problem or step.verify(wt, before, answer))
+
+
+def untouched(wt):
+    """A step's tidy() when it has none: the script puts nothing back after its agent. A step
+    that has one (the rebase) defines tidy(wt), which runs before any check."""
 
 
 def shared_problem(step, wt, answer, changed):

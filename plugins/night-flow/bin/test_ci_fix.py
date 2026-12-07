@@ -1,0 +1,84 @@
+"""The CI fix step's verify: given a branch's worktree, the state before and an answer, the
+problem it reports, or none; and its work through the shared runner."""
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from fakes import NEW_TEST, OLD_TEST, commit, git, identity, nf
+
+ci_fix = nf.ci_fix
+
+TEST = "test/app.test.js"
+DONE = {"status": "done", "message": "ok"}
+
+
+class CiFixVerify(unittest.TestCase):
+    def setUp(self):
+        identity(self)
+        self.wt = Path(tempfile.mkdtemp())
+        git("init", "-q", cwd=self.wt)
+        commit(self.wt, {"app.js": "x = 1\n", TEST: OLD_TEST}, "base")
+        start = git("rev-parse", "HEAD", cwd=self.wt)
+        commit(self.wt, {TEST: OLD_TEST + "\n" + NEW_TEST}, "test: acceptance tests for #1")
+        self.tests = nf.added_lines(self.wt, start)
+        self.before = git("rev-parse", "HEAD", cwd=self.wt)
+        (self.wt / ".night-flow").mkdir()
+
+    def test_a_fix_commit_is_no_problem(self):
+        commit(self.wt, {"app.js": "x = 2\n"}, "fix: CI")
+        self.assertIsNone(ci_fix.verify(self.wt, self.before, DONE))
+
+    def test_done_without_a_commit_is_a_ci_problem(self):
+        problem = ci_fix.verify(self.wt, self.before, DONE)
+        self.assertEqual(
+            (problem.kind, str(problem)), ("ci", "the fix agent said done but made no commits")
+        )
+
+    def test_its_brief_names_the_red_checks_and_hands_over_their_logs(self):
+        brief = ci_fix.brief(4, checks="unit, lint", log="FAIL sums\n")
+        self.assertEqual(brief.skill, "ci-fix")
+        self.assertEqual(brief.handoffs, {"ci-log": "FAIL sums\n"})
+        self.assertEqual(
+            brief.line,
+            "Required CI checks (unit, lint) failed on this branch, also after a re-run. "
+            f"The failing logs are in {nf.handoff('ci-log')}.",
+        )
+
+    def test_its_skill_runs_fast_checks_only_and_leaves_the_shared_rules_to_others(self):
+        text = (Path(__file__).parent.parent / "skills" / "ci-fix" / "SKILL.md").read_text()
+        for kept in ("run the fast checks", nf.handoff("protected-tests"), "status `blocked`"):
+            self.assertIn(kept, text)
+        self.assertIn(nf.handoff("review-findings"), text)  # context for a later fix
+        for repeated in ("followUps", "$TMPDIR", "already-failing.md", "full suite", "e2e"):
+            self.assertNotIn(repeated, text)
+
+    def run_step(self, edit=None, answer=None):
+        def ask(n, wt, prompt, kind, schema=None, cfg=None):
+            self.assertEqual((kind, schema), ("fix", nf.STATUS_SCHEMA))
+            self.assertTrue(prompt.startswith("/night-flow:ci-fix 1\n\nRequired CI"), prompt)
+            self.assertEqual((wt / nf.handoff("ci-log")).read_text(), "FAIL sums\n")
+            if edit:
+                edit(wt)
+            return answer or DONE
+
+        facts = {"checks": "unit", "log": "FAIL sums\n"}
+        return nf.run_step(ask, ci_fix, 1, self.wt, tests=self.tests, facts=facts)
+
+    def test_a_fix_that_stops_is_a_ci_problem(self):
+        problem = self.run_step(answer={"status": "blocked", "message": "flaky service"}).problem
+        self.assertEqual(
+            (problem.kind, str(problem)), ("ci", "the fix agent says blocked: flaky service")
+        )
+
+    def test_a_deleted_test_writer_line_stops_naming_the_file(self):
+        drop = NEW_TEST.replace("  expect(sum(1, 2)).toBe(3)\n", "")
+        problem = self.run_step(
+            lambda wt: commit(wt, {TEST: OLD_TEST + "\n" + drop}, "fix")
+        ).problem
+        self.assertEqual(problem.kind, "tests-changed")
+        self.assertIn(f"the fix agent changed the acceptance tests: {TEST}", str(problem))
+
+
+if __name__ == "__main__":
+    unittest.main()

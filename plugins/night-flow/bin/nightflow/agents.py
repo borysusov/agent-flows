@@ -16,7 +16,7 @@ from .core import (
 )
 from .errors import NightStop, TicketStop
 from .kinds import Reason
-from .process import now, pause, run, try_run
+from .process import now, pause, run
 from .protected_lines import broken
 from .text import cut, who
 from .worktrees import head
@@ -149,7 +149,6 @@ REVIEWERS = ("night-review",)  # roles that may only read the code
 
 ROLE_NAMES = {
     "fix": "fix agent",
-    "rebase": "rebase agent",
     "night-review": "night review",
 }
 
@@ -177,7 +176,7 @@ def run_role(  # noqa: PLR0913
     guard=broken,
     known="",
 ):
-    """Run the agent for `role` (a CI or night fix, rebase, night-review) in worktree `wt` and
+    """Run the agent for `role` (the night review, its fix) in worktree `wt` and
     check its work as that role's rules say; the other roles are steps (see run_step()). Return
     Outcome(answer, problem): problem is a Reason to stop on, or None. `tests` are the test
     writer's lines the agent may not change; `what` leads each problem's text; `kind` is the
@@ -197,11 +196,6 @@ def role_problem(role, wt, before, answer, tests, what, kind, guard):  # noqa: P
     name = ROLE_NAMES.get(role, f"{role} agent")
     lead = f"{what}; " if what else ""
     status, message = answer.get("status"), answer.get("message", "")
-    if role == "rebase":
-        for d in ("rebase-merge", "rebase-apply"):
-            if (wt / run("git", "rev-parse", "--git-path", d, cwd=wt)).exists():
-                try_run("git", "rebase", "--abort", cwd=wt)  # unfinished: the next try starts clean
-                break
     if role in REVIEWERS:
         if head(wt) != before:
             return Reason("review", f"{lead}the {name} committed; it may only read the code")

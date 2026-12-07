@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.8.7
+
+- The CI fix and rebase agents are steps in `steps/` (`ci_fix`, `rebase`), each with its brief, its answer schema and its verify, out of the role if-chain. Their prompts moved from Python into their own skills, `ci-fix` and `rebase`. The CI fix is its own step, apart from the review fix. A step may put things back after its agent before any check (`tidy`): the rebase aborts a rebase its agent left unfinished. Each verify has direct tests. No behaviour change (#306).
+
 ## 0.8.6
 
 - The build, ticket review and review fix agents are steps in `steps/`, each with its brief, its answer schema and its verify, out of the role if-chain. The review fix's prompt moved from Python into its own skill, `review-fix`. The check for changes left uncommitted is the test writer's own verify, the only step that had it, and each step names the kind of its stop. Each verify has direct tests. No behaviour change (#305).

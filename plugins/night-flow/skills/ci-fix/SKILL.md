@@ -1,0 +1,14 @@
+---
+name: ci-fix
+description: Fix the required CI checks that stayed red on one night-flow branch after a re-run. Run by night-flow's loop while a PR waits for CI.
+disable-model-invocation: true
+---
+
+Fix the red CI checks on the branch for `$ARGUMENTS` (a ticket number, or `night` for the fix of the night review's findings). The current directory is the branch's worktree, with the config's `setup` already run. You run unattended: nobody answers questions, and a script (not you) pushes the branch.
+
+1. The line after this skill names the required CI checks that failed on this branch, also after a re-run; their failing logs are in `.night-flow/ci.log`.
+2. What this branch is for is in `.night-flow/`: the ticket in `.night-flow/ticket.md`, or the night review's findings in `.night-flow/findings.md`; the spec in `.night-flow/spec.md` and tonight's shared decisions in `.night-flow/notes.md`, if there are any. If `.night-flow/review-findings.md` exists, it holds the ticket review's findings, for context: the branch already passed a second review of them.
+3. Find the cause and fix it on this branch: run the fast checks, then commit.
+4. Never change the test writer's lines listed in `.night-flow/protected-tests.md` (if it exists); never skip or weaken any test. Do not push.
+
+If the cause is outside this branch's work (another ticket's code, the CI setup, a flaky service) or needs its own ticket, change nothing and return status `blocked` with the cause.
