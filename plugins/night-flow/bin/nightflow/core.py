@@ -104,6 +104,8 @@ STATUS_SCHEMA = {
                 "required": ["title", "why"],
             },
         },
+        # optional: titles of earlier follow-ups (handoff "follow-ups") its change addressed
+        "resolved": {"type": "array", "items": {"type": "string"}},
     },
     "required": ["status", "message"],
 }
@@ -221,6 +223,7 @@ HANDOFF = {
     "protected-tests": "protected-tests.md",  # the test writer's lines, for the later agents
     "changed-tests": "changed-tests.md",  # existing tests the builder changed, for the review
     "ci-log": "ci.log",  # failed CI logs, for the fix agent
+    "follow-ups": "follow-ups.md",  # tonight's open follow-ups, for the agent to resolve
 }
 
 
