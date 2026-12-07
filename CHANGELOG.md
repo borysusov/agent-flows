@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.7.1
+
+- Every night agent's prompt says which repo rules apply at night: the repo's checks and coding rules, not its PR procedure (assets branches, PR monitors, claiming, attribution lines), which night-flow does itself, so a PR body ends with night-flow's attribution line only (#257).
+
 ## 0.7.0
 
 Sums up 0.6.1–0.6.7, the fixes from 0.6.0's fresh-user review; each line's details are in its own entry below.

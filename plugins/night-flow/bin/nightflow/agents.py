@@ -31,6 +31,10 @@ NIGHT_RULES = """Rules for every night-flow agent:
 (`.night-flow/ticket.md`, `.night-flow/spec.md`, `.night-flow/tonight.md`, \
 `.night-flow/notes.md`, `.night-flow/tickets.md`, each if it exists). Don't fetch issues from \
 GitHub.
+- Follow the repo's checks and coding rules (its AGENTS.md, CLAUDE.md, linters, tests). \
+night-flow claims issues, writes `Closes` and its own attribution line, and publishes, so \
+skip the repo's PR procedure (assets branches, PR monitors, claiming, attribution lines): \
+your PR text ends with your own last line of content.
 - `.night-flow/already-failing.md`, if it exists, lists what already fails on the default \
 branch before tonight. Those failures aren't yours: don't fix them, don't stop on them, and \
 don't count them as findings; name them as already failing where you give the test results.
