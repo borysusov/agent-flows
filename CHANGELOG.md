@@ -2,6 +2,18 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.8.0
+
+Sums up 0.7.1–0.7.25; each line's details are in its own entry below.
+
+- A night needs CI that runs on its PRs: the no-CI path and `gates` go, prep shows a short workflow to add instead (0.7.8, 0.7.14).
+- Seven settings go (`attribution`, `label`, `portEnv`, `ticketReview`, `copyFiles`, `deadline`, `cap`): 3 tickets run at once, every ticket is reviewed, agents get no ports, and git-ignored `.env*` files are copied into each worktree (0.7.12).
+- Build agents run only the fast tests near their change; e2e and the full suite are left to CI (0.7.2). Known failures come from the default branch's last CI run, not a local test run (0.7.17).
+- Prep is shorter: no `cap`, no ports, and its cost line comes from `night-flow cost`, what the last 3 nights cost (0.7.14).
+- The night holds up better: network errors get retries (0.7.20), an out-of-credit API key stops the night at once (0.7.18), and a merge is recorded as soon as it's seen (0.7.22).
+- Tickets the build agent marks partial stay open (0.7.16); follow-ups a later agent resolved are dropped (0.7.13); the ticket review gets doc lines naming removed code (0.7.19), and the night review proves each item it marks covered (0.7.21).
+- The live board takes the whole terminal (0.7.25).
+
 ## 0.7.25
 
 - In a terminal the live board takes the whole screen, as an app does: it switches to the terminal's alternate screen and draws from the top, with the lines from before the night started (baseline tests, warnings) at its top and the latest log lines under them. Night end and Ctrl+C give the old screen back and print the end summary below the old output. Piped output is unchanged (#245).
