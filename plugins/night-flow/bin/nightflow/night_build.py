@@ -72,10 +72,10 @@ class BuildMixin:
         start = head(wt)
         if setup["tests"]:
             # 1. a test writer commits failing acceptance tests from the ticket alone (no code yet)
-            out, problem = self.run_step(test_writer, n, wt, cfg=cfg)
+            answer, problem = self.run_step(test_writer, n, wt, cfg=cfg)
             if problem:
                 return self.skip(n, problem)
-            if out["status"] == test_writer.NO_TESTS:
+            if answer["status"] == test_writer.NO_TESTS:
                 # nothing a test can check, and the ticket marks every criterion by hand (its
                 # verify checked): the builder still runs, as with tests-off
                 self.note(f"#{n} no automated tests: criteria are by hand")

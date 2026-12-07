@@ -25,7 +25,7 @@ DONE = ("done", NO_TESTS)  # the statuses that say its job is done; any other is
 
 def brief(n):
     """Ticket `n`'s test writer runs its skill on the ticket files the script already wrote."""
-    return Brief(skill="tests", task="", handoffs={})
+    return Brief(skill="tests", line="", handoffs={})
 
 
 def verify(wt, before, answer):
@@ -37,9 +37,9 @@ def verify(wt, before, answer):
             return None
         return Reason(
             "question",
-            "test writer says blocked: it found nothing to test, but not every acceptance "
+            f"{NAME} says blocked: it found nothing to test, but not every acceptance "
             f"criterion is marked by hand: {answer['message']}",
         )
     if not committed(wt, before):
-        return Reason("no-change", "the test writer said done but made no commits")
+        return Reason("no-change", f"the {NAME} said done but made no commits")
     return None

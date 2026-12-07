@@ -43,7 +43,8 @@ class AgentsMixin:
     def run_step(self, step, n, wt, **kw):
         """One agent run for `step` through the shared runner (see run_step()); return Outcome.
         The follow-ups in its answer are kept for the report (#118)."""
-        known = before_run(self.state, self.lock, wt)
+        give_follow_ups(self.state, self.lock, wt)
+        known = already_failing(self.state)
         outcome = run_step(self.claude, step, n, wt, guard=self.broken, known=known, **kw)
         keep_follow_ups(self.state, self.lock, n, step.ROLE, outcome.answer)
         return outcome
@@ -51,7 +52,8 @@ class AgentsMixin:
     def role(self, role, n, wt, prompt, **kw):
         """One agent run for `role`, checked as run_role() says; return Outcome. The
         follow-ups in its answer are kept for the report (#118)."""
-        known = before_run(self.state, self.lock, wt)
+        give_follow_ups(self.state, self.lock, wt)
+        known = already_failing(self.state)
         outcome = run_role(self.claude, role, n, wt, prompt, guard=self.broken, known=known, **kw)
         keep_follow_ups(self.state, self.lock, n, role, outcome.answer)
         return outcome
@@ -136,10 +138,9 @@ class AgentsMixin:
         return subprocess.CompletedProcess(cmd, p.returncode, stdout, stderr)
 
 
-def before_run(state, lock, wt):
-    """Before any agent run of the night in `state`: its open follow-ups into the worktree
-    `wt`, for the agent to name those its change addressed (#249). Return the checks already
-    failing on the default branch, for its prompt (#254)."""
+def give_follow_ups(state, lock, wt):
+    """Before an agent run: the night's open follow-ups (in its folder `state`) into the
+    worktree `wt`, for the agent to name those its change addressed (#249)."""
     path, md = state / FOLLOW_UPS, wt / handoff("follow-ups")
     with lock:
         open_ = merged_follow_ups(json.loads(path.read_text()) if path.exists() else [])
@@ -148,6 +149,11 @@ def before_run(state, lock, wt):
         md.write_text("".join(f"- {follow_up_line(f)}\n" for f in open_))
     elif md.exists():
         md.unlink()
+
+
+def already_failing(state):
+    """The checks already failing on the default branch before the night in `state`, for an
+    agent's prompt (#254), or ""."""
     known = state / ALREADY_FAILING
     return known.read_text() if known.is_file() else ""
 

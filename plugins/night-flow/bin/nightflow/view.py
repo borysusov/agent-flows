@@ -257,7 +257,7 @@ class View:
 SGR = {"bold": "1", "dim": "2", "red": "31", "green": "32", "yellow": "33", "cyan": "36"}
 
 
-SPIN = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"  # a frame per redraw while a Doing runs
+SPIN = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"  # a frame per redraw while a ticket is doing something
 
 
 # terminals known to show OSC 8 links, for ticket numbers and a running ticket's PR; elsewhere
@@ -268,7 +268,7 @@ LINK_TERMINALS = {"iTerm.app", "WezTerm", "vscode", "ghostty", "Hyper", "Tabby",
 ESCAPE = re.compile(r"(\x1b\[[0-9;]*m|\x1b\]8;;[^\x1b]*\x1b\\)")  # a colour, or a link's start/end
 
 
-HISTORY = 4  # finished Doings a running ticket shows
+HISTORY = 4  # what a running ticket finished: the latest shown
 
 
 TAGS = {MODEL_SONNET: "sonnet", TESTS_OFF: "tests-off", SOLO: "solo"}
@@ -547,8 +547,8 @@ GROUPS = (("running",), ("waiting", "queued", "unfinished"), ("merged", "stopped
 
 def board_rows(b, now, st, width, height=None):
     """The live view as rows: the header, then a block per ticket, grouped: running, then
-    waiting and queued, then done. Over `height` rows, the running tickets drop their finished
-    Doings, then the rows past it are counted."""
+    waiting and queued, then done. Over `height` rows, the running tickets drop what they
+    finished, then the rows past it are counted."""
 
     def rows(history):
         out = board_head(b, now, st, width)
