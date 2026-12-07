@@ -32,7 +32,7 @@ def wait_start(now):
         "seen": now,  # when this head commit was first seen
         "deadline": now + CI_TIMEOUT,  # the CI timeout, per wait
         "outside": [],  # outside checks (not Actions): shown, never waited for (#117)
-        "step": "",  # what the board shows
+        "doing": "",  # what the board shows
     }
 
 
@@ -68,7 +68,7 @@ def wait_step(state, v, now, took, pr, required=(), only=None, no_ci_wait=NO_CI_
         s["rerun"] = True
         s["stale"].update({c["link"]: c["name"] for c in failed})
         s["greens"] = 0
-        s["step"] = f"re-running CI on PR {pr_number(pr)}"
+        s["doing"] = f"re-running CI on PR {pr_number(pr)}"
         return s, ("rerun", failed)
     # a required or re-run check that hasn't shown yet is not green
     missing = (set(required) | set(s["stale"].values())) - {c["name"] for c in gate}
@@ -77,7 +77,7 @@ def wait_step(state, v, now, took, pr, required=(), only=None, no_ci_wait=NO_CI_
     look = (s["sha"], v["mergeStateStatus"], sorted(tuple(c.values()) for c in gate))
     if look != s["last"]:
         s["last"], s["since"] = look, now
-    s["step"] = f"merging PR {pr_number(pr)}" if green else f"waiting for CI on PR {pr_number(pr)}"
+    s["doing"] = f"merging PR {pr_number(pr)}" if green else f"waiting for CI on PR {pr_number(pr)}"
     if s["greens"] >= GREEN_POLLS and s["merges"] < MERGE_TRIES:
         s["merges"] += 1
         return s, ("merge", s["sha"])

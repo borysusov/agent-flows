@@ -1,0 +1,86 @@
+"""The shared runner: one agent run for a step, in a real repo, with a fake agent that edits
+the repo the way the step's agent would."""
+
+import tempfile
+import types
+import unittest
+from pathlib import Path
+
+from fakes import commit, git, identity, nf
+
+
+class SharedRunner(unittest.TestCase):
+    def setUp(self):
+        identity(self)
+        self.wt = Path(tempfile.mkdtemp())
+        git("init", "-q", cwd=self.wt)
+        commit(self.wt, {"app.js": "x = 1\n"}, "base")
+        (self.wt / ".night-flow").mkdir()
+        self.asked = []
+
+    def run_step(self, edit=None, answer=None, **kw):
+        def ask(n, wt, prompt, kind, schema=None, cfg=None):
+            self.asked.append((prompt, kind, schema, cfg))
+            if edit:
+                edit(wt)
+            return answer or {"status": "done", "message": "ok"}
+
+        return nf.run_step(ask, nf.test_writer, 1, self.wt, **kw)
+
+    def test_the_agent_gets_its_skill_the_shared_rules_and_its_answer_schema(self):
+        self.run_step(lambda wt: commit(wt, {"t.test.js": "it()\n"}, "test"), known="- e2e\n")
+        ((prompt, kind, schema, cfg),) = self.asked
+        self.assertEqual(prompt, f"/night-flow:tests 1\n\n{nf.NIGHT_RULES}\n\n- e2e")
+        self.assertEqual((kind, schema, cfg), ("tests", nf.test_writer.SCHEMA, None))
+
+    def test_its_handoff_files_are_written_before_its_agent_runs_with_its_task(self):
+        step = types.SimpleNamespace(
+            ROLE="review",
+            NAME="reviewer",
+            SCHEMA=nf.STATUS_SCHEMA,
+            DONE=("done",),
+            brief=lambda n: nf.Brief("ticket-review", "Check the diff.", {"diff": "+x = 2\n"}),
+            verify=lambda wt, before, answer: None,
+        )
+        seen = []
+
+        def ask(n, wt, prompt, kind, schema=None):
+            seen.append(((wt / nf.handoff("diff")).read_text(), prompt.split("\n\n")[:2]))
+            return {"status": "done", "message": "ok"}
+
+        self.assertIsNone(nf.run_step(ask, step, 2, self.wt).problem)
+        self.assertEqual(seen, [("+x = 2\n", ["/night-flow:ticket-review 2", "Check the diff."])])
+
+    def test_its_work_passes_the_shared_checks_then_its_verify(self):
+        out = self.run_step(lambda wt: commit(wt, {"t.test.js": "it()\n"}, "test"))
+        self.assertEqual(out, nf.Outcome({"status": "done", "message": "ok"}, None))
+        problem = self.run_step().problem  # its verify: done, but nothing committed
+        self.assertEqual(str(problem), "the test writer said done but made no commits")
+
+    def test_changes_left_uncommitted_stop_it(self):
+        def edit(wt):
+            commit(wt, {"test/b.test.js": "it('b')\n"}, "test: more")
+            (wt / "app.js").write_text("x = 9\n")
+
+        problem = self.run_step(edit).problem
+        self.assertEqual(problem.kind, "no-change")
+        self.assertIn("the test writer left changes it didn't commit", str(problem))
+        self.assertIn("app.js", str(problem))
+
+    def test_an_agent_that_stops_is_a_problem_of_its_own_kind(self):
+        problem = self.run_step(answer={"status": "blocked", "message": "no spec"}).problem
+        self.assertEqual(
+            (problem.kind, str(problem)), ("question", "the test writer says blocked: no spec")
+        )
+        wrong = {"status": nf.TEST_WRONG, "message": "criterion 2 contradicts 3"}
+        problem = self.run_step(answer=wrong).problem
+        self.assertEqual(problem.kind, "test-wrong")
+
+    def test_changed_acceptance_tests_stop_it_first(self):
+        problem = self.run_step(guard=lambda wt, since, tests: "test/a.test.js").problem
+        self.assertEqual(problem.kind, "tests-changed")
+        self.assertIn("the test writer changed the acceptance tests: test/a.test.js", str(problem))
+
+
+if __name__ == "__main__":
+    unittest.main()

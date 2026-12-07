@@ -121,19 +121,6 @@ BUILD_SCHEMA = {
 }
 
 
-NO_TESTS = "no-tests"  # the test writer found no criterion a test can check
-
-
-# the test writer may also answer NO_TESTS; the script accepts it only for an all-by-hand ticket
-TESTS_SCHEMA = {
-    **STATUS_SCHEMA,
-    "properties": {
-        **STATUS_SCHEMA["properties"],
-        "status": {"type": "string", "enum": ["done", "question", "blocked", TEST_WRONG, NO_TESTS]},
-    },
-}
-
-
 # the review's findings, one self-contained string each; the script numbers them for the fix agent
 REVIEW_SCHEMA = with_fields(findings={"type": "array", "items": {"type": "string"}})
 

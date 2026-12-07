@@ -13,8 +13,8 @@ from .process import clock
 from .text import elapsed, pr_number, role, usd, who
 from .tickets import BY_YOU
 
-# what a ticket is doing, or waits for, and since when (a clock() time)
-Step = collections.namedtuple("Step", "text since")
+# what a ticket is doing on the board, or waits for, and since when (a clock() time)
+Doing = collections.namedtuple("Doing", "text since")
 
 
 def on_tty(out):
@@ -22,21 +22,21 @@ def on_tty(out):
     return out.isatty() and os.environ.get("TERM", "dumb") != "dumb"
 
 
-def view_lines(agents, steps, waits, now):
-    """One line per ticket: its running Agent, else its Step in `steps`, else what it waits
-    for in the queue in `waits` (both {key: Step}). A key is a ticket number, "night" (the
+def view_lines(agents, current, waits, now):
+    """One line per ticket: its running Agent, else its Doing in `current`, else what it waits
+    for in the queue in `waits` (both {key: Doing}). A key is a ticket number, "night" (the
     review and its fix) or "queue" (the loop between tickets). Tickets in number order, then
     the others. Times in seconds, from clock()."""
-    doing = {**waits, **steps}
+    doing = {**waits, **current}
     for a in sorted(agents, key=lambda a: a.start):
-        doing[a.ticket] = Step(f"{role(a.ticket, a.kind)} agent running", a.start)
+        doing[a.ticket] = Doing(f"{role(a.ticket, a.kind)} agent running", a.start)
     keys = sorted(doing, key=lambda k: (0, k, "") if isinstance(k, int) else (1, 0, k))
     return [f"{who(k)} {doing[k].text} ({elapsed(now - doing[k].since)})" for k in keys]
 
 
 class View:
     """What each ticket is doing now and since when, and the terminal it shows on. A ticket's
-    thread works inside owner(n), so its steps and waits go to that ticket. On a terminal the
+    thread works inside owner(n), so what it is doing and waits for goes to that ticket. On a terminal the
     live view takes the whole screen, under the log lines, and is redrawn in place. Piped to
     a file: plain lines only."""
 
@@ -45,9 +45,9 @@ class View:
         self.fancy = self.live  # a terminal at the start: the summary box at the end
         self.style = style or term_style(os.environ)
         self.lock = threading.Lock()
-        self.steps = {}  # key -> Step
-        self.waits = {}  # ticket number -> Step: ready, but not started yet
-        self.history = {}  # key -> [(step text, seconds)]: its finished steps
+        self.current = {}  # key -> Doing: what it is doing now
+        self.waits = {}  # ticket number -> Doing: ready, but not started yet
+        self.history = {}  # key -> [(text, seconds)]: what it finished
         self.tags = {}  # ticket number -> its labels as the view shows them
         self.started = {}  # key -> clock() its thread started
         self.took = {}  # key -> seconds its thread ran
@@ -55,7 +55,7 @@ class View:
         self.notes = {}  # key -> [(text, warn)]: what happened to it, for the board (#103)
         self.warnings = []  # the night's own warnings, under the board's header
         self.since = clock()  # the view's start, for the night's time
-        self.thread = threading.local()  # .key: whose steps this thread sets
+        self.thread = threading.local()  # .key: whose Doing this thread sets
         self.drawn = []  # the board's rows on the terminal now
         self.full = False  # the board has the terminal's alternate screen
         self.early = []  # lines printed before the board showed: at its top
@@ -63,7 +63,7 @@ class View:
 
     @contextlib.contextmanager
     def owner(self, key):
-        """This thread's steps go to `key` (a ticket number, or "night"); when the block ends,
+        """What this thread does goes to `key` (a ticket number, or "night"); when the block ends,
         so does its line."""
         was = self.key()
         self.thread.key = key
@@ -73,50 +73,50 @@ class View:
             yield
         finally:
             with self.lock:
-                self.steps.pop(key, None)
+                self.current.pop(key, None)
                 self.took[key] = clock() - self.started[key]
             self.thread.key = was
 
     def key(self):
         return getattr(self.thread, "key", "queue")
 
-    def step(self, text):
+    def doing(self, text):
         """This thread's ticket now does `text`; the same text again keeps its time."""
         key = self.key()
         with self.lock:
-            old = self.steps.get(key)
+            old = self.current.get(key)
             if old is None or old.text != text:
                 if old is not None:
                     self.history.setdefault(key, []).append((old.text, clock() - old.since))
-                self.steps[key] = Step(text, clock())
+                self.current[key] = Doing(text, clock())
 
     def done(self):
         with self.lock:
-            self.steps.pop(self.key(), None)
+            self.current.pop(self.key(), None)
 
     @contextlib.contextmanager
     def waiting(self, text):
-        """A wait inside a step, e.g. a GitHub rate limit; after it, the step and its time
+        """A wait inside a Doing, e.g. a GitHub rate limit; after it, the Doing and its time
         come back."""
         key = self.key()
         with self.lock:
-            was = self.steps.get(key)
-            self.steps[key] = Step(text, clock())
+            was = self.current.get(key)
+            self.current[key] = Doing(text, clock())
         try:
             yield
         finally:
             with self.lock:
                 if was:
-                    self.steps[key] = was
+                    self.current[key] = was
                 else:
-                    self.steps.pop(key, None)
+                    self.current.pop(key, None)
 
     def queue(self, waits):
         """The ready tickets not started, {number: text}; one still waiting keeps its time."""
         with self.lock:
             old = self.waits
             self.waits = {
-                n: old[n] if n in old and old[n].text == text else Step(text, clock())
+                n: old[n] if n in old and old[n].text == text else Doing(text, clock())
                 for n, text in waits.items()
             }
 
@@ -139,21 +139,21 @@ class View:
 
     def lines(self, agents):
         with self.lock:
-            return view_lines(agents, self.steps, self.waits, clock())
+            return view_lines(agents, self.current, self.waits, clock())
 
     def board(self, head, snap, results, running, agents, stops, settings=""):  # noqa: PLR0913
         """The live view's state: head is (repo, date, cap, model); snap the night's snapshot
         (or None before it is read); results, running and agents as the Night holds them;
         settings the ones that aren't defaults, as settings_short() gives them."""
         with self.lock:
-            steps, waits = dict(self.steps), dict(self.waits)
+            current, waits = dict(self.current), dict(self.waits)
             history = {k: list(v) for k, v in self.history.items()}
             tags, started, took = dict(self.tags), dict(self.started), dict(self.took)
             costs = dict(self.costs)
             notes = {k: tuple(v) for k, v in self.notes.items()}
             warnings = tuple(self.warnings)
         for a in sorted(agents, key=lambda a: a.start):
-            steps[a.ticket] = Step(f"{role(a.ticket, a.kind)} agent running", a.start)
+            current[a.ticket] = Doing(f"{role(a.ticket, a.kind)} agent running", a.start)
         snap = snap or {}
         night = results.get(NIGHT, {})
         tickets = []
@@ -162,7 +162,7 @@ class View:
             status = r.get("status")
             if status in ("merged", "stopped"):
                 state = status
-            elif n in running or n in steps:
+            elif n in running or n in current:
                 state = "running"
             elif n in waits:
                 state = "waiting"
@@ -176,7 +176,7 @@ class View:
                     r.get("title") or snap.get("titles", {}).get(str(n), ""),
                     state,
                     tags=tuple(tags.get(n, ())),
-                    step=steps.get(n),
+                    doing=current.get(n),
                     done=tuple(history.get(n, ())),
                     wait=waits.get(n),
                     reason=r.get("reason"),
@@ -190,7 +190,7 @@ class View:
                     else None,
                 )
             )
-        others = tuple((k, steps[k]) for k in ("night", "queue") if k in steps)
+        others = tuple((k, current[k]) for k in ("night", "queue") if k in current)
         return Board(
             *head,
             took=clock() - self.since,
@@ -257,7 +257,7 @@ class View:
 SGR = {"bold": "1", "dim": "2", "red": "31", "green": "32", "yellow": "33", "cyan": "36"}
 
 
-SPIN = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"  # a frame per redraw while a step runs
+SPIN = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"  # a frame per redraw while a Doing runs
 
 
 # terminals known to show OSC 8 links, for ticket numbers and a running ticket's PR; elsewhere
@@ -268,13 +268,13 @@ LINK_TERMINALS = {"iTerm.app", "WezTerm", "vscode", "ghostty", "Hyper", "Tabby",
 ESCAPE = re.compile(r"(\x1b\[[0-9;]*m|\x1b\]8;;[^\x1b]*\x1b\\)")  # a colour, or a link's start/end
 
 
-HISTORY = 4  # finished steps a running ticket shows
+HISTORY = 4  # finished Doings a running ticket shows
 
 
 TAGS = {MODEL_SONNET: "sonnet", TESTS_OFF: "tests-off", SOLO: "solo"}
 
 
-SHORT_STEPS = (  # a step's text -> its short name in the view
+SHORT_NAMES = (  # a Doing's text -> its short name in the view
     (re.compile(r"^((ticket|night) )?review agent running$"), "review"),
     (re.compile(r"^(\w+) agent running$"), r"\1"),
     (re.compile(r"^(\w+) agent running \((.*)\)$"), r"\1 \2"),
@@ -288,11 +288,11 @@ SHORT_STEPS = (  # a step's text -> its short name in the view
 
 
 # a ticket in the live view; state: running, waiting, queued, merged, stopped or unfinished.
-# step and wait are Steps, done its finished (text, seconds), started a clock(), took seconds
+# doing and wait are Doings, done its finished (text, seconds), started a clock(), took seconds
 # notes are (text, warn) from View.note; why is a queued ticket's reason it won't run tonight
 Ticket = collections.namedtuple(
     "Ticket",
-    "n title state tags step done wait reason pr started took cost notes why",
+    "n title state tags doing done wait reason pr started took cost notes why",
     defaults=((), None, (), None, None, None, None, None, None, (), None),
 )
 
@@ -406,7 +406,7 @@ def fit(line, width):
 
 
 def timer(seconds):
-    """A step's time: "12s", "3m 05s", "1h 02m"."""
+    """A time on the board: "12s", "3m 05s", "1h 02m"."""
     s = int(max(seconds, 0))
     if s < 60:
         return f"{s}s"
@@ -415,8 +415,8 @@ def timer(seconds):
     return f"{s // 3600}h {s % 3600 // 60:02d}m"
 
 
-def short_step(text):
-    for pattern, name in SHORT_STEPS:
+def short_name(text):
+    for pattern, name in SHORT_NAMES:
         if pattern.search(text):
             return pattern.sub(name, text) if "\\" in name else name
     return text
@@ -455,9 +455,9 @@ def board_head(b, now, st, width=100):
     if b.settings:
         rows.insert(1, st(b.settings, "dim"))
     spin = SPIN[int(now / VIEW_EVERY) % len(SPIN)]
-    for key, step in b.others:
+    for key, doing in b.others:
         rows.append(
-            f"{st(spin, 'cyan')} {st(key, 'bold')}  {step.text}  {st(timer(now - step.since), 'dim')}"
+            f"{st(spin, 'cyan')} {st(key, 'bold')}  {doing.text}  {st(timer(now - doing.since), 'dim')}"
         )
     rows += [st(f"! {w}", "yellow") for w in b.warnings]
     for s in b.stops:
@@ -482,7 +482,7 @@ def note_rows(t, st, width, warn_only=False):
 
 
 def ticket_rows(b, t, now, st, history=True, width=100):
-    """One ticket's block: a line, and for a running one its steps and latest notes, for a
+    """One ticket's block: a line, and for a running one what it does and its latest notes, for a
     stopped one why in full and what happens next, for a queued one why it won't run."""
     num = st.link(f"#{t.n}", f"https://github.com/{b.repo}/issues/{t.n}")
     pr = st.link(f"PR #{pr_number(t.pr)}", t.pr, show_url=True) if t.pr else ""
@@ -498,13 +498,13 @@ def ticket_rows(b, t, now, st, history=True, width=100):
             done = [d for d in t.done if not d[0].startswith("checking the ")][-HISTORY:]
             for text, took in done:
                 rows.append(
-                    f"    {st('✓', 'green')} {short_step(text):<28} {st(timer(took), 'dim')}"
+                    f"    {st('✓', 'green')} {short_name(text):<28} {st(timer(took), 'dim')}"
                 )
-        if t.step:
+        if t.doing:
             spin = SPIN[int(now / VIEW_EVERY) % len(SPIN)]
             rows.append(
-                f"    {st(spin, 'cyan')} {st(f'{short_step(t.step.text):<28}', 'cyan')}"
-                f" {timer(now - t.step.since)}"
+                f"    {st(spin, 'cyan')} {st(f'{short_name(t.doing.text):<28}', 'cyan')}"
+                f" {timer(now - t.doing.since)}"
             )
         return rows + note_rows(t, st, width)
     if t.state == "waiting":
@@ -548,7 +548,7 @@ GROUPS = (("running",), ("waiting", "queued", "unfinished"), ("merged", "stopped
 def board_rows(b, now, st, width, height=None):
     """The live view as rows: the header, then a block per ticket, grouped: running, then
     waiting and queued, then done. Over `height` rows, the running tickets drop their finished
-    steps, then the rows past it are counted."""
+    Doings, then the rows past it are counted."""
 
     def rows(history):
         out = board_head(b, now, st, width)

@@ -7,16 +7,13 @@ from .core import (
     BUILD_SCHEMA,
     IMAGES,
     MAX_BODY,
-    NO_TESTS,
     REVIEW_SCHEMA,
     SPEC_FIELDS,
-    TESTS_SCHEMA,
     TICKET_FIELDS,
     handoff,
 )
 from .errors import TicketStop
 from .issues import (
-    all_by_hand,
     body_hash,
     is_notes,
     merged_comment,
@@ -35,6 +32,7 @@ from .protected_lines import TEST_PATH, added_lines, protected_md
 from .report import findings_md, numbered
 from .settings import setup_text, ticket_cfg, ticket_setup, unknown_labels
 from .stale_docs import stale_docs
+from .steps import test_writer
 from .text import cut
 from .tickets import BY_YOU
 from .view import TAGS
@@ -44,7 +42,7 @@ from .worktrees import copy_env_files, head, open_worktree, repo_top
 class BuildMixin:
     """Building one ticket: its worktree, the test writer, the implementer, the ticket review, and its PR body."""
 
-    def build_ticket(self, issue):  # noqa: C901, PLR0912, PLR0915
+    def build_ticket(self, issue):  # noqa: C901, PLR0915
         n = issue["number"]
         slug = re.sub(r"[^a-z0-9]+", "-", issue["title"].lower()).strip("-")[:40]
         branch = f"ticket/{n}-{slug}"
@@ -53,7 +51,7 @@ class BuildMixin:
         setup = ticket_setup(cfg, issue["labels"])
         # recorded before it's assigned: a crash in between leaves a trace a resumed night clears
         self.tickets.start(n, title=issue["title"], branch=branch, setup=setup)
-        self.view.step("setting up its worktree")
+        self.view.doing("setting up its worktree")
         self.github.gh("issue", "edit", str(n), "--add-assignee", "@me")
         run("git", "fetch", "origin", self.base)
         open_worktree(wt, self.state / "wt", "-B", branch, f"origin/{self.base}")
@@ -74,23 +72,12 @@ class BuildMixin:
         start = head(wt)
         if setup["tests"]:
             # 1. a test writer commits failing acceptance tests from the ticket alone (no code yet)
-            out, problem = self.role(
-                "tests", n, wt, f"/night-flow:tests {n}", schema=TESTS_SCHEMA, cfg=cfg
-            )
+            out, problem = self.run_step(test_writer, n, wt, cfg=cfg)
             if problem:
                 return self.skip(n, problem)
-            if out["status"] == NO_TESTS:
-                # nothing a test can check: the builder still runs, as with tests-off, but only
-                # when the ticket itself marks every criterion by hand; else it's a real blocker
-                if not all_by_hand((wt / handoff("ticket")).read_text()):
-                    return self.skip(
-                        n,
-                        Reason(
-                            "question",
-                            "test writer says blocked: it found nothing to test, but not every "
-                            f"acceptance criterion is marked by hand: {out['message']}",
-                        ),
-                    )
+            if out["status"] == test_writer.NO_TESTS:
+                # nothing a test can check, and the ticket marks every criterion by hand (its
+                # verify checked): the builder still runs, as with tests-off
                 self.note(f"#{n} no automated tests: criteria are by hand")
                 self.record(n, noTests=True)
                 (wt / handoff("no-test-writer")).write_text(
@@ -225,7 +212,7 @@ class BuildMixin:
         copy_env_files(repo_top(), wt)
         if not self.cfg["setup"]:
             return None
-        self.view.step("running setup")
+        self.view.doing("running setup")
         setup = self.cfg["setup"]
         code, output = run_command(setup, wt, self.env(wt, setup=True), stopping=self.halted)
         if code is None:  # it may hang on this ticket only: the night goes on (#223)
