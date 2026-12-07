@@ -4,7 +4,6 @@ import json
 import threading
 
 from .core import NIGHT, write_json
-from .kinds import stop_kind
 
 BY_YOU = "stopped by you"  # the reason Ctrl+C gives each ticket in flight
 
@@ -26,7 +25,7 @@ class Tickets:
 
     @classmethod
     def read(cls, path, lock=None):
-        """A night's results.json; a night from before kinds or this class reads the same."""
+        """A night's results.json."""
         return cls(json.loads(path.read_text()) if path.exists() else {}, path, lock)
 
     def _save(self):
@@ -62,7 +61,7 @@ class Tickets:
 
     def stopped(self, n, reason, kind=None):
         """It stops with `reason` (a Reason: its kind goes beside it)."""
-        kind = kind or getattr(reason, "kind", None) or stop_kind(reason)
+        kind = kind or getattr(reason, "kind", "stop")
         return self._move(n, lambda e: not final(e), status="stopped", reason=reason, kind=kind)
 
     def stopped_by_you(self, n):

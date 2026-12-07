@@ -3,10 +3,10 @@
 Every stop, finding and failed run of the night is a **lesson**. Turn each into a proposed change to this repo's agent **environment** (its checks, rules and docs), so tomorrow's agents don't repeat the mistake. You propose; you change nothing, file nothing. Your brief gives the state folder, the night's report, and what the owner found this morning.
 
 1. **Read the lessons**, in the state folder:
-   - stops: each stopped ticket's `reason` and its `kind` in `results.json`, and `_night.stops` with their kinds in `_night.kinds`. A kind is a short tag (`ci`, `gate`, `rebase`, `tests-changed`, `test-wrong`, `closed`, `changed-by-person`, …), the same as the report's Gaps use; sort by it, not by the reason's words. A night from before kinds has none: read the reason's words instead;
+   - stops: each stopped ticket's `reason` and its `kind` in `results.json`, and `_night.stops` with their kinds in `_night.kinds`. A kind is a short tag (`ci`, `gate`, `rebase`, `tests-changed`, `test-wrong`, `closed`, `changed-by-person`, …), the same as the report's Gaps use; sort by it, not by the reason's words;
    - ticket reviews: each ticket's `review` (the findings its fix try had to fix) and `reviewAfterFix` (those that still stopped it);
    - the night review: the findings in `review.md`, and in `fix.json` which ones its fix left and why;
-   - red gates and CI: the `night.log` lines tagged `[gate]`, `[ci]` and `[rebase]` after the time (`22:05:00 [ci] #3 CI red …`). A night from before tags has none: the `gate ... failed`, `CI red` and `rebase conflict` lines;
+   - red gates and CI: the `night.log` lines tagged `[gate]`, `[ci]` and `[rebase]` after the time (`22:05:00 [ci] #3 CI red …`);
    - runs: in `runs/*.json`, an `is_error`, the `permission_denials`, and a `total_cost_usd` or `num_turns` far above the night's others. A run's transcript is `~/.claude/projects/*/<session_id>.jsonl`, if it is still on this machine: read it only for a run that holds a lesson;
    - what the owner found or asked about this morning.
 

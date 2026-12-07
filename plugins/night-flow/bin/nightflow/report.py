@@ -10,10 +10,6 @@ from .tickets import BY_YOU
 
 def no_ci_text(no_ci):
     """A ticket whose PR got no CI, for the report: what ran here instead."""
-    if isinstance(no_ci, int):  # a night from before 0.4.10: how many gates ran
-        if no_ci:
-            return f" — no CI checks ran on its PR: {no_ci} gate(s) ran here instead"
-        return " — no CI checks ran on its PR and no gates are set"
     if not no_ci.get("ran"):
         return " — no CI checks ran on its PR and no test command was found"
     ran = ", ".join(f"`{c}`" for c in no_ci["ran"])

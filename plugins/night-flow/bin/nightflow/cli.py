@@ -174,8 +174,6 @@ def main(argv):
 def start_args(args):
     """`night-flow start [--cap N] [--resume]`: (N or None, resume). Exit on anything else."""
     args, resume = list(args), "--resume" in args
-    if "--new" in args:  # before 0.4.20 a cut-off night was continued unless --new
-        sys.exit("night-flow: every start is a new night now; `--resume` continues a cut-off one")
     if resume:
         args.remove("--resume")
     if not args:

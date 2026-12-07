@@ -1643,9 +1643,6 @@ class Cap(unittest.TestCase):
             night.assert_called_with(cap=2, resume=True)
             nf.main(["night-flow", "start", "--resume"])
             night.assert_called_with(cap=None, resume=True)
-            with self.assertRaises(SystemExit) as e:  # every start is a new night now
-                nf.main(["night-flow", "start", "--new"])
-            self.assertIn("--resume", str(e.exception.code))
             for bad in (["--cap"], ["--cap", "0"], ["--cap", "x"], ["--cap", "²"], ["--cop", "3"]):
                 with self.assertRaises(SystemExit):
                     nf.main(["night-flow", "start", *bad])
@@ -3632,46 +3629,47 @@ class Kinds(unittest.TestCase):
         )
 
 
-class MixedNight(unittest.TestCase):
-    """#141: a night with tagged lines and kinds, and lines and reasons from before them."""
+class OldNight(unittest.TestCase):
+    """#200: a night from before kinds (0.4.18) still loads and renders; what it stopped on
+    files under the catch-all "stop", and its untagged log lines are no gap."""
 
-    def test_tagged_and_untagged_lines_give_one_gap_list(self):
+    def test_a_night_without_kinds_renders_with_its_stops_under_stop(self):
         state = night_state(
             {
-                "_night": {
-                    "pid": 0,
-                    "stops": ["a wording the old tables never saw"],
-                    "kinds": {"a wording the old tables never saw": "usage"},
-                },
+                "_night": {"pid": 0, "stops": ["usage limit, reset time unknown"]},
                 "1": {"title": "a", "status": "stopped", "reason": "CI still red after 2 tries"},
-                "2": {
-                    "title": "b",
-                    "status": "stopped",
-                    "reason": "CI red (test); the fix agent changed the acceptance tests: t.js",
-                    "kind": "tests-changed",
-                },
+                "2": {"title": "b", "status": "merged", "pr": "https://github.com/o/r/pull/2"},
             },
             log=[
-                "22:00:00 #1 CI red (test), fix try 1/2",  # an older night's line
-                "22:01:00 [gate] #2 the gate failed, reworded entirely",
-                "22:02:00 [tests-changed] TICKET STOPPED: #2 CI red (test); the fix agent …",
-                "22:03:00 [config] #2 ignoring unknown label(s): x",
-                "22:04:00 [usage] NIGHT STOPPED: a wording the old tables never saw",
+                "22:00:00 #1 CI red (test), fix try 1/2",
+                "22:01:00 TICKET STOPPED: #1 CI still red after 2 tries",
+                "22:02:00 NIGHT STOPPED: usage limit, reset time unknown",
             ],
+            snapshot={"tickets": [1, 2]},
         )
         found = nf.gaps(nf.read_night(state))
-        self.assertEqual(list(found), ["usage", "ci", "gate", "tests-changed", "config"])
-        self.assertEqual(len(found["ci"]), 2)  # #1's stop by its words, and its old log line
-        self.assertEqual(
-            found["gate"], ["#2 the gate failed, reworded entirely (night.log 22:01:00)"]
-        )
-        self.assertEqual(len(found["tests-changed"]), 1)  # the stop line isn't counted twice
+        self.assertEqual(list(found), ["stop"])
+        self.assertEqual(len(found["stop"]), 2)  # the night's stop and #1's; no log line
+        report = nf.render_report(state)
+        self.assertIn("CI still red after 2 tries", report)
+        page = nf.render_html(state)
+        self.assertIn("<h2>Gaps</h2>", page)
+        self.assertIn(html.escape(nf.GAPS["stop"].what), page)
+
+    def test_a_plain_text_stop_files_under_stop(self):
+        self.assertEqual(nf.reason_of(nf.TicketStop("boom")).kind, "stop")
+        t = nf.Tickets({"4": {"status": "running"}})
+        t.stopped(4, "boom")
+        self.assertEqual(t.data["4"]["kind"], "stop")
+
+
+class KindGaps(unittest.TestCase):
+    """Every kind the script gives has its gap."""
 
     def test_every_kind_the_script_gives_has_a_gap_entry(self):
         source = "".join(p.read_text() for p in (HERE / "nightflow").glob("*.py"))
         given = set(re.findall(r'Reason\(\s*"([\w-]+)"', source))
         given |= set(re.findall(r'kind="([\w-]+)"', source))
-        given |= {k for _, k in nf.STOP_KINDS + nf.LOG_KINDS}
         self.assertGreater(len(given), 20)
         self.assertEqual(given - set(nf.GAPS), set())
         for kind in ("closed", "test-wrong", "changed-by-person", "tests-changed"):
@@ -3716,30 +3714,31 @@ class Gaps(unittest.TestCase):
             {
                 "_night": {"pid": 0, "notReady": {"4": "blocked by #9", "5": "blocked by #2"}},
                 "1": {"title": "a", "status": "merged", "pr": self.PR + "5"},
-                "2": {"title": "b", "status": "stopped", "reason": question},
+                "2": {"title": "b", "status": "stopped", "reason": question, "kind": "question"},
                 "3": {
                     "title": "c",
                     "status": "stopped",
                     "pr": self.PR + "7",
                     "reason": f"{self.PR}7 not merged: checks green, merge state BLOCKED, "
                     "nothing changed for 12 min",
+                    "kind": "unmerged",
                 },
             },
             log=[
                 "22:00:00 start #1 a [default]",
                 "22:00:00 start #2 b [lane:x]",
-                "22:00:05 #1 ignoring unknown label(s): night-flow:fast",
-                "22:01:00 GitHub rate limit, retrying at 22:30",
-                f"22:02:00 {self.PR}5 CI red (test), re-running once",
-                "22:03:00 #1 CI red (test), fix try 1/2",
-                "22:04:00 #1 PR conflicts with night/2026-12-06, rebasing",
-                "22:04:01 #1 rebase conflict, rebase agent try 1/2",
-                "22:05:00 TICKET STOPPED: #2 " + question,
-                f"22:06:00 {self.PR}5 merge refused: Required status check is expected",
+                "22:00:05 [config] #1 ignoring unknown label(s): night-flow:fast",
+                "22:01:00 [github] GitHub rate limit, retrying at 22:30",
+                f"22:02:00 [ci] {self.PR}5 CI red (test), re-running once",
+                "22:03:00 [ci] #1 CI red (test), fix try 1/2",
+                "22:04:00 [rebase] #1 PR conflicts with night/2026-12-06, rebasing",
+                "22:04:01 [rebase] #1 rebase conflict, rebase agent try 1/2",
+                "22:05:00 [question] TICKET STOPPED: #2 " + question,
+                f"22:06:00 [unmerged] {self.PR}5 merge refused: Required status check is expected",
                 "22:07:00 #1 merged",
                 "22:08:00 start #3 c [default]",
-                "22:09:00 #3 build: usage limit, retrying at 05:00; no new ticket starts before",
-                "22:20:00 TICKET STOPPED: #3 " + self.PR + "7 not merged",
+                "22:09:00 [usage] #3 build: usage limit, retrying at 05:00; no new ticket starts before",
+                "22:20:00 [unmerged] TICKET STOPPED: #3 " + self.PR + "7 not merged",
             ],
             runs={
                 "2-build-220500.json": {
@@ -3788,34 +3787,15 @@ class Gaps(unittest.TestCase):
         self.assertNotIn("#5", never)  # its blocker #2 stopped tonight: that gap covers it
         self.assertIn("## Not started (2)\n- #4 (blocked by #9), #5 (blocked by #2)", report)
 
-    def test_a_stop_is_sorted_by_the_scripts_words_not_the_agents_message(self):
-        kinds = {
-            "agent says blocked: it made no commits after a rebase": "question",
-            "test writer reported done but committed no tests": "no-change",
-            "#5 error: boom": "crash",
-            "unexpected error: x (traceback in night.log)": "crash",
-            "#5 setup failed: npm ci": "setup",
-            "build agent run hit maxBudgetUsd ($5)": "budget",
-            "rebase conflict; the rebase agent says blocked: x": "rebase",
-            "CI still red after 2 fix tries (test): pr": "ci",
-            "gate `npm run lint` failed after 2 fix tries: x": "gate",
-            "the ticket review's findings still stand after a fix try: 1. x": "review",
-            "timed out after 60 min waiting for CI on pr": "slow-ci",
-            "the issue text changed after the night started; review it again": "edited",
-            "https://x/pull/1 was closed without merging": "stop",
-        }
-        for reason, kind in kinds.items():
-            self.assertEqual(nf.stop_kind(reason), kind, reason)
-
     def test_stopped_by_you_is_no_gap_and_a_night_stop_counts_once(self):
         reason = "#2 error: boom"
         state = night_state(
             {
-                "_night": {"stops": [reason]},
+                "_night": {"stops": [reason], "kinds": {reason: "crash"}},
                 "1": {"title": "a", "status": "stopped", "reason": "stopped by you"},
                 "2": {"title": "b", "status": "stopped", "reason": reason},
             },
-            log=["22:00:00 NIGHT STOPPED: " + reason],
+            log=["22:00:00 [crash] NIGHT STOPPED: " + reason],
         )
         found = gaps_of(nf.render_report(state))
         self.assertEqual(list(found), ["An unexpected error stopped the night"])
@@ -3865,7 +3845,7 @@ class Gaps(unittest.TestCase):
         self.assertNotIn("#1", outlier)
 
     def test_more_than_ten_lines_of_evidence_are_counted(self):
-        log = [f"22:00:{i:02} GitHub rate limit, retrying at 22:30" for i in range(13)]
+        log = [f"22:00:{i:02} [github] GitHub rate limit, retrying at 22:30" for i in range(13)]
         found = gaps_of(nf.render_report(night_state({}, log=log)))
         text = found["GitHub's rate limit or errors stopped or slowed the night"]
         self.assertEqual(text.count("\n- GitHub rate limit"), 10)
@@ -3893,16 +3873,16 @@ class Gaps(unittest.TestCase):
         reason = "#2 error: gh pr view 9 failed: API rate limit exceeded for user"
         state = night_state(
             {
-                "_night": {"stops": [reason]},
+                "_night": {"stops": [reason], "kinds": {reason: "github"}},
                 "2": {"title": "b", "status": "stopped", "reason": reason},
                 "3": {"title": "c", "status": "merged", "cost": None},
             },
             log=[
-                "22:00:00 night review: usage limit, retrying at 05:00; no new ticket starts before",
-                "22:01:00 gh issue comment 2 failed: HTTP 502",
-                "22:02:00 gh pr view 9 failed (connection reset",
+                "22:00:00 [usage] night review: usage limit, retrying at 05:00; no new ticket starts before",
+                "22:01:00 [github] gh issue comment 2 failed: HTTP 502",
+                "22:02:00 [github] gh pr view 9 failed (connection reset",
                 "by peer), trying again in 5 s",
-                "22:03:00 NIGHT STOPPED: " + reason,
+                "22:03:00 [github] NIGHT STOPPED: " + reason,
             ],
             runs={"3-build-220000.json": {"total_cost_usd": None}},
         )
@@ -4136,7 +4116,7 @@ class StuckPr(unittest.TestCase):
         self.assertEqual(gh.call_count, 1)
         self.assertEqual(lines, [f"{self.PR} merge refused: Required approving review"])
         self.assertLess(end, 5 * nf.POLL)  # no 12-minute wait
-        self.assertEqual(nf.stop_kind(result[1]), "unmerged")
+        self.assertEqual(result[1].kind, "unmerged")
 
     def test_a_branch_that_keeps_moving_under_the_merge_stops_after_the_stall_limit(self):
         result, lines, gh, end = self.wait(refuse=self.MOVED)
@@ -5153,15 +5133,11 @@ class FreshRepo(RepoAndHome):
         state = night_state(
             {
                 "1": {"title": "a", "status": "merged", "pr": self.PR, "noCi": ran},
-                "2": {"title": "b", "status": "merged", "pr": self.PR, "noCi": 2},  # 0.4.9
-                "3": {"title": "c", "status": "merged", "pr": self.PR, "noCi": 0},  # 0.4.9
             },
-            snapshot={"tickets": [1, 2, 3]},
+            snapshot={"tickets": [1]},
         )
         report = nf.render_report(state)
         self.assertIn("no CI checks ran on its PR: `npm test` (package.json) ran here", report)
-        self.assertIn("no CI checks ran on its PR: 2 gate(s) ran here instead", report)
-        self.assertIn("no CI checks ran on its PR and no gates are set", report)
 
 
 class NeverUntested(GhClock):
@@ -5207,7 +5183,7 @@ class NeverUntested(GhClock):
         result = self.n.without_ci(1, self.wt, self.PR, sha, {})
         self.assertEqual(result[0], "stop")
         self.assertTrue(result[1].startswith("no CI and no test command: won't merge untested"))
-        self.assertEqual(nf.stop_kind(result[1]), "no-ci")
+        self.assertEqual(result[1].kind, "no-ci")
         self.assertFalse((self.dir / "calls").exists())  # no merge, no GitHub call at all
         self.n.fix.assert_not_called()
 
