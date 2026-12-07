@@ -328,22 +328,34 @@ def stop_lines(repo, base, tag, default, github=PLAIN, run_cmd=None):
     return out
 
 
-def no_ci_lines(workflows, cfg, tests):
-    """(stop, warning) for a repo with no GitHub Actions workflow: `tests` is (commands,
-    where from) of what would run here instead. Both None when the repo has CI."""
+NO_WORKFLOW = "no CI in this repo (no GitHub Actions workflow)"
+
+
+def no_ci_lines(workflows, cfg, tests, why=NO_WORKFLOW):
+    """(stop, warning) for a repo with no CI on night PRs, `why` (#222): `tests` is
+    (commands, where from) of what would run here instead. Both None when the repo has CI."""
     if workflows or cfg["requiredChecks"]:
         return None, None
     cmds, source = tests
     if not cmds:  # every ticket would stop at its merge: none would land (#107)
         return (
-            "no CI in this repo (no GitHub Actions workflow) and no test command found, so no "
-            "PR would merge: night-flow never merges untested code. Set one with "
-            "`night-flow config set gates '[\"<test command>\"]'`"
+            f"{why} and no test command found, so no PR would merge: night-flow never merges "
+            "untested code. Set one with `night-flow config set gates '[\"<test command>\"]'`"
         ), None
-    return None, (
-        "no CI in this repo (no GitHub Actions workflow): a PR merges after "
-        f"{', '.join(cmds)} ({source}) passes here"
-    )
+    return None, f"{why}: a PR merges after {', '.join(cmds)} ({source}) passes here"
+
+
+def night_pr_ci(workflows, base, default, run_cmd):
+    """(workflows that count, why there is no CI): a repo whose workflows on `default` all
+    skip pull requests into `base` has no CI on night PRs, like a repo with none (#222).
+    Workflows that can't be read count."""
+    texts = workflow_texts(f"origin/{default}", run_cmd) if workflows else []
+    if texts and not runs_on_night_prs(texts, base):
+        return 0, (
+            f"no CI on night PRs (no workflow on {default} runs on pull requests into "
+            "night/**; add `night/**` to your CI's pull_request branches to have it check them)"
+        )
+    return workflows, NO_WORKFLOW
 
 
 Preflight = collections.namedtuple("Preflight", "stops warnings workflows no_ci machine")
@@ -359,11 +371,11 @@ def run_preflight(repo, day, default, cfg, methods, top, home, github=PLAIN, run
     stops = stop_lines(repo, base, f"night-start-{day}", default, github, run_cmd)
     if GH_SIGNED_OUT in stops:  # every check below asks GitHub
         return Preflight(stops, [], 0, None, [])
-    workflows = ci_workflows(repo, github)
-    stop, no_ci = no_ci_lines(workflows, cfg, local_tests(cfg, top))
-    stops += [stop] if stop else []
     try_run("git", "fetch", "origin")  # the default branch and the earlier night branches
-    warnings = warning_lines(base, default, workflows, run_cmd)
+    workflows, why = night_pr_ci(ci_workflows(repo, github), base, default, run_cmd)
+    stop, no_ci = no_ci_lines(workflows, cfg, local_tests(cfg, top), why)
+    stops += [stop] if stop else []
+    warnings = warning_lines(run_cmd)
     warnings += unmerged_nights(default, base, github, run_cmd)
     warnings += [no_ci] if no_ci else []
     if methods[0] != "rebase":
@@ -425,20 +437,11 @@ def night_labels(github, label):
     )
 
 
-def warning_lines(base, default, workflows, run_cmd, platform=sys.platform, which=shutil.which):
+def warning_lines(run_cmd, platform=sys.platform, which=shutil.which):
     """What might hurt the night, one line each; it still runs."""
     out = []
     if os.environ.get("ANTHROPIC_API_KEY"):
         out.append("ANTHROPIC_API_KEY is set; claude -p will bill the API, not your subscription")
-    if workflows:
-        texts = workflow_texts(f"origin/{default}", run_cmd)
-        if texts and not runs_on_night_prs(texts, base):
-            out.append(
-                "no workflow on "
-                f"{default} runs on pull requests into night/**: each PR waits "
-                "for checks that never come, then runs the tests here. Add `night/**` to your "
-                "CI's pull_request branches"
-            )
     problem = awake_problem(platform, which)
     if problem:
         out.append(problem)

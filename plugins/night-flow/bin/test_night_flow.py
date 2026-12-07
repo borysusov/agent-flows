@@ -6729,8 +6729,21 @@ class PreFlight(unittest.TestCase):
             n.preflight()
         self.assertEqual(len(n.warned), 3, n.warned)
         self.assertIn("ANTHROPIC_API_KEY is set", n.warned[0])
-        self.assertIn("no workflow on main runs on pull requests into night/**", n.warned[1])
-        self.assertIn("nothing keeps this machine awake", n.warned[2])
+        self.assertIn("nothing keeps this machine awake", n.warned[1])
+        self.assertIn("no workflow on main runs on pull requests into night/**", n.warned[2])
+
+    MAIN_ONLY = "on:\n  pull_request:\n    branches: [main]\n"
+
+    def test_ci_only_on_prs_into_main_takes_the_no_ci_path(self):
+        # #222: a workflow exists, but none runs on a PR into night/**: the tests here decide
+        n = self.night()
+        with patch_all("workflow_texts", lambda ref, show: [self.MAIN_ONLY]):
+            n.preflight()
+        self.assertFalse(n.ci)
+        self.assertEqual(n.no_ci_wait, nf.NO_CI_QUICK)
+        (line,) = [x for x in n.warned if "night/**" in x]
+        self.assertIn("no workflow on main runs on pull requests into night/**", line)
+        self.assertIn("a PR merges after true (gates) passes here", line)
 
     def test_which_workflows_run_on_a_night_pr(self):
         base = "night/2026-12-06"
@@ -6900,6 +6913,19 @@ class PreFlight(unittest.TestCase):
                     assigned = [x for x in started if "assigned to x" in x]
                     self.assertEqual(assigned, ["WARNING: #4 won't start: assigned to x"])
 
+    def test_check_and_start_stop_when_ci_skips_night_prs_and_nothing_runs_here(self):
+        # #222: CI only on PRs into main, no gates, no test command: no PR could merge
+        case = self.same_repo({}, [], False)
+        main_only = "on:\n  pull_request:\n    branches: [main]\n"
+        with patch_all("workflow_texts", lambda ref, show: [main_only]):
+            checked = self.check_lines(*case)
+            started, went_on = self.start_lines(*case)
+        self.assertFalse(went_on)
+        self.assertEqual(sorted(checked), sorted(started))
+        (stop,) = [x for x in checked if x.startswith("STOP: ")]
+        self.assertIn("no workflow on master runs on pull requests into night/**", stop)
+        self.assertIn("no test command found", stop)
+
     def test_check_and_start_warn_once_about_a_taken_fixed_e2e_port(self):
         # #226: the owner sees it before the night; a ticket that starts while it's taken stops
         server = socket.socket()
@@ -7020,7 +7046,7 @@ class PreFlight(unittest.TestCase):
         self.assertIsNone(nf.laptop_problem("darwin", pmset("Now drawing from 'AC Power'")))
         self.assertIsNone(nf.laptop_problem("linux", pmset(laptop)))
         self.assertIsNone(nf.laptop_problem("darwin", signed_in))  # pmset failed: no guess
-        lines = nf.warning_lines("night/x", "main", 0, pmset(laptop), "darwin", lambda c: "/x")
+        lines = nf.warning_lines(pmset(laptop), "darwin", lambda c: "/x")
         self.assertTrue(any("keep the lid open" in line for line in lines))
 
     def test_no_keep_awake_warns(self):
