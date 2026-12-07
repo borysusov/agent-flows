@@ -35,6 +35,16 @@ class TestWriterVerify(unittest.TestCase):
         self.assertEqual(problem.kind, "no-change")
         self.assertEqual(str(problem), "the test writer said done but made no commits")
 
+    def test_changes_left_uncommitted_are_a_no_change_problem_whatever_it_answers(self):
+        self.ticket(BY_HAND)
+        commit(self.wt, {"test/sum.test.js": "it('sums')\n"}, "test: acceptance tests")
+        (self.wt / "app.js").write_text("x = 9\n")
+        for status in ("done", test_writer.NO_TESTS):
+            problem = test_writer.verify(self.wt, self.before, {"status": status, "message": ""})
+            self.assertEqual(problem.kind, "no-change")
+            self.assertIn("the test writer left changes it didn't commit", str(problem))
+            self.assertIn("app.js", str(problem))
+
     def test_no_tests_on_a_ticket_checked_all_by_hand_is_no_problem(self):
         self.ticket(BY_HAND)
         answer = {"status": test_writer.NO_TESTS, "message": "every criterion is by hand"}
