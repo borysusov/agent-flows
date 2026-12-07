@@ -255,7 +255,7 @@ class EndMixin:
             # a night that spans specs is rare, and the review reads every ticket anyway
             for spec in sorted({parent_number(t) for t in tickets} - {None})[:1]:
                 self.write_spec(wt, spec)
-            # the review runs the tests, so it needs the project's dependencies
+            # the review runs the fast checks (lint, types, unit tests), so it needs the project's dependencies
             setup_error = self.run_setup(wt)
             note = ""
             if setup_error:

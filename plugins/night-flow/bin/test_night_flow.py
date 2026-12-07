@@ -1600,6 +1600,61 @@ class SharedRules(unittest.TestCase):
                 self.assertNotIn(repeated, text, f"{name}: {repeated}")
 
 
+class FastChecksOnly(unittest.TestCase):
+    """#289: CI is the judge. Every night agent runs fast checks only; none is asked to run
+    e2e or the full suite, and the test writer only writes its tests."""
+
+    SKILLS = ("tests", "ticket", "fix", "review", "ticket-review", "morning")
+    FULL = re.compile(r"full (test )?suite|run the suite|run (the )?e2e", re.I)
+
+    def ship_prompts(self):
+        """The CI-fix and rebase agents' prompts, as night-flow's ship step writes them."""
+        n = fix_night()
+        n.view = nf.View(live=False)
+        n.view.thread = mock.Mock()
+        n.role = mock.Mock(return_value=nf.Outcome({"status": "done"}, None))
+        wt = Path(tempfile.mkdtemp())
+        n.fix(1, wt, "CI is red.", {}, "CI red (e2e)", "ci")
+        rebased = iter([1, 0, 0])  # the rebase conflicts, the abort, then HEAD is on the base
+
+        def git(*args, **kw):
+            return subprocess.CompletedProcess(args, next(rebased), "", "")
+
+        with patch_all("run", mock.Mock(return_value="")), patch_all("try_run", git):
+            self.assertIsNone(n.rebase(1, wt, "ticket/1-x", {}))
+        self.assertEqual([c.args[0] for c in n.role.call_args_list], ["fix", "rebase"])
+        return [c.args[3] for c in n.role.call_args_list]
+
+    def agent_texts(self):
+        n = build(reviews=(["a.js:1 (spec): x"], []))
+        r = ReviewFix()
+        review = r.review(list(r.FINDINGS), fix_review=False)
+        prompts = [c.args[2] for c in n.claude.call_args_list] + review.prompts
+        skills = [(HERE.parent / "skills" / s / "SKILL.md").read_text() for s in self.SKILLS]
+        return prompts, prompts + self.ship_prompts() + skills
+
+    def test_every_agent_prompt_carries_the_rule(self):
+        rule = "Run fast checks only (lint, types, the unit tests for the files you touched)"
+        self.assertIn(rule, nf.NIGHT_RULES)
+        self.assertIn("CI runs e2e and the full suite", nf.NIGHT_RULES)
+        prompts, _ = self.agent_texts()
+        self.assertEqual(len(prompts), 7)  # tests, build, review, fix, review; night review, fix
+        for prompt in prompts:
+            self.assertEqual(prompt.count(rule), 1, prompt)
+
+    def test_no_agent_is_asked_to_run_e2e_or_the_full_suite(self):
+        _, texts = self.agent_texts()
+        for text in texts:
+            for sentence in re.split(r"(?<=[.;:])\s+", bare(text)):
+                if self.FULL.search(sentence):
+                    self.assertIn("CI run", sentence, sentence)  # only CI runs them
+
+    def test_the_test_writer_only_writes_its_tests(self):
+        text = (HERE.parent / "skills" / "tests" / "SKILL.md").read_text()
+        self.assertIn("Don't run, fix or judge them", text)
+        self.assertNotRegex(text, r"(?i)\brun the (suite|tests)\b")
+
+
 class PartialTicket(unittest.TestCase):
     """#251: the build agent marks a ticket partial; its PR closes nothing, its issue stays
     open after the merge, and the report says why."""

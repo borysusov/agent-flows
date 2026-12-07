@@ -36,6 +36,9 @@ GitHub.
 night-flow claims issues, writes `Closes` and its own attribution line, and publishes, so \
 skip the repo's PR procedure (assets branches, PR monitors, claiming, attribution lines): \
 your PR text ends with your own last line of content.
+- Run fast checks only (lint, types, the unit tests for the files you touched). CI runs e2e and \
+the full suite on the PR and is the judge: never run them yourself, and start no server for \
+them (tickets run at once, and their servers would fight over ports).
 - Checks listed after these rules as failing in the default branch's last CI run (also in \
 `.night-flow/already-failing.md`) already failed before tonight. Those failures aren't yours: don't fix them, don't stop on them, and \
 don't count them as findings; name them as already failing where you give the test results.

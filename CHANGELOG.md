@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.8.1
+
+- CI is the judge: every night agent runs fast checks only (lint, types, the unit tests for the files it touched), a rule all agents now share. No prompt or skill asks for e2e or the full suite any more, and the test writer only writes its tests: it doesn't run, fix or judge them (#289).
+
 ## 0.8.0
 
 Sums up 0.7.1–0.7.25; each line's details are in its own entry below.
