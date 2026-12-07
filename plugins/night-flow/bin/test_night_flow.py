@@ -1774,6 +1774,18 @@ class LaptopConfig(unittest.TestCase):
         self.assertIn('requiredChecks  ["test"]  (ruleset)', out)
         self.assertIn('setup           "npm ci"  (package-lock.json)', out)
 
+    def test_a_requirements_repo_whose_tests_run_with_pytest_gets_pytest_in_its_venv(self):
+        # #224: requirements.txt often leaves pytest out, so the baseline failed at start
+        (self.top / "requirements.txt").write_text("requests\n")
+        (self.top / "pytest.ini").write_text("[pytest]\n")
+        (self.top / "tests").mkdir()
+        out = self.config("config")
+        self.assertIn(
+            'setup           "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt '
+            'pytest"  (requirements.txt)',
+            out,
+        )
+
     def config(self, *args, rules=("test",)):
         """`night-flow <args>` on the fake repo and home, GitHub's ruleset requiring `rules`;
         return what it prints."""
