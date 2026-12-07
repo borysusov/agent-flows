@@ -82,9 +82,9 @@ class AgentsMixin:
             return self.paused_until is not None and now() < self.paused_until
 
     def env(self, wt, setup=False):
-        """What a command in the worktree `wt` runs with: its own venv (#116), and a free port
-        of its own in each `portEnv` variable (#130), one per variable (#184), the same for
-        every run there."""
+        """What a command or agent run in the worktree `wt` runs with: its own venv (#116), a
+        free port of its own in each `portEnv` variable (#130), one per variable (#184), the
+        same for every run there, and CI=1, so test tools skip watch modes and prompts (#223)."""
         with PORT_LOCK:
             ports = self.__dict__.setdefault("ports", {})
             taken = self.__dict__.setdefault("ports_taken", set())
@@ -93,7 +93,7 @@ class AgentsMixin:
             if name not in mine:
                 mine[name] = str(free_port(taken))
         own = {name: mine[name] for name in self.cfg["portEnv"]}
-        return {**(setup_env(wt) if setup else worktree_env(wt)), **own}
+        return {**(setup_env(wt) if setup else worktree_env(wt)), **own, "CI": "1"}
 
     def agent_run(self, n, kind, wt, cmd):
         """Run one claude -p; save its output under runs/."""

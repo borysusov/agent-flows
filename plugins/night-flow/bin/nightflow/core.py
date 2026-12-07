@@ -1,6 +1,7 @@
 """Settings defaults, limits, schemas, the handoff files, and the low-level helpers every module uses: running commands, the clock, stop reasons."""
 
 import collections
+import contextlib
 import datetime
 import json
 import os
@@ -375,6 +376,57 @@ def _exec(cmd, cwd, shell, env=None):
     if r.returncode in (-signal.SIGINT, 128 + signal.SIGINT):
         raise Stopped  # Ctrl+C reached this command too: not a failure of the ticket
     return r
+
+
+COMMAND_LIMIT = 30 * 60  # a gate, setup or test command is stopped after this (#223)
+
+
+def run_command(cmd, cwd, env=None, limit=None, stopping=lambda: False):
+    """Run the shell command `cmd` (a gate, setup or test command from the config) in `cwd`
+    with no stdin, so a test runner's watch mode can't wait for input (#223), `env` added to
+    its environment (a None value takes a variable out), for at most `limit` seconds
+    (COMMAND_LIMIT). Return (returncode, output); returncode None when it ran over. It runs
+    in a process group of its own: when it runs over, or `stopping()` turns true (Ctrl+C),
+    it and everything it started are stopped."""
+    env = {k: v for k, v in {**os.environ, **(env or {})}.items() if v is not None}
+    p = subprocess.Popen(  # noqa: S602  a command from the config runs through the shell
+        cmd,
+        shell=True,
+        cwd=cwd,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        errors="replace",
+        start_new_session=True,
+    )
+    end = time.monotonic() + (COMMAND_LIMIT if limit is None else limit)
+    try:
+        while True:
+            try:
+                out, _ = p.communicate(timeout=max(0, min(1, end - time.monotonic())))
+                return p.returncode, out
+            except subprocess.TimeoutExpired:
+                if stopping():
+                    raise Stopped from None
+                if time.monotonic() >= end:
+                    break
+    except BaseException:  # Ctrl+C on this thread, or the night stopping
+        _kill_group(p)
+        raise
+    _kill_group(p)
+    return None, p.communicate()[0]
+
+
+def ran_over():
+    """The end of a stop reason for a command that ran over COMMAND_LIMIT."""
+    return f"ran over {COMMAND_LIMIT // 60} minutes and was stopped"
+
+
+def _kill_group(p):
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(p.pid, signal.SIGKILL)
 
 
 def write_json(path, data):

@@ -363,6 +363,10 @@ class Night(QueueMixin, BuildMixin, ShipMixin, AgentsMixin, EndMixin):
             self.board(), clock(), self.view.style, size.columns - 1, max(size.lines * 2 // 3, 5)
         )
 
+    def halted(self):
+        """Whether Ctrl+C is stopping the night: a gate, setup or test command stops too."""
+        return getattr(self, "stopping", False)
+
     def halt(self):
         """Start no new agent and stop the running ones; return them and the tickets in flight."""
         with self.lock:
