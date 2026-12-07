@@ -5077,6 +5077,7 @@ class RepoAndHome(GhClock):
             patch_all("repo_top", lambda: self.top),
             patch_all("awake_problem", lambda *a: None),  # a Linux runner has no caffeinate
             patch_all("laptop_problem", lambda *a: None),  # nor a battery; a Mac may
+            patch_all("short_command_problem", lambda *a: None),  # no ~/.local/bin here
             mock.patch.object(nf.os, "chdir", lambda path: None),
             mock.patch.object(nf.Path, "home", lambda: self.home),
         ):
@@ -5102,6 +5103,7 @@ class FreshRepo(RepoAndHome):
             {"stdout": json.dumps(repo)},  # gh repo view: the name and the merge methods at once
             {"stdout": "[]"},  # no ruleset on night/**
             {"stdout": "gh version 2.94.0 (2026-06-10)"},
+            {},  # gh auth status: signed in
             {"stdout": "[]"},  # no ruleset blocks the night
             {"stdout": "{}"},  # no classic branch protection
             {"stdout": json.dumps(CI)},  # one GitHub Actions workflow
@@ -5140,6 +5142,7 @@ class FreshRepo(RepoAndHome):
             {"stdout": '{"nameWithOwner": "o/app", "defaultBranchRef": {"name": "main"}}'},
             {"stdout": "[]"},
             {"stdout": "gh version 2.94.0 (2026-06-10)"},
+            {},  # gh auth status: signed in
             {"stdout": "[]"},
             {"stdout": "{}"},
             {"stdout": "0"},  # no workflow
@@ -6321,9 +6324,11 @@ BLOCKING_RULESET = {
 
 
 def signed_in(*cmd, cwd=None, env=None):
-    """`run` where claude is signed in and gh is new enough."""
+    """`run` where claude is signed in and gh is new enough and signed in."""
     if cmd[:2] == ("gh", "--version"):
         return "gh version 2.94.0 (2026-06-10)"
+    if cmd[:3] == ("gh", "auth", "status"):
+        return "Logged in to github.com"
     if cmd[:1] == ("claude",):
         return '{"loggedIn": true}'
     raise RuntimeError(f"{' '.join(cmd)} failed")
@@ -6370,6 +6375,7 @@ class PreFlight(unittest.TestCase):
             patch_all("run", run),
             patch_all("try_run", lambda *c, **k: subprocess.CompletedProcess(c, 0, "", "")),
             patch_all("awake_problem", lambda *a: None),
+            patch_all("short_command_problem", lambda *a: None),  # #206 tests it
             patch_all("repo_top", lambda: n.state),
         ):
             p.start()
@@ -6559,10 +6565,11 @@ class PreFlight(unittest.TestCase):
             tests = "the tests run on master at start; if they fail there, the night stops "
             self.assertIn(tests + "before any agent", lines)
             if blocked:
-                self.assertTrue(lines[0].startswith('STOP: the ruleset "protect all"'), lines)
+                stops = [x for x in lines if x.startswith("STOP: ")]
+                self.assertTrue(stops[0].startswith('STOP: the ruleset "protect all"'), lines)
             else:
                 self.assertEqual(lines[-1], "ready: a night would start from master")
-            self.assertFalse(any("--method" in c or "create" in c for c in github.calls))
+            self.assertFalse(any("--method" in c or "pr create" in c for c in github.calls))
 
     def test_check_warns_about_an_ignored_repo_or_laptop_file(self):
         """#203: settings come only from this repo's file under ~/.night-flow."""
@@ -6619,6 +6626,7 @@ class PreFlight(unittest.TestCase):
             patch_all("repo_top", lambda: top),
             patch_all("load_config", lambda *a, **k: (cfg, {})),
             patch_all("awake_problem", lambda *a: None),
+            patch_all("short_command_problem", lambda *a: None),  # as start_lines
             mock.patch.object(nf.Path, "home", lambda: home),
             contextlib.redirect_stdout(out),
         ):
@@ -6660,6 +6668,100 @@ class PreFlight(unittest.TestCase):
                 if answers is PF_ASSIGNED:  # the assigned warning comes once, from preflight
                     assigned = [x for x in started if "assigned to x" in x]
                     self.assertEqual(assigned, ["WARNING: #4 won't start: assigned to x"])
+
+    def machine(self, installed=True, on_path=True, gh_auth=True, workflows=CI, env=None):
+        """`night-flow check` on a fake machine (#206); return (exit code, its lines, the GitHub
+        calls). `installed`: ~/.local/bin/night-flow exists; `on_path`: the owner's login
+        shell finds it; `gh_auth`: `gh auth status` passes."""
+        root = Path(tempfile.mkdtemp())
+        top, home = root / "repo", root / "home"
+        top.mkdir()
+        if installed:
+            (home / ".local" / "bin").mkdir(parents=True)
+            (home / ".local" / "bin" / "night-flow").write_text("#!/bin/sh\n")
+        github = FakeGitHub(
+            {"nameWithOwner": PF_REPO, "rulesets?": [], "actions/workflows": workflows, "issue": []}
+        )
+
+        def run(*cmd, **k):
+            if cmd[:3] == ("gh", "auth", "status"):
+                if not gh_auth:
+                    raise RuntimeError("You are not logged into any GitHub hosts")
+                return ""
+            return signed_in(*cmd, **k)
+
+        def try_run(*cmd, **k):
+            found = "command -v night-flow" not in cmd or on_path
+            return subprocess.CompletedProcess(cmd, 0 if found else 1, "", "")
+
+        out = io.StringIO()
+        with (
+            patch_all("gh_json", lambda *a, github=None, g=github: g.json(*a)),
+            patch_all("gh", lambda *a, github=None, g=github, **k: g.gh(*a)),
+            patch_all("run", run),
+            patch_all("try_run", try_run),
+            patch_all("repo_top", lambda: top),
+            patch_all("load_config", lambda *a, **k: ({**nf.DEFAULTS, "gates": ["t"]}, {})),
+            patch_all("awake_problem", lambda *a: None),
+            mock.patch.object(nf.Path, "home", lambda: home),
+            mock.patch.dict(os.environ, env or {}),
+            contextlib.redirect_stdout(out),
+        ):
+            for key in ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"):
+                if key not in (env or {}):
+                    os.environ.pop(key, None)
+            code = nf.main(["night-flow", "check"])
+        return code, out.getvalue().splitlines(), github.calls
+
+    def test_check_prints_a_line_for_each_machine_check(self):
+        # #206: what prep checked by hand, in one command
+        code, lines, _ = self.machine()
+        self.assertEqual(code, 0)
+        self.assertIn("short command: `night-flow` runs in your terminal", lines)
+        self.assertIn("gh: signed in", lines)
+        self.assertIn("CI: 1 GitHub Actions workflow", lines)
+        token = [x for x in lines if x.startswith("token: ")]
+        self.assertEqual(len(token), 1, lines)
+        self.assertIn("claude setup-token", token[0])
+        self.assertIn("CLAUDE_CODE_OAUTH_TOKEN", token[0])
+        _, lines, _ = self.machine(env={"CLAUDE_CODE_OAUTH_TOKEN": "t"})
+        self.assertIn(
+            "token: CLAUDE_CODE_OAUTH_TOKEN is set, so a long night stays signed in", lines
+        )
+
+    def test_each_machine_problem_says_what_to_do(self):
+        _, lines, _ = self.machine(installed=False)
+        self.assertIn(
+            "WARNING: the short command `night-flow` isn't installed: run `night-flow setup`",
+            lines,
+        )
+        self.assertFalse(any(x.startswith("short command: ") for x in lines))
+        _, lines, _ = self.machine(on_path=False)
+        (line,) = [x for x in lines if "PATH" in x]
+        self.assertTrue(line.startswith("WARNING: ~/.local/bin isn't on your terminal's PATH"))
+        self.assertIn('export PATH="$HOME/.local/bin:$PATH"', line)
+        self.assertIn("~/.local/bin/night-flow start", line)
+        _, lines, _ = self.machine(workflows=DYNAMIC)
+        self.assertFalse(any(x.startswith("CI: ") for x in lines))
+        self.assertTrue(any(x.startswith("WARNING: no CI in this repo") for x in lines))
+        _, lines, _ = self.machine(env={"ANTHROPIC_API_KEY": "k"})
+        self.assertFalse(any(x.startswith("token: ") for x in lines))
+        self.assertTrue(any("ANTHROPIC_API_KEY is set" in x for x in lines))
+
+    def test_gh_signed_out_stops_before_any_github_call(self):
+        code, lines, calls = self.machine(gh_auth=False)
+        self.assertEqual(code, 1)
+        self.assertIn("STOP: gh isn't signed in to GitHub: run `gh auth login`", lines)
+        self.assertNotIn("gh: signed in", lines)
+        self.assertEqual([c for c in calls if "rulesets" in c or "label" in c], [])
+
+    def test_check_creates_the_nights_labels_so_prep_can_add_them(self):
+        # #206: the preflight creates the night's label; prep no longer does
+        _, _, calls = self.machine()
+        made = [c for c in calls if c.startswith("label create")]
+        self.assertEqual(len(made), 2, calls)
+        self.assertTrue(any(nf.STOP_LABEL in c for c in made))
+        self.assertTrue(any("night-flow:tonight" in c for c in made))
 
     def test_a_mac_laptop_warns_about_the_lid(self):
         def pmset(out):
