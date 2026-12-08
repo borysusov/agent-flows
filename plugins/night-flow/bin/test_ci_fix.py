@@ -37,6 +37,14 @@ class CiFixVerify(unittest.TestCase):
             (problem.kind, str(problem)), ("ci", "the fix agent said done but made no commits")
         )
 
+    def test_a_head_moved_back_over_existing_tests_is_tests_changed_not_no_commits(self):
+        git("reset", "-q", "--hard", "HEAD~1", cwd=self.wt)  # no commit of its own
+        problem = ci_fix.verify(self.ticket._replace(start=self.start), self.before, DONE)
+        self.assertEqual(
+            (problem.kind, str(problem)),
+            ("tests-changed", f"the fix agent changed existing tests or CI workflows: {TEST}"),
+        )
+
     def test_a_skipped_existing_test_is_tests_changed(self):
         # gap: a fix that skips another test merges once CI is green
         commit(self.wt, {TEST: OLD_TEST.replace("it(", "it.skip(")}, "fix: CI")

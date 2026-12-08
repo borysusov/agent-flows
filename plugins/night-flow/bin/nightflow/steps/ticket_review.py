@@ -31,7 +31,7 @@ def verify(ticket, before, answer):
     `before`: a problem (a Reason), or None. A review only reads the code, so a commit is a
     problem (what its test run rewrote, its tidy undid)."""
     if head(ticket.worktree) != before:
-        return Reason(StopKind.REVIEW, "the ticket review committed; it may only read the code")
+        return Reason(STEP.stops_as, f"the {STEP.name} committed; it may only read the code")
     return None
 
 

@@ -3,6 +3,7 @@
 import datetime
 import re
 
+from .kinds import StopKind
 from .night_log import NightLog, append
 
 
@@ -18,6 +19,8 @@ class Say:
     def log(self, msg, terminal=True, kind=None):
         """A timed line to night.log, and to the terminal unless the live view shows it. A
         notable event's `kind` (a StopKind) goes in night.log after the time, as "[ci]"."""
+        if kind is not None and not isinstance(kind, StopKind):  # a plain string could be a typo
+            raise TypeError(f"a line's kind is a StopKind, not {kind!r}")
         at = f"{datetime.datetime.now():%H:%M:%S}"
         if terminal:
             self.view.print(f"{at} {msg}")
