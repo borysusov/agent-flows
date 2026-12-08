@@ -99,7 +99,7 @@ class Watch:
 
 class CiWait:
     """Takes a ticket's PR from open to merged, or to the reason it can't be: one look at the
-    PR per poll, its failed checks re-run once, and the merge once its gating checks are green
+    PR per poll, its failed Actions checks re-run once their runs finish, and the merge once its gating checks are green
     on GREEN_POLLS looks in a row. Given GitHub, a clock (now(), sleep()), a Tell and a
     `stopping()` check (Ctrl+C)."""
 
@@ -141,10 +141,10 @@ class CiWait:
         )
         now = self.clock.now()
         after, action = decide(watch, v, now, now - asked, gates)
-        if isinstance(action, Rerun) and self.run_going(pr.url, after.sha, action.failed):
+        if isinstance(action, Rerun) and self.failed_run_going(pr.url, after.sha, action.failed):
             after, action = decide(watch, v, now, now - asked, gates, running=True)
         held = after.counted_green and self.still_running(pr.url, after.sha)
-        if held:  # the run list is asked only of a green look
+        if held:  # the run list is asked only of a green look, or a red one to re-run
             after, action = decide(watch, v, now, now - asked, gates, running=True)
             after.doing += f" ({held})"
             after.held = held
@@ -174,7 +174,7 @@ class CiWait:
             return "can't read the workflow runs"
         return f"still running: {', '.join(r['name'] for r in going)}" if going else None
 
-    def run_going(self, url, sha, failed):
+    def failed_run_going(self, url, sha, failed):
         """Whether a run of the `failed` checks on head commit `sha` hasn't finished: GitHub
         refuses to re-run it until then (#380). A run list that can't be read is no answer,
         so the re-run is tried. A NetworkError throws: the look didn't happen."""
