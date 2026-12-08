@@ -6,7 +6,6 @@ import html
 import io
 import json
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -2606,7 +2605,16 @@ class PrepSkill(unittest.TestCase):
             *(f"`{k}`" for k in nf.DROPPED),
         ):
             self.assertFalse(gone in self.text, gone)
-        self.assertEqual(re.findall(r"\bports?\b", self.text), [])
+        # #263: the night gives no ticket a port of its own
+        self.assertNotIn("PORT", self.text)
+
+    def test_fixed_ports_in_the_fast_tests_run_alone_or_share_a_lane(self):
+        # #363: fast tests on one fixed port clash across worktrees; prep proposes, the owner decides
+        step = self.text[self.text.index("7. **Run alone") : self.text.index("8. **Model")]
+        self.assertIn("fixed port", step)
+        self.assertIn("one shared lane", step)
+        self.assertIn("`night-flow:solo`", step)
+        self.assertIn("confirmed or changed", step)
 
     def test_prep_starts_the_night_with_the_full_path(self):
         # #296: the full path, whatever `check` said: a terminal opened before setup may not
