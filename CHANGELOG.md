@@ -2,6 +2,21 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.9.19
+
+Fixes from a review of 0.9.3–0.9.17.
+
+- `check` and `start`'s warning about a required check outside GitHub Actions gives a `night-flow config set requiredChecks` command that lists every check the default branch requires, the Actions ones too, after the names already set. A set list is all the CI wait waits for, so the old command, with the outside checks only, made the Actions checks stop counting (#298).
+- A ticket review finding's `file:line` counts only when it looks like a file (a `/` or a file extension): `12:30` and `localhost:3000` are no pointers. A bare name such as `sum.js:4` is the one tracked file with that name. A finding that points at no real line only stays out of the fix's input: the second look judges every finding, and when none points at a real line no fix runs and the ticket stops with them, instead of shipping (#320).
+- `night-flow cost` with no past nights counts the night fix's own CI fix and rebase runs (twice maxFixTries) in the night's once, so the line is a real cap (#295).
+- A cut-off ticket's run that is undone takes its pending follow-up resolutions with it: a later merge of its re-run no longer marks them resolved (#320).
+- `night-flow review` on a cleaned night, whose results.json is gone, reviews as before instead of saying nothing merged (#292).
+- The lockfiles below the root match only a file whose own name fits the pattern: `api/requirements/dev.txt` is no `requirements*.txt` (#294).
+- A night that opens on a night branch an earlier start made stops before any ticket when its `night-start-<date>` tag is missing, with a STOP line saying what to do (#322).
+- A check red on a ticket's PR is not the ticket's only when it was already failing on the default branch before the night, as `already-failing.md` records: then no CI fix agent runs and the ticket stops with that reason. The script no longer reads the night branch's head, which after rebase merges usually has no checks (#322).
+- A night whose queue snapshot can't be read (a crash while it was written) stops before any ticket, as before 0.9.5, instead of running an empty queue.
+- Ctrl+C during the night's review or its fix records it as stopped by you, with no gap, instead of failing on a missing reason. A plain-text stop reaching a ticket's or the night's stop files under `stop` instead of raising. The ticket-review skill no longer asks for `blocked` on an empty diff, which the script stops first. A dropped finding and a rejected partial claim log with the new kind `claim`, so each gets its own line in the report's gaps (principle 4).
+
 ## 0.9.18
 
 - The morning skill and its retro and risk briefs call a night's folder the night folder, as the glossary does (#350). A new CI check, `.github/scripts/check_consistency.py`, keeps the code and skills to the glossary's words, flags removed module names, and flags a constant defined twice.

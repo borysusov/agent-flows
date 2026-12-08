@@ -170,7 +170,7 @@ class ReviewCommand(unittest.TestCase):
 
     def test_a_cleaned_night_with_no_record_is_reviewed_as_before(self):
         # `clean` keeps only the report: no results.json says nothing about what merged
-        code, out, start, night = self.review(None)
+        code, out, _, night = self.review(None)
         self.assertEqual(code, 0)
         self.assertNotIn("nothing merged", out)
         night.parts.flow.night_review.assert_called_once_with()
