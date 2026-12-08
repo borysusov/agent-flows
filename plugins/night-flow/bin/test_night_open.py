@@ -1,4 +1,5 @@
-"""Opening a night: the checks branch protection adds, and the failures before tonight."""
+"""Opening a night: the checks branch protection adds, the failures before tonight, and a moved
+tag that neither the night nor its review fetches (#387)."""
 
 import os
 import tempfile
@@ -139,6 +140,7 @@ class AMovedTag(unittest.TestCase):
             "--tags",
             cwd=other,
         )
+        self.night = git("rev-parse", "HEAD", cwd=other)  # where the night branch is on origin
         git("clone", "-q", str(origin), str(self.clone), cwd=top)
         commit(other, {"a": "2\n"}, "two")
         git("tag", "-f", "v1", cwd=other)  # v1 moves on origin; the clone still has the old one
@@ -156,7 +158,7 @@ class AMovedTag(unittest.TestCase):
     def test_the_night_review_opens_its_worktree(self):
         with mock.patch.object(nf.flow, "exclude_night_folder"):
             wt = parts().flow.open_night_worktree()
-        self.assertEqual(git("rev-parse", "HEAD", cwd=wt), git("rev-parse", "v1", cwd=self.clone))
+        self.assertEqual(git("rev-parse", "HEAD", cwd=wt), self.night)
 
 
 class KnownFailures(unittest.TestCase):

@@ -15,7 +15,7 @@ from .worktrees import exclude_night_folder
 
 # origin's branches and night-flow's own tags: never all tags, since a tag the owner moved on
 # GitHub (v1, latest) makes `git fetch --tags` fail with "would clobber existing tag" (#387)
-FETCH = (
+FETCH_NIGHT_REFS = (
     "git",
     "fetch",
     "origin",
@@ -67,7 +67,7 @@ class NightOpen:
         """The night branch, made from the default branch unless an earlier start made it, and
         the queue as the night started, read once per night. Return it (also `snap`)."""
         base, date = self.of.base, self.of.date
-        process.run(*FETCH)
+        process.run(*FETCH_NIGHT_REFS)
         reused = bool(process.run("git", "ls-remote", "--heads", "origin", base))
         if reused:
             self.say.log(f"reusing {base}", not self.view.live)
@@ -84,7 +84,7 @@ class NightOpen:
             self.say.log(
                 f"created {base} and tag night-start-{date} at {sha[:7]}", not self.view.live
             )
-        process.run(*FETCH)
+        process.run(*FETCH_NIGHT_REFS)
         exclude_night_folder()
         # a night that started (its branch, its records) had its queue: one read now is another
         if not self.folder.started() and not reused and not self.folder.results.exists():
