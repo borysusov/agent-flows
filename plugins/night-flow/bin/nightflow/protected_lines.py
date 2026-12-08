@@ -67,9 +67,13 @@ def merge_protected(*protected):
     return out
 
 
-# a file that holds tests, by its path: the one rule is_test() reads (#101, #321)
+# a file that holds tests or the support they share (a conftest, a test tool's config, a
+# fixture or mock folder), by its path: the one rule is_test() reads (#101, #321)
 TEST_PATH = re.compile(
-    r"(^|/)(tests?|specs?|__tests__|e2e)/|[._-](test|spec)\.\w+$|(^|/)test_[^/]*$", re.I
+    r"(^|/)(tests?|specs?|__tests__|e2e|cypress|fixtures|__fixtures__|__mocks__)/"
+    r"|[._-](test|spec)\.\w+$|(^|/)test_[^/]*$|(^|/)conftest\.py$"
+    r"|(^|/)(playwright|vitest|jest|cypress)\.config\.\w+$",
+    re.I,
 )
 
 
@@ -77,7 +81,7 @@ WORKFLOWS = ".github/workflows/"  # the repo's CI, which no fix step may change
 
 
 def is_test(path):
-    """A file that holds tests, by its path: the one test-path rule, for the report, the test
+    """A file that holds tests or their support, by its path: the one test-path rule, for the report, the test
     writer's verify and the fix steps' (#101, #321)."""
     return bool(TEST_PATH.search(path))
 
@@ -86,6 +90,11 @@ def changed_files(wt, since, until="HEAD"):
     """The files the commits `since..until` added, changed or deleted, a rename as both."""
     names = run("git", "diff", "--name-only", "--no-renames", f"{since}..{until}", cwd=wt)
     return [f for f in names.splitlines() if f]
+
+
+def held(wt, ref, name):
+    """File `name` exists at commit `ref`."""
+    return try_run("git", "cat-file", "-e", f"{ref}:{name}", cwd=wt).returncode == 0
 
 
 def edited_tests(wt, since, until="HEAD", tests=()):

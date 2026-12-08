@@ -32,6 +32,18 @@ class TestWriterVerify(unittest.TestCase):
         answer = {"status": "done", "message": "one test"}
         self.assertIsNone(test_writer.verify(self.record, self.before, answer))
 
+    def test_test_support_files_are_test_files(self):
+        support = {
+            "conftest.py": "import pytest\n",
+            "playwright.config.ts": "export default {}\n",
+            "cypress/support/e2e.js": "\n",
+            "fixtures/users.json": "[]\n",
+            "src/__mocks__/api.js": "\n",
+        }
+        commit(self.wt, {"test/sum.test.js": "it('sums')\n", **support}, "test: acceptance")
+        answer = {"status": "done", "message": "one test"}
+        self.assertIsNone(test_writer.verify(self.record, self.before, answer))
+
     def test_done_without_a_commit_is_a_no_change_problem(self):
         problem = test_writer.verify(self.record, self.before, {"status": "done", "message": "ok"})
         self.assertEqual(problem.kind, "no-change")

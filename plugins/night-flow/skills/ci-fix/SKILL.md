@@ -9,6 +9,6 @@ Fix the red CI checks on the branch for `$ARGUMENTS` (a ticket number, or `night
 1. The line after this skill names the required CI checks that failed on this branch, also after a re-run; their failing logs are in `.night-flow/ci.log`.
 2. What this branch is for is in `.night-flow/`: the ticket in `.night-flow/ticket.md`, or the night review's findings in `.night-flow/findings.md`; the spec in `.night-flow/spec.md` and tonight's shared decisions in `.night-flow/notes.md`, if there are any. If `.night-flow/review-findings.md` exists, it holds the ticket review's findings, for context: the branch already passed a second review of them.
 3. Find the cause and fix it on this branch: run the fast checks, then commit.
-4. Never edit, skip or delete an existing test (the test writer's lines in `.night-flow/protected-tests.md`, if it exists, included) or change `.github/workflows/`; a new test file is fine. Do not push.
+4. Never edit, skip or delete a test, fixture or test config that was there before this branch's work began, or change `.github/workflows/`; the test writer's lines in `.night-flow/protected-tests.md` (if it exists) stay as they are too. Tests this branch added you may fix, and new ones add. Do not push.
 
 If the cause is outside this branch's work (another ticket's code, the CI setup, a flaky service) or needs its own ticket, change nothing and return status `blocked` with the cause.

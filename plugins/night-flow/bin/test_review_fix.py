@@ -21,6 +21,7 @@ class ReviewFixVerify(unittest.TestCase):
         git("init", "-q", cwd=self.wt)
         commit(self.wt, {"app.js": "x = 1\n", TEST: OLD_TEST}, "base")
         start = git("rev-parse", "HEAD", cwd=self.wt)
+        self.start = start  # where the ticket's (or the night's) own work starts
         commit(self.wt, {TEST: OLD_TEST + "\n" + NEW_TEST}, "test: acceptance tests for #1")
         self.tests = nf.added_lines(self.wt, start)
         self.before = git("rev-parse", "HEAD", cwd=self.wt)
@@ -48,6 +49,14 @@ class ReviewFixVerify(unittest.TestCase):
     def test_a_new_test_file_is_no_problem(self):
         commit(self.wt, {"app.js": "x = 2\n", "test/more.test.js": NEW_TEST}, "fix")
         self.assertIsNone(review_fix.verify(self.ticket, self.before, DONE))
+
+    def test_a_test_the_build_added_may_be_improved(self):
+        # only a test that existed when the ticket started is out of bounds
+        commit(self.wt, {"test/weak.test.js": "it('runs')\n"}, "build (#1)")
+        before = git("rev-parse", "HEAD", cwd=self.wt)
+        commit(self.wt, {"test/weak.test.js": NEW_TEST}, "fix: a real check")
+        ticket = self.ticket._replace(start=self.start)
+        self.assertIsNone(review_fix.verify(ticket, before, DONE))
 
     def test_its_brief_names_the_findings_and_the_pr_body(self):
         brief = review_fix.brief(self.ticket)

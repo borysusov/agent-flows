@@ -129,7 +129,8 @@ class Flow:
         night branch. Return (its Ticket, its settings, its setup)."""
         n = issue["number"]
         slug = re.sub(r"[^a-z0-9]+", "-", issue["title"].lower()).strip("-")[:40]
-        ticket = Ticket(n, self.night.state / "wt" / str(n), f"ticket/{n}-{slug}", None)
+        wt, branch = self.night.state / "wt" / str(n), f"ticket/{n}-{slug}"
+        ticket = Ticket(n, wt, branch, None, f"origin/{self.night.base}")
         cfg = ticket_cfg(self.night.cfg, issue["labels"])
         setup = ticket_setup(cfg, issue["labels"])
         # recorded before it's assigned: a crash in between leaves a trace a resumed night clears
@@ -561,7 +562,7 @@ class Flow:
         if tests:
             self.night.files.protected_tests(wt, tests)
         facts = {"date": self.night.date, "base": self.night.base, "findings": findings}
-        ticket = Ticket("night", wt, branch, None)
+        ticket = Ticket("night", wt, branch, None, f"night-start-{self.night.date}")
         answer, problem = self.night.runner.run_step(
             steps.night_fix, ticket, tests=tests, facts=facts
         )

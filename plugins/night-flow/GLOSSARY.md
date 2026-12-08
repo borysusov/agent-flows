@@ -31,7 +31,7 @@ One agent's job, with one answer, such as writing a ticket's tests or reviewing 
 _Avoid_: role, stage, phase, agent (when meaning the step)
 
 **Ticket record**:
-What a step runs on: a ticket's number, worktree, branch and PR. The night's steps (its review and its fix) run on one whose number is "night".
+What a step runs on: a ticket's number, worktree, branch, PR and start (the ref its own work branched from: the night branch, or the night start tag for the night's steps). The night's steps (its review and its fix) run on one whose number is "night".
 _Avoid_: context, target
 
 **Brief**:
