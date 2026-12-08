@@ -9,8 +9,9 @@ import traceback
 from pathlib import Path
 
 from . import nights
+from .agent_launch import mark_of
 from .agent_processes import stop_agent
-from .agent_run import AgentRuns, AgentRunsOf, mark_of
+from .agent_run import AgentRuns, AgentRunsOf
 from .board import Board, BoardOf
 from .cleanup import Cleanup
 from .core import CAP, NightOf
