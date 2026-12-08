@@ -2,6 +2,14 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.9.16
+
+- The script decides four things before an agent runs, instead of leaving them to an agent (#322):
+  - A check red on a ticket's PR and also red on the night branch's latest commit starts no CI fix agent: it is not the ticket's doing, so the ticket stops with kind `ci` and says so.
+  - A build whose commits change no file (they undo each other) stops with kind `no-change` before the ticket review. A build with no commit at all already stopped that way.
+  - The night review checks the `night-start-<date>` tag first: missing, the review stops before its agent with `tag night-start-<date> is missing`.
+  - The script starts each rebase and hands the rebase agent the conflicted files; the agent resolves them and continues. The test guard reads the branch as it was before the rebase.
+
 ## 0.9.15
 
 - `check` and `start` warn about a check the default branch requires (its rulesets or classic branch protection) that GitHub Actions doesn't run, such as a CircleCI or Jenkins commit status, when it isn't in `requiredChecks`: a night waits only for Actions checks and `requiredChecks`, so its PRs would merge without it. The app that ran each check comes from the default branch's latest commit (`check_apps` in `github.py`); a check that commit doesn't show gives no warning. The WARNING names the check and gives the `night-flow config set requiredChecks '[...]'` command that adds it (#298).

@@ -63,7 +63,7 @@ def build_parts(of, folder, view, tickets, github=None, launch=None):
     runner = AgentRunner(say, view, folder, tickets, runner_of, launch)
     # which tickets start, and the machine slots they hold
     queue = Queue(say, view, tickets, github, stops, QueueOf(runner, of.cap, lock))
-    shipper = Shipper(view, github, folder, of.base)  # a ticket's branch: push, PR, merge
+    shipper = Shipper(view, github, folder, of)  # a ticket's branch: push, PR, merge
     files = TicketFiles(say, github, folder, tickets, of.base)  # the handoff files of a worktree
     cleanup = Cleanup(say, github, folder, tickets, of)  # tickets undone, worktrees, labels
     opener = NightOpen(say, view, github, folder, of)  # everything before the first ticket
