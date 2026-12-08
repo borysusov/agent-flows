@@ -12,7 +12,8 @@ class NightStop(RuntimeError):
 
 class NetworkError(RuntimeError):
     """A gh or git command still failed on the network after its tries (#237): it stops the
-    ticket it belongs to, never the night."""
+    ticket it belongs to, never the night. The CI wait looks again instead, until its CI
+    timeout (#290)."""
 
 
 class TicketStop(RuntimeError):

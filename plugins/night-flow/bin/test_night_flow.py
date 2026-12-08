@@ -3267,6 +3267,7 @@ class FakeGh(unittest.TestCase):
 
 
 NO_HOST = "Post https://api.github.com/graphql: dial tcp: lookup api.github.com: no such host"
+DOWN = {"code": 1, "stderr": NO_HOST}  # a gh call that fails on the network
 LIMITED = "GraphQL: API rate limit already exceeded for user ID 1."
 
 
@@ -5094,7 +5095,7 @@ class NetworkDrops(GhClock):
 
     def test_a_network_drop_during_the_ci_wait_keeps_waiting_and_the_ticket_merges(self):
         # #290: the poll outlasts its tries twice (a closed lid), then CI shows green
-        down = [{"code": 1, "stderr": NO_HOST}] * (2 * nf.GH_TRIES)
+        down = [DOWN] * (2 * nf.GH_TRIES)
         green = pr_view("aaa", check("test", "pass"))
         self.assertEqual(self.ship(*down, green, green, {}, MERGED), (self.PR, None))
         self.assertEqual(len(self.merges()), 1)
@@ -5102,8 +5103,7 @@ class NetworkDrops(GhClock):
     def test_a_network_drop_on_the_merge_call_looks_again_and_finds_it_merged(self):
         # the merge may have gone through before the drop: the next look decides
         green = pr_view("aaa", check("test", "pass"))
-        no_host = {"code": 1, "stderr": NO_HOST}
-        self.assertEqual(self.ship(green, green, no_host, MERGED), (self.PR, None))
+        self.assertEqual(self.ship(green, green, DOWN, MERGED), (self.PR, None))
         self.assertEqual(len(self.merges()), 1)
         self.assertFalse(any("merge refused" in line for line in self.logged))
 
@@ -5111,14 +5111,14 @@ class NetworkDrops(GhClock):
         link = "https://github.com/o/r/actions/runs/5/job/1"
         red = pr_view("aaa", check("test", "fail", link))
         green = pr_view("aaa", check("test", "pass", link + "0"))
-        down = [{"code": 1, "stderr": NO_HOST}] * nf.GH_TRIES
+        down = [DOWN] * nf.GH_TRIES
         self.answers(red, *down, red, {}, green, green, {}, MERGED)
         self.assertEqual(self.n.shipper.wait(self.PR), ("merged", None))
         reruns = [c for c in self.calls() if c.startswith("run rerun")]
         self.assertEqual(len(reruns), nf.GH_TRIES + 1)
 
     def test_a_network_drop_that_outlasts_the_ci_timeout_stops_as_slow_ci(self):
-        self.answers(*[{"code": 1, "stderr": NO_HOST}] * 100)
+        self.answers(*[DOWN] * 100)
         with patch_all("POLL", 600):
             result, reason = self.n.shipper.wait(self.PR)
         self.assertEqual((result, reason.kind), ("stop", "slow-ci"))
