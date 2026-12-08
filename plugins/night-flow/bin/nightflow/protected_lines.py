@@ -15,7 +15,7 @@ def added_lines(wt, since, until="HEAD"):
         cmd = ("git", "diff", "-U0", "--no-color", "--no-renames", f"{since}..{until}", "--", name)
         r = process.try_run(*cmd, cwd=wt)
         if r.returncode:  # an empty diff would turn the guard off for this file (#368)
-            raise process.failed(cmd, r.stderr.strip())
+            raise process.failed(cmd, (r.stderr or r.stdout).strip())
         # not process.run: it strips the output, and a last line's trailing spaces are guarded
         diff = r.stdout
         blocks, block = [], None
