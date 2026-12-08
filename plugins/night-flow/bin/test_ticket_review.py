@@ -77,6 +77,30 @@ class LocatedFindings(unittest.TestCase):
         )
         self.assertEqual([f for _, f in dropped], findings[4:])
 
+    def test_only_a_pointer_that_looks_like_a_file_is_checked(self):
+        # a time, a port or a ratio is no file: the finding stays (#320)
+        findings = [
+            "the job runs at 12:30 and fails",
+            "it calls localhost:3000 in the test",
+            "the ratio 16:9 is hard-coded",
+        ]
+        self.assertEqual(ticket_review.located(self.wt, findings), (findings, []))
+
+    def test_a_bare_file_name_is_the_one_tracked_file_with_that_name(self):
+        # `sum.js:3` for src/sum.js; a name two tracked files share points nowhere (#320)
+        identity(self)
+        (self.wt / "lib").mkdir()
+        (self.wt / "lib" / "util.js").write_text("a\n")
+        (self.wt / "src" / "util.js").write_text("a\n")
+        git("init", "-q", cwd=self.wt)
+        git("add", ".", cwd=self.wt)
+        found = ["sum.js:3 spec: an empty list throws"]
+        self.assertEqual(ticket_review.located(self.wt, found), (found, []))
+        past = ["sum.js:4 spec: past its end"]
+        self.assertEqual(ticket_review.located(self.wt, past), ([], [("sum.js:4", past[0])]))
+        shared = ["util.js:1 standards: two files"]
+        self.assertEqual(ticket_review.located(self.wt, shared), ([], [("util.js:1", shared[0])]))
+
 
 class PartialClaim(unittest.TestCase):
     """The build's partial claim, as the script keeps it after the ticket review answers it."""

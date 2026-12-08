@@ -65,6 +65,7 @@ def build(
     answers = iter(reviews)
     n.findings_seen = []  # review-findings.md, as each fix agent saw it
     n.partial_seen = []
+    n.review_findings_seen = []  # review-findings.md, as each ticket review saw it
 
     def agent(num, wt, prompt, kind, schema=None):
         n.last_run = kind
@@ -75,6 +76,8 @@ def build(
                 return claude(num, wt, prompt, kind, schema=schema)
             return {"status": "done", "message": "ok"}
         n.reviewed_once = True
+        f = wt / nf.handoff("review-findings")
+        n.review_findings_seen.append(f.read_text() if f.exists() else None)
         claim = wt / nf.handoff("partial")
         n.partial_seen.append(claim.read_text() if claim.exists() else None)
         out = {"status": "done", "message": "# Review", "findings": list(next(answers))}
@@ -1263,10 +1266,23 @@ class TicketReview(unittest.TestCase):
         )
         self.assertEqual(n.tickets.data["1"]["status"], "merged")
 
-    def test_only_findings_that_point_nowhere_ship_with_no_fix(self):
-        n = build(reviews=(["sum.js:42 spec: an off-by-one"],))
+    def test_only_findings_that_point_nowhere_stop_the_ticket_with_no_fix(self):
+        # #320: a dropped finding leaves only the fix's input; the ticket doesn't ship past it
+        nowhere = "sum.js:42 spec: an off-by-one"
+        n = build(reviews=([nowhere],))
         self.assertNotIn(self.FIX, [r[1] for r in agent_runs(n)])
-        self.assertEqual(n.tickets.data["1"]["status"], "merged")
+        n.flow.ship.assert_not_called()
+        self.assertEqual(n.tickets.data["1"]["status"], "stopped")
+        self.assertIn(nowhere, n.tickets.data["1"]["reason"])
+
+    def test_the_second_look_judges_every_finding_the_dropped_ones_too(self):
+        # #320: the fix reads only F1, but the stop decision uses all the review's findings
+        nowhere = "sum.js:42 spec: an off-by-one"
+        n = build(reviews=([self.F1, nowhere], [nowhere]))
+        self.assertNotIn(nowhere, n.findings_seen[-1])
+        self.assertIn(f"2. {nowhere}", n.review_findings_seen[-1])
+        n.flow.ship.assert_not_called()
+        self.assertIn(nowhere, n.tickets.data["1"]["reason"])
 
     def test_findings_that_still_stand_stop_the_ticket_with_them_as_the_reason(self):
         n = build(reviews=([self.F1, self.F2], [self.F2]))

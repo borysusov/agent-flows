@@ -693,7 +693,16 @@ class PreFlight(unittest.TestCase):
         (line,) = self.outside_warnings()
         self.assertIn('"ci/circleci"', line)
         self.assertIn("master", line)
-        self.assertIn("""night-flow config set requiredChecks '["ci/circleci"]'""", line)
+        # every check master requires, the Actions one too: a set list is all the CI wait
+        # waits for, so leaving `test` out would stop it counting
+        self.assertIn("""night-flow config set requiredChecks '["ci/circleci", "test"]'""", line)
+
+    def test_the_command_keeps_the_names_already_set(self):
+        # #298: a name the owner set stays, first
+        cfg = {"requiredChecks": ["lint"]}
+        (line,) = self.outside_warnings(cfg=cfg)
+        want = """requiredChecks '["lint", "ci/circleci", "test"]'"""
+        self.assertIn(want, line)
 
     def test_a_required_check_already_in_required_checks_gives_no_warning(self):
         # #298

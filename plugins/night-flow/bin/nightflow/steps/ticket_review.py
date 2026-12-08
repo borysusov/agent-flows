@@ -2,6 +2,7 @@
 
 import re
 
+from .. import process
 from ..agent_step import Brief, undo_rewrites
 from ..core import REVIEW_SCHEMA
 from ..stops import Reason
@@ -35,15 +36,21 @@ def verify(ticket, before, answer):
 
 # a `file:line` in a finding, as in `sum.js:4`; not part of a URL
 POINTER = re.compile(r"(?<![\w/:.-])([\w.-][\w./-]*):(\d+)")
+# a name that looks like a file: a folder in it, or a file extension; `12:30` and
+# `localhost:3000` are no pointers
+A_FILE = re.compile(r".*/.*|.*\.[A-Za-z]\w*")
 
 
 def located(wt, findings):
     """The `findings` whose every `file:line` is a real line in the worktree `wt`, and the others
     as (that pointer, the finding): a review's claim the script checks before a fix reads it
     (#320). A finding that names no line is kept."""
-    kept, dropped = [], []
+    kept, dropped, tracked = [], [], None
     for f in findings:
-        bad = next((m.group(0) for m in POINTER.finditer(f) if not a_line(wt, *m.groups())), None)
+        pointers = [m for m in POINTER.finditer(f) if A_FILE.fullmatch(m.group(1))]
+        if pointers and tracked is None:
+            tracked = tracked_files(wt)
+        bad = next((m.group(0) for m in pointers if not a_line(wt, tracked, *m.groups())), None)
         if bad:
             dropped.append((bad, f))
         else:
@@ -51,9 +58,19 @@ def located(wt, findings):
     return kept, dropped
 
 
-def a_line(wt, name, line):
-    """Line `line` (a string of digits) is a line of the file `name` in `wt`."""
+def tracked_files(wt):
+    """The files git tracks in `wt`, as paths from its top; none outside a repo."""
+    r = process.try_run("git", "ls-files", cwd=wt)
+    return r.stdout.split("\n") if r.returncode == 0 else []
+
+
+def a_line(wt, tracked, name, line):
+    """Line `line` (a string of digits) is a line of the file `name` in `wt`. A bare name with
+    no such file at the top is the one `tracked` file with that name, if only one has it."""
     path = wt / name
+    if not path.is_file() and "/" not in name:
+        same = [t for t in tracked if t.rsplit("/", 1)[-1] == name]
+        path = wt / same[0] if len(same) == 1 else path
     if not path.is_file() or int(line) < 1:
         return False
     with open(path, "rb") as f:

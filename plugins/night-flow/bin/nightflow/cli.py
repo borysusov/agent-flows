@@ -30,7 +30,7 @@ from pathlib import Path
 
 from . import nights, process, settings, worktrees
 from .core import CAP, PLUGIN
-from .flow import NIGHT_RUNS, ticket_runs
+from .flow import night_runs, ticket_runs
 from .github import GitHub, merge_methods, ruleset_checks
 from .night import Night, NightStart
 from .night_folder import NightFolder, read_night
@@ -267,11 +267,12 @@ def cost_cap(cfg):
     Prep multiplies it by the set's size (#295)."""
     budget = cfg["maxBudgetUsd"]
     count, runs = ticket_runs(cfg["maxFixTries"])
+    night, what = night_runs(cfg["maxFixTries"])
     return (
         f"no finished nights yet: each agent run is capped at {dollars(budget)} (maxBudgetUsd), "
         f"a ticket takes at most {count} runs ({', '.join(runs)}), so at most "
-        f"{dollars(count * budget)} per ticket, plus {dollars(NIGHT_RUNS * budget)} once for the "
-        "night's review and fix. This is a cap, not an estimate"
+        f"{dollars(count * budget)} per ticket, plus {dollars(night * budget)} once for "
+        f"{what}. This is a cap, not an estimate"
     )
 
 
