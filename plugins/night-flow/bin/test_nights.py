@@ -132,3 +132,43 @@ class StartCleansOldNights(unittest.TestCase):
             self.assertEqual(nf.main(["night-flow", "clean", "2026-11-01"]), 0)
         self.assertEqual(sorted(f.name for f in state.iterdir()), ["report.md"])
         self.assertIn("kept report.md", out.getvalue())
+
+
+class ReviewCommand(unittest.TestCase):
+    """#292: `night-flow review` on a night with nothing merged reviews nothing."""
+
+    def review(self, results):
+        root = Path(tempfile.mkdtemp()) / "o-app"
+        (root / "2026-12-01").mkdir(parents=True)
+        (root / "2026-12-01" / "results.json").write_text(json.dumps(results))
+        night = mock.Mock()
+        out = io.StringIO()
+        with (
+            mock.patch.object(nf.worktrees, "need_repo"),
+            mock.patch.object(nf.nights, "state_root", lambda github: root),
+            mock.patch.object(nf.cli, "start_night", mock.Mock(return_value=night)) as start,
+            mock.patch.object(nf.cli, "render_report", lambda path: "# report"),
+            mock.patch.object(nf.cli, "write_html", lambda path: None),
+            contextlib.redirect_stdout(out),
+        ):
+            code = nf.main(["night-flow", "review", "2026-12-01"])
+        return code, out.getvalue(), start, night
+
+    def test_nothing_merged_says_so_and_starts_no_agent(self):
+        code, out, start, _ = self.review({"1": {"status": "stopped"}, "_night": {}})
+        self.assertEqual(code, 0)
+        self.assertEqual(out, "night-flow: nothing merged that night, nothing to review\n")
+        start.assert_not_called()
+
+    def test_a_merged_ticket_runs_the_review_as_before(self):
+        code, out, start, night = self.review({"1": {"status": "merged"}, "_night": {}})
+        self.assertEqual(code, 0)
+        start.assert_called_once()
+        night.parts.flow.night_review.assert_called_once_with()
+        self.assertIn("# report", out)
+
+    def test_the_morning_runs_it_only_when_something_merged(self):
+        skill = (Path(__file__).parent.parent / "skills" / "morning" / "SKILL.md").read_text()
+        step = next(line for line in skill.splitlines() if line.startswith("2. "))
+        self.assertIn("nothing merged has no `## Review`", step)
+        self.assertIn("If something merged and it is missing, run `night-flow review", step)
