@@ -10,6 +10,7 @@ from unittest import mock
 
 from fakes import (
     FakeGitHub,
+    git,
     nf,
     queue_night,
 )
@@ -293,3 +294,70 @@ class LaptopConfig(unittest.TestCase):
         self.assertIn("(per-repo)", out)
         self.assertIn('requiredChecks  ["test"]  (ruleset)', out)
         self.assertIn('setup           "npm ci"  (package-lock.json)', out)
+
+
+class LockfilesBelowTheRoot(unittest.TestCase):
+    """#294: `night-flow config` names the lockfiles git tracks below the repo's root, each with
+    its folder and install, from the one LOCKFILES list, so prep can propose a monorepo setup."""
+
+    def setUp(self):
+        self.top = Path(tempfile.mkdtemp())
+        git("init", "-q", cwd=self.top)
+
+    def track(self, *names):
+        for name in names:
+            (self.top / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.top / name).write_text("{}")
+        git("add", "-A", cwd=self.top)
+
+    def test_python_and_node_lockfiles_in_subfolders_with_their_folders(self):
+        self.track("api/requirements.txt", "web/package-lock.json")
+        self.assertEqual(
+            nf.lockfiles_below(self.top),
+            [
+                (
+                    "api",
+                    "requirements.txt",
+                    "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt",
+                ),
+                ("web", "package-lock.json", "npm ci"),
+            ],
+        )
+
+    def test_a_pyproject_in_a_subfolder(self):
+        self.track("pkg/pyproject.toml")
+        self.assertEqual(
+            nf.lockfiles_below(self.top),
+            [("pkg", "pyproject.toml", "python3 -m venv .venv && .venv/bin/pip install -e .")],
+        )
+
+    def test_root_lockfiles_and_untracked_ones_are_left_out(self):
+        self.track("package-lock.json", "requirements.txt", "a/b/uv.lock")
+        (self.top / "c").mkdir()
+        (self.top / "c" / "yarn.lock").write_text("")  # not tracked: not a lockfile of the repo
+        self.assertEqual(nf.lockfiles_below(self.top), [("a/b", "uv.lock", "uv sync")])
+
+    def test_none_outside_a_git_repo(self):
+        self.assertEqual(nf.lockfiles_below(Path(tempfile.mkdtemp())), [])
+
+    def test_config_prints_them_after_the_settings(self):
+        self.track("api/requirements.txt", "web/package-lock.json")
+        github = FakeGitHub({"repo view": {"nameWithOwner": "o/app"}})
+        out = io.StringIO()
+        with (
+            mock.patch.object(nf.worktrees, "need_repo"),
+            mock.patch.object(nf.worktrees, "repo_top", lambda: self.top),
+            mock.patch.object(nf.Path, "home", lambda: Path(tempfile.mkdtemp())),
+            contextlib.redirect_stdout(out),
+        ):
+            self.assertEqual(nf.command(["night-flow", "config"], github), 0)
+        tail = out.getvalue().splitlines()[-3:]
+        self.assertEqual(tail[0], nf.BELOW_HEADER)
+        self.assertEqual(
+            tail[1:],
+            [
+                "  api: requirements.txt -> python3 -m venv .venv && .venv/bin/pip install "
+                "-r requirements.txt",
+                "  web: package-lock.json -> npm ci",
+            ],
+        )

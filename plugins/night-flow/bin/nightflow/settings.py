@@ -5,6 +5,7 @@ import re
 import sys
 from pathlib import Path
 
+from . import process
 from .core import (
     DEFAULTS,
     DROPPED,
@@ -81,14 +82,47 @@ def lockfile_setup(top):
     for pattern, cmd in LOCKFILES:
         found = sorted(p.name for p in Path(top).glob(pattern) if p.is_file())
         if found:
-            if pattern == "pyproject.toml":
-                return pyproject_install(cmd, Path(top)), ", ".join(found)
-            requirements = " ".join(f"-r {name}" for name in found)
-            install = cmd.replace("{requirements}", requirements)
-            if pattern == "requirements*.txt":
-                install = with_pytest(install, Path(top))
-            return install, ", ".join(found)
+            return install(pattern, cmd, Path(top), found), ", ".join(found)
     return None
+
+
+def install(pattern, cmd, folder, names):
+    """The install for the lockfiles `names` that match `pattern` in `folder`: LOCKFILES' `cmd`,
+    with each requirements file and the dev tools a Python project leaves out."""
+    if pattern == "pyproject.toml":
+        return pyproject_install(cmd, folder)
+    if pattern == "requirements*.txt":
+        return with_pytest(
+            cmd.replace("{requirements}", " ".join(f"-r {n}" for n in names)), folder
+        )
+    return cmd
+
+
+BELOW_HEADER = "lockfiles below the root, for a setup that installs each folder:"
+
+
+def lockfiles_below(top):
+    """The lockfiles git tracks below the repo's root, from LOCKFILES: (folder, names, install)
+    per folder and pattern, by folder; [] outside a git repo. Prep proposes a monorepo `setup`
+    from them (#294)."""
+    found = {}
+    for pattern, cmd in LOCKFILES:
+        r = process.try_run("git", "ls-files", "-z", "--", f"*/{pattern}", cwd=top)
+        for path in sorted(r.stdout.split("\0") if not r.returncode else []):
+            if path:
+                folder, name = path.rsplit("/", 1)
+                found.setdefault((folder, pattern, cmd), []).append(name)
+    return [
+        (folder, ", ".join(names), install(pattern, cmd, Path(top) / folder, names))
+        for (folder, pattern, cmd), names in sorted(found.items(), key=lambda x: x[0][0])
+    ]
+
+
+def lockfiles_below_lines(top):
+    """`night-flow config`'s lines for lockfiles_below(): none when there are none."""
+    below = lockfiles_below(top)
+    lines = [f"  {folder}: {names} -> {cmd}" for folder, names, cmd in below]
+    return [BELOW_HEADER, *lines] if below else []
 
 
 def with_pytest(cmd, top):
