@@ -14,7 +14,6 @@ from .process import try_run
 from .settings import ignored_files
 
 MIN_GH = (2, 94, 0)  # the issue fields blockedBy, parent, subIssuesSummary in --json came in 2.94.0
-ALREADY_FAILING = "already-failing.md"  # in the night's folder; each worktree gets a copy
 PASSED = ("success", "skipped", "neutral")  # a check's conclusion that is no failure
 
 

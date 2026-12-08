@@ -11,20 +11,18 @@ import threading
 import time
 
 from .agent_processes import RUN_MARK, stop_agent, stop_marked
-from .agent_step import Shared, run_step
-from .agents import Runner
-from .core import POLL, STATUS_SCHEMA, USAGE_MARGIN, handoff
-from .errors import NightStop, Stopped
-from .kinds import Reason
-from .nightfiles import (
-    FOLLOW_UPS,
+from .agent_step import (
+    Shared,
     follow_up_line,
     follow_ups,
     merged_follow_ups,
     resolved,
-    write_json,
+    run_step,
 )
-from .preflight import ALREADY_FAILING
+from .agents import Runner
+from .core import POLL, STATUS_SCHEMA, USAGE_MARGIN, handoff
+from .errors import NightStop, Stopped
+from .kinds import Reason
 from .process import clock, now, pause
 from .protected_lines import broken
 from .text import step_name, who
@@ -49,7 +47,7 @@ class AgentRunner:
             self.night.cfg,
             self.agent_run,
             self.wait_for_usage,
-            self.night.log,
+            self.night.events,
             self.night.view.spend,
         )
         return runner.ask(n, wt, prompt, kind, schema, cfg)
@@ -58,12 +56,12 @@ class AgentRunner:
         """One agent run for `step` on `ticket` (a Ticket) through the shared runner (see
         run_step()), on `cfg` (the ticket's settings, else the night's); return Outcome. The
         follow-ups in its answer are kept for the report (#118)."""
-        state, lock = self.night.state, self.night.lock
-        give_follow_ups(state, lock, ticket.worktree)
+        folder, lock = self.night.folder, self.night.lock
+        give_follow_ups(folder, lock, ticket.worktree)
         ask = functools.partial(self.claude, cfg=cfg) if cfg else self.claude
-        shared = Shared(self.broken, already_failing(state))
+        shared = Shared(self.broken, folder.known_failures())
         outcome = run_step(ask, step, ticket, shared=shared, **kw)
-        keep_follow_ups(state, lock, ticket.number, step.RUN, outcome.answer)
+        keep_follow_ups(folder, lock, ticket.number, step.RUN, outcome.answer)
         return outcome
 
     def broken(self, wt, since, protected):
@@ -146,7 +144,7 @@ class AgentRunner:
         if self.night.stopping:
             raise Stopped
         self.night.view.doing(f"checking the {step_name(n, kind)} agent's work")
-        (self.night.state / "runs" / f"{n}-{kind}-{stamp}.json").write_text(
+        self.night.folder.run_file(n, kind, stamp).write_text(
             with_wall_time(stdout or stderr, wall_ms)
         )
         return subprocess.CompletedProcess(cmd, p.returncode, stdout, stderr)
@@ -159,7 +157,7 @@ class AgentRunner:
 
     def tmp(self, key):
         """A ticket's own temp folder (or the review's, key "night"): TMPDIR of its agents."""
-        return self.night.state / "tmp" / str(key)
+        return self.night.folder.tmp(key)
 
     def open_tmp(self, key):
         shutil.rmtree(self.tmp(key), ignore_errors=True)
@@ -185,15 +183,15 @@ class AgentRunner:
             self.night.log(
                 f"stopped {left} process(es) an earlier start of this night left running"
             )
-        shutil.rmtree(self.night.state / "tmp", ignore_errors=True)
+        shutil.rmtree(self.night.folder.tmp(), ignore_errors=True)
 
 
-def give_follow_ups(state, lock, wt):
-    """Before an agent run: the night's open follow-ups (in its folder `state`) into the
+def give_follow_ups(folder, lock, wt):
+    """Before an agent run: the night's open follow-ups (in its NightFolder) into the
     worktree `wt`, for the agent to name those its change addressed (#249)."""
-    path, md = state / FOLLOW_UPS, wt / handoff("follow-ups")
+    md = wt / handoff("follow-ups")
     with lock:
-        open_ = merged_follow_ups(json.loads(path.read_text()) if path.exists() else [])
+        open_ = merged_follow_ups(folder.follow_ups())
     if open_:
         md.parent.mkdir(parents=True, exist_ok=True)
         md.write_text("".join(f"- {follow_up_line(f)}\n" for f in open_))
@@ -201,24 +199,14 @@ def give_follow_ups(state, lock, wt):
         md.unlink()
 
 
-def already_failing(state):
-    """The checks already failing on the default branch before the night in `state`, for an
-    agent's prompt (#254), or ""."""
-    known = state / ALREADY_FAILING
-    return known.read_text() if known.is_file() else ""
-
-
-def keep_follow_ups(state, lock, n, step, answer):
+def keep_follow_ups(folder, lock, n, step, answer):
     """The follow-ups an agent run for `step` (its run name) on ticket `n` noted, and those it
-    resolved, kept in the night's `state` for the report (#118). The field stays "role", as
+    resolved, kept in the night's folder for the report (#118). The field stays "role", as
     older nights' follow-ups.json have it."""
-    path = state / FOLLOW_UPS
     found = [{"ticket": n, "role": step, "resolved": t} for t in resolved(answer)]
     found += [{"ticket": n, "role": step, **f} for f in follow_ups(answer)]
-    if found:
-        with lock:
-            kept = json.loads(path.read_text()) if path.exists() else []
-            write_json(path, kept + found)
+    with lock:
+        folder.add_follow_ups(found)
 
 
 def with_wall_time(text, wall_ms):

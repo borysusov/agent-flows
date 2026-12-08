@@ -19,6 +19,7 @@ from .errors import NetworkError, Stopped
 from .github import pr_checks
 from .issues import body_hash
 from .kinds import Reason
+from .night_folder import WAITING_FOR_CI
 from .text import clip, names, pr_number, run_ids, who
 
 __all__ = ["CiWait", "Gates", "MergeMethods", "Tell", "WaitPr"]
@@ -296,7 +297,7 @@ def not_red(s, v, now, gate, gates):
     look = (s.sha, v["mergeStateStatus"], sorted(tuple(c.values()) for c in gate))
     if look != s.last:
         s.last, s.since = look, now
-    what = "merging PR" if green else "waiting for CI on PR"
+    what = "merging PR" if green else WAITING_FOR_CI
     s.doing = f"{what} {pr_number(s.url)}"
     if s.greens >= GREEN_POLLS and s.merges < MERGE_TRIES:
         s.merges += 1

@@ -1,4 +1,4 @@
-"""A repo's night folders: cleaning one, and `start` deleting old ones."""
+"""A repo's nights: cleaning one's folder, and `start` deleting old ones."""
 
 import contextlib
 import io
@@ -22,7 +22,9 @@ class CleanNight(unittest.TestCase):
     """#143: after the morning, a night's folder keeps only its report."""
 
     def test_only_the_report_remains(self):
-        state = night_state({"1": {"status": "merged"}}, log=["22:00:00 start #1 a"])
+        state = night_state(
+            {"1": {"status": "merged"}}, log=lambda at: at("22:00:00").started(1, "a", "default")
+        )
         (state / "wt" / "2" / "node_modules").mkdir(parents=True)
         (state / "fix.json").write_text("{}")
         (state / "report.md").write_text("# night-flow report")
@@ -42,6 +44,14 @@ class CleanNight(unittest.TestCase):
         with self.assertRaises(SystemExit):
             nf.clean_night(state)
         self.assertTrue((state / "results.json").exists())
+
+    def test_an_unreadable_results_file_runs_no_night(self):
+        state = night_state({})
+        (state / "report.md").write_text("# night-flow report")
+        (state / "results.json").write_text("{cut off")
+        self.assertIsNone(nf.kept_because(state))
+        (state / "report.md").unlink()
+        self.assertIn("was cut off before its end", nf.unfinished_line(state))
 
 
 class StartCleansOldNights(unittest.TestCase):

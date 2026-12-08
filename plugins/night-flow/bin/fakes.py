@@ -188,20 +188,24 @@ OLD_TEST = "it('caps the size', () => {\n  expect(size).toBeLessThan(500)\n})\n"
 NEW_TEST = "it('sums', () => {\n  expect(sum(1, 2)).toBe(3)\n})\n"
 
 
-def night_state(results=None, log=(), runs=None, snapshot=None, fix=None):
-    """A night's state folder from fake files, as the report reads them."""
+def night_state(results=None, log=None, runs=None, snapshot=None, fix=None):
+    """A night's folder from fake records, written as the night writes them. `log(at)`, if
+    given, writes night.log: at("22:00:00") is a NightLog whose lines carry that time."""
     state = Path(tempfile.mkdtemp()) / "2026-12-06"
-    (state / "runs").mkdir(parents=True)
-    (state / "results.json").write_text(json.dumps(results or {}))
-    (state / "night.log").write_text("".join(line + "\n" for line in log))
+    folder = nf.NightFolder(state)
+    folder.runs.mkdir(parents=True)
+    nf.write_json(folder.results, results or {})
+    folder.log.write_text("")
+    if log:
+        log(lambda time: nf.NightLog(lambda msg, kind=None: folder.append(time, msg, kind)))
     tickets = sorted(int(k) for k in results or {} if k != "_night")
-    (state / "snapshot.json").write_text(json.dumps(snapshot or {"tickets": tickets}))
+    folder.write_snapshot(snapshot or {"tickets": tickets})
     for i, (name, data) in enumerate((runs or {}).items()):
-        f = state / "runs" / name
+        f = folder.runs / name
         f.write_text(json.dumps(data))
         os.utime(f, (1000 + i, 1000 + i))  # oldest first, in the order given
     if fix:
-        (state / "fix.json").write_text(json.dumps(fix))
+        folder.write_fix(fix)
     return state
 
 

@@ -65,7 +65,7 @@ class Shipper:
 
     def merged(self, ticket):
         """`ticket`'s PR merged: its worktree and its local branch go."""
-        close_worktree(ticket.worktree, self.night.state / "wt")
+        close_worktree(ticket.worktree, self.night.folder.worktrees)
         try_run("git", "branch", "-D", ticket.branch)
 
     def failed_logs(self, failed):

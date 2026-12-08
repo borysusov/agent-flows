@@ -9,8 +9,9 @@ import sys
 import threading
 
 from .core import MODEL_SONNET, NIGHT, SOLO, TESTS_OFF, VIEW_EVERY
+from .night_folder import WAITING_FOR_CI, doing_line
 from .process import clock
-from .text import elapsed, pr_number, step_name, usd, who
+from .text import pr_number, step_name, usd
 from .tickets import BY_YOU
 
 # what a ticket is doing on the board, or waits for, and since when (a clock() time)
@@ -31,7 +32,7 @@ def view_lines(agents, current, waits, now):
     for a in sorted(agents, key=lambda a: a.start):
         doing[a.ticket] = Doing(f"{step_name(a.ticket, a.kind)} agent running", a.start)
     keys = sorted(doing, key=lambda k: (0, k, "") if isinstance(k, int) else (1, 0, k))
-    return [f"{who(k)} {doing[k].text} ({elapsed(now - doing[k].since)})" for k in keys]
+    return [doing_line(k, doing[k].text, now - doing[k].since) for k in keys]
 
 
 class View:
@@ -280,7 +281,7 @@ SHORT_NAMES = (  # a Doing's text -> its short name in the view
     (re.compile(r"^(\w+) agent running$"), r"\1"),
     (re.compile(r"^(\w+) agent running \((.*)\)$"), r"\1 \2"),
     (re.compile(r"^rebasing onto "), "rebase"),
-    (re.compile(r"^waiting for CI on PR .*"), "waiting for CI"),
+    (re.compile(rf"^{WAITING_FOR_CI} .*"), "waiting for CI"),
     (re.compile(r"^merging PR .*"), "merging"),
     (re.compile(r"^setting up its worktree$"), "worktree"),
     (re.compile(r"^running setup$"), "setup"),
@@ -308,7 +309,7 @@ Board = collections.namedtuple(
 NOTES = 2  # a ticket's latest notes the board shows
 
 
-STOP_LINES = 3  # a stop reason's lines on the board; the full reason is in report.md
+REASON_LINES = 3  # a stop reason's lines on the board; the full reason is in report.md
 
 
 def wont_run(why, results):
@@ -325,7 +326,7 @@ def wont_run(why, results):
     return f"won't run tonight: {why}"
 
 
-def wrap(text, width, lines=STOP_LINES, more=" … (full reason in report.md)"):
+def wrap(text, width, lines=REASON_LINES, more=" … (full reason in report.md)"):
     """`text` on one line per `width` characters, at most `lines`, words kept whole where
     they fit; a longer text ends with `more`."""
     words, out, line = " ".join(text.split()).split(" "), [], ""
@@ -468,7 +469,7 @@ def board_head(b, now, st, width=100):
 
 def prefixed(first, text, width, indent="  "):
     """`first` + `text` wrapped to `width`, the later lines indented: never cut off mid-word,
-    at most STOP_LINES lines."""
+    at most REASON_LINES lines."""
     lines = wrap(first + text, max(width - len(indent), 20))
     return [lines[0], *(indent + x for x in lines[1:])]
 
@@ -610,6 +611,3 @@ def summary_box(b, report, st, width, branch=None, follow=()):
         *(st("│ ", "dim") + x + " " * (inner - len(visible(x))) + st(" │", "dim") for x in lines),
         st("╰" + "─" * (inner + 2) + "╯", "dim"),
     ]
-
-
-STOP_LINES = ("TICKET STOPPED: ", "NIGHT STOPPED: ")  # night.log lines of the stops themselves

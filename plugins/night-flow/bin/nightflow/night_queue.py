@@ -7,7 +7,7 @@ import threading
 from .core import ISSUE_POLL, NIGHT, POLL, QUEUE_LIMIT, READY_FIELDS, SOLO, TONIGHT
 from .errors import NetworkError, NightStop, Stopped, TicketStop
 from .kinds import Reason, crash, reason_of
-from .preflight import ALREADY_FAILING, known_failures
+from .preflight import known_failures
 from .process import clock, run
 from .queue import fits, lane, not_ready, pick, queue_waits, slot
 
@@ -91,7 +91,6 @@ class Queue:
         """What already fails on the default branch, from its last CI run (no tests run
         here, #262), into the night's folder: each agent's prompt and worktree get it (#254).
         GitHub not answering lists nothing."""
-        path = self.night.state / ALREADY_FAILING
         try:
             text = known_failures(self.night.default, self.night.github)
         except RuntimeError as e:
@@ -99,11 +98,9 @@ class Queue:
                 f"the last CI run on {self.night.default} is unknown: {e}", kind="github"
             )
             text = ""
+        self.night.folder.write_known_failures(text)
         if text:
-            path.write_text(text)
             self.night.log(text.strip(), not self.night.view.live)
-        elif path.exists():
-            path.unlink()
 
     def due(self, checked, key):
         """True once every ISSUE_POLL seconds per key, and the first time."""
@@ -170,7 +167,7 @@ class Queue:
         for c in cands:
             if c["number"] in started:
                 solo = ", solo" if slot(c) == SOLO else ""
-                self.night.log(f"start #{c['number']} {c['title']} [{lane(c)}{solo}]")
+                self.night.events.started(c["number"], c["title"], f"{lane(c)}{solo}")
                 threading.Thread(target=self.work, args=(c, ticket), daemon=True).start()
         return started
 

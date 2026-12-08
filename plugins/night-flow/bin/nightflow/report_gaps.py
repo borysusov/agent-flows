@@ -5,10 +5,14 @@ import re
 from .agent_processes import alive
 from .core import QUEUE_LIMIT
 from .kinds import GAPS
-from .nightfiles import MAX_EVIDENCE, REVIEW_NOT_DONE
+from .night_folder import (
+    MAX_EVIDENCE,
+    REVIEW_NOT_DONE,
+    is_stop,
+    stop_line,
+)
 from .text import cut, elapsed
 from .tickets import BY_YOU
-from .view import STOP_LINES
 
 
 def far_above(values, floor):
@@ -39,9 +43,9 @@ def where(*places):
     return f" ({'; '.join(places)})" if places else ""
 
 
-def logged(log, text):
-    """Where night.log has a line starting with `text`: its time, or None."""
-    return next((f"night.log {x.time}" for x in log if x.msg.startswith(text)), None)
+def logged(line):
+    """Where a night.log Line is, or None for none."""
+    return f"night.log {line.time}" if line else None
 
 
 def stop_gaps(t):
@@ -50,7 +54,7 @@ def stop_gaps(t):
     stops = t.night.get("stops", [])
     kinds = t.night.get("kinds", {})
     for reason in stops:
-        at = logged(t.log, f"NIGHT STOPPED: {reason}")
+        at = logged(stop_line(t.log, night=reason))
         yield kinds.get(reason, "stop"), f"night: {cut(reason)}{where(at)}"
     dead = not alive(t.night.get("pid"))
     for k, v in sorted(t.results.items(), key=lambda kv: int(kv[0])):
@@ -58,7 +62,7 @@ def stop_gaps(t):
         if v.get("status") == "stopped" and reason not in stops and reason != BY_YOU:
             runs = [r.name for r in t.runs if r.key == k]
             last = f"runs/{runs[-1]}" if runs else None
-            at = logged(t.log, f"TICKET STOPPED: #{k} ")
+            at = logged(stop_line(t.log, ticket=k))
             kind = v.get("kind") or "stop"
             yield kind, f"#{k}: {cut(reason)}{where(at, last, v.get('pr'))}"
         if v.get("status") == "running" and dead:
@@ -78,7 +82,7 @@ def log_gaps(t):
     if t.fix and t.fix.get("pr"):
         by_pr[t.fix["pr"].rsplit("/", 1)[-1]] = "night"
     for line in t.log:
-        kind = None if line.msg.startswith(STOP_LINES) else line.kind
+        kind = None if is_stop(line.msg) else line.kind
         if kind:
             pr = re.search(r"pull/(\d+)|^PR (\d+) ", line.msg)
             ticket = by_pr.get(next(g for g in pr.groups() if g)) if pr else None

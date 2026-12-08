@@ -3,7 +3,6 @@
 import collections
 import contextlib
 import datetime
-import json
 import re
 import shutil
 import signal
@@ -13,6 +12,7 @@ import traceback
 from pathlib import Path
 
 from .agent_processes import stop_agent
+from .agent_step import follow_up_line, merged_follow_ups
 from .ci_wait import MergeMethods
 from .cleanup import Cleanup
 from .core import (
@@ -33,10 +33,10 @@ from .github import GitHub, protection_checks
 from .issues import body_hash, signed
 from .kinds import GAPS, crash
 from .night_agents import AgentRunner
-from .night_folders import night_running
+from .night_folder import NightFolder, NightLog, read_night, read_runs
 from .night_queue import Queue
 from .night_ship import Shipper
-from .nightfiles import follow_up_line, merged_follow_ups, read_night, read_runs
+from .nights import night_running
 from .preflight import (
     LAPTOP,
     PreflightOf,
@@ -48,7 +48,7 @@ from .preflight import (
 from .process import clock, now, run
 from .queue import lane
 from .report import render_report
-from .report_html import PAGE, write_html
+from .report_html import write_html
 from .settings import repo_dir, settings_lines, settings_short
 from .text import clip, cut
 from .ticket_files import TicketFiles
@@ -81,7 +81,9 @@ class Night:
         self.methods = MergeMethods(methods)
         self.no_ci_wait = NO_CI_WAIT  # a PR with no check by then stops (#262)
         self.state = repo_dir(Path.home(), self.repo) / self.date
-        (self.state / "runs").mkdir(parents=True, exist_ok=True)
+        self.folder.runs.mkdir(parents=True, exist_ok=True)
+        # night.log's machine-read lines, through log() (a test's own log() sees them too)
+        self.events = NightLog(lambda msg, kind=None: self.log(msg, kind=kind))
         self.lock = threading.Lock()  # one lock for every part: the log, the results, the queue
         self.view = View()  # what each ticket is doing now, and the terminal
         for r in read_runs(self.state):  # an earlier start of this night's runs
@@ -106,6 +108,11 @@ class Night:
         self.cleanup = Cleanup(self)  # tickets undone, worktrees and labels cleared
         self.flow = Flow(self)  # the night as a story, and every decision in it
 
+    @property
+    def folder(self):
+        """This night's folder: its paths, record files and night.log."""
+        return NightFolder(self.state)
+
     # -- bookkeeping ---------------------------------------------------------
     def log(self, msg, terminal=True, kind=None):
         """A timed line to night.log, and to the terminal unless the live view shows it. A
@@ -115,9 +122,8 @@ class Night:
             self.view.print(f"{at} {msg}")
         if kind not in GAPS:  # a typo (a test checks every kind): untagged, sorted by its words
             kind = None
-        tag = f"[{kind}] " if kind else ""
-        with self.lock, open(self.state / "night.log", "a") as f:
-            f.write(f"{at} {tag}{msg}\n")
+        with self.lock:
+            self.folder.append(at, msg, kind)
 
     def note(self, line, warn=False, kind=None):
         """A log line that also shows on the board under this thread's ticket (#103), without
@@ -131,12 +137,12 @@ class Night:
         self.view.warn(re.sub(r"^WARNING: ", "", line))
 
     def _load_results(self):
-        return Tickets.read(self.state / "results.json").data
+        return Tickets.read(self.folder.results).data
 
     @property
     def tickets(self):
         """This night's ticket record: its results, results.json and its lock."""
-        return Tickets(self.results, self.state / "results.json", self.lock)
+        return Tickets(self.results, self.folder.results, self.lock)
 
     def record(self, n, **fields):
         """Plain fields of ticket `n`, or of the night (NIGHT); a status goes by a transition."""
@@ -157,7 +163,7 @@ class Night:
         if not self.tickets.stopped(n, reason, kind):  # stopped by you, or merged, already
             self.log(f"#{n} would stop now ({cut(reason, 100)}), but it already ended")
             return
-        self.log(f"TICKET STOPPED: #{n} {reason}", kind=kind)
+        self.events.stopped(n, reason, kind)
         self.github.quiet(
             "issue",
             "comment",
@@ -182,7 +188,7 @@ class Night:
                 n, reason, f"night-flow stopped the night ({self.base}) on this ticket:\n\n{reason}"
             )
         self.tickets.stop_night(reason, kind)
-        self.log(f"NIGHT STOPPED: {reason}", kind=kind)
+        self.events.night_stopped(reason, kind)
 
     def too_late(self, at):
         """Why waiting until `at` for a limit to reset would end the night instead (the tail of
@@ -240,8 +246,7 @@ class Night:
             )
         run("git", "fetch", "origin", "--tags")
         exclude_night_folder()
-        snap = self.state / "snapshot.json"
-        if not snap.exists():
+        if not self.folder.started():
             issues = self.github.json(
                 "issue",
                 "list",
@@ -256,20 +261,18 @@ class Night:
             )
             for i in issues:
                 i["labels"] = [x["name"] for x in i["labels"]]
-            snap.write_text(
-                json.dumps(
-                    {
-                        "started": datetime.datetime.now(datetime.timezone.utc).strftime(
-                            "%Y-%m-%dT%H:%M:%SZ"
-                        ),
-                        "tickets": sorted(i["number"] for i in issues),
-                        "bodies": {str(i["number"]): body_hash(i["body"]) for i in issues},
-                        "titles": {str(i["number"]): i["title"] for i in issues},
-                        "lanes": {str(i["number"]): lane(i) for i in issues},
-                    }
-                )
+            self.folder.write_snapshot(
+                {
+                    "started": datetime.datetime.now(datetime.timezone.utc).strftime(
+                        "%Y-%m-%dT%H:%M:%SZ"
+                    ),
+                    "tickets": sorted(i["number"] for i in issues),
+                    "bodies": {str(i["number"]): body_hash(i["body"]) for i in issues},
+                    "titles": {str(i["number"]): i["title"] for i in issues},
+                    "lanes": {str(i["number"]): lane(i) for i in issues},
+                }
             )
-        self.snap = json.loads(snap.read_text())
+        self.snap = self.folder.read_snapshot()
         return self.snap
 
     def run(self):
@@ -277,7 +280,7 @@ class Night:
         # on a terminal one line, then the live board, whose header has the rest; night.log
         # and piped output get every line
         plain = not self.view.live
-        self.log(f"log: {self.state / 'night.log'}; state and report in {self.state}", plain)
+        self.log(f"log: {self.folder.log}; state and report in {self.state}", plain)
         self.log("Ctrl+C stops the night", plain)
         for line in settings_lines(self.cfg, self.sources, self.repo):
             self.log(line, plain)
@@ -286,11 +289,11 @@ class Night:
                 f"log and report: {self.state} · settings: `night-flow config` · "
                 "Ctrl+C stops the night"
             )
-        for name in ("report.md", PAGE):  # from an earlier start: this one isn't done
+        for path in (self.folder.report, self.folder.page):  # an earlier start's: not done
             with contextlib.suppress(FileNotFoundError):
-                (self.state / name).unlink()
+                path.unlink()
         if self.continued:
-            snap = json.loads((self.state / "snapshot.json").read_text())
+            snap = self.folder.read_snapshot()
             merged = len(self.tickets.numbers("merged"))
             self.warn(
                 f"continuing the night of {self.date} ({merged}/{len(snap['tickets'])} merged)"
@@ -327,8 +330,8 @@ class Night:
         """An unexpected error in the queue loop: its traceback goes to night.log, not the
         terminal; the agents stop, the tickets in flight stop with the label, the report says why."""
         _, flight = self.halt()
-        with self.lock, open(self.state / "night.log", "a") as f:
-            f.write("".join(traceback.format_exception(type(e), e, e.__traceback__)))
+        with self.lock:
+            self.folder.append_raw("".join(traceback.format_exception(type(e), e, e.__traceback__)))
         # no full path: the reason also goes into comments on the issues
         reason = crash(f"unexpected error: {clip(str(e))} (traceback in night.log)")
         self.stop_night(reason)
@@ -440,9 +443,9 @@ class Night:
     def report(self):
         """Write the report, print where it is (on a terminal, the night in a box), and
         return the exit code: 1 after any stop."""
-        (self.state / "report.md").write_text(render_report(self.state))
-        page = write_html(self.state) or self.state / "report.md"
-        paths = f"Page: {page}\nMarkdown: {self.state / 'report.md'}"
+        self.folder.report.write_text(render_report(self.state))
+        page = write_html(self.state) or self.folder.report
+        paths = f"Page: {page}\nMarkdown: {self.folder.report}"
         self.view.close()  # the old screen back: the summary goes below its output (#245)
         # never the full report, piped too: it is in its files (#110)
         if self.view.fancy:  # on a terminal, the night in a box
