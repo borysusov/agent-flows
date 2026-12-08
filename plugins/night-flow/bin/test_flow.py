@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 from fakes import (
+    NEW_TEST,
     OLD_TEST,
     FakeGitHub,
     bare,
@@ -651,6 +652,33 @@ class TestWriterExtends(unittest.TestCase):
         self.assertEqual(
             n.flow.to_merged.call_args.args[3], {self.FILE: [[self.EXTRA.rstrip("\n")]]}
         )
+
+    def test_a_failed_guard_diff_stops_only_its_ticket(self):
+        # #368: #1's guard can't read its test writer's diff; #2 still goes on to merge
+        def writes_tests(num, wt, prompt, kind, **kw):
+            if kind == "tests":
+                commit(wt, {f"test/t{num}.test.js": NEW_TEST}, f"test: #{num}")
+            elif kind == "build":
+                commit(wt, {"app.js": f"x = {num + 1}\n"}, f"build (#{num})")
+            return {"status": "done", "message": "ok", "findings": []}
+
+        real = nf.process.try_run
+
+        def try_run(*cmd, **kw):
+            if "-U0" in cmd and "test/t1.test.js" in cmd:
+                return subprocess.CompletedProcess(cmd, 128, "", "fatal: bad object")
+            return real(*cmd, **kw)
+
+        with mock.patch.object(nf.process, "try_run", try_run):
+            n = self.night(writes_tests)
+            ticket_on(n, {"number": 2, "title": "Two", "labels": []})
+        one = n.tickets.data["1"]
+        self.assertEqual((one["status"], one["kind"]), ("stopped", "test-guard"))
+        self.assertIn("test/t1.test.js", one["reason"])
+        self.assertIn("fatal: bad object", one["reason"])
+        self.assertEqual(n.stops.reasons, [])  # the night goes on
+        self.assertEqual(n.tickets.data["2"]["status"], "merged")
+        self.assertEqual(n.flow.to_merged.call_count, 1)
 
     def test_the_test_writer_skill_says_to_extend_an_existing_test(self):
         text = (HERE.parent / "skills" / "tests" / "SKILL.md").read_text()

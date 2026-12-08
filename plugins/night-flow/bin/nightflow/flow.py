@@ -11,7 +11,7 @@ from .core import NO_CI_WAIT, handoff
 from .issues import all_by_hand, merged_comment, signed
 from .kinds import StopKind
 from .process import Clock, ran_over
-from .protected_lines import added_lines, changed_files, merge_protected
+from .protected_lines import DiffFailed, added_lines, changed_files, merge_protected
 from .report import findings_md, fix_body, numbered, proved
 from .settings import setup_text, ticket_cfg, ticket_setup, unknown_labels
 from .stale_docs import stale_docs
@@ -232,8 +232,11 @@ class Flow:
         _, problem = self.agent_runs.run_step(steps.test_writer, ticket, cfg=cfg)
         if problem:  # a no-tests answer is one: its verify never believes it
             raise TicketStop(problem)
-        files = changed_files(wt, start)
-        tests = added_lines(wt, start)
+        try:
+            files = changed_files(wt, start)
+            tests = added_lines(wt, start)
+        except DiffFailed as e:  # this ticket's git trouble, not the night's (#368)
+            raise TicketStop(Reason(StopKind.TEST_GUARD, f"the test guard can't read: {e}")) from e
         self.tickets.note(n, tests=files, protected=tests)
         self.files.protected_tests(wt, tests)
         return tests
