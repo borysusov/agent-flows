@@ -63,7 +63,7 @@ class RebaseVerify(unittest.TestCase):
         subprocess.run(["git", "rebase", "other"], cwd=wt, capture_output=True, check=False)
 
     def test_a_rebase_left_unfinished_is_aborted(self):
-        # moved from the role tests
+        # moved from the old per-step tests
         problem = self.run_step(self.conflict, {"status": "blocked", "message": "no"}).problem
         self.assertEqual(
             (problem.kind, str(problem)), ("rebase", "the rebase agent says blocked: no")

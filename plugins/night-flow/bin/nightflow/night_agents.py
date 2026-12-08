@@ -2,6 +2,7 @@
 
 import collections
 import datetime
+import functools
 import json
 import os
 import shutil
@@ -10,7 +11,7 @@ import threading
 import time
 
 from .agent_processes import RUN_MARK, stop_agent, stop_marked
-from .agent_step import run_step
+from .agent_step import Shared, run_step
 from .agents import Runner
 from .core import POLL, STATUS_SCHEMA, USAGE_MARGIN, handoff
 from .errors import NightStop, Stopped
@@ -53,13 +54,15 @@ class AgentRunner:
         )
         return runner.ask(n, wt, prompt, kind, schema, cfg)
 
-    def run_step(self, step, ticket, **kw):
+    def run_step(self, step, ticket, cfg=None, **kw):
         """One agent run for `step` on `ticket` (a Ticket) through the shared runner (see
-        run_step()); return Outcome. The follow-ups in its answer are kept for the report (#118)."""
+        run_step()), on `cfg` (the ticket's settings, else the night's); return Outcome. The
+        follow-ups in its answer are kept for the report (#118)."""
         state, lock = self.night.state, self.night.lock
         give_follow_ups(state, lock, ticket.worktree)
-        known = already_failing(state)
-        outcome = run_step(self.claude, step, ticket, guard=self.broken, known=known, **kw)
+        ask = functools.partial(self.claude, cfg=cfg) if cfg else self.claude
+        shared = Shared(self.broken, already_failing(state))
+        outcome = run_step(ask, step, ticket, shared=shared, **kw)
         keep_follow_ups(state, lock, ticket.number, step.RUN, outcome.answer)
         return outcome
 

@@ -37,7 +37,7 @@ class BuildVerify(unittest.TestCase):
 
 
 class BuildThroughTheRunner(unittest.TestCase):
-    """The shared checks, as they name the build step (moved from the role tests)."""
+    """The shared checks, as they name the build step (moved from the old per-step tests)."""
 
     def setUp(self):
         identity(self)

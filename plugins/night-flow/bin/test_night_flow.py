@@ -296,7 +296,7 @@ class AgentCmd(unittest.TestCase):
         return cmd[cmd.index("--model") + 1]
 
     def test_every_agent_runs_on_model(self):
-        # #204: one `model`, no per-role models
+        # #204: one `model`, no per-step models
         for kind in ("tests", "build", "fix", "rebase", "ticket-review", "night-review"):
             self.assertEqual(self.model({"model": "opus"}, kind), "opus")
         self.assertEqual(self.model({}, "build"), nf.DEFAULTS["model"])
@@ -866,13 +866,16 @@ class AgentRunner(unittest.TestCase):
             )
 
         self.paused = []
-        return nf.Runner(
-            dict(nf.DEFAULTS),
-            launch,
-            wait or mock.Mock(),
-            pause=self.paused.append,
-            signed_in=lambda: signed_in,
-        )
+        for p in (
+            patch_all("retry_pause", self.paused.append),
+            # in the runner's module only: the test checks the real one too
+            mock.patch.object(
+                sys.modules["nightflow.agents"], "claude_signed_in", lambda: signed_in
+            ),
+        ):
+            p.start()
+            self.addCleanup(p.stop)
+        return nf.Runner(dict(nf.DEFAULTS), launch, wait or mock.Mock())
 
     def test_an_answer_comes_back(self):
         self.assertEqual(

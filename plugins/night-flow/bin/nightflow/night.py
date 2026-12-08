@@ -1,5 +1,6 @@
 """A night: its state, its run from start to report, and how it stops."""
 
+import collections
 import contextlib
 import datetime
 import json
@@ -37,6 +38,7 @@ from .night_ship import Shipper
 from .nightfiles import follow_up_line, merged_follow_ups, read_night, read_runs
 from .preflight import (
     LAPTOP,
+    PreflightOf,
     branch_line,
     branch_state,
     night_prs,
@@ -54,17 +56,25 @@ from .tickets import Tickets
 from .view import View, board_rows, summary_box
 from .worktrees import exclude_night_folder, repo_top
 
+# how a start of a night goes: `continued`, the date of the cut-off night it continues, if
+# any; `default`, the repo's default branch, which each night starts from; `cap`, tickets at
+# once on the machine
+NightStart = collections.namedtuple(
+    "NightStart", "continued default cap", defaults=(None, "main", CAP)
+)
+
 
 class Night:
     """One night: its state (log, notes, records, stops, Ctrl+C, a crash), and the parts that
     run it, each a plain object: the agent runner, the queue, the shipper, the ticket files,
     the cleanup, and the flow that tells the night as a story."""
 
-    def __init__(self, repo, date, cfg, sources, methods, continued=None, default="main", cap=CAP):  # noqa: PLR0913
-        """A night of `repo` from facts start_night() read: no network here. `continued`: the
-        date of the cut-off night this start continues, if any. `default`: the repo's default
-        branch, which each night starts from. `cap`: tickets at once on the machine."""
-        self.repo, self.date, self.continued, self.default = repo, date, continued, default
+    def __init__(self, repo, date, cfg, sources, methods, start=None):
+        """A night of `repo` from facts start_night() read: no network here. `start` (a
+        NightStart) says how this start of it goes."""
+        start = start or NightStart()
+        self.repo, self.date = repo, date
+        self.continued, self.default, cap = start
         self.base = f"night/{self.date}"
         self.cfg, self.sources, self.cap = cfg, sources, cap
         # the script merges each PR itself once its checks pass: no auto-merge, no ruleset
@@ -185,17 +195,10 @@ class Night:
     def preflight(self):
         """Before any agent runs: stop the night if it can't work, one line each; warn about
         what might hurt it, and go on (#112)."""
-        found = run_preflight(
-            self.repo,
-            self.date,
-            self.default,
-            self.cfg,
-            self.methods,
-            repo_top(),
-            Path.home(),
-            self.github,
-            run,
+        of = PreflightOf(
+            self.repo, self.date, self.default, self.cfg, self.methods, repo_top(), Path.home()
         )
+        found = run_preflight(of, self.github, run)
         for line in found.warnings:
             self.warn(f"WARNING: {line}", kind=None if line == LAPTOP else "config")
         if found.stops:
@@ -362,9 +365,9 @@ class Night:
             results = {k: dict(v) for k, v in self.results.items()}
             running, agents = set(self.queue.running), list(self.runner.agents.values())
             stops = list(self.stops)
-        head = (self.repo, self.date, self.cap, self.cfg["model"])
         settings = settings_short(self.cfg, self.sources)
-        return self.view.board(head, self.snap, results, running, agents, stops, settings)
+        head = (self.repo, self.date, self.cap, self.cfg["model"], settings)
+        return self.view.board(head, self.snap, results, running, agents, stops)
 
     def screen(self):
         """The live view's rows for this terminal: at most two thirds of its height, so a

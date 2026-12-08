@@ -17,4 +17,4 @@ How night-flow's code is shaped, so a person can read it like a story. The words
 - Every module starts with a docstring that says its job (D100).
 - A function stays small: at most 40 statements (PLR0915), 12 branches (PLR0912), a complexity of 10 (C901) and 6 arguments (PLR0913).
 
-A function over a cap today carries `# noqa: <rule>` on its `def` line. Those comments are the exception list, by function name; list them with `grep -rnE "noqa: .*(C901|PLR09)" plugins`. The list only shrinks: a new function stays under the caps.
+No function is over a cap: no `# noqa` for these rules. A function that grows past one is split into smaller ones, never excused or given a higher cap.
