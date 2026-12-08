@@ -85,9 +85,15 @@ def agent_runner(launch=None, view=None):
 
 
 def logged(n):
-    """Night parts `n` whose log lines go to n.lines (and nowhere else); return the list."""
-    n.lines = []
-    n.say.log = lambda msg, terminal=True, kind=None: n.lines.append(msg)
+    """Night parts `n` whose log lines go to n.lines (and nowhere else), each one's kind to
+    n.kinds; return the list."""
+    n.lines, n.kinds = [], {}
+
+    def log(msg, terminal=True, kind=None):
+        n.lines.append(msg)
+        n.kinds[msg] = kind
+
+    n.say.log = log
     return n.lines
 
 

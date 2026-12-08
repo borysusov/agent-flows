@@ -2,6 +2,7 @@
 
 from .core import STOP_LABEL
 from .issues import signed
+from .stops import as_reason
 from .text import cut
 
 
@@ -22,7 +23,8 @@ class NightStops:
     def skip(self, n, reason, comment=None):
         """A problem with one ticket: stop that ticket, the rest of the night goes on.
         Tickets it blocks stay blocked, because it stays open. `reason` is a Reason: its kind
-        goes to results.json next to the text."""
+        goes to results.json next to the text; plain text files under the catch-all."""
+        reason = as_reason(reason)
         if not self.tickets.stopped(n, reason):  # stopped by you, or merged, already
             self.say.log(f"#{n} would stop now ({cut(reason, 100)}), but it already ended")
             return
@@ -43,7 +45,8 @@ class NightStops:
 
     def stop_night(self, reason, n=None):
         """A problem with the whole night (setup, claude -p itself, new issues): start no new
-        tickets. `reason` is a Reason."""
+        tickets. `reason` is a Reason; plain text files under the catch-all."""
+        reason = as_reason(reason)
         with self.lock:
             self.reasons.append(reason)
         if n:

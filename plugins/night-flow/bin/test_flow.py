@@ -274,6 +274,17 @@ class ReviewFix(unittest.TestCase):
             n.flow.fix_review(n.wt, list(self.FINDINGS))
         return nf.render_report(n.state)
 
+    def test_ctrl_c_while_the_fix_ships_records_it_as_stopped_by_you(self):
+        # stop_of gives None while Ctrl+C stops the night: no crash on its kind
+        n = self.night()
+        n.stops.ctrl_c = True
+        n.flow.ship = mock.Mock(side_effect=RuntimeError("git push: terminated"))
+        report = self.fix(n)
+        fix = n.folder.read_fix()
+        self.assertEqual((fix["status"], fix["reason"]), ("stopped", "stopped by you"))
+        self.assertIn("Review fix stopped: stopped by you", report)
+        self.assertNotIn("review fix stopped", report)  # no gap of night-flow's own
+
     def test_fix_agent_gets_numbered_findings_and_ships_into_the_night_branch(self):
         n = self.night()
         report = self.fix(n)
@@ -550,6 +561,20 @@ class ReviewFix(unittest.TestCase):
         why = "tag night-start-2026-12-05 is missing: the review has no start to diff from"
         self.assertIn(why, (n.state / "review.md").read_text())
         self.assertIn((f"review stopped: {why}", "review-run"), lines)
+
+    def test_ctrl_c_during_the_review_records_it_as_stopped_by_you(self):
+        # the agent's stop is Ctrl+C's echo, not the review's own stop
+        issue = {"number": 3, "title": "t3", "body": "", "comments": [], "parent": None}
+        n = self.night(FakeGitHub({"issue view": issue}))
+        n.stops.ctrl_c = True
+        n.runner.launch.answers = [nf.TicketStop("review agent run was stopped")]
+        with (
+            mock.patch.object(nf.process, "run", fake_git),
+            mock.patch.object(nf.process, "try_run", mock.Mock()),
+        ):
+            n.flow.night_review()
+        self.assertEqual((n.state / "review.md").read_text(), "Review stopped: stopped by you")
+        self.assertNotIn("(review.md)", nf.render_report(n.state))  # no gap of night-flow's
 
     def test_nothing_protected_is_nothing_broken(self):
         with mock.patch.object(nf.process, "try_run", mock.Mock()) as try_run:
@@ -852,9 +877,8 @@ class PartialTicket(unittest.TestCase):
         self.assertTrue(body.startswith("Closes #1\n\n"), body)
         self.assertEqual(len(n.github.sent("issue close 1")), 1)
         self.assertEqual(n.tickets.data["1"]["partial"], "")
-        self.assertIn(
-            f"#1 ticket review: the change does the whole ticket, not partial ({self.WHY})", n.lines
-        )
+        line = f"#1 ticket review: the change does the whole ticket, not partial ({self.WHY})"
+        self.assertEqual(n.kinds[line], "claim")  # its own styled line (principle 4)
 
     def test_a_ticket_with_no_partial_claim_gives_the_review_none(self):
         n = build()
@@ -1281,6 +1305,8 @@ class TicketReview(unittest.TestCase):
         self.assertIn(
             f"#1 ticket review finding dropped, gone.js:1 is no line here: {gone}", n.lines
         )
+        line = f"#1 ticket review finding dropped, sum.js:42 is no line here: {nowhere}"
+        self.assertEqual(n.kinds[line], "claim")  # its own styled line (principle 4)
         self.assertEqual(n.tickets.data["1"]["status"], "merged")
 
     def test_only_findings_that_point_nowhere_stop_the_ticket_with_no_fix(self):

@@ -39,8 +39,12 @@ class Reason(str):
 
 def reason_of(e):
     """The Reason a TicketStop or NightStop carries; plain text files under the catch-all."""
-    arg = e.args[0] if e.args else ""
-    return arg if isinstance(arg, Reason) else Reason("stop", str(arg))
+    return as_reason(e.args[0] if e.args else "")
+
+
+def as_reason(text):
+    """`text` as a Reason: one already is; plain text files under the catch-all."""
+    return text if isinstance(text, Reason) else Reason("stop", str(text))
 
 
 def crash(text):

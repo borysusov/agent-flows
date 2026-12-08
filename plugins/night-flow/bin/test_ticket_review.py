@@ -102,6 +102,20 @@ class LocatedFindings(unittest.TestCase):
         self.assertEqual(ticket_review.located(self.wt, shared), ([], [("util.js:1", shared[0])]))
 
 
+class Skill(unittest.TestCase):
+    SKILL = Path(__file__).parent.parent / "skills" / "ticket-review" / "SKILL.md"
+
+    def test_it_leaves_an_empty_diff_to_the_script(self):
+        # #322: the build's verify stops a change with no file (no-change) before the review
+        text = self.SKILL.read_text()
+        self.assertNotIn("the diff is empty", text)
+        self.assertIn("an empty diff never reaches you", text)
+
+    def test_it_says_a_finding_with_no_real_line_still_counts(self):
+        # #320: it only stays out of the fix's input
+        self.assertIn("stays out of the fix but still stops the ticket", self.SKILL.read_text())
+
+
 class PartialClaim(unittest.TestCase):
     """The build's partial claim, as the script keeps it after the ticket review answers it."""
 

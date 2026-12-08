@@ -20,9 +20,9 @@ The implementer gets one try to fix your findings; any that still stand stop the
 
 Finish with status `done` and:
 - `message`: a `Tests:` line (the command and its result), the acceptance criteria one line each with its test, "by hand" or "no test", each changed file, schema or function with its readers, one line each with covered, not affected or a finding, then the findings per axis, or one line per axis saying there are none.
-- `findings`: the findings, most severe first, one line each that stands on its own: `file:line` (a real line in this checkout: the script drops a finding whose line isn't), the axis, what is wrong and why it matters. No findings: an empty list.
+- `findings`: the findings, most severe first, one line each that stands on its own: `file:line` (a real line in this checkout: a finding whose line isn't stays out of the fix but still stops the ticket while it stands), the axis, what is wrong and why it matters. No findings: an empty list.
 - `partial`, only if `.night-flow/partial.md` exists (the implementer says the ticket is only partly done, and why): `partial`: `confirmed` if the change leaves undone part of what the ticket asks, `rejected` if it does all of it. The script keeps your answer: rejected, the PR closes the ticket's issue.
 
-Return `blocked` only if you can't review at all (the diff is empty, the checkout is broken), and say why. If an acceptance test contradicts the ticket, return `test-wrong`, naming the test and the ticket criterion: the ticket stops for the owner. Your test run may rewrite tracked files (a snapshot, a lockfile): the script undoes that, but a commit of yours stops the ticket.
+Return `blocked` only if you can't review at all (the checkout is broken), and say why: an empty diff never reaches you, the script stops it first. If an acceptance test contradicts the ticket, return `test-wrong`, naming the test and the ticket criterion: the ticket stops for the owner. Your test run may rewrite tracked files (a snapshot, a lockfile): the script undoes that, but a commit of yours stops the ticket.
 
 A problem in code the ticket didn't change is a follow-up, not a finding.

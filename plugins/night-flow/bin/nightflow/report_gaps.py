@@ -69,9 +69,10 @@ def stop_gaps(t):
             end = t.log and f"night.log ends at {t.log[-1].time}: {cut(t.log[-1].msg, 80)}"
             yield "unfinished", f"#{k}: still `running` in results.json{where(end)}"
     review = t.review and REVIEW_NOT_DONE.match(t.review)
-    if review:  # "Review blocked: …", "Review stopped: …", after the setup note if any
+    # "Review blocked: …", "Review stopped: …", after the setup note if any; Ctrl+C is no gap
+    if review and not t.review.endswith(BY_YOU):
         yield "review-run", f"night: {cut(t.review[len(review.group(1) or '') :])} (review.md)"
-    if t.fix and t.fix.get("status") == "stopped":
+    if t.fix and t.fix.get("status") == "stopped" and t.fix.get("reason") != BY_YOU:
         yield "review-run", f"night: review fix stopped: {cut(t.fix.get('reason', ''))} (fix.json)"
 
 
