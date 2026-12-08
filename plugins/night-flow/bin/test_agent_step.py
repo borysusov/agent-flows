@@ -29,7 +29,10 @@ class SharedRunner(unittest.TestCase):
         return nf.run_step(ask, nf.test_writer, self.ticket, **kw)
 
     def test_the_agent_gets_its_skill_the_shared_rules_and_its_answer_schema(self):
-        self.run_step(lambda wt: commit(wt, {"t.test.js": "it()\n"}, "test"), known="- e2e\n")
+        self.run_step(
+            lambda wt: commit(wt, {"t.test.js": "it()\n"}, "test"),
+            shared=nf.Shared(known="- e2e\n"),
+        )
         ((prompt, kind, schema, cfg),) = self.asked
         self.assertEqual(prompt, f"/night-flow:tests 1\n\n{nf.NIGHT_RULES}\n\n- e2e")
         self.assertEqual((kind, schema, cfg), ("tests", nf.test_writer.SCHEMA, None))
@@ -79,7 +82,8 @@ class SharedRunner(unittest.TestCase):
         self.assertEqual(problem.kind, "test-wrong")
 
     def test_changed_acceptance_tests_stop_it_first(self):
-        problem = self.run_step(guard=lambda wt, since, tests: "test/a.test.js").problem
+        guard = nf.Shared(guard=lambda wt, since, tests: "test/a.test.js")
+        problem = self.run_step(shared=guard).problem
         self.assertEqual(problem.kind, "tests-changed")
         self.assertIn("the test writer changed the acceptance tests: test/a.test.js", str(problem))
 

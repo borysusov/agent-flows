@@ -20,19 +20,24 @@ Ticket = collections.namedtuple("Ticket", "number worktree branch pr")
 # date for the night's steps
 Brief = collections.namedtuple("Brief", "skill line handoffs on", defaults=(None,))
 
+# what the checks every step shares take from the night: `guard(wt, since, tests)`, the test
+# guard; `known`, the checks already failing on the default branch, for the agent's prompt
+Shared = collections.namedtuple("Shared", "guard known", defaults=(broken, ""))
+
 # what a step's run gives back: its agent's `answer`, and the `problem` its work shows (a
 # Reason), or None
 Outcome = collections.namedtuple("Outcome", "answer problem")
 
 
-def run_step(ask, step, ticket, *, cfg=None, tests=None, guard=broken, known="", facts=None):  # noqa: PLR0913
+def run_step(ask, step, ticket, *, tests=None, facts=None, shared=None):
     """Run `step`'s agent on `ticket` (a Ticket) in its worktree, then check its work: first
     the checks every step shares, then the step's own verify. Return Outcome(answer, problem):
-    problem is a Reason, or None. `ask` makes the one `claude -p` call (AgentRunner.claude);
-    `cfg` is the ticket's settings; `tests` the test writer's lines no agent may change;
-    `known` the checks already failing on the default branch; `facts` what the step's brief
-    takes besides the ticket, as {name: value}. A budget hit, a usage limit, Ctrl+C or a crash
-    still raises from `ask`."""
+    problem is a Reason, or None. `ask` makes the one `claude -p` call (AgentRunner.claude,
+    with the ticket's settings); `tests` the test writer's lines no agent may change; `facts`
+    what the step's brief takes besides the ticket, as {name: value}; `shared` what the shared
+    checks take from the night (a Shared). A budget hit, a usage limit, Ctrl+C or a crash still
+    raises from `ask`."""
+    shared = shared or Shared()
     wt = ticket.worktree
     before = head(wt)
     brief = step.brief(ticket, **(facts or {}))
@@ -40,16 +45,9 @@ def run_step(ask, step, ticket, *, cfg=None, tests=None, guard=broken, known="",
         (wt / handoff(name)).write_text(text)
     on = ticket.number if brief.on is None else brief.on
     prompt = f"/night-flow:{brief.skill} {on}" + (f"\n\n{brief.line}" if brief.line else "")
-    answer = ask(
-        ticket.number,
-        wt,
-        with_rules(prompt, known),
-        step.RUN,
-        schema=step.SCHEMA,
-        **({"cfg": cfg} if cfg else {}),
-    )
+    answer = ask(ticket.number, wt, with_rules(prompt, shared.known), step.RUN, schema=step.SCHEMA)
     step.tidy(ticket)
-    problem = shared_problem(step, answer, guard(wt, before, tests or {}))
+    problem = shared_problem(step, answer, shared.guard(wt, before, tests or {}))
     return Outcome(answer, problem or step.verify(ticket, before, answer))
 
 

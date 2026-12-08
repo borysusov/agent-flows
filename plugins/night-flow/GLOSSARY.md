@@ -27,8 +27,8 @@ _Avoid_: pipeline, workflow
 ## Steps
 
 **Step**:
-One agent role with one job and one answer, such as writing a ticket's tests or reviewing it.
-_Avoid_: stage, phase, agent (when meaning the role)
+One agent's job, with one answer, such as writing a ticket's tests or reviewing it.
+_Avoid_: role, stage, phase, agent (when meaning the step)
 
 **Ticket record**:
 What a step runs on: a ticket's number, worktree, branch and PR. The night's steps (its review and its fix) run on one whose number is "night".

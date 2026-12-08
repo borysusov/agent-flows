@@ -383,12 +383,19 @@ def night_pr_ci(workflows, base, default, run_cmd):
 Preflight = collections.namedtuple("Preflight", "stops warnings workflows machine ci_names")
 
 
-def run_preflight(repo, day, default, cfg, methods, top, home, github=PLAIN, run_cmd=None):  # noqa: PLR0913
-    """The one check before a night (#112, #205): `night-flow check` prints it, and
-    `night-flow start` prints it and exits on any stop. Return Preflight: the stops and the
-    warnings, one line each, the repo's CI workflow count, and `check`'s lines for the
-    machine checks that passed (#206). With no stop it creates the night's label and the
-    stop label, so prep can add them to tickets."""
+# what the preflight checks: the `repo` and its night of `day`, starting from its `default`
+# branch with the settings `cfg` and the merge `methods`; `top`, the checkout's folder; `home`,
+# the owner's home folder
+PreflightOf = collections.namedtuple("PreflightOf", "repo day default cfg methods top home")
+
+
+def run_preflight(of, github=PLAIN, run_cmd=None):
+    """The one check before a night (#112, #205) of `of` (a PreflightOf): `night-flow check`
+    prints it, and `night-flow start` prints it and exits on any stop. Return Preflight: the
+    stops and the warnings, one line each, the repo's CI workflow count, and `check`'s lines
+    for the machine checks that passed (#206). With no stop it creates the night's label and
+    the stop label, so prep can add them to tickets."""
+    repo, day, default, cfg, methods, top, home = of
     base = f"night/{day}"
     stops = stop_lines(repo, base, f"night-start-{day}", default, github, run_cmd)
     if GH_SIGNED_OUT in stops:  # every check below asks GitHub

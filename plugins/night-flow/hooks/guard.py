@@ -50,7 +50,8 @@ def _git_sub(tokens):
     return (tokens[i], tokens[i + 1 :]) if i < len(tokens) else (None, [])
 
 
-def _segment_reason(tokens, defaults):  # noqa: C901, PLR0912
+def _segment_reason(tokens, defaults):
+    """Why a night must not run one command (`tokens`), or None."""
     if not tokens:
         return None
     if tokens[:3] == ["gh", "pr", "merge"] and "--admin" in tokens:
@@ -61,23 +62,36 @@ def _segment_reason(tokens, defaults):  # noqa: C901, PLR0912
     if sub == "reset" and "--hard" in args:
         return "git reset --hard loses work; stop and report instead."
     if sub in ("merge", "pull"):
-        for a in args:
-            name = re.sub(r"^(refs/heads/|refs/remotes/\w+/|\w+/)", "", a)
-            if name in defaults:
-                return f"Do not merge {name} into a branch; rebase onto the base branch instead."
+        return _merge_reason(args, defaults)
     if sub == "push":
-        force = any(a in ("-f", "--force") or a.startswith("--force-with-lease") for a in args)
-        refs = [a for a in args if not a.startswith("-")][1:]  # first non-flag is the remote
-        if any(r.startswith("+") for r in refs):
-            force = True
-        if not force:
-            return None
-        if not refs:
-            return "Force push without a branch name; name the branch explicitly."
-        for r in refs:
-            dst = r.split(":")[-1]
-            if protected(dst, defaults):
-                return f"Force push to protected branch {dst.lstrip('+')} is blocked."
+        return _push_reason(args, defaults)
+    return None
+
+
+def _merge_reason(args, defaults):
+    """Why a night must not run a git merge or pull with `args`: it merges a default branch."""
+    for a in args:
+        name = re.sub(r"^(refs/heads/|refs/remotes/\w+/|\w+/)", "", a)
+        if name in defaults:
+            return f"Do not merge {name} into a branch; rebase onto the base branch instead."
+    return None
+
+
+def _push_reason(args, defaults):
+    """Why a night must not run a git push with `args`: a force push with no branch named, or
+    to a protected branch."""
+    force = any(a in ("-f", "--force") or a.startswith("--force-with-lease") for a in args)
+    refs = [a for a in args if not a.startswith("-")][1:]  # first non-flag is the remote
+    if any(r.startswith("+") for r in refs):
+        force = True
+    if not force:
+        return None
+    if not refs:
+        return "Force push without a branch name; name the branch explicitly."
+    for r in refs:
+        dst = r.split(":")[-1]
+        if protected(dst, defaults):
+            return f"Force push to protected branch {dst.lstrip('+')} is blocked."
     return None
 
 
@@ -103,32 +117,42 @@ PUSH_VALUE_FLAGS = ("-o", "--push-option", "--repo", "--receive-pack", "--exec")
 PREP_MARK = "<command-name>/night-flow:prep</command-name>"
 
 
-def pushes_to(command, branch, current):  # noqa: C901
+def pushes_to(command, branch, current):
     """True if `command` has a git push that updates `branch`. `current` is the checked-out
     branch, which a push with no refspec (or HEAD) goes to."""
     for tokens in _segments(command):
         if not tokens or tokens[0] != "git":
             continue
         sub, args = _git_sub(tokens)
-        if sub != "push":
-            continue
-        if any(a in ("--all", "--mirror", "--branches") for a in args):
+        if sub == "push" and _push_updates(args, branch, current):
             return True
-        plain, skip = [], False
-        for a in args:
-            if skip:
-                skip = False
-            elif a in PUSH_VALUE_FLAGS:
-                skip = True
-            elif not a.startswith("-"):
-                plain.append(a)
-        refs = plain[1:]  # the first is the remote
-        for r in refs or ["HEAD"]:
-            dst = r.lstrip("+").split(":")[-1]
-            dst = current if dst == "HEAD" else dst
-            if dst and re.sub(r"^refs/heads/", "", dst) == branch:
-                return True
     return False
+
+
+def _push_updates(args, branch, current):
+    """True if a git push with `args` updates `branch` (`current`: the checked-out one)."""
+    if any(a in ("--all", "--mirror", "--branches") for a in args):
+        return True
+    for r in _push_refs(args) or ["HEAD"]:
+        dst = r.lstrip("+").split(":")[-1]
+        dst = current if dst == "HEAD" else dst
+        if dst and re.sub(r"^refs/heads/", "", dst) == branch:
+            return True
+    return False
+
+
+def _push_refs(args):
+    """The refspecs of a git push with `args`: its plain words after the remote, without the
+    values of its flags that take one."""
+    plain, skip = [], False
+    for a in args:
+        if skip:
+            skip = False
+        elif a in PUSH_VALUE_FLAGS:
+            skip = True
+        elif not a.startswith("-"):
+            plain.append(a)
+    return plain[1:]  # the first is the remote
 
 
 def in_prep(transcript):

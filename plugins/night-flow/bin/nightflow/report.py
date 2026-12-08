@@ -34,54 +34,95 @@ def ticket_notes(v):
     return notes
 
 
-def render_report(state):  # noqa: C901, PLR0912, PLR0915
+def render_report(state):
+    """report.md for the night in `state`, as a string."""
     t = read_night(state)
-    results, night, snap = t.results, t.night, t.snap
     costs = {}
     for r in sorted(t.runs, key=lambda r: r.name):
         costs.setdefault(r.key, []).append((r.kind, r.cost))
     date = state.name
     lines = [f"# night-flow report {date}", ""]
-    if night.get("nightBranch"):
-        lines += [branch_line(night["nightBranch"]), ""]
+    if t.night.get("nightBranch"):
+        lines += [branch_line(t.night["nightBranch"]), ""]
+    lines += ticket_sections(t, costs)
+    lines += not_started_lines(t.night, t.snap, t.results)
+    for s in t.night.get("stops", []):
+        lines += [f"Night stopped: {s}", ""]
+    lines += follow_up_lines(t.follow)
+    lines += night_notes(t.night)
+    total = sum(c for ticket in costs.values() for _, c in ticket)
+    lines += [
+        f"Total cost: ${total:.2f} (total_cost_usd; notional on a subscription)",
+        "",
+        f"Diff: git diff night-start-{date}..night/{date}",
+    ]
+    if t.review is not None:
+        lines += ["", "## Review", "", t.review.strip()]
+    if t.fix:
+        lines += ["", *fix_lines(t.fix)]
+    lines += ["", *gap_lines(gaps(t))]
+    return "\n".join(lines)
+
+
+def ticket_sections(t, costs):
+    """The report's Merged, Stopped and Running sections: one line per ticket, with its runs'
+    costs (`costs`: key -> [(kind, cost)]) and its notes."""
+    lines = []
     for status in ("merged", "stopped", "running"):
-        rows = {k: v for k, v in results.items() if v.get("status") == status}
+        rows = {k: v for k, v in t.results.items() if v.get("status") == status}
         if rows:
             lines.append(f"## {status.capitalize()} ({len(rows)})")
             for k, v in sorted(rows.items(), key=lambda kv: int(kv[0])):
-                runs_text = ", ".join(f"{kind} ${c:.2f}" for kind, c in costs.get(k, []))
-                if k in t.took:
-                    runs_text += f"; {elapsed(t.took[k])}"
-                if v.get("tmp"):
-                    runs_text += f"; temp folder {v['tmp']}"
-                setup = f" [{setup_text(v['setup'])}]" if "setup" in v else ""
-                extra = "".join(f" — {x}" for x in ticket_notes(v))
-                lines.append(
-                    f"- #{k} {v.get('title', '')} {v.get('pr', '')} ({runs_text}){setup}{extra}"
-                )
+                lines.append(ticket_line(t, k, v, costs.get(k, [])))
             lines.append("")
+    return lines
+
+
+def ticket_line(t, k, v, runs):
+    """One ticket's line in the report: its title, PR, runs, time, setup and notes."""
+    runs_text = ", ".join(f"{kind} ${c:.2f}" for kind, c in runs)
+    if k in t.took:
+        runs_text += f"; {elapsed(t.took[k])}"
+    if v.get("tmp"):
+        runs_text += f"; temp folder {v['tmp']}"
+    setup = f" [{setup_text(v['setup'])}]" if "setup" in v else ""
+    extra = "".join(f" — {x}" for x in ticket_notes(v))
+    return f"- #{k} {v.get('title', '')} {v.get('pr', '')} ({runs_text}){setup}{extra}"
+
+
+def not_started_lines(night, snap, results):
+    """The report's Not started section: the queue's tickets that never started, and why."""
     rest = [n for n in snap["tickets"] if str(n) not in results]
-    if rest:
-        reasons = night.get("notReady", {})
-        lines += [
-            f"## Not started ({len(rest)})",
-            "- "
-            + ", ".join(
-                f"#{n}" + (f" ({reasons[str(n)]})" if str(n) in reasons else "") for n in rest
-            ),
-            "",
-        ]
-    for s in night.get("stops", []):
-        lines += [f"Night stopped: {s}", ""]
-    follow = merged_follow_ups(t.follow)
-    if follow:
-        lines += [f"## Follow-ups ({len(follow)})", ""]
-        lines += [f"- {follow_up_line(f)}" for f in follow]
-        lines += [
-            "",
-            "Things agents found outside their tickets; `/night-flow:morning` offers to file each.",
-            "",
-        ]
+    if not rest:
+        return []
+    reasons = night.get("notReady", {})
+    return [
+        f"## Not started ({len(rest)})",
+        "- "
+        + ", ".join(f"#{n}" + (f" ({reasons[str(n)]})" if str(n) in reasons else "") for n in rest),
+        "",
+    ]
+
+
+def follow_up_lines(follow_ups):
+    """The report's Follow-ups section, from the night's follow-ups."""
+    follow = merged_follow_ups(follow_ups)
+    if not follow:
+        return []
+    return [
+        f"## Follow-ups ({len(follow)})",
+        "",
+        *(f"- {follow_up_line(f)}" for f in follow),
+        "",
+        "Things agents found outside their tickets; `/night-flow:morning` offers to file each.",
+        "",
+    ]
+
+
+def night_notes(night):
+    """What the report says about the night as a whole: issues opened during it, a person's
+    commits on the night branch, and the labels it removed."""
+    lines = []
     opened = night.get("openedDuringNight") or {}
     if opened:
         lines += [f"## Opened during the night ({len(opened)})"]
@@ -95,28 +136,14 @@ def render_report(state):  # noqa: C901, PLR0912, PLR0915
         ]
     labels = night.get("labels") or {}
     if labels.get("tickets"):
+        deleted = labels["deleted"]
         lines += [
             "Labels: the night's labels removed from "
             + ", ".join(f"#{n}" for n in labels["tickets"])
-            + (
-                f"; deleted from the repo: {', '.join(labels['deleted'])}"
-                if labels["deleted"]
-                else ""
-            ),
+            + (f"; deleted from the repo: {', '.join(deleted)}" if deleted else ""),
             "",
         ]
-    total = sum(c for ticket in costs.values() for _, c in ticket)
-    lines += [
-        f"Total cost: ${total:.2f} (total_cost_usd; notional on a subscription)",
-        "",
-        f"Diff: git diff night-start-{date}..night/{date}",
-    ]
-    if t.review is not None:
-        lines += ["", "## Review", "", t.review.strip()]
-    if t.fix:
-        lines += ["", *fix_lines(t.fix)]
-    lines += ["", *gap_lines(gaps(t))]
-    return "\n".join(lines)
+    return lines
 
 
 def cell(text, n=120):

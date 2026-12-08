@@ -72,69 +72,81 @@ def inline(text):
     return "".join(out) + esc(text[pos:])
 
 
-def md_html(text, shift=2):  # noqa: C901, PLR0915
+def md_html(text, shift=2):
     """The Markdown night-flow and its agents write (headings, lists, tables, code blocks) as
     escaped HTML, each heading `shift` levels down (an agent's `##` sits under the page's own).
     Anything else stays text."""
-    out, block = [], []  # block: ("p" | "ul" | "ol" | "table", [lines])
-
-    def flush():
-        if not block:
-            return
-        kind, items = block.pop()
-        if kind == "p":
-            out.append("<p>" + "<br>".join(inline(x) for x in items) + "</p>")
-        elif kind == "table":
-            rows = [r for r in items if not re.fullmatch(r"[\s|:-]+", r)]
-            cells = [re.split(r"(?<!\\)\|", r.strip().strip("|")) for r in rows]
-            out.append(
-                "<table>"
-                + "".join(
-                    "<tr>" + "".join(f"<td>{inline(c.strip())}</td>" for c in r) + "</tr>"
-                    for r in cells
-                )
-                + "</table>"
-            )
-        else:
-            out.append(f"<{kind}>" + "".join(f"<li>{inline(x)}</li>" for x in items) + f"</{kind}>")
-
-    def add(kind, line):
-        if block and block[0][0] != kind:
-            flush()
-        if not block:
-            block.append((kind, []))
-        block[0][1].append(line)
-
+    out, block = [], []  # block: the open ("p" | "ul" | "ol" | "table", [lines]), if any
     lines, i = text.splitlines(), 0
     while i < len(lines):
         line = lines[i]
         i += 1
-        heading = re.fullmatch(r"(#{1,6}) +(.*)", line)
-        item = re.fullmatch(r"\s{0,3}(?:([-*])|\d+\.) +(.*)", line)
         if line.startswith("```"):
-            flush()
+            flush(out, block)
             code = []
             while i < len(lines) and not lines[i].startswith("```"):
                 code.append(lines[i])
                 i += 1
             i += 1
             out.append(f"<pre>{esc(chr(10).join(code))}</pre>")
-        elif heading:
-            flush()
-            level = min(len(heading.group(1)) + shift, 6)
-            out.append(f"<h{level}>{inline(heading.group(2))}</h{level}>")
-        elif line.lstrip().startswith("|"):
-            add("table", line)
-        elif item:
-            add("ul" if item.group(1) else "ol", item.group(2))
-        elif not line.strip():
-            flush()
-        elif block and block[0][0] in ("ul", "ol") and line.startswith(" "):
-            block[0][1][-1] += " " + line.strip()  # a list item's next line
         else:
-            add("p", line)
-    flush()
+            md_line(line, shift, out, block)
+    flush(out, block)
     return "\n".join(out)
+
+
+def md_line(line, shift, out, block):
+    """One Markdown line outside a code block: a heading goes to `out` at once; any other
+    line opens or extends the `block` it belongs to."""
+    heading = re.fullmatch(r"(#{1,6}) +(.*)", line)
+    item = re.fullmatch(r"\s{0,3}(?:([-*])|\d+\.) +(.*)", line)
+    if heading:
+        flush(out, block)
+        level = min(len(heading.group(1)) + shift, 6)
+        out.append(f"<h{level}>{inline(heading.group(2))}</h{level}>")
+    elif line.lstrip().startswith("|"):
+        add_line(out, block, "table", line)
+    elif item:
+        add_line(out, block, "ul" if item.group(1) else "ol", item.group(2))
+    elif not line.strip():
+        flush(out, block)
+    elif block and block[0][0] in ("ul", "ol") and line.startswith(" "):
+        block[0][1][-1] += " " + line.strip()  # a list item's next line
+    else:
+        add_line(out, block, "p", line)
+
+
+def add_line(out, block, kind, line):
+    """`line` into the open block if it is of `kind`, else into a new one."""
+    if block and block[0][0] != kind:
+        flush(out, block)
+    if not block:
+        block.append((kind, []))
+    block[0][1].append(line)
+
+
+def flush(out, block):
+    """The open block, if any, as HTML into `out`; no block is open after."""
+    if block:
+        out.append(block_html(*block.pop()))
+
+
+def block_html(kind, items):
+    """A block of Markdown lines as HTML: a paragraph, a table, or a list."""
+    if kind == "p":
+        return "<p>" + "<br>".join(inline(x) for x in items) + "</p>"
+    if kind == "table":
+        rows = [r for r in items if not re.fullmatch(r"[\s|:-]+", r)]
+        cells = [re.split(r"(?<!\\)\|", r.strip().strip("|")) for r in rows]
+        return (
+            "<table>"
+            + "".join(
+                "<tr>" + "".join(f"<td>{inline(c.strip())}</td>" for c in r) + "</tr>"
+                for r in cells
+            )
+            + "</table>"
+        )
+    return f"<{kind}>" + "".join(f"<li>{inline(x)}</li>" for x in items) + f"</{kind}>"
 
 
 def repo_url(t):
@@ -178,9 +190,10 @@ def header(t, date, repo):
     ]
 
 
-def card(t, k, v, steps, repo, labels, images=()):  # noqa: PLR0913
-    """One ticket: status, title, labels, links, its steps, notes, its stop reason in full, its
-    ticket review, what the fix did, and its images in the night folder."""
+def card(t, k, v, steps, images=()):
+    """One ticket of the night `t`: status, title, labels, links, its steps, notes, its stop
+    reason in full, its ticket review, what the fix did, and its images in the night folder."""
+    repo, labels = repo_url(t), labels_of(t)
     status = v.get("status", "not run")
     css = status.replace(" ", "-")
     mark = {"merged": "✓", "stopped": "✗"}.get(status, "…")
@@ -295,21 +308,21 @@ def images(state, k):
 def render_html(state):
     """report.html for the night in `state`, as a string."""
     t = read_night(state)
-    repo, steps, labels = repo_url(t), timeline(t.log), labels_of(t)
+    repo, steps = repo_url(t), timeline(t.log)
     page = header(t, state.name, repo)
     page += morning(state, MORNING, "Morning")
     page.append("<h2>Tickets</h2>")
     for status in ("stopped", "merged", "running"):
         for k, v in sorted(t.results.items(), key=lambda kv: int(kv[0])):
             if v.get("status") == status:
-                page += card(t, k, v, steps.get(k, []), repo, labels, images(state, k))
+                page += card(t, k, v, steps.get(k, []), images(state, k))
     reasons = t.night.get("notReady", {})
     titles = t.snap.get("titles") or {}
     for n in t.snap["tickets"]:
         if str(n) not in t.results:
             why = reasons.get(str(n)) or ""
             v = {"title": titles.get(str(n), ""), "status": "not run"}
-            page += card(t, str(n), v, [], repo, labels)[:-1]
+            page += card(t, str(n), v, [])[:-1]
             page += [f"<p>{esc(why)}</p>" if why else "", "</div>"]
     for s in t.night.get("stops", []):
         page.append(f'<p class="reason">Night stopped: {inline(s)}</p>')

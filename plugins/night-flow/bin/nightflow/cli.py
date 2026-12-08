@@ -29,7 +29,7 @@ from pathlib import Path
 from .core import CAP, PLUGIN
 from .errors import Stopped
 from .github import PLAIN, gh_json, merge_methods, ruleset_checks
-from .night import Night
+from .night import Night, NightStart
 from .night_folders import (
     clean_night,
     drop_old_nights,
@@ -42,7 +42,7 @@ from .night_folders import (
     unfinished_night,
 )
 from .nightfiles import read_night
-from .preflight import run_preflight
+from .preflight import PreflightOf, run_preflight
 from .process import now, run
 from .report import render_report
 from .report_html import write_html
@@ -91,7 +91,7 @@ def start_night(date=None, cap=None, resume=False):
             )
     cfg, sources = load_config(top, Path.home(), repo, ruleset_checks(repo, f"night/{date}"))
     methods, default = merge_methods(info), default_branch(info)
-    return Night(repo, date, cfg, sources, methods, continued, default, cap or CAP)
+    return Night(repo, date, cfg, sources, methods, NightStart(continued, default, cap or CAP))
 
 
 def default_branch(info):
@@ -221,9 +221,8 @@ def check():
     day = datetime.date.today().isoformat()
     base = f"night/{day}"
     cfg, _ = load_config(top, Path.home(), repo, ruleset_checks(repo, base))
-    found = run_preflight(
-        repo, day, default, cfg, merge_methods(info), top, Path.home(), PLAIN, run
-    )
+    of = PreflightOf(repo, day, default, cfg, merge_methods(info), top, Path.home())
+    found = run_preflight(of, PLAIN, run)
     stops, warnings = found.stops, found.warnings
     for line in found.machine:
         print(line)
@@ -248,47 +247,71 @@ def past_costs(root, last=3):
     return lines
 
 
-def command(argv):  # noqa: C901, PLR0912
+def command(argv):
+    """Run the command `argv` names (see the module docstring); return its exit code."""
     cmd = argv[1] if len(argv) >= 2 else None
     if cmd == "setup":
         return setup(PLUGIN, Path.home(), os.environ.get("PATH", ""))
-    if cmd in ("start", "review", "report", "config", "clean", "check", "cost"):
-        need_repo(cmd)
-    if cmd == "start":
-        cap, resume = start_args(argv[2:])
-        keep_awake()
-        return start_night(cap=cap, resume=resume).run()
-    if cmd == "clean":
-        night = latest_night(argv[2] if len(argv) > 2 else None)
-        print(clean_night(state_root() / night))
-        return 0
-    if cmd == "config":
-        return config(argv[2:])
-    if cmd == "check":
-        return check()
-    if cmd == "cost":
-        for line in past_costs(state_root()):
-            print(line)
-        return 0
-    if cmd == "review":
-        night = start_night(latest_night(argv[2] if len(argv) > 2 else None))
-        try:
-            night.protection()
-            night.flow.night_review()
-        except (KeyboardInterrupt, Stopped):
-            return night.stopped_by_you()
-        print(render_report(night.state))
-        write_html(night.state)
-        return 0
-    if cmd == "report":
-        state = state_root() / latest_night(argv[2] if len(argv) > 2 else None)
-        unfinished = unfinished_line(state)
-        if unfinished:
-            print(unfinished)
-        print(render_report(state))
-        page = write_html(state)
-        if page:
-            print(f"\nPage: {page}")
-        return 0
-    print(__doc__)
-    return 2
+    if cmd not in IN_A_REPO:
+        print(__doc__)
+        return 2
+    need_repo(cmd)
+    return IN_A_REPO[cmd](argv[2:])
+
+
+def start_command(args):
+    """`night-flow start`: run tonight's queue as a night."""
+    cap, resume = start_args(args)
+    keep_awake()
+    return start_night(cap=cap, resume=resume).run()
+
+
+def clean_command(args):
+    """`night-flow clean`: delete a finished night's files but its report."""
+    print(clean_night(state_root() / latest_night(args[0] if args else None)))
+    return 0
+
+
+def cost_command(args):
+    """`night-flow cost`: what this repo's last finished nights cost."""
+    for line in past_costs(state_root()):
+        print(line)
+    return 0
+
+
+def review_command(args):
+    """`night-flow review`: review a night's branch again and fix what it finds."""
+    night = start_night(latest_night(args[0] if args else None))
+    try:
+        night.protection()
+        night.flow.night_review()
+    except (KeyboardInterrupt, Stopped):
+        return night.stopped_by_you()
+    print(render_report(night.state))
+    write_html(night.state)
+    return 0
+
+
+def report_command(args):
+    """`night-flow report`: print a night's report."""
+    state = state_root() / latest_night(args[0] if args else None)
+    unfinished = unfinished_line(state)
+    if unfinished:
+        print(unfinished)
+    print(render_report(state))
+    page = write_html(state)
+    if page:
+        print(f"\nPage: {page}")
+    return 0
+
+
+# the commands that run in a repo's checkout: name -> the function that runs it on its arguments
+IN_A_REPO = {
+    "start": start_command,
+    "review": review_command,
+    "report": report_command,
+    "config": config,
+    "clean": clean_command,
+    "check": lambda args: check(),
+    "cost": cost_command,
+}

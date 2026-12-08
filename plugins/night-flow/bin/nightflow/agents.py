@@ -154,21 +154,10 @@ class Runner:
     cmd)` starts the process and returns its CompletedProcess (the seam tests replace);
     `wait_for_usage(label, at)` waits out a usage limit or raises NightStop."""
 
-    def __init__(  # noqa: PLR0913
-        self,
-        cfg,
-        launch,
-        wait_for_usage,
-        log=None,
-        spend=None,
-        pause=None,
-        signed_in=None,
-    ):
+    def __init__(self, cfg, launch, wait_for_usage, log=None, spend=None):
         self.cfg, self.launch, self.wait_for_usage = cfg, launch, wait_for_usage
         self.log = log or (lambda *a, **k: None)
         self.spend = spend or (lambda *a: None)
-        self.pause = pause or retry_pause
-        self.signed_in = signed_in or claude_signed_in
 
     def ask(self, n, wt, prompt, kind, schema=STATUS_SCHEMA, cfg=None):
         """One agent run, on `cfg` (a ticket's own, else the night's); return its structured
@@ -235,9 +224,9 @@ class Runner:
                 f"#{n} {kind} run failed, running it again in {AGENT_RETRY}s: {cut(error, 200)}",
                 kind="agent-error",
             )
-            self.pause(AGENT_RETRY)
+            retry_pause(AGENT_RETRY)
             return
-        if not self.signed_in():
+        if not claude_signed_in():
             raise NightStop(
                 Reason(
                     "agent-error",
