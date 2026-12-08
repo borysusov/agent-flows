@@ -167,13 +167,7 @@ class Records(unittest.TestCase):
     def test_a_write_cut_off_half_way_leaves_the_previous_file_readable(self):
         path = Path(tempfile.mkdtemp()) / "results.json"
         nf.write_json(path, {"1": {"status": "merged"}})
-        real = Path.write_text
-
-        def half(self, text):
-            real(self, text[: len(text) // 2])
-            raise KeyboardInterrupt  # Ctrl+C in the middle of the write
-
-        with mock.patch.object(nf.Path, "write_text", half), self.assertRaises(KeyboardInterrupt):
+        with cut_off():
             nf.write_json(path, {"1": {"status": "merged"}, "2": {"status": "running"}})
         self.assertEqual(json.loads(path.read_text()), {"1": {"status": "merged"}})
 

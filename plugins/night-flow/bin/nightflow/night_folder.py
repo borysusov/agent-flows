@@ -133,7 +133,7 @@ class NightFolder:
         return self.path / SNAPSHOT
 
     def write_snapshot(self, snap):
-        write_whole(self.path / SNAPSHOT, json.dumps(snap))
+        write_whole(self.snapshot_path(), json.dumps(snap))
 
     def write_review(self, text):
         write_whole(self.path / REVIEW, text)
