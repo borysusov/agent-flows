@@ -56,6 +56,11 @@ def pr_number(url):
     return url.rstrip("/").rsplit("/", 1)[-1]
 
 
+def pr_repo(url):
+    """The owner/name of the repo a PR's URL (https://github.com/owner/name/pull/7) is in."""
+    return "/".join(url.split("/")[3:5])
+
+
 def cut(text, n=160):
     text = " ".join(str(text).split())
     return text if len(text) <= n else text[: n - 1] + "…"
