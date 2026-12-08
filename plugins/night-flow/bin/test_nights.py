@@ -140,7 +140,8 @@ class ReviewCommand(unittest.TestCase):
     def review(self, results):
         root = Path(tempfile.mkdtemp()) / "o-app"
         (root / "2026-12-01").mkdir(parents=True)
-        (root / "2026-12-01" / "results.json").write_text(json.dumps(results))
+        if results is not None:  # None: a cleaned night, whose results.json is gone
+            (root / "2026-12-01" / "results.json").write_text(json.dumps(results))
         night = mock.Mock()
         out = io.StringIO()
         with (
@@ -166,6 +167,13 @@ class ReviewCommand(unittest.TestCase):
         start.assert_called_once()
         night.parts.flow.night_review.assert_called_once_with()
         self.assertIn("# report", out)
+
+    def test_a_cleaned_night_with_no_record_is_reviewed_as_before(self):
+        # `clean` keeps only the report: no results.json says nothing about what merged
+        code, out, start, night = self.review(None)
+        self.assertEqual(code, 0)
+        self.assertNotIn("nothing merged", out)
+        night.parts.flow.night_review.assert_called_once_with()
 
     def test_the_morning_runs_it_only_when_something_merged(self):
         skill = (Path(__file__).parent.parent / "skills" / "morning" / "SKILL.md").read_text()

@@ -1,6 +1,7 @@
 """A night's folder: the paths in it, its record files, and night.log's writers and readers."""
 
 import collections
+import contextlib
 import json
 import os
 import re
@@ -106,6 +107,19 @@ class NightFolder:
     def read_snapshot(self):
         return json.loads(self.text(SNAPSHOT) or '{"tickets": []}')
 
+    def queue(self):
+        """The queue as the night started, for the night itself: None when snapshot.json is
+        missing or can't be read (a crash while it was written), which stops the night before
+        any ticket. The report reads read_snapshot() instead, which never fails."""
+        with contextlib.suppress(OSError, ValueError):
+            snap = json.loads(self.text(SNAPSHOT) or "null")
+            return snap if isinstance(snap, dict) and "tickets" in snap else None
+        return None
+
+    def snapshot_path(self):
+        """Where the queue as the night started is kept."""
+        return self.path / SNAPSHOT
+
     def write_snapshot(self, snap):
         (self.path / SNAPSHOT).write_text(json.dumps(snap))
 
@@ -157,6 +171,14 @@ class NightFolder:
             f["resolved"] = f.pop("pending")
         if mine:
             write_json(self.path / FOLLOW_UPS, found)
+
+    def drop_pending(self, ticket):
+        """`ticket`'s run was undone (cut off, to run again): the follow-ups it said it resolved
+        go with it, so a later merge of its re-run doesn't count them (#320)."""
+        found = self.follow_ups()
+        kept = [f for f in found if not (f.get("ticket") == ticket and "pending" in f)]
+        if len(kept) != len(found):
+            write_json(self.path / FOLLOW_UPS, kept)
 
     # -- night.log
     def append(self, at, msg, kind=None):

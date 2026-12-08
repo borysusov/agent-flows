@@ -59,6 +59,7 @@ class NightOpen:
         process.run("git", "fetch", "origin", "--tags")
         if process.run("git", "ls-remote", "--heads", "origin", base):
             self.say.log(f"reusing {base}", not self.view.live)
+            self.start_tag()  # the tags were just fetched
         else:
             sha = process.run("git", "rev-parse", f"origin/{self.of.default}")
             process.run(
@@ -75,8 +76,26 @@ class NightOpen:
         exclude_night_folder()
         if not self.folder.started():
             self.folder.write_snapshot(self.queue_snapshot())
-        self.snap = self.folder.read_snapshot()
+        self.snap = self.folder.queue()
+        if self.snap is None:
+            sys.exit(
+                f"STOP: the night's queue ({self.folder.snapshot_path()}) can't be read, so "
+                "this night can't go on: `night-flow start` starts a new one"
+            )
         return self.snap
+
+    def start_tag(self):
+        """A night branch an earlier start made: its night start tag must be there too, or the
+        night's review would find out only after every ticket ran (#322). Stop before any."""
+        base, tag = self.of.base, f"night-start-{self.of.date}"
+        try:
+            process.run("git", "rev-parse", "--verify", f"{tag}^{{commit}}")
+        except RuntimeError:
+            sys.exit(
+                f"STOP: tag {tag} is missing, though {base} exists: the night's review would "
+                f"have no start to diff from. Push the tag at the commit {base} started from, "
+                f"or delete {base} to start the night afresh"
+            )
 
     def queue_snapshot(self):
         """Tonight's queue as GitHub has it now: its tickets, and each one's text and lane."""

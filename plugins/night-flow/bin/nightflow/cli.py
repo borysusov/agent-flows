@@ -314,10 +314,11 @@ def cost_command(github, args):
 
 def review_command(github, args):
     """`night-flow review`: review a night's branch again and fix what it finds. A night
-    with nothing merged has nothing to review: no agent runs, as at the night's end (#292)."""
+    with nothing merged has nothing to review: no agent runs, as at the night's end (#292). A
+    cleaned night has no record of what merged, so it is reviewed as before."""
     date = latest_night(github, args[0] if args else None)
     folder = NightFolder(nights.state_root(github) / date)
-    if not Tickets.read(folder.results).numbers("merged"):
+    if folder.results.exists() and not Tickets.read(folder.results).numbers("merged"):
         print("night-flow: nothing merged that night, nothing to review")
         return 0
     night = start_night(github, date)
