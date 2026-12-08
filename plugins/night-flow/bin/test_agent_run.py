@@ -17,14 +17,12 @@ from fakes import (
     BUDGET,
     CRASH,
     DONE_OUT,
+    FakeLaunch,
+    agent_runner,
     claude_out,
-    fake_agents,
-    fix_night,
     issue,
     limited,
     nf,
-    patch_all,
-    queue_night,
 )
 
 T0 = datetime.datetime(2026, 12, 7, 3, 0)
@@ -35,9 +33,7 @@ class AgentRun(unittest.TestCase):
     """#144, #183: the budget, usage-limit and retry rules of one agent run."""
 
     def setUp(self):
-        self.n = fix_night()
-        self.n.lock, self.n.stopping = threading.Lock(), False
-        self.n.view = mock.MagicMock()
+        self.n = agent_runner()
         self.wt = Path(tempfile.mkdtemp())
         self.clock, self.paused = [T0], []
 
@@ -47,15 +43,16 @@ class AgentRun(unittest.TestCase):
 
         self.signed_in = True
         for p in (
-            patch_all("now", lambda: self.clock[0]),
-            patch_all("pause", pause),
-            patch_all("claude_signed_in", lambda *a: self.signed_in),
+            mock.patch.object(nf.agent_run, "now", lambda: self.clock[0]),
+            mock.patch.object(nf.process, "now", lambda: self.clock[0]),  # too_late()
+            mock.patch.object(nf.agent_run, "pause", pause),
+            mock.patch.object(nf.agent_run, "claude_signed_in", lambda *a: self.signed_in),
         ):
             p.start()
             self.addCleanup(p.stop)
 
     def ask(self, *answers, kind="build", **kw):
-        self.launch = fake_agents(self.n, *answers)
+        self.launch = self.n.runner.launch = FakeLaunch(*answers)
         return self.n.runner.ask(nf.Ticket(1, self.wt, None, None), "x", kind, **kw)
 
     def test_an_answer_comes_back_from_the_command_the_night_s_settings_make(self):
@@ -67,10 +64,8 @@ class AgentRun(unittest.TestCase):
 
     def test_each_run_logs_its_start_and_cost(self):
         # the report times and prices each run from these lines (#110)
-        lines = []
-        self.n.log = lambda msg, *a, **k: lines.append(msg)
         self.ask(claude_out({**DONE_OUT, "total_cost_usd": 0.5}), kind="build")
-        self.assertEqual(lines, ["#1 build run started", "#1 build run: $0.50"])
+        self.assertEqual(self.n.lines, ["#1 build run started", "#1 build run: $0.50"])
         self.n.view.spend.assert_called_once_with(1, 0.5)
 
     def test_a_ticket_s_own_settings_make_its_command(self):
@@ -161,10 +156,8 @@ print(json.dumps({"structured_output": {"status": "done", "message": "ok"}}))
 """
 
     def setUp(self):
-        self.n = queue_night([])
-        self.n.repo, self.n.date, self.n.base = "o/app", "2026-12-06", "night/2026-12-06"
-        self.lines = []
-        self.n.log = lambda msg, terminal=True, kind=None: self.lines.append(msg)
+        self.n = agent_runner(view=nf.View(live=False))
+        self.lines = self.n.lines
         self.pids = Path(tempfile.mkdtemp())
         env = mock.patch.dict(os.environ, {"PIDS": str(self.pids)})
         env.start()
@@ -197,7 +190,7 @@ print(json.dumps({"structured_output": {"status": "done", "message": "ok"}}))
         self.assertEqual(self.n.runner.launch.agents, {})
         self.n.runner.close_tmp(3)
         self.assertFalse(tmp.exists())
-        self.assertEqual(self.n.results["3"]["tmp"], "removed")
+        self.assertEqual(self.n.tickets.data["3"]["tmp"], "removed")
 
     def test_it_measures_the_run_s_wall_time(self):
         r = self.launch(
@@ -214,11 +207,14 @@ print(json.dumps({"structured_output": {"status": "done", "message": "ok"}}))
             self.launch(i["number"], self.AGENT, wt)
             raise nf.TicketStop("gate `lint` failed")
 
-        self.n.flow.ticket = build_ticket
-        self.n.skip = lambda n, reason, *a: self.n.tickets.stopped(n, reason)
-        self.n.queue.work(issue(4), self.n.flow.ticket)
-        self.assertEqual(self.n.results["4"]["status"], "stopped")
-        self.assertEqual(self.n.results["4"]["tmp"], "removed")
+        stops = mock.Mock()
+        stops.skip = lambda n, reason, *a: self.n.tickets.stopped(n, reason)
+        stops.stopping.return_value = False
+        queue_of = nf.QueueOf(self.n.runner, 1, threading.Lock())
+        queue = nf.Queue(self.n.say, self.n.view, self.n.tickets, None, stops, queue_of)
+        queue.work(issue(4), build_ticket)
+        self.assertEqual(self.n.tickets.data["4"]["status"], "stopped")
+        self.assertEqual(self.n.tickets.data["4"]["tmp"], "removed")
         self.assertFalse(self.n.runner.tmp(4).exists())
         self.assertTrue(all(self.gone(p) for p in self.kids()))
 
@@ -255,7 +251,7 @@ print(json.dumps({"structured_output": {"status": "done", "message": "ok"}}))
         self.assertNotIn("PORT", self.n.runner.env(wt, setup=True))
 
     def test_no_agent_starts_after_ctrl_c(self):
-        self.n.stopping = True
+        self.n.stopping = True  # Ctrl+C
         with self.assertRaises(nf.Stopped):
             self.launch(1, "print(1)")
         self.assertEqual(self.n.runner.launch.agents, {})

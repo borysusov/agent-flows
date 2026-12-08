@@ -3,7 +3,6 @@
 import contextlib
 import datetime
 import io
-import json
 import os
 import re
 import socket
@@ -23,6 +22,7 @@ from fakes import (
     git,
     identity,
     nf,
+    night_of,
     night_state,
     patch_all,
 )
@@ -85,20 +85,21 @@ PF_REPO = {"nameWithOwner": "o/app", "defaultBranchRef": {"name": "master"}}
 class PreFlight(unittest.TestCase):
     """#112: one check before the night, before any agent runs or money is spent."""
 
-    def night(self, answers=None, run=signed_in):
-        n = fix_night()
-        n.repo, n.state = "o/app", Path(tempfile.mkdtemp())
-        n.github = FakeGitHub({"api repos/o/app/actions/workflows": CI, **(answers or {})})
+    def night(self, answers=None, run=signed_in, github=None, **of):
+        """Night parts of o/app on GitHub `answers` (or `github`), the night's own (`of`, see
+        night_of) as given, whose warnings go to n.warned."""
+        github = github or FakeGitHub({"api repos/o/app/actions/workflows": CI, **(answers or {})})
+        top = Path(tempfile.mkdtemp())
+        n = fix_night(repo="o/app", github=github, launch=FakeLaunch(), **of)
         n.warned = []
-        n.warn = lambda line, *a, **k: n.warned.append(line)
-        n.runner.launch = FakeLaunch()
-        n.open_night = mock.Mock()
+        n.say.warn = lambda line, *a, **k: n.warned.append(line)
+        n.opener.open = mock.Mock()
         for p in (
             patch_all("run", run),
             patch_all("try_run", lambda *c, **k: subprocess.CompletedProcess(c, 0, "", "")),
             patch_all("awake_problem", lambda *a: None),
             patch_all("short_command_problem", lambda *a: None),  # #206 tests it
-            patch_all("repo_top", lambda: n.state),
+            patch_all("repo_top", lambda: top),
         ):
             p.start()
             self.addCleanup(p.stop)
@@ -107,7 +108,7 @@ class PreFlight(unittest.TestCase):
     def stops(self, n):
         with self.assertRaises(SystemExit) as e:
             n.flow.run()
-        n.open_night.assert_not_called()  # nothing pushed, no queue read
+        n.opener.open.assert_not_called()  # nothing pushed, no queue read
         self.assertEqual(n.runner.launch.calls, [])
         return str(e.exception).splitlines()
 
@@ -236,7 +237,7 @@ class PreFlight(unittest.TestCase):
                 lambda ref, show: [("ci.yml", "on: pull_request\n")],
             ),
         ):
-            n.preflight()
+            n.opener.preflight()
         self.assertEqual(len(n.warned), 2, n.warned)
         self.assertIn("ANTHROPIC_API_KEY is set", n.warned[0])
         self.assertIn("nothing keeps this machine awake", n.warned[1])
@@ -298,9 +299,9 @@ class PreFlight(unittest.TestCase):
         n = self.night()
         files = [("main.yml", self.MAIN_ONLY), ("push.yml", "on: push\n")]
         logged = []
-        n.log = lambda msg, *a, **k: logged.append(msg)
+        n.say.log = lambda msg, *a, **k: logged.append(msg)
         with patch_all("workflow_texts", lambda ref, show: files):
-            n.preflight()
+            n.opener.preflight()
         self.assertFalse([x for x in n.warned if "no CI" in x], n.warned)
         self.assertIn("CI: push.yml", logged)
 
@@ -413,12 +414,14 @@ class PreFlight(unittest.TestCase):
 
     def start_lines(self, top, home, github, cfg):
         """`night-flow start`'s STOP and WARNING lines, and whether it went on past them."""
-        n = self.night()
-        n.cfg, n.github, n.default = cfg, github, "master"
-        n.date = datetime.date.today().isoformat()  # check's night is today's
-        n.base = f"night/{n.date}"
-        n.methods = nf.merge_methods(PF_REPO)
-        n.protection = mock.Mock(side_effect=AssertionError("went on"))
+        n = self.night(
+            github=github,
+            default="master",
+            date=datetime.date.today().isoformat(),  # check's night is today's
+            methods=nf.merge_methods(PF_REPO),
+            **cfg,
+        )
+        n.opener.protection = mock.Mock(side_effect=AssertionError("went on"))
         with (
             patch_all("repo_top", lambda: top),
             mock.patch.object(nf.Path, "home", lambda: home),
@@ -426,11 +429,11 @@ class PreFlight(unittest.TestCase):
             try:
                 n.flow.run()
             except SystemExit as e:  # a stop: nothing pushed, no ticket started
-                n.open_night.assert_not_called()
+                n.opener.open.assert_not_called()
                 self.assertEqual(n.runner.launch.calls, [])
                 return str(e).splitlines() + n.warned, False
             except AssertionError:  # past the preflight: the night opened
-                n.open_night.assert_called_once()
+                n.opener.open.assert_called_once()
         return n.warned, True
 
     def test_check_and_start_give_the_same_stops_and_warnings(self):
@@ -691,13 +694,12 @@ class NightBranch(unittest.TestCase):
     def test_an_unmerged_earlier_night_branch_gives_one_warning_line_at_start(self):
         real = nf.process.run
         n = PreFlight.night(self, {"pr list": self.prs})
-        n.date, n.base = "2026-12-06", "night/2026-12-06"
 
         def real_git(*cmd, **k):
             return real(*cmd, **k) if cmd[0] == "git" else signed_in(*cmd, **k)
 
         with patch_all("run", real_git):
-            n.preflight()
+            n.opener.preflight()
         self.assertEqual(
             n.warned,
             [
@@ -717,18 +719,14 @@ class NightBranch(unittest.TestCase):
         self.assertEqual(lines, ["night/2026-12-05 isn't on main yet: merge its PR https://pr/5"])
 
     def test_the_report_and_the_end_box_say_whether_the_night_branch_is_merged(self):
-        n = fix_night()
-        n.state = night_state({"1": {"title": "a", "status": "merged"}})
-        n.date, n.base, n.default = "2026-12-05", "night/2026-12-05", "main"
-        n.github = FakeGitHub({"pr list": self.prs})
-        n.results = json.loads((n.state / "results.json").read_text())
-        n.branch_state()
-        report = nf.render_report(n.state)
+        state = night_state({"1": {"title": "a", "status": "merged"}})
+        tickets = self.branch_state(state, FakeGitHub({"pr list": self.prs}))
+        report = nf.render_report(state)
         line = "night/2026-12-05 isn't on main yet: no PR yet; /night-flow:morning opens one"
         self.assertIn(line, report.splitlines())
         b = fake_board()
         box = nf.summary_box(
-            b, "/r.md", nf.Style(), 200, nf.branch_line(n.results["_night"]["nightBranch"])
+            b, "/r.md", nf.Style(), 200, nf.branch_line(tickets.night["nightBranch"])
         )
         self.assertTrue(any(line in row for row in box), box)
         merged = {
@@ -740,13 +738,20 @@ class NightBranch(unittest.TestCase):
         self.assertEqual(nf.branch_line(merged), "night/2026-12-03 is on main (https://pr/3)")
 
     def test_a_night_with_nothing_merged_says_nothing_about_its_branch(self):
-        n = fix_night()
-        n.state = night_state({"1": {"title": "a", "status": "stopped", "reason": "x"}})
-        n.results = json.loads((n.state / "results.json").read_text())
-        n.github = FakeGitHub({})
-        n.branch_state()
-        self.assertNotIn("isn't on", nf.render_report(n.state))
-        self.assertEqual(n.github.calls, [])
+        state = night_state({"1": {"title": "a", "status": "stopped", "reason": "x"}})
+        github = FakeGitHub({})
+        self.branch_state(state, github)
+        self.assertNotIn("isn't on", nf.render_report(state))
+        self.assertEqual(github.calls, [])
+
+    def branch_state(self, state, github):
+        """The end report's record of the 2026-12-05 night's branch, in the night folder
+        `state`; return its ticket records."""
+        folder = nf.NightFolder(state)
+        tickets = nf.Tickets.read(folder.results)
+        end = nf.EndReport(None, None, github, folder, night_of(date="2026-12-05"), None)
+        end.branch_state(tickets)
+        return tickets
 
     def test_morning_says_so_and_has_a_step_for_a_conflicting_pr(self):
         morning = (HERE.parent / "skills" / "morning" / "SKILL.md").read_text()

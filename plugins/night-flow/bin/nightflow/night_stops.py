@@ -1,0 +1,54 @@
+"""A night's stops as they happen: one ticket's, the whole night's, and Ctrl+C's."""
+
+from .core import STOP_LABEL
+from .issues import signed
+from .text import cut
+
+
+class NightStops:
+    """A night's stops as they happen. `reasons`: the night-level stops of this start (once
+    non-empty, no new ticket starts); `ctrl_c`: Ctrl+C or a crash is stopping the night, so no
+    new agent starts. A ticket's stop goes to its record, its issue and night.log."""
+
+    def __init__(self, say, tickets, github, base, lock):
+        self.say, self.tickets, self.github, self.base, self.lock = say, tickets, github, base, lock
+        self.reasons = []
+        self.ctrl_c = False
+
+    def stopping(self):
+        """Whether Ctrl+C (or a crash) is stopping the night: a setup command stops too."""
+        return self.ctrl_c
+
+    def skip(self, n, reason, comment=None):
+        """A problem with one ticket: stop that ticket, the rest of the night goes on.
+        Tickets it blocks stay blocked, because it stays open. `reason` is a Reason: its kind
+        goes to results.json next to the text."""
+        if not self.tickets.stopped(n, reason):  # stopped by you, or merged, already
+            self.say.log(f"#{n} would stop now ({cut(reason, 100)}), but it already ended")
+            return
+        self.say.events.stopped(n, reason)
+        self.github.quiet(
+            "issue",
+            "comment",
+            str(n),
+            "--body",
+            signed(
+                comment
+                or f"night-flow stopped on this ticket ({self.base}); the rest of the night "
+                f"went on:\n\n{reason}"
+            ),
+            retry=False,
+        )
+        self.github.quiet("issue", "edit", str(n), "--add-label", STOP_LABEL)
+
+    def stop_night(self, reason, n=None):
+        """A problem with the whole night (setup, claude -p itself, new issues): start no new
+        tickets. `reason` is a Reason."""
+        with self.lock:
+            self.reasons.append(reason)
+        if n:
+            self.skip(
+                n, reason, f"night-flow stopped the night ({self.base}) on this ticket:\n\n{reason}"
+            )
+        self.tickets.stop_night(reason)
+        self.say.events.night_stopped(reason)

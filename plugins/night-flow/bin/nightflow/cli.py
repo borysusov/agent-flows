@@ -93,7 +93,7 @@ def start_night(github, date=None, cap=None, resume=False):
         top, Path.home(), repo, ruleset_checks(repo, f"night/{date}", github)
     )
     methods, default = merge_methods(info), default_branch(info)
-    return Night(repo, date, cfg, sources, methods, NightStart(continued, default, cap or CAP))
+    return Night.open(repo, date, cfg, sources, methods, NightStart(continued, default, cap or CAP))
 
 
 def default_branch(info):
@@ -285,12 +285,12 @@ def review_command(github, args):
     """`night-flow review`: review a night's branch again and fix what it finds."""
     night = start_night(github, latest_night(github, args[0] if args else None))
     try:
-        night.protection()
-        night.flow.night_review()
+        night.parts.opener.protection()
+        night.parts.flow.night_review()
     except (KeyboardInterrupt, Stopped):
         return night.stopped_by_you()
-    print(render_report(night.state))
-    write_html(night.state)
+    print(render_report(night.folder.path))
+    write_html(night.folder.path)
     return 0
 
 

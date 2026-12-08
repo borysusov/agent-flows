@@ -1,0 +1,39 @@
+"""What a night says: its timed lines in night.log and on the terminal, and its notes on the board."""
+
+import datetime
+import re
+
+from .kinds import GAPS
+from .night_folder import NightLog
+
+
+class Say:
+    """A night's lines: each one timed into night.log (its folder) under the night's `lock`, and
+    onto the terminal through its view unless the live board shows it. `events` writes the
+    lines the report reads back, through log() (a test's own log() sees them too)."""
+
+    def __init__(self, view, folder, lock):
+        self.view, self.folder, self.lock = view, folder, lock
+        self.events = NightLog(lambda msg, kind=None: self.log(msg, kind=kind))
+
+    def log(self, msg, terminal=True, kind=None):
+        """A timed line to night.log, and to the terminal unless the live view shows it. A
+        notable event's `kind` (a GAPS key) goes in night.log after the time, as "[ci]"."""
+        at = f"{datetime.datetime.now():%H:%M:%S}"
+        if terminal:
+            self.view.print(f"{at} {msg}")
+        if kind not in GAPS:  # a typo (a test checks every kind): untagged, sorted by its words
+            kind = None
+        with self.lock:
+            self.folder.append(at, msg, kind)
+
+    def note(self, line, warn=False, kind=None):
+        """A log line that also shows on the board under this thread's ticket (#103), without
+        its leading "#<n> "; `warn` marks it yellow, and keeps it on a merged ticket."""
+        self.log(line, kind=kind)
+        self.view.note(self.view.key(), re.sub(r"^#\d+ ", "", line), warn)
+
+    def warn(self, line, terminal=True, kind=None):
+        """A log line about the whole night that also shows under the board's header."""
+        self.log(line, terminal, kind=kind)
+        self.view.warn(re.sub(r"^WARNING: ", "", line))

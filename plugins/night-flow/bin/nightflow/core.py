@@ -1,5 +1,6 @@
 """The constants every module shares: settings defaults, limits, labels, patterns, answer schemas and the handoff files."""
 
+import collections
 import datetime
 import os
 import re
@@ -20,6 +21,12 @@ DEFAULTS = {
 
 TONIGHT = "night-flow:tonight"  # the night's label: prep adds it to the tickets it checked
 
+
+# a night's settings: its `repo`, its `date` (the night's id), its night branch `base`, the
+# `default` branch it starts from, its `cap` (tickets at once on the machine), `cfg` (the
+# settings) and `sources` (where each came from; both dicts protection may add checks to), and
+# its merge `methods` (a MergeMethods)
+NightOf = collections.namedtuple("NightOf", "repo date base default cap cfg sources methods")
 
 CAP = 3  # tickets at once on the machine; `start --cap N` changes it for one night
 

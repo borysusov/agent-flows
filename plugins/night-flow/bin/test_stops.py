@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from fakes import fix_night, gaps_of, issue, nf, night_state, patch_all, queue_night, stopped_on
+from fakes import fix_night, gaps_of, issue, nf, night_state, night_stops, queue_night
 
 
 class StopOf(unittest.TestCase):
@@ -49,11 +49,12 @@ class TicketEnds(unittest.TestCase):
     """The queue records a ticket's ending once, by stop_of: the ticket or the whole night."""
 
     def end(self, e, stopping=False):
-        n = queue_night([])
-        n.stopping = stopping
-        n.skip, n.stop_night = mock.Mock(), mock.Mock()
-        n.queue.stop(7, e)
-        return n
+        """The queue's stop of ticket 7 for `e`: return the night's stops it told (a mock)."""
+        stops = mock.Mock()
+        stops.stopping.return_value = stopping
+        queue = nf.Queue(None, None, None, None, stops, nf.QueueOf(None, 1, threading.Lock()))
+        queue.stop(7, e)
+        return stops
 
     def test_a_ticket_stop_stops_the_ticket_only(self):
         n = self.end(nf.TicketStop(nf.Reason("budget", "build agent run hit maxBudgetUsd ($5)")))
@@ -90,7 +91,7 @@ class TicketEnds(unittest.TestCase):
         # neither recorded nor commented on its issue.
         n = queue_night([])
         n.tickets.start(7)
-        n.stopping = True
+        n.stops.ctrl_c = True
         n.queue.stop(7, nf.TicketStop(nf.Reason("review", "the ticket review's findings")))
         n.tickets.stopped_by_you(7)
         saved = n.tickets.get(7)
@@ -102,29 +103,31 @@ class TicketEnds(unittest.TestCase):
         # flow's own stops (a review's findings, a PR not merged) travel as TicketStop
         n = queue_night([])
         n.flow.ticket = mock.Mock(side_effect=nf.TicketStop(nf.Reason("review", "findings")))
-        n.skip, n.stop_night = mock.Mock(), mock.Mock()
+        n.stops.skip, n.stops.stop_night = mock.Mock(), mock.Mock()
         n.queue.work(issue(7), n.flow.ticket)
-        n.skip.assert_called_once_with(7, "findings")
+        n.stops.skip.assert_called_once_with(7, "findings")
 
 
 class Recorded(unittest.TestCase):
     """#141: a stop's Reason carries its kind into results.json and its night.log line."""
 
     def test_a_stop_and_its_log_line_carry_the_kind(self):
-        n = fix_night()
-        stopped_on(n, nf.Reason("slow-ci", "timed out after 60 min waiting for CI on x"))
-        saved = json.loads((n.state / "results.json").read_text())["1"]
+        state = night_state({"1": {"title": "a", "status": "running"}})
+        reason = nf.Reason("slow-ci", "timed out after 60 min waiting for CI on x")
+        night_stops(state).skip(1, reason)
+        saved = json.loads((state / "results.json").read_text())["1"]
         self.assertEqual((saved["status"], saved["kind"]), ("stopped", "slow-ci"))
-        line = (n.state / "night.log").read_text()
+        line = (state / "night.log").read_text()
         self.assertRegex(line, r"^\d\d:\d\d:\d\d \[slow-ci\] TICKET STOPPED: #1 timed out")
-        self.assertEqual(nf.read_log(n.state)[0].kind, "slow-ci")
-        self.assertTrue(nf.read_log(n.state)[0].msg.startswith("TICKET STOPPED: #1 timed out"))
+        self.assertEqual(nf.read_log(state)[0].kind, "slow-ci")
+        self.assertTrue(nf.read_log(state)[0].msg.startswith("TICKET STOPPED: #1 timed out"))
 
     def test_a_night_stop_keeps_its_text_and_gains_a_kind(self):
-        n = fix_night()
-        stopped_on(n, nf.Reason("ci", "x"))  # a state folder to stop in
-        n.stop_night(nf.Reason("new-issues", "new issue(s) created during the night: #9"))
-        night = json.loads((n.state / "results.json").read_text())["_night"]
+        state = night_state({})
+        night_stops(state).stop_night(
+            nf.Reason("new-issues", "new issue(s) created during the night: #9")
+        )
+        night = json.loads((state / "results.json").read_text())["_night"]
         self.assertEqual(night["stops"], ["new issue(s) created during the night: #9"])
         self.assertEqual(
             night["kinds"], {"new issue(s) created during the night: #9": "new-issues"}
@@ -134,9 +137,8 @@ class Recorded(unittest.TestCase):
 class NeverDieSilently(unittest.TestCase):
     def test_an_error_in_the_queue_loop_leaves_a_log_a_report_and_stop_labels(self):
         n = queue_night([1, 2])
-        del n.log  # the real one: night.log and the terminal
-        n.cap = 2  # both in the default lane: #1 runs, the next queue read fails
-        n.base = "night/2026-12-07"
+        del n.say.log  # the real one: night.log and the terminal
+        n.queue.cap = 2  # both in the default lane: #1 runs, the next queue read fails
         reads = []
 
         def candidates(ts):
@@ -149,13 +151,13 @@ class NeverDieSilently(unittest.TestCase):
         n.flow.ticket = lambda i: threading.Event().wait(2)
         out, err = io.StringIO(), io.StringIO()
         with (
-            patch_all("ISSUE_POLL", 0),
-            patch_all("POLL", 0.01),
+            mock.patch.object(nf.night_queue, "ISSUE_POLL", 0),
+            mock.patch.object(nf.night_queue, "POLL", 0.01),
             contextlib.redirect_stdout(out),
             contextlib.redirect_stderr(err),
         ):
-            self.assertEqual(n.run(), 1)
-        log = (n.state / "night.log").read_text()
+            self.assertEqual(nf.Night(n).run(), 1)
+        log = (n.folder.path / "night.log").read_text()
         self.assertIn("Traceback", log)
         self.assertIn("KeyError: 'boom'", log)
         self.assertNotIn("Traceback", out.getvalue() + err.getvalue())
@@ -164,9 +166,9 @@ class NeverDieSilently(unittest.TestCase):
             out.getvalue(),
         )
         self.assertIn(
-            "Night stopped: unexpected error: 'boom'", (n.state / "report.md").read_text()
+            "Night stopped: unexpected error: 'boom'", (n.folder.path / "report.md").read_text()
         )
-        self.assertEqual(n.results["1"]["status"], "stopped")
+        self.assertEqual(n.tickets.data["1"]["status"], "stopped")
         self.assertIn(("issue", "edit", "1", "--add-label", nf.STOP_LABEL), n.github.calls)
 
 
@@ -174,13 +176,20 @@ class CleanStopped(unittest.TestCase):
     """#113: at the night's end every stopped ticket is undone, so the next night redoes it."""
 
     def night(self, results):
-        n = fix_night()
-        n.state = Path(tempfile.mkdtemp())
-        n.results, n.stops = results, []
-        n.warn = n.log = lambda *a, **k: None
-        n.github = mock.Mock()
-        n.github.json = lambda *a, **k: {"state": "OPEN"}
+        github = mock.Mock()
+        github.json = lambda *a, **k: {"state": "OPEN"}
+        n = fix_night(state=Path(tempfile.mkdtemp()), results=results, github=github)
+        n.say.warn = lambda *a, **k: None
+        n.state = n.folder.path
         return n
+
+    def git(self, try_run):
+        """`try_run` for the cleanup's git commands and its worktrees'."""
+        for module in (nf.cleanup, nf.worktrees):
+            p = mock.patch.object(module, "try_run", try_run)
+            p.start()
+            self.addCleanup(p.stop)
+        return try_run
 
     def test_a_ticket_with_a_pr_and_one_with_only_a_worktree_are_both_undone(self):
         n = self.night(
@@ -197,9 +206,8 @@ class CleanStopped(unittest.TestCase):
         )
         for k in ("4", "5"):
             (n.state / "wt" / k).mkdir(parents=True)
-        git = mock.Mock()
-        with patch_all("try_run", git):
-            n.cleanup.clean_stopped()
+        git = self.git(mock.Mock())
+        n.cleanup.clean_stopped()
         calls = [c.args for c in n.github.quiet.call_args_list]
         self.assertIn(("pr", "close", "https://pr/9"), calls)
         for k in ("4", "5"):
@@ -231,9 +239,9 @@ class CleanStopped(unittest.TestCase):
         )
         order = []
         n.github.quiet = lambda *a, **k: order.append(("gh", *a[:3]))
-        with (
-            patch_all("try_run", lambda *a, **k: order.append(a)),
-            patch_all("close_worktree", lambda *a: order.append(("close_worktree",))),
+        self.git(lambda *a, **k: order.append(a))
+        with mock.patch.object(
+            nf.cleanup, "close_worktree", lambda *a: order.append(("close_worktree",))
         ):
             n.cleanup.clean_stopped()
         self.assertEqual(
@@ -250,16 +258,16 @@ class CleanStopped(unittest.TestCase):
     def test_a_ticket_stopped_by_you_is_kept_for_resume(self):
         n = self.night({"4": {"status": "stopped", "reason": nf.BY_YOU, "branch": "ticket/4-a"}})
         (n.state / "wt" / "4").mkdir(parents=True)
-        with patch_all("try_run", mock.Mock()) as git:
-            n.cleanup.clean_stopped()
+        git = self.git(mock.Mock())
+        n.cleanup.clean_stopped()
         n.github.quiet.assert_not_called()
         git.assert_not_called()
         self.assertTrue((n.state / "wt" / "4").exists())
 
     def test_a_cleaned_ticket_is_not_undone_twice(self):
         n = self.night({"4": {"status": "stopped", "reason": "x", "cleaned": True, "branch": "b"}})
-        with patch_all("try_run", mock.Mock()) as git:
-            n.cleanup.clean_stopped()
+        git = self.git(mock.Mock())
+        n.cleanup.clean_stopped()
         n.github.quiet.assert_not_called()
         git.assert_not_called()
 
@@ -270,13 +278,11 @@ class CleanStopped(unittest.TestCase):
                 "5": {"status": "running", "branch": "ticket/5-b"},
             }
         )
-        n.halt = lambda: ([], [5])
-        n.view = nf.View(live=False)
-        with (
-            patch_all("try_run", mock.Mock()),
-            contextlib.redirect_stdout(io.StringIO()),
-        ):
-            n.stopped_by_you()
+        whole = nf.Night(n)
+        whole.halt = lambda: ([], [5])
+        self.git(mock.Mock())
+        with contextlib.redirect_stdout(io.StringIO()):
+            whole.stopped_by_you()
         saved = json.loads((n.state / "results.json").read_text())
         self.assertTrue(saved["4"]["cleaned"])
         self.assertEqual((saved["5"]["reason"], saved["5"].get("cleaned")), (nf.BY_YOU, None))

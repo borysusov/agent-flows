@@ -8,7 +8,7 @@ import subprocess
 import threading
 import time
 
-from .core import GH_BACKOFF, GH_TRIES, NETWORK_GIT, TRANSIENT
+from .core import GH_BACKOFF, GH_TRIES, MAX_WAIT, NETWORK_GIT, TRANSIENT
 from .stops import NetworkError, Stopped
 
 GIT_LOCK = threading.Lock()  # one git command at a time: worktrees share refs
@@ -144,6 +144,13 @@ def _tried(cmd, cwd, env):
 def now():
     """The local time; tests replace it with a fake clock."""
     return datetime.datetime.now()
+
+
+def too_late(at):
+    """Why waiting until `at` for a limit to reset would end the night instead (the tail of
+    a reason), or None. A wait of up to MAX_WAIT is fine."""
+    hours = int(MAX_WAIT.total_seconds() // 3600)
+    return f", more than {hours} h away" if at - now() > MAX_WAIT else None
 
 
 def clock():

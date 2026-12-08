@@ -1,0 +1,116 @@
+"""Opening a night: what it checks and sets up before its first ticket."""
+
+import datetime
+import sys
+from pathlib import Path
+
+from .core import QUEUE_FIELDS, QUEUE_LIMIT, TONIGHT
+from .github import protection_checks
+from .issues import body_hash
+from .preflight import LAPTOP, PreflightOf, known_failures, run_preflight
+from .process import run
+from .queue import lane
+from .worktrees import exclude_night_folder, repo_top
+
+
+class NightOpen:
+    """Opening a night: the preflight, its night branch and the queue as it started (`snap`,
+    None until open()), the checks branch protection requires, and what already fails on the
+    default branch. Given its lines, its view, GitHub, its folder and its settings (a NightOf)."""
+
+    def __init__(self, say, view, github, folder, of):
+        self.say, self.view, self.github, self.folder, self.of = say, view, github, folder, of
+        self.snap = None  # the queue as the night started (open()): its tickets and texts
+
+    def preflight(self):
+        """Before any agent runs: stop the night if it can't work, one line each; warn about
+        what might hurt it, and go on (#112)."""
+        of = self.of
+        checked = PreflightOf(
+            of.repo, of.date, of.default, of.cfg, of.methods, repo_top(), Path.home()
+        )
+        found = run_preflight(checked, self.github, run)
+        for line in found.warnings:
+            self.say.warn(f"WARNING: {line}", kind=None if line == LAPTOP else "config")
+        if found.stops:
+            sys.exit("\n".join(f"STOP: {line}" for line in found.stops))
+        if found.ci_names:
+            self.say.log(f"CI: {', '.join(found.ci_names)}")
+
+    def protection(self):
+        """Add the checks classic branch protection requires on the night branch, once it
+        exists, to those a ruleset requires: the night waits for each before it merges (#106).
+        `requiredChecks` from the per-repo file is the owner's list: it stays as it is."""
+        cfg, sources, base = self.of.cfg, self.of.sources, self.of.base
+        found = protection_checks(self.of.repo, base, self.github)
+        if not found or sources["requiredChecks"] == "per-repo":
+            return
+        have = set(cfg["requiredChecks"] or [])
+        if set(found) <= have:
+            return
+        cfg["requiredChecks"] = sorted(have | set(found))
+        sources["requiredChecks"] = "ruleset, branch protection" if have else "branch protection"
+        self.say.log(f"branch protection on {base} requires: {', '.join(found)}")
+
+    def open(self):
+        """The night branch, made from the default branch unless an earlier start made it, and
+        the queue as the night started, read once per night. Return it (also `snap`)."""
+        base, date = self.of.base, self.of.date
+        run("git", "fetch", "origin", "--tags")
+        if run("git", "ls-remote", "--heads", "origin", base):
+            self.say.log(f"reusing {base}", not self.view.live)
+        else:
+            sha = run("git", "rev-parse", f"origin/{self.of.default}")
+            run(
+                "git",
+                "push",
+                "origin",
+                f"{sha}:refs/tags/night-start-{date}",
+                f"{sha}:refs/heads/{base}",
+            )
+            self.say.log(
+                f"created {base} and tag night-start-{date} at {sha[:7]}", not self.view.live
+            )
+        run("git", "fetch", "origin", "--tags")
+        exclude_night_folder()
+        if not self.folder.started():
+            self.folder.write_snapshot(self.queue_snapshot())
+        self.snap = self.folder.read_snapshot()
+        return self.snap
+
+    def queue_snapshot(self):
+        """Tonight's queue as GitHub has it now: its tickets, and each one's text and lane."""
+        issues = self.github.json(
+            "issue",
+            "list",
+            "--state",
+            "open",
+            "--label",
+            TONIGHT,
+            "--json",
+            QUEUE_FIELDS,
+            "--limit",
+            str(QUEUE_LIMIT),
+        )
+        for i in issues:
+            i["labels"] = [x["name"] for x in i["labels"]]
+        return {
+            "started": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "tickets": sorted(i["number"] for i in issues),
+            "bodies": {str(i["number"]): body_hash(i["body"]) for i in issues},
+            "titles": {str(i["number"]): i["title"] for i in issues},
+            "lanes": {str(i["number"]): lane(i) for i in issues},
+        }
+
+    def known_failures(self):
+        """What already fails on the default branch, from its last CI run (no tests run
+        here, #262), into the night's folder: each agent's prompt and worktree get it (#254).
+        GitHub not answering lists nothing."""
+        try:
+            text = known_failures(self.of.default, self.github)
+        except RuntimeError as e:
+            self.say.log(f"the last CI run on {self.of.default} is unknown: {e}", kind="github")
+            text = ""
+        self.folder.write_known_failures(text)
+        if text:
+            self.say.log(text.strip(), not self.view.live)

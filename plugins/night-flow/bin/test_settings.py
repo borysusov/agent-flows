@@ -270,15 +270,13 @@ class LaptopConfig(unittest.TestCase):
         self.assertEqual(nf.nights(root), ["2026-12-05", "2026-12-06"])
 
     def test_start_logs_the_settings_and_config_prints_them(self):
-        n = queue_night([])
-        n.cfg, n.sources = self.load()
+        cfg, sources = self.load()
+        n = queue_night([], cfg=cfg, sources=sources)
         logged = []
-        n.log = lambda msg, terminal=True, kind=None: logged.append(msg)
-        with (
-            patch_all("render_report", lambda state: ""),
-        ):
-            n.run()
-        settings = nf.settings_lines(n.cfg, n.sources, n.repo)
+        n.say.log = lambda msg, terminal=True, kind=None: logged.append(msg)
+        with mock.patch.object(nf.end_report, "render_report", lambda state: ""):
+            nf.Night(n).run()
+        settings = nf.settings_lines(cfg, sources, n.of.repo)
         self.assertEqual([x for x in logged if x in settings], settings)
         self.write(mine={"maxFixTries": 6})
         (self.top / "package-lock.json").write_text("{}")

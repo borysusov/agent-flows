@@ -1,13 +1,14 @@
 """Every kind a stop or gap is filed under has its gap entry."""
 
 import re
+import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from fakes import (
-    fix_night,
     nf,
-    stopped_on,
+    night_state,
 )
 
 HERE = Path(__file__).resolve().parent
@@ -27,10 +28,9 @@ class KindGaps(unittest.TestCase):
             self.assertIn(kind, nf.GAPS)
         # at night a typo'd kind never crashes: a stop goes under the catch-all, a line untagged
         self.assertEqual(nf.Reason("no-such-kind", "x").kind, "stop")
-        n = fix_night()
-        stopped_on(n, nf.Reason("ci", "x"))
-        n.log("an event", kind="no-such-kind")
-        self.assertIsNone(nf.read_log(n.state)[-1].kind)
+        folder = nf.NightFolder(night_state({}))
+        nf.Say(mock.Mock(), folder, threading.Lock()).log("an event", kind="no-such-kind")
+        self.assertIsNone(nf.read_log(folder.path)[-1].kind)
 
     def test_a_test_guard_stop_blames_neither_side(self):
         check = nf.GAPS["tests-changed"].check

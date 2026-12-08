@@ -6,7 +6,6 @@ import re
 import socket
 import subprocess
 import tempfile
-import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -15,13 +14,13 @@ from fakes import (
     OLD_TEST,
     FakeGitHub,
     bare,
-    bare_night,
     commit,
     fake_agents,
     fix_night,
     gaps_of,
     git,
     identity,
+    logged,
     nf,
     night_state,
     patch_all,
@@ -50,13 +49,12 @@ def build(
     worktree, over a ticket file with one criterion a test can check; `empty` the kinds of
     agent run that commit nothing (every other commits one test file); `state` is the night's
     folder (else a new one)."""
-    n = fix_night(**cfg)
-    n.state = state or Path(tempfile.mkdtemp())
-    n.lock, n.results, n.stops = threading.Lock(), {}, []
-    n.lines = []
-    n.log = lambda msg, *a, **k: n.lines.append(msg)
+    # its github's calls: every gh call the ticket made
+    n = fix_night(state=state or Path(tempfile.mkdtemp()), results={}, github=FakeGitHub(), **cfg)
+    n.state = n.folder.path
+    logged(n)
 
-    def write_ticket(num, wt):
+    def write_ticket(num, wt, snap):
         (wt / ".night-flow").mkdir(parents=True)
         for name, text in {nf.handoff("ticket"): TESTABLE_TICKET, **dict(files)}.items():
             (wt / name).write_text(text)
@@ -80,11 +78,10 @@ def build(
     n.runner.run_step = mock.Mock(wraps=n.runner.run_step)
     n.flow.ship = mock.Mock(return_value=ship)
     n.git = []
-    n.github = FakeGitHub()  # its calls: every gh call the ticket made
     with (
         patch_all("run", build_git(n, dirty, empty)),
         patch_all("try_run", mock.Mock()),
-        patch_all("added_lines", lambda wt, since: dict(PROTECTED)),
+        mock.patch.object(nf.flow, "added_lines", lambda wt, since: dict(PROTECTED)),
     ):
         ticket_on(n, {"number": 1, "title": "Sum", "labels": list(labels)})
     n.steps_run = n.runner.run_step.call_args_list
@@ -178,10 +175,9 @@ class ClosingComment(unittest.TestCase):
 
 class ReviewBudgetCap(unittest.TestCase):
     def test_the_review_over_budget_is_in_the_report(self):
-        n = ReviewFix.night(ReviewFix())
-        n.runner.launch.answers = [nf.TicketStop("review agent run hit maxBudgetUsd ($5)")]
         issue = {"number": 3, "title": "t3", "body": "", "comments": [], "parent": None}
-        n.github = FakeGitHub({"issue view": issue})
+        n = ReviewFix.night(ReviewFix(), FakeGitHub({"issue view": issue}))
+        n.runner.launch.answers = [nf.TicketStop("review agent run hit maxBudgetUsd ($5)")]
         with (
             patch_all("run", fake_git),
             patch_all("try_run", mock.Mock()),
@@ -226,14 +222,10 @@ class ReviewFix(unittest.TestCase):
         md = (n.wt / ".night-flow" / "findings.md").read_text()
         self.assertIn("1. a.js:3 bug 2. see also b.js\n2. c.js:1 bug\n", md)
 
-    def night(self):
-        n = bare_night()
-        n.cfg = dict(nf.DEFAULTS)
-        n.date, n.base = "2026-12-05", "night/2026-12-05"
-        n.state = Path(tempfile.mkdtemp())
-        (n.state / "runs").mkdir()
-        n.lock = threading.Lock()
-        n.results = {
+    def night(self, github=None, **cfg):
+        """Night parts of 2026-12-05, whose ticket #3 merged, on `github` (else a FakeGitHub)
+        with settings `cfg`; its review worktree n.wt, and a fix agent that fixes finding 1."""
+        results = {
             "3": {
                 "status": "merged",
                 "title": "t3",
@@ -241,7 +233,9 @@ class ReviewFix(unittest.TestCase):
                 "protected": {"test/api.test.js": [["it('sums')"]]},
             }
         }
-        n.log = lambda msg, terminal=True, kind=None: None
+        state = Path(tempfile.mkdtemp())
+        n = fix_night(date="2026-12-05", state=state, results=results, github=github, **cfg)
+        n.state = n.folder.path
         n.wt = n.state / "wt" / "review"
         (n.wt / ".night-flow").mkdir(parents=True)
         fake_agents(
@@ -339,7 +333,7 @@ class ReviewFix(unittest.TestCase):
     def test_changed_acceptance_test_is_not_shipped_and_named(self):
         n = self.night()
         changed = "test/api.test.js (lines the test writer wrote were changed)"
-        with patch_all("broken", lambda *a: changed):
+        with mock.patch.object(nf.agent_step, "broken", lambda *a: changed):
             report = self.fix(n)
         n.flow.ship.assert_not_called()
         self.assert_all_left(report, "test/api.test.js")
@@ -381,10 +375,12 @@ class ReviewFix(unittest.TestCase):
         """Run review(); `setup_code` is the exit code of the config's `setup`, if it has one;
         `failing` is the night's already-failing.md, if it has one; `covered` is what the
         review marks covered or fixed."""
-        n = self.night()
+        issue = {"number": 3, "title": "t3", "body": "", "comments": [], "parent": None}
+        if setup_code is not None:
+            cfg["setup"] = "npm ci"
+        n = self.night(FakeGitHub({"issue view": issue}), **cfg)
         if failing is not None:
             (n.state / "already-failing.md").write_text(failing)
-        n.cfg.update(cfg, **({"setup": "npm ci"} if setup_code is not None else {}))
         review = {
             "status": "done",
             "message": "# Review",
@@ -414,13 +410,11 @@ class ReviewFix(unittest.TestCase):
                 return setup_code, "npm ERR! 404"
             return 0, ""
 
-        issue = {"number": 3, "title": "t3", "body": "", "comments": [], "parent": None}
         with (
             patch_all("run", fake_git),
             patch_all("try_run", mock.Mock(return_value=mock.Mock(returncode=0))),
-            patch_all("run_command", run_command),
+            mock.patch.object(nf.flow, "run_command", run_command),
         ):
-            n.github = FakeGitHub({"issue view": issue})
             n.flow.night_review()
         self.assertEqual(n.runner.launch.calls[0].schema, nf.NIGHT_REVIEW_SCHEMA)
         return n
@@ -493,16 +487,14 @@ class ReviewFix(unittest.TestCase):
         self.assertEqual(exclude.read_text().splitlines().count(".night-flow/"), 1)
 
     def test_a_stopped_review_still_says_setup_failed(self):
-        n = self.night()
-        n.cfg["setup"] = "npm ci"
-        n.runner.launch.answers = [nf.TicketStop("review agent run hit maxBudgetUsd ($5)")]
         issue = {"number": 3, "title": "t3", "body": "", "comments": [], "parent": None}
+        n = self.night(FakeGitHub({"issue view": issue}), setup="npm ci")
+        n.runner.launch.answers = [nf.TicketStop("review agent run hit maxBudgetUsd ($5)")]
         with (
             patch_all("run", fake_git),
             patch_all("try_run", mock.Mock()),
-            patch_all("run_command", lambda *a, **k: (1, "npm ERR! 404")),
+            mock.patch.object(nf.flow, "run_command", lambda *a, **k: (1, "npm ERR! 404")),
         ):
-            n.github = FakeGitHub({"issue view": issue})
             n.flow.night_review()
         review = (n.state / "review.md").read_text()
         self.assertTrue(review.startswith("The review read the code without running the tests"))
@@ -544,19 +536,16 @@ class TestWriterExtends(unittest.TestCase):
         nf.exclude_night_folder()  # as the night's start does
 
     def night(self, claude):
-        n = fix_night()
-        n.state = self.top.parent / "state"
-        n.state.mkdir()
-        n.results, n.stops, n.warn = {}, [], lambda *a, **k: None
+        n = fix_night(state=self.top.parent / "state", results={}, github=FakeGitHub())
+        n.say.warn = lambda *a, **k: None
 
-        def write_ticket(num, wt):
+        def write_ticket(num, wt, snap):
             (wt / ".night-flow").mkdir()
             (wt / nf.handoff("ticket")).write_text(TESTABLE_TICKET)
 
         n.files.write_ticket = write_ticket
         fake_agents(n, answering(claude))
         n.flow.ship = mock.Mock(return_value=("https://pr/1", None))
-        n.github = FakeGitHub()
         ticket_on(n, {"number": 1, "title": "Size cap", "labels": []})
         return n
 
@@ -574,19 +563,20 @@ class TestWriterExtends(unittest.TestCase):
             return {"status": "done", "message": "ok"}
 
         n = self.night(stub)
-        self.assertEqual(n.results["1"]["status"], "stopped")
-        self.assertEqual(n.results["1"]["kind"], "tests-changed")
+        self.assertEqual(n.tickets.data["1"]["status"], "stopped")
+        self.assertEqual(n.tickets.data["1"]["kind"], "tests-changed")
         self.assertEqual(
-            n.results["1"]["reason"], "the test writer committed files that aren't tests: sum.js"
+            n.tickets.data["1"]["reason"],
+            "the test writer committed files that aren't tests: sum.js",
         )
         self.assertEqual([c.kind for c in n.runner.launch.calls], ["tests"])
 
     def test_an_extended_existing_test_is_listed_and_the_ticket_goes_on(self):
         n = self.night(self.extend)
-        self.assertNotEqual(n.results["1"].get("status"), "stopped", n.results["1"])
+        self.assertNotEqual(n.tickets.data["1"].get("status"), "stopped", n.tickets.data["1"])
         body = n.flow.ship.call_args.args[2]
         self.assertIn(f"Changed existing tests: {self.FILE}", body)
-        self.assertIn(self.FILE, n.results["1"]["changedTests"])
+        self.assertIn(self.FILE, n.tickets.data["1"]["changedTests"])
         # only the test writer's own line is guarded, not the older test around it
         self.assertEqual(n.flow.ship.call_args.args[3], {self.FILE: [[self.EXTRA.rstrip("\n")]]})
 
@@ -599,12 +589,12 @@ class TestWriterExtends(unittest.TestCase):
 
 class CiTries(unittest.TestCase):
     def ship(self, results, **cfg):
-        n = fix_night(**cfg)
+        # its wt/ in a new folder: "." below is not in it, so nothing goes
+        github = FakeGitHub({"pr create": "https://pr/1"})
+        n = fix_night(state=Path(tempfile.mkdtemp()), github=github, **cfg)
         n.flow.rebase = mock.Mock(return_value=None)
         n.flow.wait = mock.Mock(side_effect=results)
         n.flow.fix_ci = mock.Mock(return_value=None)
-        n.state = Path(tempfile.mkdtemp())  # its wt/: "." below is not in it, so nothing goes
-        n.github = FakeGitHub({"pr create": "https://pr/1"})
         with (
             patch_all("run", lambda *c, cwd=None: "https://pr/1"),
             patch_all("try_run", mock.Mock()),
@@ -690,10 +680,10 @@ class TestWriterSwitch(unittest.TestCase):
         # #204: no `testWriter` setting; only the tests-off label skips it, per ticket
         self.assertNotIn("testWriter", nf.DEFAULTS)
         n = queue_night([])
-        n.run()
-        results = json.loads((n.state / "results.json").read_text())
+        n.flow.run()
+        results = json.loads((n.folder.results).read_text())
         self.assertNotIn("testWriter", results["_night"])
-        self.assertNotIn("Test writer:", nf.render_report(n.state))
+        self.assertNotIn("Test writer:", nf.render_report(n.folder.path))
 
 
 class PartialTicket(unittest.TestCase):
@@ -738,17 +728,15 @@ class PartialTicket(unittest.TestCase):
         self.assertIn(f"issue still open: {self.WHY}", merged)
 
     def test_a_partial_ticket_merged_while_the_night_was_cut_off_stays_open(self):
-        n = fix_night()
-        n.state = Path(tempfile.mkdtemp())
-        n.results, n.lock, n.stops = {}, threading.Lock(), []
-        n.github = mock.Mock()
-        n.github.json.return_value = {"state": "MERGED"}
+        github = mock.Mock()
+        github.json.return_value = {"state": "MERGED"}
+        n = fix_night(state=Path(tempfile.mkdtemp()), results={}, github=github)
         n.tickets.start(1, title="a", branch="ticket/1")
-        n.record(1, pr="https://pr/1", partial=self.WHY)
+        n.tickets.note(1, pr="https://pr/1", partial=self.WHY)
         n.cleanup.retry_cut_off()
         closes = [c for c in n.github.quiet.call_args_list if c[0][:2] == ("issue", "close")]
         self.assertEqual(closes, [])
-        self.assertEqual(n.results["1"]["status"], "merged")
+        self.assertEqual(n.tickets.data["1"]["status"], "merged")
 
     def test_the_ticket_skill_names_the_partial_field(self):
         text = (HERE.parent / "skills" / "ticket" / "SKILL.md").read_text()
@@ -764,7 +752,7 @@ class TicketStart(unittest.TestCase):
         steps = [c.args[0].RUN for c in n.steps_run]
         self.assertEqual(steps, ["tests", "build", "ticket-review", "fix", "ticket-review"])
         starts = {c.args[1].start for c in n.steps_run}
-        self.assertEqual(starts, {f"origin/{n.base}"})
+        self.assertEqual(starts, {f"origin/{n.of.base}"})
 
 
 class FixedE2ePorts(unittest.TestCase):
@@ -781,7 +769,7 @@ class FixedE2ePorts(unittest.TestCase):
         n = build(files={"playwright.config.ts": config})
         self.assertTrue(n.runner.launch.calls)
         self.assertFalse([x for x in n.lines if re.search(r"\bport\b", x, re.I)], n.lines)
-        self.assertEqual(n.results["1"]["status"], "merged")
+        self.assertEqual(n.tickets.data["1"]["status"], "merged")
 
 
 class SharedRules(unittest.TestCase):
@@ -840,7 +828,7 @@ class SharedRules(unittest.TestCase):
             return {"status": "done", "message": "ok"}
 
         n = build(claude=builder, files={"AGENTS.md": rule})
-        published = n.signed(n.flow.ship.call_args.args[2])  # as ship opens the PR (#119)
+        published = nf.signed(n.flow.ship.call_args.args[2])  # as ship opens the PR (#119)
         self.assertEqual(published.splitlines()[-1], nf.ATTRIBUTION)
         self.assertEqual(published.count(nf.ATTRIBUTION), 1, published)
         self.assertNotIn("Generated by an agent", published)
@@ -870,12 +858,11 @@ class FastChecksOnly(unittest.TestCase):
 
     def ship_prompts(self):
         """The CI-fix and rebase agents' prompts, as night-flow's ship step writes them."""
-        n = fix_night()
-        n.view = nf.View(live=False)
+        github = mock.Mock()
+        github.quiet = mock.Mock(return_value="")
+        n = fix_night(github=github)
         n.view.thread = mock.Mock()
         n.runner.run_step = mock.Mock(return_value=nf.Outcome({"status": "done"}, None))
-        n.github = mock.Mock()
-        n.github.quiet = mock.Mock(return_value="")
         wt = Path(tempfile.mkdtemp())
         n.flow.fix_ci(
             nf.Ticket(1, wt, "ticket/1-x", None),
@@ -946,9 +933,11 @@ class NoTests(unittest.TestCase):
         # #321: no-tests is never believed; the script skips the test writer itself
         n = self.build(BY_HAND_TICKET)
         self.assertEqual(agent_runs(n), [("/night-flow:tests 1", "tests")])
-        self.assertEqual(n.results["1"]["status"], "stopped")
-        self.assertIn("not every acceptance criterion is marked by hand", n.results["1"]["reason"])
-        self.assertNotIn("noTests", n.results["1"])
+        self.assertEqual(n.tickets.data["1"]["status"], "stopped")
+        self.assertIn(
+            "not every acceptance criterion is marked by hand", n.tickets.data["1"]["reason"]
+        )
+        self.assertNotIn("noTests", n.tickets.data["1"])
 
     def test_a_ticket_file_all_by_hand_skips_the_test_writer(self):
         # #321: the script sees it from the ticket file: no test writer run to wait for
@@ -960,8 +949,8 @@ class NoTests(unittest.TestCase):
         note = (n.state / "wt" / "1" / nf.handoff("no-test-writer")).read_text()
         self.assertIn("Write no acceptance tests", note)
         self.assertEqual(n.flow.ship.call_args.args[3], {})  # no acceptance tests to guard
-        self.assertEqual(n.results["1"]["status"], "merged")
-        self.assertIs(n.results["1"]["noTests"], True)
+        self.assertEqual(n.tickets.data["1"]["status"], "merged")
+        self.assertIs(n.tickets.data["1"]["noTests"], True)
         self.assertIn("#1 test writer skipped: every acceptance criterion is by hand", n.lines)
         self.assertIn(
             "no automated tests: criteria are by hand; the test writer was skipped",
@@ -972,19 +961,21 @@ class NoTests(unittest.TestCase):
         # what it committed would go to the build unguarded
         n = self.build(BY_HAND_TICKET, empty=())
         self.assertEqual(agent_runs(n), [("/night-flow:tests 1", "tests")])
-        self.assertEqual(n.results["1"]["status"], "stopped")
-        self.assertEqual(n.results["1"]["kind"], "tests-changed")
-        self.assertIn("the test writer said no-tests but committed", n.results["1"]["reason"])
+        self.assertEqual(n.tickets.data["1"]["status"], "stopped")
+        self.assertEqual(n.tickets.data["1"]["kind"], "tests-changed")
+        self.assertIn("the test writer said no-tests but committed", n.tickets.data["1"]["reason"])
 
     def test_a_criterion_not_by_hand_stops_the_ticket(self):
         n = self.build(BY_HAND_TICKET + "- [ ] `sum(1, 2)` returns 3\n")
         self.assertEqual(agent_runs(n), [("/night-flow:tests 1", "tests")])
-        self.assertEqual(n.results["1"]["status"], "stopped")
-        self.assertIn("not every acceptance criterion is marked by hand", n.results["1"]["reason"])
+        self.assertEqual(n.tickets.data["1"]["status"], "stopped")
+        self.assertIn(
+            "not every acceptance criterion is marked by hand", n.tickets.data["1"]["reason"]
+        )
 
     def test_no_criteria_at_all_stops_the_ticket(self):
         n = self.build("# #1 Sum\n\nShow the sum.\n")
-        self.assertEqual(n.results["1"]["status"], "stopped")
+        self.assertEqual(n.tickets.data["1"]["status"], "stopped")
 
     def test_the_test_writer_may_answer_no_tests(self):
         n = self.build(BY_HAND_TICKET)
@@ -1025,26 +1016,26 @@ class TicketLabels(unittest.TestCase):
             self.models(n),
             [("tests", "m-night"), ("build", "m-night"), ("ticket-review", "m-night")],
         )
-        self.assertEqual(n.results["1"]["setup"], {"tests": "m-night", "build": "m-night"})
+        self.assertEqual(n.tickets.data["1"]["setup"], {"tests": "m-night", "build": "m-night"})
 
     def test_model_sonnet_label_runs_tests_and_build_on_sonnet(self):
         n = self.build(labels=["night-flow:tonight", "night-flow:model-sonnet"])
         self.assertEqual(self.models(n), [("tests", nf.SONNET), ("build", nf.SONNET), self.REVIEW])
-        self.assertEqual(n.results["1"]["setup"], {"tests": nf.SONNET, "build": nf.SONNET})
+        self.assertEqual(n.tickets.data["1"]["setup"], {"tests": nf.SONNET, "build": nf.SONNET})
 
     def test_tests_off_label_skips_the_test_writer(self):
         n = self.build(labels=["night-flow:tests-off"])
         self.assertEqual([c.kind for c in n.runner.launch.calls], ["build", "ticket-review"])
         self.assertTrue((n.state / "wt" / "1" / ".night-flow" / "no-test-writer.md").exists())
         self.assertEqual(n.flow.ship.call_args.args[3], {})
-        self.assertIsNone(n.results["1"]["setup"]["tests"])
+        self.assertIsNone(n.tickets.data["1"]["setup"]["tests"])
 
     def test_labels_change_one_ticket_only(self):
         n = self.build(labels=["night-flow:model-sonnet", "night-flow:tests-off"])
-        self.assertEqual(n.cfg["model"], nf.DEFAULTS["model"])
-        self.assertEqual(nf.ticket_cfg(n.cfg, ["night-flow:model-sonnet"])["model"], nf.SONNET)
+        self.assertEqual(n.of.cfg["model"], nf.DEFAULTS["model"])
+        self.assertEqual(nf.ticket_cfg(n.of.cfg, ["night-flow:model-sonnet"])["model"], nf.SONNET)
         self.assertEqual(self.models(n)[-1], self.REVIEW)  # the review runs on the night's
-        self.assertEqual(self.build().results["1"]["setup"]["tests"], nf.DEFAULTS["model"])
+        self.assertEqual(self.build().tickets.data["1"]["setup"]["tests"], nf.DEFAULTS["model"])
 
     def test_an_unknown_night_flow_label_is_ignored_with_a_log_line(self):
         n = self.build(labels=["night-flow:tonight", "night-flow:model-sonet", "lane:a", "bug"])
@@ -1088,8 +1079,8 @@ class TicketReview(unittest.TestCase):
         self.assertEqual(n.runner.launch.calls[-1].schema, nf.REVIEW_SCHEMA)
         self.assertIn(("git", "diff", "origin/night/2026-12-06...HEAD"), n.git)
         self.assertEqual((self.wt(n) / nf.handoff("diff")).read_text(), "+the ticket's change\n")
-        self.assertEqual(n.results["1"]["review"], [])
-        self.assertEqual(n.results["1"]["status"], "merged")
+        self.assertEqual(n.tickets.data["1"]["review"], [])
+        self.assertEqual(n.tickets.data["1"]["status"], "merged")
         n.flow.ship.assert_called_once()
 
     def test_findings_get_one_fix_try_then_a_second_look_then_ship(self):
@@ -1101,14 +1092,14 @@ class TicketReview(unittest.TestCase):
         self.assertIn(f"1. {self.F1}\n2. {self.F2}\n", n.findings_seen[-1])
         # kept for later fix agents (CI, rebase), as context
         self.assertIn(f"1. {self.F1}", (self.wt(n) / nf.handoff("review-findings")).read_text())
-        self.assertEqual(n.results["1"]["reviewAfterFix"], [])
-        self.assertEqual(n.results["1"]["status"], "merged")
+        self.assertEqual(n.tickets.data["1"]["reviewAfterFix"], [])
+        self.assertEqual(n.tickets.data["1"]["status"], "merged")
 
     def test_findings_that_still_stand_stop_the_ticket_with_them_as_the_reason(self):
         n = build(reviews=([self.F1, self.F2], [self.F2]))
         n.flow.ship.assert_not_called()
-        self.assertEqual(n.results["1"]["status"], "stopped")
-        reason = n.results["1"]["reason"]
+        self.assertEqual(n.tickets.data["1"]["status"], "stopped")
+        reason = n.tickets.data["1"]["reason"]
         self.assertIn("still stand after a fix try", reason)
         self.assertIn(f"1. {self.F2}", reason)
         self.assertNotIn(self.F1, reason)
@@ -1118,15 +1109,14 @@ class TicketReview(unittest.TestCase):
         n = build(reviews=([self.F1],), maxFixTries=0)
         self.assertNotIn(self.FIX, [r[1] for r in agent_runs(n)])
         n.flow.ship.assert_not_called()
-        self.assertIn(self.F1, n.results["1"]["reason"])
+        self.assertIn(self.F1, n.tickets.data["1"]["reason"])
 
     def review_with_no_fix_commit(self, second_look, fix_status="done"):
         """ticket_review where the fix agent commits nothing (it thinks a finding is wrong)."""
-        n = fix_night()
-        n.flow.reviewed = mock.Mock(side_effect=[[self.F1], second_look])
         wt = Path(tempfile.mkdtemp())
         (wt / ".night-flow").mkdir()
-        n.state, n.lock, n.results = wt, threading.Lock(), {}
+        n = fix_night(state=wt, results={})
+        n.flow.reviewed = mock.Mock(side_effect=[[self.F1], second_look])
         fake_agents(n, {"status": fix_status, "message": "1 is wrong"})
         with patch_all("run", lambda *c, cwd=None: "0" if "rev-list" in c else ""):
             return n, n.flow.review(nf.Ticket(1, wt, "ticket/1-x", None), {"t.js": [["x"]]})
@@ -1147,7 +1137,7 @@ class TicketReview(unittest.TestCase):
     def test_a_review_whose_test_run_rewrites_a_file_is_undone_and_ships(self):
         n = build(dirty=" M __snapshots__/sum.snap")
         self.assertIn(("git", "checkout", "--", "."), n.git)
-        self.assertEqual(n.results["1"]["status"], "merged")
+        self.assertEqual(n.tickets.data["1"]["status"], "merged")
 
     def test_a_review_that_commits_stops_the_ticket(self):
         n = fix_night()
@@ -1289,17 +1279,17 @@ class TestsChangedKind(unittest.TestCase):
             git("commit", "-qam", "fix", cwd=wt)
             return {"status": "done", "message": "ok"}
 
-        n = fix_night()
+        github = mock.Mock()
+        github.quiet = mock.Mock(return_value="")
+        n = fix_night(github=github)
         fake_agents(n, answering(claude))
-        n.view, n.github = mock.Mock(), mock.Mock()
-        n.github.quiet = mock.Mock(return_value="")
         red = [{"name": "test", "link": "x/runs/5/job/1"}]
         (self.wt / ".night-flow").mkdir(exist_ok=True)  # the CI log goes there
         reason = n.flow.fix_ci(
             nf.Ticket(1, self.wt, "ticket/1-x", None), red, {self.TEST: [["new"]]}, "1/2"
         )
         self.assertTrue(reason.startswith("CI red (test); the fix agent changed"))  # as before
-        gaps = gaps_of(stopped_on(n, reason))
+        gaps = gaps_of(stopped_on(reason))
         self.assertIn("An agent changed the acceptance tests", gaps)
         self.assertNotIn("CI went red on a PR", gaps)
 
@@ -1312,10 +1302,10 @@ class TestsChangedKind(unittest.TestCase):
             git("commit", "-qm", "fix: drop the flaky test", cwd=wt)
             return {"status": "done", "message": "ok"}
 
-        n = fix_night()
+        github = mock.Mock()
+        github.quiet = mock.Mock(return_value="")
+        n = fix_night(github=github)
         fake_agents(n, answering(drop))
-        n.view, n.github = mock.Mock(), mock.Mock()
-        n.github.quiet = mock.Mock(return_value="")
         red = [{"name": "test", "link": "x/runs/5/job/1"}]
         (self.wt / ".night-flow").mkdir(exist_ok=True)  # the CI log goes there
         reason = n.flow.fix_ci(
@@ -1324,16 +1314,15 @@ class TestsChangedKind(unittest.TestCase):
         self.assertIn(
             "the fix agent changed existing tests or CI workflows: test/other.test.js", reason
         )
-        gaps = gaps_of(stopped_on(n, reason))
+        gaps = gaps_of(stopped_on(reason))
         self.assertIn("An agent changed the acceptance tests", gaps)
         self.assertNotIn("CI went red on a PR", gaps)
 
     def test_a_rebase_agent_that_changes_the_acceptance_tests_is_tests_changed(self):
         n = fix_night()
         fake_agents(n, RebaseTries.agent(self, test_edit=lambda t: t.replace("new\n", "weaker\n")))
-        n.view = mock.Mock()
         reason = n.flow.rebase(nf.Ticket(1, self.wt, "ticket/1-x", None), {self.TEST: [["new"]]})
-        gaps = gaps_of(stopped_on(n, reason))
+        gaps = gaps_of(stopped_on(reason))
         self.assertEqual(list(gaps), ["An agent changed the acceptance tests"])
         self.assertIn(self.TEST, gaps["An agent changed the acceptance tests"])
 
@@ -1345,8 +1334,6 @@ class StuckPr(unittest.TestCase):
     PR = "https://github.com/o/r/pull/13"
 
     def test_the_stall_reaches_ship_as_a_ticket_reason(self):
-        n = fix_night(requiredChecks=["test"])
-        n.flow.rebase = mock.Mock(return_value=None)
         t = [0.0]
         view = {
             "state": "OPEN",
@@ -1354,18 +1341,19 @@ class StuckPr(unittest.TestCase):
             "headRefOid": "abc1234",
             "statusCheckRollup": [GREEN],
         }
-
-        n.github = FakeGitHub(
+        github = FakeGitHub(
             {
                 "pr create": self.PR,
                 "pr view": view,
                 "pr merge": RuntimeError("gh pr merge failed: blocked"),
             }
         )
+        n = fix_night(requiredChecks=["test"], github=github)
+        n.flow.rebase = mock.Mock(return_value=None)
         with (
             patch_all("run", lambda *c, cwd=None: ""),
-            patch_all("clock", lambda: t[0]),
-            patch_all("pause", lambda s: t.__setitem__(0, t[0] + s)),
+            mock.patch.object(nf.process, "clock", lambda: t[0]),
+            mock.patch.object(nf.process, "pause", lambda s: t.__setitem__(0, t[0] + s)),
         ):
             pr, reason = n.flow.ship(
                 nf.Ticket(1, Path("."), "ticket/1-x", None), "t", "b", [], lambda pr: None
@@ -1378,8 +1366,8 @@ class StuckPr(unittest.TestCase):
             TestWriterSwitch(),
             ship=("https://pr/1", nf.Reason("unmerged", "https://pr/1 not merged")),
         )
-        self.assertEqual(n.results["1"]["status"], "stopped")
-        self.assertEqual(n.stops, [])
+        self.assertEqual(n.tickets.data["1"]["status"], "stopped")
+        self.assertEqual(n.stops.reasons, [])
 
 
 class NotMergeable(unittest.TestCase):
@@ -1393,17 +1381,14 @@ class NotMergeable(unittest.TestCase):
         "the merge commit cannot be cleanly created."
     )
 
-    def night(self, **cfg):
-        n = fix_night(**cfg)
-        n.state = Path(tempfile.mkdtemp())
-        n.view = nf.View(live=False)
+    def night(self, github, **cfg):
+        n = fix_night(state=Path(tempfile.mkdtemp()), github=github, **cfg)
         n.flow.rebase = mock.Mock(return_value=None)
-        n.note = mock.Mock()
+        n.say.note = mock.Mock()
         return n
 
     def ship_with_ci(self, refusals):
         """A green PR with CI; GitHub refuses its first `refusals` merges as not mergeable."""
-        n = self.night(requiredChecks=["test"])
         t, merged, tries = [0.0], [], [0]
         view = {
             "state": "OPEN",
@@ -1419,19 +1404,20 @@ class NotMergeable(unittest.TestCase):
             merged.append(args)
             return ""
 
-        n.github = FakeGitHub(
+        github = FakeGitHub(
             {
                 "pr create": self.PR,
                 "pr merge": merge,
                 "pr view": lambda args: dict(view, state="MERGED" if merged else "OPEN"),
             }
         )
+        n = self.night(github, requiredChecks=["test"])
         with (
             patch_all("run", lambda *c, cwd=None: "abc1234"),
             patch_all("try_run", mock.Mock()),
-            patch_all("close_worktree", lambda *a: None),
-            patch_all("clock", lambda: t[0]),
-            patch_all("pause", lambda s: t.__setitem__(0, t[0] + s)),
+            mock.patch.object(nf.night_ship, "close_worktree", lambda *a: None),
+            mock.patch.object(nf.process, "clock", lambda: t[0]),
+            mock.patch.object(nf.process, "pause", lambda s: t.__setitem__(0, t[0] + s)),
         ):
             pr, reason = n.flow.ship(
                 nf.Ticket(1, Path("."), "ticket/1-x", None), "t", "b", [], lambda pr: None
@@ -1455,7 +1441,7 @@ class NotMergeable(unittest.TestCase):
         """The report's gaps for a night whose only ticket #1 merged after the notes `n` made."""
 
         def log(at):
-            for i, c in enumerate(n.note.call_args_list):
+            for i, c in enumerate(n.say.note.call_args_list):
                 at(f"22:00:{i:02d}").note(c.args[0], c.kwargs.get("kind"))
 
         state = night_state(
@@ -1468,6 +1454,15 @@ class NotMergeable(unittest.TestCase):
         n, _, reason, _ = self.ship_with_ci(refusals=1)
         self.assertIsNone(reason)
         self.assertNotIn("unmerged", self.gaps_after(n))
+
+
+def master_queue_night(answers=()):
+    """A queue_night of ticket #1 on a repo whose default branch is master: its GitHub answers
+    `answers` too, and it reads what already fails there, as a real night does."""
+    n = queue_night([1], default="master")
+    n.github.answers.update(answers)
+    del n.opener.known_failures  # queue_night's no-op: the real one runs
+    return n
 
 
 class DefaultBranch(unittest.TestCase):
@@ -1485,19 +1480,18 @@ class DefaultBranch(unittest.TestCase):
         os.chdir(self.top)
         self.addCleanup(os.chdir, here)
 
-    def night(self, **cfg):
-        n = fix_night(**cfg)
-        n.repo, n.default, n.state = "o/app", "master", Path(tempfile.mkdtemp())
-        n.warned = []
-        n.warn = lambda line, *a, **k: n.warned.append(line)
-        n.github = FakeGitHub(
+    def night(self, github=None, **cfg):
+        github = github or FakeGitHub(
             {"issue list": [{"number": 1, "title": "t", "body": "b", "labels": []}]}
         )
+        n = fix_night(repo="o/app", default="master", github=github, **cfg)
+        n.warned = []
+        n.say.warn = lambda line, *a, **k: n.warned.append(line)
         return n
 
     def test_a_master_repo_runs_a_night(self):
         n = self.night()
-        snap = n.open_night()
+        snap = n.opener.open()
         self.assertEqual(snap["tickets"], [1])
         start = git("rev-parse", "origin/master", cwd=self.top)
         self.assertEqual(git("rev-parse", "origin/night/2026-12-06", cwd=self.top), start)
@@ -1505,53 +1499,51 @@ class DefaultBranch(unittest.TestCase):
 
     def test_a_ticket_assigned_to_someone_else_is_not_warned_again_when_the_night_opens(self):
         # #205: the preflight warns about it, once
-        n = self.night()
-        n.github = FakeGitHub(
-            {
-                "api user": "me",
-                "issue list": [
-                    {
-                        "number": 1,
-                        "title": "t",
-                        "body": "b",
-                        "labels": [],
-                        "assignees": [{"login": "x"}],
-                    }
-                ],
-            }
+        n = self.night(
+            FakeGitHub(
+                {
+                    "api user": "me",
+                    "issue list": [
+                        {
+                            "number": 1,
+                            "title": "t",
+                            "body": "b",
+                            "labels": [],
+                            "assignees": [{"login": "x"}],
+                        }
+                    ],
+                }
+            )
         )
-        n.open_night()
+        n.opener.open()
         self.assertEqual(n.warned, [])
 
     def test_no_test_command_runs_before_the_first_ticket(self):
         # #262: the default branch's tests no longer run here; CI's last run says what fails
         (self.top / "package.json").write_text('{"scripts": {"test": "exit 1"}}')
-        n = queue_night([1])
-        n.default = "master"
+        n = master_queue_night()
         ran = []
         with (
-            patch_all("run_command", lambda *a, **k: ran.append(a) or (0, "")),
-            patch_all("POLL", 0.01),
-            patch_all("render_report", lambda state: ""),
+            mock.patch.object(nf.flow, "run_command", lambda *a, **k: ran.append(a) or (0, "")),
+            mock.patch.object(nf.night_queue, "POLL", 0.01),
+            mock.patch.object(nf.end_report, "render_report", lambda state: ""),
         ):
-            n.run()
-        self.assertEqual(n.results["1"]["status"], "merged")
+            n.flow.run()
+        self.assertEqual(n.tickets.data["1"]["status"], "merged")
         self.assertEqual(ran, [])
-        self.assertFalse((n.state / "already-failing.md").exists())
+        self.assertFalse((n.folder.path / "already-failing.md").exists())
 
     def known_night(self, runs, jobs):
         """A night (#254) whose GitHub answers `gh run list` with `runs` and each `gh run view`
         with `jobs`; return its folder once it ran."""
-        n = queue_night([1])
-        n.default = "master"
-        n.github = FakeGitHub({"run view": {"jobs": jobs}, "run list": runs})
+        n = master_queue_night({"run view": {"jobs": jobs}, "run list": runs})
         ran = []
         with (
-            patch_all("run_command", lambda *a, **k: ran.append(a) or (0, "")),
-            patch_all("POLL", 0.01),
-            patch_all("render_report", lambda state: ""),
+            mock.patch.object(nf.flow, "run_command", lambda *a, **k: ran.append(a) or (0, "")),
+            mock.patch.object(nf.night_queue, "POLL", 0.01),
+            mock.patch.object(nf.end_report, "render_report", lambda state: ""),
         ):
-            n.run()
+            n.flow.run()
         self.assertEqual(ran, [])  # no test command runs on the laptop for this
         return n
 
@@ -1577,7 +1569,7 @@ class DefaultBranch(unittest.TestCase):
     def test_a_check_that_failed_on_the_default_branch_is_named_once_in_every_prompt(self):
         n = self.known_night(self.RED_RUN, self.RED_JOBS)
         self.assertTrue(any(c[:2] == ("run", "list") and "master" in c for c in n.github.calls))
-        prompts = self.prompts(n.state)
+        prompts = self.prompts(n.folder.path)
         self.assertEqual(len(prompts), 7)
         for prompt in prompts:
             self.assertEqual(prompt.count("e2e (chromium)"), 1, prompt)
@@ -1586,8 +1578,8 @@ class DefaultBranch(unittest.TestCase):
     def test_a_green_last_run_lists_nothing(self):
         green = [{"databaseId": 42, "headSha": "abc1234def", "conclusion": "success"}]
         n = self.known_night(green, [{"name": "e2e (chromium)", "conclusion": "success"}])
-        self.assertFalse((n.state / "already-failing.md").exists())
-        for prompt in self.prompts(n.state):
+        self.assertFalse((n.folder.path / "already-failing.md").exists())
+        for prompt in self.prompts(n.folder.path):
             self.assertTrue(prompt.endswith(nf.NIGHT_RULES), prompt)
 
     def test_every_agent_and_review_is_told_those_failures_are_not_theirs(self):
