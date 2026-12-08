@@ -133,7 +133,6 @@ class Recorded(unittest.TestCase):
             night["kinds"], {"new issue(s) created during the night: #9": "new-issues"}
         )
 
-
     def test_a_plain_text_stop_files_under_stop_instead_of_raising(self):
         state = night_state({"1": {"title": "a", "status": "running"}})
         night_stops(state).skip(1, "no PR")
