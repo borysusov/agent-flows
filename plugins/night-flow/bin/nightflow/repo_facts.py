@@ -38,9 +38,10 @@ def ci_workflow_files(repo, github):
 
 
 def runs_going(repo, sha, github):
-    """The names of the workflow runs for commit `sha` that haven't finished (#362)."""
+    """The workflow runs for commit `sha` that haven't finished (#362), as GitHub gives them
+    (`id`, `name`, ...)."""
     listed = github.json("api", f"repos/{repo}/actions/runs?head_sha={sha}&per_page=100") or {}
-    return [r["name"] for r in listed.get("workflow_runs", []) if r["status"] in RUN_GOING]
+    return [r for r in listed.get("workflow_runs", []) if r["status"] in RUN_GOING]
 
 
 def ruleset_checks(repo, base, github):

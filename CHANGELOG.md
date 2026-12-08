@@ -2,6 +2,11 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.10.19
+
+- A red check is re-run only once its workflow run has finished; until then the CI wait looks again. A re-run GitHub refuses is logged and counts as red, so the CI fix runs: it stops at most that ticket, never the night (#380).
+- A red check with no Actions run to re-run (a commit status, or another app's check named in `requiredChecks`) is red at once, so the CI fix runs, instead of waiting out the CI timeout and stopping as slow CI. A red status with no link no longer hides the other link-less ones (#383).
+
 ## 0.10.18
 
 - Go's `testdata/` files, Django's `tests.py` (at the root or in any folder), and Jest's `__snapshots__/` folders and `*.snap` files count as tests: the test writer may commit them, and a CI fix, review fix or night fix may not change the ones that were there. The README says a repo with tests inside its code files (Rust's `#[cfg(test)]`) needs `night-flow:tests-off` (#386).

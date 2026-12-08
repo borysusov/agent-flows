@@ -571,8 +571,8 @@ class Flow:
         return None
 
     def fix_ci(self, ticket, failed, tests, attempt):
-        """CI is red after a re-run: one CI fix on `ticket`'s branch. Return a reason to stop
-        the ticket, or None when there is a fix commit to push."""
+        """CI is red (after a re-run, if it had one): one CI fix on `ticket`'s branch. Return a
+        reason to stop the ticket, or None when there is a fix commit to push."""
         log = self.ticket_branch.failed_logs(failed)
         what = f"CI red ({names(failed)})"
         self.say.note(f"#{ticket.number} {what}, fix try {attempt}", kind=StopKind.CI)
