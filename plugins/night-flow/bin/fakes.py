@@ -68,6 +68,11 @@ def bare_night():
     return n
 
 
+def pr_ticket(pr, number=None):
+    """The Ticket record of a test's PR `pr`: what the CI wait takes."""
+    return nf.Ticket(number, Path("."), None, pr)
+
+
 def git(*args, cwd):
     return subprocess.run(
         ["git", "-c", "core.editor=true", *args],

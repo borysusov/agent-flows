@@ -35,6 +35,7 @@ from fakes import (  # noqa: E402
     nf,
     night_state,
     patch_all,
+    pr_ticket,
 )
 
 guard = load("guard", HERE.parent / "hooks" / "guard.py")
@@ -335,7 +336,7 @@ class Waiting(unittest.TestCase):
             {},
             [],
         )
-        n.runner.agents, n.stopping, n.deadline, n.runner.paused_until = {}, False, None, None
+        n.runner.agents, n.stopping, n.runner.paused_until = {}, False, None
         n.log = lambda msg, terminal=True, kind=None: None
         n.preflight = lambda: None
         n.cleanup.retry_cut_off = lambda: None  # Resume tests it, with no real git or GitHub
@@ -378,7 +379,7 @@ class Waiting(unittest.TestCase):
         n.queue.running = {7: "default"}
         n.flow.ticket = mock.Mock(side_effect=RuntimeError("boom"))
         n.stop_night = lambda *a: None
-        n.queue.work(issue(7))
+        n.queue.work(issue(7), n.flow.ticket)
         self.assertTrue(n.queue.wake.is_set())
         self.assertEqual(n.queue.running, {})
 
@@ -928,8 +929,8 @@ class ReviewNames(unittest.TestCase):
     def test_run_files(self):
         state = night_state(runs={"3-ticket-review-010203.json": {"total_cost_usd": 1.0}})
         self.assertEqual([(r.key, r.kind) for r in nf.read_runs(state)], [("3", "ticket-review")])
-        self.assertEqual(nf.role(3, "ticket-review"), "ticket review")
-        self.assertEqual(nf.role("night", "night-review"), "night review")
+        self.assertEqual(nf.step_name(3, "ticket-review"), "ticket review")
+        self.assertEqual(nf.step_name("night", "night-review"), "night review")
 
     def test_later_fix_agents_see_the_ticket_reviews_findings(self):
         # the CI fix and rebase skills name the file; it exists only when the review ran
@@ -976,7 +977,7 @@ class SoloStartsAtOnce(unittest.TestCase):
             mock.patch.object(os, "getloadavg") as load,
             patch_all("try_run", mock.Mock()) as tried,
         ):
-            n.queue.work({"number": 3, "title": "t", "labels": ["night-flow:solo"]})
+            n.queue.work({"number": 3, "title": "t", "labels": ["night-flow:solo"]}, n.flow.ticket)
         n.flow.ticket.assert_called_once()
         self.assertFalse(load.called)
         self.assertNotIn(("pmset", "-g", "therm"), [c.args for c in tried.call_args_list])
@@ -1073,7 +1074,7 @@ print(json.dumps({"structured_output": {"status": "done", "message": "ok"}}))
         wt = Path(tempfile.mkdtemp())
         self.n.flow.ticket = build_ticket
         self.n.skip = lambda n, reason, *a: self.n.tickets.stopped(n, reason)
-        self.n.queue.work(issue(4))
+        self.n.queue.work(issue(4), self.n.flow.ticket)
         self.assertEqual(self.n.results["4"]["status"], "stopped")
         self.assertEqual(self.n.results["4"]["tmp"], "removed")
         self.assertFalse(self.n.runner.tmp(4).exists())
@@ -1344,7 +1345,7 @@ class FastChecksOnly(unittest.TestCase):
         with patch_all("run", mock.Mock(return_value="")), patch_all("try_run", git):
             self.assertIsNone(n.flow.rebase(nf.Ticket(1, wt, "ticket/1-x", None), {}))
         runs = n.runner.run_step.call_args_list
-        self.assertEqual([c.args[0].ROLE for c in runs], ["fix", "rebase"])
+        self.assertEqual([c.args[0].RUN for c in runs], ["fix", "rebase"])
         briefs = [c.args[0].brief(c.args[1], **c.kwargs["facts"]) for c in runs]
         return [f"/night-flow:{b.skill} 1\n\n{b.line}" for b in briefs]
 
@@ -2695,7 +2696,9 @@ class LiveView(unittest.TestCase):
             patch_all("pause", pause),
             patch_all("POLL", 30),
         ):
-            self.assertEqual(n.flow.wait("https://github.com/o/r/pull/9"), ("merged", None))
+            self.assertEqual(
+                n.flow.wait(pr_ticket("https://github.com/o/r/pull/9")), ("merged", None)
+            )
         self.assertEqual(
             seen,
             [
@@ -2708,7 +2711,7 @@ class LiveView(unittest.TestCase):
 
     def test_a_usage_limit_wait_shows_on_its_ticket(self):
         n = fix_night()
-        n.lock, n.runner.paused_until, n.deadline = threading.Lock(), None, None
+        n.lock, n.runner.paused_until = threading.Lock(), None
         n.view.thread.key = 2
         clock = [datetime.datetime(2026, 12, 7, 4, 0)]
         seen = []
@@ -3755,7 +3758,7 @@ class Kinds(unittest.TestCase):
         n.view, n.sources = mock.Mock(), {}
         closed = {"state": "CLOSED", "mergeStateStatus": "UNKNOWN", "statusCheckRollup": []}
         with patch_all("gh_json", lambda *a, **k: closed):
-            result, reason = n.flow.wait("https://github.com/o/r/pull/7")
+            result, reason = n.flow.wait(pr_ticket("https://github.com/o/r/pull/7"))
         self.assertEqual(result, "stop")
         gaps = gaps_of(stopped_on(n, reason))
         self.assertEqual(list(gaps), ["PR closed by a person"])
@@ -4161,7 +4164,9 @@ class FewerGitHubCalls(unittest.TestCase):
             patch_all("gh_json", gh_json),
             patch_all("pause", lambda s: None),
         ):
-            self.assertEqual(n.flow.wait("https://github.com/o/r/pull/7"), ("merged", None))
+            self.assertEqual(
+                n.flow.wait(pr_ticket("https://github.com/o/r/pull/7")), ("merged", None)
+            )
         self.assertEqual(gh_json.call_count, 3)
 
     def test_required_checks_from_the_rollup(self):
@@ -4245,7 +4250,7 @@ class StuckPr(unittest.TestCase):
             patch_all("clock", lambda: t[0]),
             patch_all("pause", lambda s: t.__setitem__(0, t[0] + s)),
         ):
-            result = n.flow.wait(self.PR)
+            result = n.flow.wait(pr_ticket(self.PR))
         return result, lines, gh, t[0]
 
     def test_a_green_pr_merges_by_its_head_sha(self):
@@ -4324,7 +4329,7 @@ class StuckPr(unittest.TestCase):
             patch_all("clock", lambda: t[0]),
             patch_all("pause", lambda s: t.__setitem__(0, t[0] + s)),
         ):
-            result = n.flow.wait(self.PR)
+            result = n.flow.wait(pr_ticket(self.PR))
         self.assertIn("timed out after 60 min", result[1])
 
     def test_a_stuck_pr_stops_its_ticket_not_the_night(self):
@@ -4396,7 +4401,8 @@ class WaitTable(unittest.TestCase):
         refusals = list(merged or [])
         for item in looks:
             at, v, took = (*item, 0)[:3]
-            s, action = nf.wait_step(s, v, at, took, self.PR, required, only, no_ci_wait)
+            rules = nf.WaitRules(required, only, no_ci_wait)
+            s, action = nf.wait_step(s, v, at, took, self.PR, rules)
             if action[0] == "merge":
                 s, after = nf.merge_result(s, refusals.pop(0) if refusals else None, self.PR)
                 actions.append(action[0] if after[0] != "done" else after)
@@ -4507,11 +4513,11 @@ class WaitTable(unittest.TestCase):
     def test_an_outside_check_named_in_required_checks_still_gates(self):
         red = look("a", check("test"), check("codecov/patch", "fail", CODECOV))
         _, action = nf.wait_step(
-            nf.wait_start(0), red, 0, 0, self.PR, ["codecov/patch"], ["codecov/patch"]
+            nf.wait_start(0), red, 0, 0, self.PR, nf.WaitRules(["codecov/patch"], ["codecov/patch"])
         )
         self.assertEqual(action[0], "rerun")
         _, action = nf.wait_step(
-            nf.wait_start(0), red, 0, 0, self.PR, ["codecov/patch"]
+            nf.wait_start(0), red, 0, 0, self.PR, nf.WaitRules(["codecov/patch"])
         )  # from a ruleset
         self.assertEqual(action[0], "rerun")
 
@@ -4563,7 +4569,7 @@ class ShipLimits(unittest.TestCase):
         self.assertIn("still conflicts with night/2026-12-06 after 2 tries", reason)
         self.assertEqual(n.flow.wait.call_count, 3)
         # after a rebase for a conflict, the next look waits a poll first
-        self.assertEqual([c.args[2] for c in n.flow.wait.call_args_list], [False, True, True])
+        self.assertEqual([c.args[1] for c in n.flow.wait.call_args_list], [False, True, True])
 
     def test_one_conflict_takes_one_rebase_try_and_the_agent_runs(self):
         # #178: with maxFixTries 1, a PR conflict that needs the rebase agent gets its one try
@@ -4752,7 +4758,10 @@ class MachineWhileCi(unittest.TestCase):
         n.queue.running, n.queue.parked, n.queue.wanting = {1: "a"}, {1}, {1}
         n.stops = []
         n.queue.candidates = mock.Mock()
-        self.assertEqual(n.queue.start_ready({"tickets": [1, 2]}, True, {"issues": nf.clock()}), [])
+        self.assertEqual(
+            n.queue.start_ready({"tickets": [1, 2]}, True, {"issues": nf.clock()}, n.flow.ticket),
+            [],
+        )
         n.queue.candidates.assert_not_called()
 
     def test_a_merge_is_recorded_while_a_solo_ticket_builds(self):
@@ -4844,11 +4853,13 @@ class PersonDuringNight(unittest.TestCase):
 
     def test_a_foreign_head_on_the_ticket_branch_never_merges(self):
         green = look("p", check("test"))
-        s, action = nf.wait_step(nf.wait_start(0), green, 0, 0, self.PR, own=["a"])
+        s, action = nf.wait_step(nf.wait_start(0), green, 0, 0, self.PR, nf.WaitRules(own=["a"]))
         self.assertEqual(action[:2], ("done", "stop"))
         self.assertEqual(action[2].kind, "changed-by-person")
         self.assertIn("its branch has commit p, which night-flow didn't push", action[2])
-        _, action = nf.wait_step(s, look("a", check("test")), 0, 0, self.PR, own=["a"])
+        _, action = nf.wait_step(
+            s, look("a", check("test")), 0, 0, self.PR, nf.WaitRules(own=["a"])
+        )
         self.assertEqual(action, ("poll",))
 
     def test_a_persons_commit_on_the_ticket_branch_stops_it_before_the_push(self):
@@ -4887,12 +4898,12 @@ class PersonDuringNight(unittest.TestCase):
             patch_all("clock", lambda: 0.0),
         ):
             n.github.json.side_effect = [green, green, {"body": "the ticket, edited"}]
-            result, reason = n.flow.wait(self.PR, 1, own=["a"])
+            result, reason = n.flow.wait(pr_ticket(self.PR, 1), own=["a"])
         n.shipper.merge.assert_not_called()
         self.assertEqual((result, reason.kind), ("stop", "edited"))
         self.assertIn("the issue changed while the ticket ran", reason)
         n.github.json = mock.Mock(return_value={"body": "the ticket"})
-        self.assertIsNone(n.shipper.issue_changed(1, self.PR))
+        self.assertIsNone(n.shipper.issue_changed(pr_ticket(self.PR, 1)))
 
     def test_a_persons_commit_on_the_night_branch_is_noted_not_a_stop(self):
         origin, _ = self.repo()
@@ -4966,7 +4977,9 @@ class PersonDuringNight(unittest.TestCase):
         n.queue.running = {1: "default"}  # no free slot: only the new-issue check runs
         n.github = mock.Mock()
         n.github.json = mock.Mock(return_value=new)
-        n.queue.start_ready({"started": "2026-12-06T22:00:00Z", "tickets": [1]}, False, {})
+        n.queue.start_ready(
+            {"started": "2026-12-06T22:00:00Z", "tickets": [1]}, False, {}, n.flow.ticket
+        )
         return n
 
     def test_a_new_unlabelled_issue_leaves_the_night_running_and_is_reported(self):
@@ -5052,7 +5065,7 @@ class NetworkDrops(GhClock):
             {},  # the merge
             MERGED,
         )
-        self.assertEqual(self.n.flow.wait(self.PR), ("merged", None))
+        self.assertEqual(self.n.flow.wait(pr_ticket(self.PR)), ("merged", None))
         self.assertEqual(len(self.merges()), 1)
 
     def test_a_git_push_that_fails_once_on_the_network_still_pushes(self):
@@ -5072,7 +5085,7 @@ class NetworkDrops(GhClock):
         n = Waiting.night(Waiting(), [7, 8])
         n.base, n.queue.running = "night/2026-12-07", {7: "default", 8: "default"}
         n.flow.ticket = lambda i: nf.run("git", "fetch", "origin", "night/2026-12-07")
-        n.queue.work(issue(7))
+        n.queue.work(issue(7), n.flow.ticket)
         self.assertEqual(n.stops, [])  # the night goes on: #8 keeps running, more may start
         self.assertEqual(n.queue.running, {8: "default"})
         r = n.results["7"]
@@ -5109,14 +5122,14 @@ class NetworkDrops(GhClock):
         green = pr_view("aaa", check("test", "pass", link + "0"))
         down = [DOWN] * nf.GH_TRIES
         self.answers(red, *down, red, {}, green, green, {}, MERGED)
-        self.assertEqual(self.n.flow.wait(self.PR), ("merged", None))
+        self.assertEqual(self.n.flow.wait(pr_ticket(self.PR)), ("merged", None))
         reruns = [c for c in self.calls() if c.startswith("run rerun")]
         self.assertEqual(len(reruns), nf.GH_TRIES + 1)
 
     def test_a_network_drop_that_outlasts_the_ci_timeout_stops_as_slow_ci(self):
         self.answers(*[DOWN] * 100)
         with patch_all("POLL", 600):
-            result, reason = self.n.flow.wait(self.PR)
+            result, reason = self.n.flow.wait(pr_ticket(self.PR))
         self.assertEqual((result, reason.kind), ("stop", "slow-ci"))
 
     def test_a_failed_queue_read_while_a_ticket_runs_leaves_the_night_going(self):
@@ -5156,7 +5169,7 @@ class MergeAfterGreen(GhClock):
             {},  # the merge
             MERGED,
         )
-        self.assertEqual(self.n.flow.wait(self.PR), ("merged", None))
+        self.assertEqual(self.n.flow.wait(pr_ticket(self.PR)), ("merged", None))
         calls = self.calls()
         self.assertEqual(calls[3], f"pr merge {self.PR} --rebase --match-head-commit aaa")
         self.assertEqual(len(self.merges()), 1)
@@ -5170,7 +5183,7 @@ class MergeAfterGreen(GhClock):
             pr_view("aaa", check("test", "fail", link), check("lint", "pass")),  # not re-run yet
             pr_view("aaa", check("test", "fail", link + "0"), check("lint", "pass")),
         )
-        result, failed = self.n.flow.wait(self.PR)
+        result, failed = self.n.flow.wait(pr_ticket(self.PR))
         self.assertEqual((result, nf.names(failed)), ("red", "test"))
         self.assertIn("run rerun 5 --failed", self.calls())
         self.assertEqual(self.merges(), [])
@@ -5187,14 +5200,14 @@ class MergeAfterGreen(GhClock):
             {},
             MERGED,
         )
-        self.assertEqual(self.n.flow.wait(self.PR), ("merged", None))
+        self.assertEqual(self.n.flow.wait(pr_ticket(self.PR)), ("merged", None))
         self.assertEqual(self.merges(), [f"pr merge {self.PR} --rebase --match-head-commit aaa"])
         self.assertEqual(self.calls().index(self.merges()[0]), 6)
 
     def test_pending_never_merges(self):
         self.answers(*[pr_view("aaa", check("test", "pending"))] * 7)
         with patch_all("POLL", 600):
-            result = self.n.flow.wait(self.PR)
+            result = self.n.flow.wait(pr_ticket(self.PR))
         self.assertEqual(result[0], "stop")
         self.assertIn("timed out after 60 min", result[1])
         self.assertEqual(self.merges(), [])
@@ -5206,7 +5219,7 @@ class MergeAfterGreen(GhClock):
             pr_view("aaa", check("test", "pass"), check("e2e", "fail")),  # no run to re-run
             pr_view("aaa", check("test", "pass"), check("e2e", "fail", RUN2)),
         )
-        self.assertEqual(self.n.flow.wait(self.PR)[0], "red")
+        self.assertEqual(self.n.flow.wait(pr_ticket(self.PR))[0], "red")
         self.assertEqual(self.merges(), [])
 
     def test_a_new_push_changes_the_sha_and_the_wait_starts_again(self):
@@ -5218,7 +5231,7 @@ class MergeAfterGreen(GhClock):
             {},
             MERGED,
         )
-        self.assertEqual(self.n.flow.wait(self.PR), ("merged", None))
+        self.assertEqual(self.n.flow.wait(pr_ticket(self.PR)), ("merged", None))
         self.assertEqual(self.merges(), [f"pr merge {self.PR} --rebase --match-head-commit bbb"])
 
     def test_green_on_the_old_sha_does_not_count_for_the_new_one(self):
@@ -5230,7 +5243,7 @@ class MergeAfterGreen(GhClock):
             {},
             MERGED,
         )
-        self.assertEqual(self.n.flow.wait(self.PR), ("merged", None))
+        self.assertEqual(self.n.flow.wait(pr_ticket(self.PR)), ("merged", None))
         self.assertEqual(self.merges(), [f"pr merge {self.PR} --rebase --match-head-commit ccc"])
 
     def test_github_refuses_a_merge_after_a_push_and_the_new_head_waits_again(self):
@@ -5245,7 +5258,7 @@ class MergeAfterGreen(GhClock):
             {},
             MERGED,
         )
-        self.assertEqual(self.n.flow.wait(self.PR), ("merged", None))
+        self.assertEqual(self.n.flow.wait(pr_ticket(self.PR)), ("merged", None))
         self.assertEqual(
             self.merges(),
             [
@@ -5258,7 +5271,7 @@ class MergeAfterGreen(GhClock):
     def test_no_checks_at_all_never_merges_in_the_wait(self):
         self.answers(*[pr_view("aaa")] * 7)
         with patch_all("POLL", 60):
-            self.assertEqual(self.n.flow.wait(self.PR), ("no-ci", "aaa"))
+            self.assertEqual(self.n.flow.wait(pr_ticket(self.PR)), ("no-ci", "aaa"))
         self.assertEqual(self.merges(), [])
         self.assertGreaterEqual(nf.clock(), nf.NO_CI_WAIT)
 
@@ -5267,7 +5280,7 @@ class MergeAfterGreen(GhClock):
         self.n.sources["requiredChecks"] = "ruleset"
         self.answers(*[pr_view("aaa", check("test", "pass"))] * 7)
         with patch_all("POLL", 600):
-            result = self.n.flow.wait(self.PR)
+            result = self.n.flow.wait(pr_ticket(self.PR))
         self.assertIn("timed out", result[1])
         self.assertEqual(self.merges(), [])
 
@@ -5280,7 +5293,7 @@ class MergeAfterGreen(GhClock):
             {},
             MERGED,
         )
-        self.assertEqual(self.n.flow.wait(self.PR), ("merged", None))
+        self.assertEqual(self.n.flow.wait(pr_ticket(self.PR)), ("merged", None))
         self.assertEqual(len(self.merges()), 1)
 
     def test_rebase_not_allowed_merges_with_the_next_method(self):
@@ -5288,7 +5301,7 @@ class MergeAfterGreen(GhClock):
             {"rebaseMergeAllowed": False, "squashMergeAllowed": True, "mergeCommitAllowed": True}
         )
         self.answers(pr_view("aaa", check("t")), pr_view("aaa", check("t")), {}, MERGED)
-        self.assertEqual(self.n.flow.wait(self.PR), ("merged", None))
+        self.assertEqual(self.n.flow.wait(pr_ticket(self.PR)), ("merged", None))
         self.assertEqual(self.merges(), [f"pr merge {self.PR} --squash --match-head-commit aaa"])
 
     def test_a_merge_method_github_refuses_falls_back_and_says_so(self):
@@ -5300,7 +5313,7 @@ class MergeAfterGreen(GhClock):
             {},
             MERGED,
         )
-        self.assertEqual(self.n.flow.wait(self.PR), ("merged", None))
+        self.assertEqual(self.n.flow.wait(pr_ticket(self.PR)), ("merged", None))
         self.assertEqual([m.split()[3] for m in self.merges()], ["--rebase", "--squash", "--merge"])
         self.assertEqual(self.n.methods, ["merge"])
         self.assertEqual(
@@ -5334,7 +5347,7 @@ class FlakyRed(GhClock):
             {},  # gh run rerun 5 --failed
             *after_rerun,
         )
-        result = self.n.flow.wait(self.PR, 1)
+        result = self.n.flow.wait(pr_ticket(self.PR, 1))
         return result, gaps_of(nf.render_report(self.n.state))
 
     def test_a_red_the_re_run_turned_green_is_no_gap(self):
@@ -5573,7 +5586,7 @@ class BranchProtection(GhClock):
         self.assertEqual(n.cfg["requiredChecks"], ["e2e", "test"])
         self.assertEqual(n.sources["requiredChecks"], "ruleset, branch protection")
         self.assertEqual(self.logged, ["branch protection on night/2026-12-06 requires: e2e"])
-        self.assertEqual(n.flow.wait(self.PR), ("merged", None))
+        self.assertEqual(n.flow.wait(pr_ticket(self.PR)), ("merged", None))
         self.assertEqual(self.calls().index(self.merges()[0]), 6)
 
     def test_a_list_from_a_config_file_stays_the_owners(self):
@@ -6053,7 +6066,7 @@ class UsageLimit(unittest.TestCase):
             patch_all("agent_cmd", agent_printing(limited(later))),
             patch_all("gh", mock.Mock(return_value="")),
         ):
-            n.queue.work(issue(1))
+            n.queue.work(issue(1), n.flow.ticket)
         reason = "usage limit, resets at 15:00, more than 5 h away"
         self.assertEqual(n.stops, [reason])
         self.assertEqual(n.results["1"]["reason"], reason)

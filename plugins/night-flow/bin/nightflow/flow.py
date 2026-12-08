@@ -12,10 +12,10 @@ from .errors import NetworkError, NightStop, Stopped, TicketStop
 from .issues import merged_comment
 from .kinds import Reason, reason_of
 from .process import clock, pause, ran_over, run, run_command
-from .protected_lines import added_lines, merge_protected, protected_md
-from .report import findings_md, fix_body, numbered, proved, verified
+from .protected_lines import added_lines, merge_protected
+from .report import findings_md, fix_body, numbered, proved
 from .settings import setup_text, ticket_cfg, ticket_setup, unknown_labels
-from .shipping import FixBudget, merge_result, timed_out, wait_start, wait_step
+from .shipping import FixBudget, WaitRules, merge_result, timed_out, wait_start, wait_step
 from .stale_docs import stale_docs
 from .text import cut, names, who
 from .tickets import BY_YOU
@@ -60,7 +60,7 @@ class Flow:
     def run(self):
         """The whole night: open it, run its queue, end it. Return the exit code."""
         snap = self.open_night()
-        self.night.queue.run_queue(snap)
+        self.night.queue.run_queue(snap, self.ticket)
         return self.end()
 
     def open_night(self):
@@ -185,7 +185,7 @@ class Flow:
         files = run("git", "diff", "--name-only", f"{start}..HEAD", cwd=wt).splitlines()
         tests = added_lines(wt, start)
         self.night.record(n, tests=files, protected=tests)
-        (wt / handoff("protected-tests")).write_text(protected_md(tests))
+        self.night.files.protected_tests(wt, tests)
         return tests
 
     def no_tests(self, wt):
@@ -329,7 +329,7 @@ class Flow:
         """The CI wait, with the ticket's machine slot free meanwhile; a fix or a rebase after
         it takes the slot back first."""
         with self.night.queue.parked_while(ticket.number):
-            result, detail = self.wait(ticket.pr, ticket.number, settle, own or None)
+            result, detail = self.wait(ticket, settle, own or None)
         if result in ("red", "conflict"):  # a fix or a rebase runs on the machine
             self.night.queue.take_slot(ticket.number)
         return result, detail
@@ -394,8 +394,8 @@ class Flow:
         _, problem = self.night.runner.run_step(steps.ci_fix, ticket, tests=tests, facts=facts)
         return Reason(problem.kind, f"{what}; {problem}") if problem else None
 
-    def wait(self, pr, n=None, settle=False, own=None):
-        """Wait for the checks on the PR's head commit, one look per poll, and merge it once
+    def wait(self, ticket, settle=False, own=None):
+        """Wait for the checks on the head commit of `ticket`'s PR, one look per poll, and merge it once
         they pass. The checks: every GitHub Actions check, each check a ruleset or branch
         protection requires, and with requiredChecks set in the per-repo file only those (#117).
         Only a head commit seen green on GREEN_POLLS polls in a row merges, by its SHA, so a
@@ -403,7 +403,7 @@ class Flow:
         GitHub may still say dirty). Returns (result, detail): ("merged", None), ("conflict",
         None), ("red", failed checks after one re-run), ("no-ci", head SHA) when no check showed
         on the head commit within no_ci_wait and none is required, or ("stop", reason)."""
-        state = wait_start(clock())
+        pr, state = ticket.pr, wait_start(clock())
         if settle:
             pause(POLL)
         while True:
@@ -412,7 +412,7 @@ class Flow:
             if clock() >= state["deadline"]:  # no look once the wait is over
                 return timed_out(pr)[1:]
             try:  # a closed lid or a drop: look again, until CI_TIMEOUT (#290)
-                state, action = self.look(state, pr, n, own)
+                state, action = self.look(state, ticket, own)
             except NetworkError as e:  # the look didn't happen: its state stays as it was
                 self.night.shipper.offline(pr, e)
                 continue
@@ -421,34 +421,33 @@ class Flow:
             self.night.shipper.waiting(state)
             pause(POLL)
 
-    def look(self, state, pr, n, own):
+    def look(self, state, ticket, own):
         """One look of the CI wait: what GitHub says, wait_step()'s decision, and its re-run
         or merge. Return (state, action); a NetworkError on any call throws, and the wait
         keeps the state it had."""
-        shown = state["outside"]
+        shown, pr = state["outside"], ticket.pr
         v, took = self.night.shipper.look(pr)
         required, only = self.night.shipper.gates()
-        state, action = wait_step(
-            state, v, clock(), took, pr, required, only, self.night.no_ci_wait, own
-        )
+        rules = WaitRules(required, only, self.night.no_ci_wait, own)
+        state, action = wait_step(state, v, clock(), took, pr, rules)
         if state["outside"] != shown:  # outside checks: in the report
-            self.night.shipper.outside(n, state["outside"])
+            self.night.shipper.outside(ticket, state["outside"])
         if action[0] == "rerun":
             self.night.shipper.rerun(pr, action[1])
         elif action[0] == "merge":
-            return self.merge(state, pr, n, action[1])
+            return self.merge(state, ticket, action[1])
         return state, action
 
-    def merge(self, state, pr, n, sha):
+    def merge(self, state, ticket, sha):
         """The checks passed: merge, unless the ticket's issue changed meanwhile (a stop).
         Return (state, action) as merge_result() decides from GitHub's answer."""
-        edited = self.night.shipper.issue_changed(n, pr)
+        edited = self.night.shipper.issue_changed(ticket)
         if edited:
             return state, ("done", "stop", edited)
-        refused = self.night.shipper.merge(pr, sha)
+        refused = self.night.shipper.merge(ticket.pr, sha)
         if refused:
-            self.night.shipper.merge_refused(pr, refused)
-        return merge_result(state, refused, pr)
+            self.night.shipper.merge_refused(ticket.pr, refused)
+        return merge_result(state, refused, ticket.pr)
 
     # -- the night's review and its fix ----------------------------------------------
     def night_review(self):
@@ -544,12 +543,9 @@ class Flow:
         tests = merge_protected(*(v.get("protected") for k, v in self.night.tickets.items()))
         before = head(wt)
         self.night.log(f"fixing {len(findings)} review findings on {branch}")
-        facts = {
-            "date": self.night.date,
-            "base": self.night.base,
-            "findings": findings,
-            "tests": tests,
-        }
+        if tests:
+            self.night.files.protected_tests(wt, tests)
+        facts = {"date": self.night.date, "base": self.night.base, "findings": findings}
         ticket = Ticket("night", wt, branch, None)
         answer, problem = self.night.runner.run_step(
             steps.night_fix, ticket, tests=tests, facts=facts
@@ -559,8 +555,7 @@ class Flow:
         if problem:
             return str(problem)
         # "fixed" only where the script sees a change for the finding (#136)
-        changed = run("git", "diff", "--name-only", f"{before}..HEAD", cwd=wt).splitlines()
-        checked = verified(findings, answer, changed)
+        checked = steps.night_fix.fixed(ticket, before, answer, findings)
         save(verified=checked)
         _, reason = self.ship(
             ticket,

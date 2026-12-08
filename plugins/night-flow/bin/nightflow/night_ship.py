@@ -96,10 +96,10 @@ class Shipper:
         )
         return v, clock() - asked
 
-    def outside(self, n, checks):
-        """The checks outside the gate (not Actions) on ticket `n`'s PR, for the report."""
-        if isinstance(n, int):
-            self.night.record(n, outsideChecks=[f"{c} ({b})" for c, b in checks])
+    def outside(self, ticket, checks):
+        """The checks outside the gate (not Actions) on `ticket`'s PR, for the report."""
+        if isinstance(ticket.number, int):
+            self.night.record(ticket.number, outsideChecks=[f"{c} ({b})" for c, b in checks])
 
     def rerun(self, pr, failed):
         """Re-run the `failed` checks' runs once."""
@@ -120,9 +120,10 @@ class Shipper:
         self.night.view.doing(f"waiting for GitHub on PR {pr_number(pr)}")
         pause(POLL)
 
-    def issue_changed(self, n, pr):
-        """Before a ticket's PR merges: a stop if its issue text changed after the night's
+    def issue_changed(self, ticket):
+        """Before `ticket`'s PR merges: a stop if its issue text changed after the night's
         snapshot (the ticket was built from the old text), else None (#146)."""
+        n, pr = ticket.number, ticket.pr
         was = (self.night.snap or {}).get("bodies", {}).get(str(n))
         if not isinstance(n, int) or not was:
             return None

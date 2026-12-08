@@ -4,7 +4,7 @@ from ..agent_step import Brief
 from ..core import STATUS_SCHEMA
 from ..process import run, try_run
 
-ROLE = "rebase"  # names its run: its run file, its board line, its model
+RUN = "rebase"  # names its run: its run file, its board line, its model
 NAME = "rebase agent"  # how a problem names it
 KIND = "rebase"  # the kind of a stop when its agent says it can't finish
 

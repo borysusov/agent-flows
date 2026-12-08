@@ -26,11 +26,11 @@ from .nightfiles import (
 from .preflight import ALREADY_FAILING
 from .process import clock, now, pause
 from .protected_lines import broken
-from .text import role, who
+from .text import step_name, who
 from .worktrees import setup_env, worktree_env
 
 # one running claude -p: `ticket` is its number, or "night" for the review and its fix;
-# `kind` its role (tests, build, review, fix, rebase); `start` a clock() time
+# `kind` its step's run name (tests, build, ticket-review, fix, rebase, night-review); `start` a clock() time
 Agent = collections.namedtuple("Agent", "ticket kind start process")
 
 
@@ -60,7 +60,7 @@ class AgentRunner:
         give_follow_ups(state, lock, ticket.worktree)
         known = already_failing(state)
         outcome = run_step(self.claude, step, ticket, guard=self.broken, known=known, **kw)
-        keep_follow_ups(state, lock, ticket.number, step.ROLE, outcome.answer)
+        keep_follow_ups(state, lock, ticket.number, step.RUN, outcome.answer)
         return outcome
 
     def broken(self, wt, since, protected):
@@ -103,7 +103,9 @@ class AgentRunner:
         # the view's history keeps its time; a fix or rebase run says which try, for what
         trying = getattr(self.night.view.thread, "trying", None)
         self.night.view.thread.trying = None
-        self.night.view.doing(f"{role(n, kind)} agent running" + (f" ({trying})" if trying else ""))
+        self.night.view.doing(
+            f"{step_name(n, kind)} agent running" + (f" ({trying})" if trying else "")
+        )
         tmp = self.tmp(n)
         tmp.mkdir(parents=True, exist_ok=True)
         stamp = datetime.datetime.now().strftime("%H%M%S")
@@ -140,7 +142,7 @@ class AgentRunner:
             self.night.note(f"{who(n)} {kind} run left {left} process(es) running: stopped them")
         if self.night.stopping:
             raise Stopped
-        self.night.view.doing(f"checking the {role(n, kind)} agent's work")
+        self.night.view.doing(f"checking the {step_name(n, kind)} agent's work")
         (self.night.state / "runs" / f"{n}-{kind}-{stamp}.json").write_text(
             with_wall_time(stdout or stderr, wall_ms)
         )
@@ -203,12 +205,13 @@ def already_failing(state):
     return known.read_text() if known.is_file() else ""
 
 
-def keep_follow_ups(state, lock, n, role, answer):
-    """The follow-ups an agent run for `role` on ticket `n` noted, and those it resolved, kept
-    in the night's `state` for the report (#118)."""
+def keep_follow_ups(state, lock, n, step, answer):
+    """The follow-ups an agent run for `step` (its run name) on ticket `n` noted, and those it
+    resolved, kept in the night's `state` for the report (#118). The field stays "role", as
+    older nights' follow-ups.json have it."""
     path = state / FOLLOW_UPS
-    found = [{"ticket": n, "role": role, "resolved": t} for t in resolved(answer)]
-    found += [{"ticket": n, "role": role, **f} for f in follow_ups(answer)]
+    found = [{"ticket": n, "role": step, "resolved": t} for t in resolved(answer)]
+    found += [{"ticket": n, "role": step, **f} for f in follow_ups(answer)]
     if found:
         with lock:
             kept = json.loads(path.read_text()) if path.exists() else []

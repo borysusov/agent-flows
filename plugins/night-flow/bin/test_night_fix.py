@@ -39,21 +39,19 @@ class NightFixVerify(unittest.TestCase):
             ("question", "the fix agent said done but made no commits"),
         )
 
-    def test_its_brief_runs_the_fix_skill_on_the_numbered_findings_and_guarded_tests(self):
+    def test_its_brief_runs_the_fix_skill_on_the_numbered_findings(self):
         brief = night_fix.brief(
-            self.ticket, date="2026-12-05", base="night/2026-12-05", findings=FINDINGS, tests={}
+            self.ticket, date="2026-12-05", base="night/2026-12-05", findings=FINDINGS
         )
         self.assertEqual((brief.skill, brief.line, brief.on), ("fix", "", "2026-12-05"))
         self.assertEqual(list(brief.handoffs), ["findings"])
         self.assertIn(f"1. {FINDINGS[0]}\n", brief.handoffs["findings"])
-        guarded = night_fix.brief(
-            self.ticket,
-            date="2026-12-05",
-            base="night/2026-12-05",
-            findings=FINDINGS,
-            tests=self.tests,
-        )
-        self.assertIn("expect(sum(1, 2)).toBe(3)", guarded.handoffs["protected-tests"])
+
+    def test_a_finding_is_fixed_only_where_its_commits_changed_a_file_it_names(self):
+        commit(self.wt, {"app.js": "x = 2\n"}, "review fix 1")
+        answer = {**DONE, "fixed": [{"finding": 1, "file": "app.js:1"}, {"finding": 2}]}
+        findings = [*FINDINGS, "db.js:9 a leak"]
+        self.assertEqual(night_fix.fixed(self.ticket, self.before, answer, findings), [1])
 
     def run_step(self, edit=None, answer=None):
         def ask(n, wt, prompt, kind, schema=None, cfg=None):
@@ -65,7 +63,6 @@ class NightFixVerify(unittest.TestCase):
             return answer or DONE
 
         facts = {"date": "2026-12-05", "base": "night/2026-12-05", "findings": FINDINGS}
-        facts["tests"] = self.tests
         return nf.run_step(ask, night_fix, self.ticket, tests=self.tests, facts=facts)
 
     def test_a_fix_that_stops_is_a_question(self):

@@ -36,42 +36,80 @@ def wait_start(now):
     }
 
 
-def wait_step(state, v, now, took, pr, required=(), only=None, no_ci_wait=NO_CI_WAIT, own=None):  # noqa: C901, PLR0912, PLR0913
+# what a CI wait goes by: the checks a ruleset, branch protection or the config `required`; with
+# requiredChecks set in the per-repo file, `only` those (else None); `no_ci_wait`, seconds a head
+# commit may show no check at all; `own`, the head commits night-flow pushed (None: any head)
+WaitRules = collections.namedtuple(
+    "WaitRules", "required only no_ci_wait own", defaults=((), None, NO_CI_WAIT, None)
+)
+
+
+def wait_step(state, v, now, took, pr, rules=None):
     """One look at the PR (`v`, `gh pr view` at `now`, which took `took` seconds), decided with
-    no side effect. Return (state, action), action one of ("done", result, detail), ("rerun",
-    failed checks), ("merge", sha) or ("poll",). Results as Shipper.wait returns them. `own`: the
-    head commits night-flow pushed; any other head is a person's, and the PR never merges."""
+    no side effect, by `rules` (WaitRules). Return (state, action), action one of ("done",
+    result, detail), ("rerun", failed checks), ("merge", sha) or ("poll",). Results as
+    Flow.wait returns them. A head commit night-flow didn't push (not in `rules.own`) is a
+    person's, and the PR never merges."""
+    rules = rules or WaitRules()
     s = dict(state, stale=dict(state["stale"]))
     if took > SLOW_CALL:  # a rate-limit wait: the PR wasn't watched meanwhile
         s["last"] = None
-    if v["state"] == "MERGED":
-        return s, ("done", "merged", None)
-    if v["state"] == "CLOSED":
-        return s, ("done", "stop", Reason("closed", f"{pr} was closed without merging"))
-    if v["mergeStateStatus"] == "DIRTY":
-        return s, ("done", "conflict", None)
-    if now >= s["deadline"]:
-        return s, timed_out(pr)
-    head = v.get("headRefOid")
-    if own is not None and head and head not in own:
-        return s, ("done", "stop", foreign(pr, head))
+    ended = wait_ended(s, v, now, pr, rules.own)
+    if ended:
+        return s, ended
     if v.get("headRefOid") != s["sha"]:  # a new head commit: its checks start from nothing
         s.update(sha=v.get("headRefOid"), seen=now, greens=0, merges=0, rerun=False, refused=None)
-    every = [c for c in pr_checks(v.get("statusCheckRollup"), only) if c["link"] not in s["stale"]]
-    # by default only Actions checks (and required ones) gate; explicit names gate whatever they are
-    gate = [c for c in every if only is not None or c["actions"] or c["name"] in required]
-    s["outside"] = [(c["name"], c["bucket"]) for c in every if c not in gate]
+    gate = gating(s, v, rules)
     failed = [c for c in gate if c["bucket"] in ("fail", "cancel")]
     if failed:
-        if s["rerun"]:
-            return s, ("done", "red", failed)
-        s["rerun"] = True
-        s["stale"].update({c["link"]: c["name"] for c in failed})
-        s["greens"] = 0
-        s["doing"] = f"re-running CI on PR {pr_number(pr)}"
-        return s, ("rerun", failed)
+        return s, red(s, failed, pr)
+    return s, not_red(s, v, now, pr, gate, rules)
+
+
+def wait_ended(s, v, now, pr, own):
+    """The action that ends the wait whatever the checks say, or None: the PR merged, closed,
+    conflicts, the wait timed out, or a person pushed its head."""
+    if v["state"] == "MERGED":
+        return ("done", "merged", None)
+    if v["state"] == "CLOSED":
+        return ("done", "stop", Reason("closed", f"{pr} was closed without merging"))
+    if v["mergeStateStatus"] == "DIRTY":
+        return ("done", "conflict", None)
+    if now >= s["deadline"]:
+        return timed_out(pr)
+    head = v.get("headRefOid")
+    if own is not None and head and head not in own:
+        return ("done", "stop", foreign(pr, head))
+    return None
+
+
+def gating(s, v, rules):
+    """The checks that gate the merge; the others are kept in s["outside"]. By default only
+    Actions checks (and required ones) gate; names set in the per-repo file gate whatever they
+    are."""
+    only = rules.only
+    every = [c for c in pr_checks(v.get("statusCheckRollup"), only) if c["link"] not in s["stale"]]
+    gate = [c for c in every if only is not None or c["actions"] or c["name"] in rules.required]
+    s["outside"] = [(c["name"], c["bucket"]) for c in every if c not in gate]
+    return gate
+
+
+def red(s, failed, pr):
+    """Failed checks: re-run them once, and red after that."""
+    if s["rerun"]:
+        return ("done", "red", failed)
+    s["rerun"] = True
+    s["stale"].update({c["link"]: c["name"] for c in failed})
+    s["greens"] = 0
+    s["doing"] = f"re-running CI on PR {pr_number(pr)}"
+    return ("rerun", failed)
+
+
+def not_red(s, v, now, pr, gate, rules):
+    """No failed check: merge once green on GREEN_POLLS looks in a row; no check at all for
+    no_ci_wait is no CI; green with nothing changing for STALL_LIMIT stops; else poll."""
     # a required or re-run check that hasn't shown yet is not green
-    missing = (set(required) | set(s["stale"].values())) - {c["name"] for c in gate}
+    missing = (set(rules.required) | set(s["stale"].values())) - {c["name"] for c in gate}
     green = bool(gate) and not missing and all(c["bucket"] == "pass" for c in gate)
     s["greens"] = s["greens"] + 1 if green else 0
     look = (s["sha"], v["mergeStateStatus"], sorted(tuple(c.values()) for c in gate))
@@ -80,22 +118,22 @@ def wait_step(state, v, now, took, pr, required=(), only=None, no_ci_wait=NO_CI_
     s["doing"] = f"merging PR {pr_number(pr)}" if green else f"waiting for CI on PR {pr_number(pr)}"
     if s["greens"] >= GREEN_POLLS and s["merges"] < MERGE_TRIES:
         s["merges"] += 1
-        return s, ("merge", s["sha"])
-    if not gate and not missing and now - s["seen"] >= no_ci_wait:
-        return s, ("done", "no-ci", s["sha"])
+        return ("merge", s["sha"])
+    if not gate and not missing and now - s["seen"] >= rules.no_ci_wait:
+        return ("done", "no-ci", s["sha"])
     if green and now - s["since"] >= STALL_LIMIT:
-        refused = s["refused"]
-        return s, (
-            "done",
-            "stop",
-            Reason(
-                "unmerged",
-                f"{pr} not merged: checks green, merge state {v['mergeStateStatus']}, "
-                f"nothing changed for {STALL_LIMIT // 60} min"
-                + (f"; GitHub said: {refused}" if refused else ""),
-            ),
-        )
-    return s, ("poll",)
+        return ("done", "stop", stalled(pr, v["mergeStateStatus"], s["refused"]))
+    return ("poll",)
+
+
+def stalled(pr, merge_state, refused):
+    """A stop for a green PR that didn't merge and didn't change for STALL_LIMIT."""
+    return Reason(
+        "unmerged",
+        f"{pr} not merged: checks green, merge state {merge_state}, "
+        f"nothing changed for {STALL_LIMIT // 60} min"
+        + (f"; GitHub said: {refused}" if refused else ""),
+    )
 
 
 GITHUB_COMMITTER = "noreply@github.com"  # the committer of every merge GitHub makes
