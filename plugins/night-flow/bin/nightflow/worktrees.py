@@ -15,7 +15,8 @@ def worktree_env(wt, environ=None):
     """What a command in the worktree `wt` runs with, on top of the environment: never the
     owner's active venv, whose packages may import the main checkout's code; once its setup
     made the worktree's own VENV, that venv first on PATH and the worktree's code on
-    PYTHONPATH (#116). A None value takes a variable out."""
+    PYTHONPATH (#116); then each <folder>/VENV/bin a monorepo's setup made (#361). A None
+    value takes a variable out."""
     environ = os.environ if environ is None else environ
     owner = environ.get("VIRTUAL_ENV")
     path = [
@@ -23,6 +24,7 @@ def worktree_env(wt, environ=None):
         for p in environ.get("PATH", "").split(os.pathsep)
         if p and not (owner and Path(p) == Path(owner) / "bin")
     ]
+    path = [*_folder_venv_bins(wt), *path]
     venv = Path(wt) / VENV
     if not (venv / "bin" / "python").exists():
         return {"VIRTUAL_ENV": None, "PATH": os.pathsep.join(path), **NO_BYTECODE}
@@ -34,6 +36,11 @@ def worktree_env(wt, environ=None):
         "PYTHONPATH": os.pathsep.join(code),
         **NO_BYTECODE,
     }
+
+
+def _folder_venv_bins(wt):
+    """The bin folder of each VENV one folder down in the worktree `wt`, such as api/.venv/bin."""
+    return [str(b) for b in sorted(Path(wt).glob(f"*/{VENV}/bin")) if b.is_dir()]
 
 
 def setup_env(wt):
@@ -63,8 +70,8 @@ def exclude_night_folder():
     exclude = Path(process.run("git", "rev-parse", "--git-path", "info/exclude"))
     exclude.parent.mkdir(parents=True, exist_ok=True)
     have = exclude.read_text() if exclude.exists() else ""
-    # a Python worktree's venv and bytecode, too (#116)
-    for folder in (".night-flow/", f"/{VENV}/", "__pycache__/"):
+    # a Python worktree's venvs, in any folder (#361), and its bytecode, too (#116)
+    for folder in (".night-flow/", f"{VENV}/", "__pycache__/"):
         if folder not in have.splitlines():
             with open(exclude, "a") as f:
                 f.write(f"\n{folder}\n")

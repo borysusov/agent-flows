@@ -133,6 +133,38 @@ class WorktreeFiles(unittest.TestCase):
         self.assertEqual(show({**mine, **env}), "worktree")
         self.assertEqual(git("status", "--porcelain", cwd=self.wt), "M app.py")  # .venv ignored
 
+    def test_a_subfolder_venv_is_git_excluded(self):
+        # #361: a monorepo setup makes api/.venv; an agent must not be able to commit it
+        here = os.getcwd()
+        os.chdir(self.top)
+        self.addCleanup(os.chdir, here)
+        nf.exclude_night_folder()
+        (self.wt / "api" / ".venv" / "bin").mkdir(parents=True)
+        (self.wt / "api" / ".venv" / "bin" / "python").write_text("")
+        self.assertEqual(git("status", "--porcelain", cwd=self.wt), "")
+
+    def test_a_subfolder_venv_s_bin_is_on_path_after_the_root_venv(self):
+        # #361: the root venv first, then each <folder>/.venv/bin, then the rest of PATH
+        for venv in (".venv", "api/.venv", "web/.venv"):
+            (self.wt / venv / "bin").mkdir(parents=True)
+            (self.wt / venv / "bin" / "python").write_text("")
+        env = nf.worktree_env(self.wt, {"PATH": "/usr/bin"})
+        bins = [str(self.wt / v / "bin") for v in (".venv", "api/.venv", "web/.venv")]
+        self.assertEqual(env["PATH"].split(os.pathsep), [*bins, "/usr/bin"])
+        self.assertEqual(env["VIRTUAL_ENV"], str(self.wt / ".venv"))
+
+    def test_only_a_subfolder_venv_is_on_path_without_being_the_active_venv(self):
+        (self.wt / "api" / ".venv" / "bin").mkdir(parents=True)
+        env = nf.worktree_env(self.wt, {"PATH": "/usr/bin"})
+        self.assertEqual(
+            env,
+            {
+                "VIRTUAL_ENV": None,
+                "PATH": os.pathsep.join([str(self.wt / "api" / ".venv" / "bin"), "/usr/bin"]),
+                "PYTHONDONTWRITEBYTECODE": "1",
+            },
+        )
+
     def test_without_a_venv_the_owner_s_is_still_left_out(self):
         env = nf.worktree_env(self.wt, {"VIRTUAL_ENV": "/o/venv", "PATH": "/o/venv/bin:/usr/bin"})
         self.assertEqual(
