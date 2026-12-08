@@ -122,6 +122,8 @@ def with_fields(**fields):
 
 # the review's findings, one self-contained string each; the script numbers them for the fix agent
 REVIEW_SCHEMA = with_fields(findings={"type": "array", "items": {"type": "string"}})
+# the ticket review may answer the build's partial claim, if it made one (#320)
+REVIEW_SCHEMA["properties"]["partial"] = {"type": "string", "enum": ["confirmed", "rejected"]}
 
 
 def objects(**fields):
@@ -219,6 +221,7 @@ HANDOFF = {
     "changed-tests": "changed-tests.md",  # existing tests the builder changed, for the review
     "ci-log": "ci.log",  # failed CI logs, for the fix agent
     "follow-ups": "follow-ups.md",  # tonight's open follow-ups, for the agent to resolve
+    "partial": "partial.md",  # the build's claim the ticket is only partly done, for the review
 }
 
 

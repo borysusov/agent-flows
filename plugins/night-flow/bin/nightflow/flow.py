@@ -151,7 +151,7 @@ class Flow:
         built = head(wt)  # the build starts here
         answer, partial = self.build(ticket, cfg, tests)
         files.changed_tests(n, wt, built, tests, start)  # for the ticket review
-        problem = self.review(ticket, tests)
+        problem, partial = self.review(ticket, tests, partial)
         if problem:
             raise TicketStop(problem)
         changed = files.changed_tests(n, wt, built, tests, start)
@@ -260,20 +260,44 @@ class Flow:
             self.tickets.note(ticket.number, partial=partial)
         return answer, partial
 
-    def review(self, ticket, tests):
-        """A fresh ticket review reads only this ticket's change. Its findings get one fix try
-        (none with maxFixTries 0), then a second review of those findings. Return a reason to
-        stop the ticket (the findings that still stand), or None to ship."""
+    def review(self, ticket, tests, partial=""):
+        """A fresh ticket review reads only this ticket's change, and answers the build's
+        `partial` claim, if any. Its findings get one fix try (none with maxFixTries 0), then a
+        second review of those findings. Return (a reason to stop the ticket: the findings that
+        still stand, or None to ship; why the ticket is partly done, as the script keeps it)."""
         n, wt = ticket.number, ticket.worktree
-        findings = self.reviewed(ticket)
-        self.tickets.note(n, review=findings)
+        claim = wt / handoff("partial")
+        if partial:
+            claim.write_text(f"The implementer says the ticket is only partly done: {partial}\n")
+        answer = self.reviewed(ticket)
+        claim.unlink(missing_ok=True)  # the second look checks the findings only
+        partial = self.kept_partial(n, partial, answer)
+        found = answer["findings"]
+        self.tickets.note(n, review=found)
+        findings = self.located(wt, found, f"#{n} ticket review")
         if not findings:
-            return None
+            return None, partial
         if self.of.cfg["maxFixTries"] == 0:
             return Reason(
                 "review",
                 f"the ticket review found (no fix tries with maxFixTries 0): {numbered(findings)}",
+            ), partial
+        return self.fix_findings_once(ticket, tests, findings), partial
+
+    def kept_partial(self, n, partial, answer):
+        """The build's `partial` claim as the ticket review's `answer` leaves it (#320)."""
+        kept = steps.ticket_review.partial(partial, answer)
+        if partial and not kept:
+            self.tickets.note(n, partial="")
+            self.say.log(
+                f"#{n} ticket review: the change does the whole ticket, not partial ({partial})"
             )
+        return kept
+
+    def fix_findings_once(self, ticket, tests, findings):
+        """One fix try of the ticket review's `findings`, then a second review of those. Return
+        a reason to stop the ticket (the findings that still stand), or None to ship."""
+        n, wt = ticket.number, ticket.worktree
         (wt / handoff("review-findings")).write_text(findings_md(f"#{n}", findings))
         self.say.note(
             f"#{n} ticket review: {len(findings)} findings, one fix try; worst: "
@@ -284,7 +308,7 @@ class Flow:
         _, reason = self.runner.run_step(steps.review_fix, ticket, tests=tests, trying=what)
         if reason:
             return Reason(reason.kind, f"{what}; {reason}. The review found: {numbered(findings)}")
-        still = self.reviewed(ticket)
+        still = self.reviewed(ticket)["findings"]
         # kept: a later fix agent (CI, rebase) reads them as context for its own problem
         self.tickets.note(n, reviewAfterFix=still)
         if still:
@@ -294,8 +318,16 @@ class Flow:
             )
         return None
 
+    def located(self, wt, findings, who_):
+        """The `findings` whose every `file:line` is a real line in `wt`: only those go to a fix.
+        Each other one is logged, led by `who_` (#320)."""
+        kept, dropped = steps.ticket_review.located(wt, findings)
+        for pointer, f in dropped:
+            self.say.log(f"{who_} finding dropped, {pointer} is no line here: {f}")
+        return kept
+
     def reviewed(self, ticket):
-        """One ticket review of this ticket's diff; return its findings. With
+        """One ticket review of this ticket's diff; return its answer. With
         handoff("review-findings") in the worktree, it checks only whether those still stand."""
         wt = ticket.worktree
         diff = process.run("git", "diff", f"origin/{self.of.base}...HEAD", cwd=wt)
@@ -308,7 +340,7 @@ class Flow:
         answer, problem = self.runner.run_step(steps.ticket_review, ticket)
         if problem:
             raise TicketStop(problem)
-        return answer["findings"]
+        return answer
 
     def close(self, n, pr, partial):
         """Ticket `n`'s PR merged: record it, log it, and close its issue (a partial one's
@@ -316,6 +348,7 @@ class Flow:
         if not self.tickets.merged(n):  # Ctrl+C stopped it first: a resumed night closes it
             self.say.log(f"#{n} merged into {self.of.base}, but it stays {BY_YOU}")
             return
+        self.resolve_follow_ups(n)
         comment = signed(merged_comment(self.of.base, pr, partial))
         if partial:  # its issue stays open, with why (#251)
             self.github.gh("issue", "comment", str(n), "--body", comment, retry=False)
@@ -323,6 +356,12 @@ class Flow:
             return
         self.github.gh("issue", "close", str(n), "--comment", comment, retry=False)
         self.say.events.merged(n)
+
+    def resolve_follow_ups(self, n):
+        """Ticket `n`'s PR merged ("night": the night fix's): the follow-ups its runs resolved
+        count now (#320)."""
+        with self.tickets.lock:
+            self.folder.resolve_follow_ups(n)
 
     # -- shipping a branch: push, the CI wait, fixes -------------------------------
     def ship(self, ticket, title, body, tests, on_pr):
@@ -492,7 +531,7 @@ class Flow:
             self.say.events.reviewing(self.of.base, len(merged))
             try:
                 self.night_start(wt)
-                findings = self.review_night(wt, note)
+                findings = self.located(wt, self.review_night(wt, note), "night review")
                 if findings:
                     self.fix_review(wt, findings, setup_error)
             except (TicketStop, NightStop) as e:  # the cap, or a usage limit that resets too late
@@ -563,6 +602,7 @@ class Flow:
             self.say.log(f"REVIEW FIX STOPPED: {reason}")
         else:
             save(status="merged")
+            self.resolve_follow_ups("night")
             self.say.events.fix_merged()
 
     def fix_findings(self, wt, findings, save):

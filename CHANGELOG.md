@@ -2,6 +2,15 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.9.17
+
+- The script checks five claims agents make, instead of taking them as said (#320):
+  - A follow-up an agent marks `resolved` stays open until the PR of the run that resolved it merges: a ticket's, the night fix's, or one that merged while the night was cut off. Until then, follow-ups.json holds it as `pending`.
+  - After a rebase agent, every commit of the branch is still on it, by subject, or the ticket stops with kind `rebase`, naming the commits it dropped.
+  - A ticket review or night review finding whose `file:line` is not a real line in the worktree goes to no fix, with a night.log line. If every finding of a ticket review is dropped, the ticket ships with no fix.
+  - The build's `partial` claim goes to the ticket review in `.night-flow/partial.md`. The review answers `partial`: `confirmed` or `rejected`. Rejected, the ticket is complete and its PR closes the issue; no answer keeps the claim.
+  - A fix that says a finding is fixed with no commit changing its file was already "not verified", never "fixed", since #136.
+
 ## 0.9.16
 
 - The script decides four things before an agent runs, instead of leaving them to an agent (#322):

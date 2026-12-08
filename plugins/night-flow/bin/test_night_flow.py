@@ -2741,7 +2741,8 @@ class Attribution(unittest.TestCase):
         wt = Path(tempfile.mkdtemp())
         (wt / ".night-flow").mkdir()
         with mock.patch.object(nf.process, "run", lambda *c, cwd=None: ""):
-            self.assertEqual(n.flow.reviewed(nf.Ticket(3, wt, "ticket/3-x", None)), [finding])
+            answer = n.flow.reviewed(nf.Ticket(3, wt, "ticket/3-x", None))
+        self.assertEqual(answer["findings"], [finding])
         prompt = bare(launch.calls[-1].prompt)
         self.assertEqual(prompt, "/night-flow:ticket-review 3")  # the skill above is its prompt
 
@@ -2835,6 +2836,9 @@ class FollowUps(unittest.TestCase):
         self.assertIsNone(seen[0])  # nothing open yet: no file
         self.assertIn("Add a test for parse (#3): untested", seen[1])
         self.assertIn("Rename the config key (#3)", seen[1])
+        # #320: resolved only once the PR of the run that resolved it merged
+        self.assertIn("## Follow-ups (2)", nf.render_report(state))
+        n.folder.resolve_follow_ups("night")
         report = nf.render_report(state)
         self.assertIn("## Follow-ups (1)", report)
         self.assertIn("- Rename the config key (#3): confusing\n", report)
