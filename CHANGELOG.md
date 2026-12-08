@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.10.12
+
+- `night-flow start` exits with "the night of X is still running (pid N)" while the latest night still runs, instead of calling it cut off and starting a second night on the same tickets (#384).
+
 ## 0.10.11
 
 - A failed `git diff` while the test guard reads the test writer's commits stops only that ticket, as `test-guard`, naming the diff and git's error. Before, a failed diff of one file quietly left that file unguarded (#368).
