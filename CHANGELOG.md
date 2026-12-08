@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.8.10
+
+- A network drop while a PR waits on CI (a closed lid, a lost connection) no longer stops its ticket: each look of the CI wait (`gh pr view`, its decision, and its re-run or merge call) is one unit, and one that still fails on the network after its tries is undone, logged and shown as "waiting for GitHub", then looked at again after a poll. Only the CI timeout stops the ticket (`slow-ci`). A merge call that fails on the network is no longer reported as a refused merge: the next look sees whether it went through (#290).
+
 ## 0.8.9
 
 - `Night` has no mixins: it keeps the night's state (log, notes, records, stops, Ctrl+C, a crash) and holds its parts as plain objects, each with every field set in its constructor: `runner` (AgentRunner: each `claude -p`, its temp folder, usage-limit waits), `queue` (Queue: which tickets start, their machine slots), `shipper` (Shipper: push, CI wait, fixes, merge), `builder` (TicketBuilder: one ticket to its PR) and `end` (NightEnd: the night's review, its fix and cleanup). No field is asked for with `hasattr` or `getattr` any more. Every step, and the shared runner, takes a `Ticket` record (number, worktree, branch, PR; in the glossary) instead of loose arguments, and so does `Shipper.ship`; the live view's ticket row is now `BoardTicket`. No behaviour change (#308).

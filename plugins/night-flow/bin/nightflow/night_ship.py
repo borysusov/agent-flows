@@ -1,7 +1,7 @@
 """Taking a ticket's branch to merged or to a stop: rebase, push, the CI wait, fixes, and a person's changes."""
 
 from .core import METHOD_REFUSED, POLL, UNMERGEABLE
-from .errors import Stopped
+from .errors import NetworkError, Stopped
 from .issues import body_hash
 from .kinds import Reason
 from .process import clock, pause, run, try_run
@@ -14,7 +14,7 @@ from .shipping import (
     wait_step,
 )
 from .steps import ci_fix, rebase
-from .text import clip, names, run_ids, who
+from .text import clip, names, pr_number, run_ids, who
 from .worktrees import close_worktree
 
 
@@ -144,7 +144,8 @@ class Shipper:
 
     def merge(self, pr, sha):
         """Merge the PR, only if its head is still `sha`, by the first method the repo allows
-        (rebase, then squash, then a merge commit). Return None, or GitHub's reason it refused."""
+        (rebase, then squash, then a merge commit). Return None, or GitHub's reason it refused.
+        A NetworkError throws: the merge may have gone through, so it is no refusal."""
         method = self.night.methods[0]
         while True:
             try:
@@ -152,6 +153,8 @@ class Shipper:
                     "pr", "merge", pr, f"--{method}", "--match-head-commit", sha, retry=False
                 )
                 return None
+            except NetworkError:  # it may have gone through: the CI wait's next look tells
+                raise
             except RuntimeError as e:
                 error = str(e).split(" failed: ", 1)[-1]
             now_ = self.night.methods.refused(method) if METHOD_REFUSED.search(error) else None
@@ -204,7 +207,7 @@ class Shipper:
             if try_run("git", "merge-base", "--is-ancestor", onto, "HEAD", cwd=wt).returncode == 0:
                 return None
 
-    def wait(self, pr, n=None, settle=False, own=None):  # noqa: C901, PLR0912
+    def wait(self, pr, n=None, settle=False, own=None):
         """Wait for the checks on the PR's head commit, with one GitHub call per poll, and merge
         it once they pass; wait_step() decides each look, this performs it. The checks: every
         GitHub Actions check, each check a ruleset or branch protection requires, and with
@@ -214,11 +217,7 @@ class Shipper:
         Returns (result, detail): ("merged", None), ("conflict", None), ("red", failed checks
         after one re-run), ("no-ci", head SHA) when no check showed on the head commit within
         no_ci_wait and none is required, or ("stop", reason)."""
-        required = self.night.cfg["requiredChecks"] or []
-        # names set in the per-repo file narrow the list; from GitHub's rules they only add to it
-        only = required if self.night.sources.get("requiredChecks") == "per-repo" else None
         state = wait_start(clock())
-        shown = []
         if settle:
             pause(POLL)
         while True:
@@ -226,35 +225,55 @@ class Shipper:
                 raise Stopped
             if clock() >= state["deadline"]:  # no look once the wait is over
                 return timed_out(pr)[1:]
-            asked = clock()
-            v = self.night.github.json(
-                "pr", "view", pr, "--json", "state,mergeStateStatus,headRefOid,statusCheckRollup"
-            )
-            took = clock() - asked
-            state, action = wait_step(
-                state, v, clock(), took, pr, required, only, self.night.no_ci_wait, own
-            )
-            if state["outside"] != shown:  # outside checks: on the board and in the report
-                shown = state["outside"]
-                if isinstance(n, int):
-                    self.night.record(n, outsideChecks=[f"{c} ({b})" for c, b in shown])
+            try:  # a closed lid or a drop: look again, until CI_TIMEOUT (#290)
+                state, action = self.look(state, pr, n, own)
+            except NetworkError as e:  # the look didn't happen: its state stays as it was
+                self.offline(pr, e)
+                continue
             if action[0] == "done":
                 return action[1], action[2]
-            if action[0] == "rerun":
-                for run_id in run_ids(action[1]):
-                    self.night.github.gh("run", "rerun", run_id, "--failed")
-                # no gap yet: a red the re-run turns green was a flaky test (#248)
-                self.night.note(f"{pr} CI red ({names(action[1])}), re-running once")
-            elif action[0] == "merge":
-                edited = self.issue_changed(n, pr)
-                if edited:
-                    return "stop", edited
-                refused = self.merge(pr, action[1])
-                if refused:
-                    self.merge_refused(pr, refused)
-                state, action = merge_result(state, refused, pr)
-                if action[0] == "done":
-                    return action[1], action[2]
-            outside = ", ".join(f"{c} {b}" for c, b in shown)
+            outside = ", ".join(f"{c} {b}" for c, b in state["outside"])
             self.night.view.doing(state["doing"] + (f" (not gating: {outside})" if outside else ""))
             pause(POLL)
+
+    def look(self, state, pr, n, own):
+        """One look of the CI wait: `gh pr view`, wait_step()'s decision, and its re-run or
+        merge. Return (state, action); a NetworkError on any of its calls throws, and the caller
+        keeps the state it had."""
+        required = self.night.cfg["requiredChecks"] or []
+        # names set in the per-repo file narrow the list; from GitHub's rules they only add to it
+        only = required if self.night.sources.get("requiredChecks") == "per-repo" else None
+        shown = state["outside"]
+        asked = clock()
+        v = self.night.github.json(
+            "pr", "view", pr, "--json", "state,mergeStateStatus,headRefOid,statusCheckRollup"
+        )
+        took = clock() - asked
+        state, action = wait_step(
+            state, v, clock(), took, pr, required, only, self.night.no_ci_wait, own
+        )
+        if state["outside"] != shown and isinstance(n, int):  # outside checks: in the report
+            self.night.record(n, outsideChecks=[f"{c} ({b})" for c, b in state["outside"]])
+        if action[0] == "rerun":
+            for run_id in run_ids(action[1]):
+                self.night.github.gh("run", "rerun", run_id, "--failed")
+            # no gap yet: a red the re-run turns green was a flaky test (#248)
+            self.night.note(f"{pr} CI red ({names(action[1])}), re-running once")
+        elif action[0] == "merge":
+            edited = self.issue_changed(n, pr)
+            if edited:
+                return state, ("done", "stop", edited)
+            refused = self.merge(pr, action[1])
+            if refused:
+                self.merge_refused(pr, refused)
+            state, action = merge_result(state, refused, pr)
+        return state, action
+
+    def offline(self, pr, error):
+        """A GitHub call in the CI wait still failed on the network after its tries: log it,
+        show it on the board, and wait a poll before the next look (#290)."""
+        self.night.log(
+            f"{pr}: GitHub out of reach, waiting for CI anyway ({clip(str(error), 120)})"
+        )
+        self.night.view.doing(f"waiting for GitHub on PR {pr_number(pr)}")
+        pause(POLL)
