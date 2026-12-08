@@ -1,7 +1,6 @@
 """The night's queue: starting tickets, a ticket's thread, and the machine slot a ticket gives up while its PR waits on CI."""
 
 import contextlib
-import os
 import re
 import threading
 
@@ -53,19 +52,9 @@ class Queue:
             self.me = self.night.github.gh("api", "user", "--jq", ".login")
         return self.me
 
-    def run_queue(self):
-        self.night.preflight()
-        snap = self.night.open_night()
-        self.night.protection()
-        self.night.runner.clear_tmp()
-        self.night.end.retry_cut_off()
-        self.record_known_failures()
-        # the pid tells a later report whether a ticket still `running` lost its night
-        self.night.record(NIGHT, pid=os.getpid(), repo=self.night.repo)
-        self.night.log(
-            f"queue: {snap['tickets']}, cap {self.night.cap}, model {self.night.cfg['model']}",
-            not self.night.view.live,
-        )
+    def run_queue(self, snap):
+        """Start each ticket of `snap` (the queue as the night started) once it is ready and
+        fits, each on its own thread, until none runs and none can start."""
         woke = True
         checked = {}  # clock() of the last new-issue check and queue read: both cost GitHub calls
         while True:
@@ -95,7 +84,6 @@ class Queue:
             if idle and not started and not (may_start and self.night.runner.paused()):
                 break
             woke = self.wake.wait(POLL)
-        return self.night.finish()
 
     def record_known_failures(self):
         """What already fails on the default branch, from its last CI run (no tests run
@@ -197,7 +185,7 @@ class Queue:
         with self.night.view.owner(n):
             try:
                 self.night.runner.open_tmp(n)
-                self.night.builder.build_ticket(issue)
+                self.night.flow.ticket(issue)
             except Stopped:
                 pass  # Ctrl+C: stopped_by_you reports it
             except TicketStop as e:  # e.g. an agent run hit maxBudgetUsd

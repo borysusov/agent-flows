@@ -1,22 +1,16 @@
-"""The end of a night, or of an earlier start of it: the review and its fix, stopped tickets undone, worktrees and labels cleared."""
+"""The chores that leave the repo tidy around a night: tickets undone, worktrees and labels cleared, a person's commits noted."""
 
 import contextlib
 import datetime
 import json
 
-from .agent_step import Ticket
-from .core import NIGHT, OLD_STOP_LABEL, STOP_LABEL, TICKET_FIELDS, handoff
-from .errors import NightStop, TicketStop
-from .issues import merged_comment, parent_number, ticket_markdown
-from .kinds import reason_of
-from .process import run, try_run
-from .protected_lines import merge_protected
-from .report import fix_body, proved, verified
+from .core import NIGHT, OLD_STOP_LABEL, STOP_LABEL
+from .issues import merged_comment
+from .process import try_run
 from .settings import made_by_night, night_labels
 from .shipping import GITHUB_COMMITTER
-from .steps import night_fix, night_review
 from .tickets import BY_YOU
-from .worktrees import close_worktree, exclude_night_folder, head, open_worktree
+from .worktrees import close_worktree
 
 
 def full_subject(commit):
@@ -28,11 +22,12 @@ def full_subject(commit):
     return head
 
 
-class NightEnd:
-    """The end of a night, or of an earlier start of it: the review and its fix, stopped tickets undone, worktrees and labels cleared."""
+class Cleanup:
+    """The chores that leave the repo tidy around a night: tickets an earlier start left in
+    flight or this night stopped undone, worktrees and labels cleared, a person's commits noted."""
 
     def __init__(self, night):
-        self.night = night  # its records, its GitHub and the parts the review's fix ships with
+        self.night = night  # its records, its log and its GitHub
 
     def retry_cut_off(self):
         """The tickets an earlier start of this night left in flight (it died, or Ctrl+C) run
@@ -227,119 +222,3 @@ class NightEnd:
         try_run("git", "worktree", "prune")
         with contextlib.suppress(OSError):
             folder.rmdir()  # only if no worktree of a ticket stopped by you is left
-
-    def review(self):  # noqa: PLR0915
-        """Review the whole night branch while the owner sleeps; the report shows it in the morning."""
-        with self.night.view.owner("night"):
-            self.night.runner.open_tmp("night")
-            merged = self.night.tickets.numbers("merged")
-            self.night.view.doing("setting up the review")
-            run("git", "fetch", "origin", "--tags", self.night.base)
-            exclude_night_folder()  # `review` on a clone where `start` never ran
-            wt = self.night.state / "wt" / "review"
-            open_worktree(wt, self.night.state / "wt", "--detach", f"origin/{self.night.base}")
-            (wt / ".night-flow").mkdir(exist_ok=True)
-            tickets = [
-                self.night.github.json("issue", "view", k, "--json", TICKET_FIELDS)
-                for k in sorted(merged, key=int)
-            ]
-            (wt / handoff("tickets")).write_text("\n".join(ticket_markdown(t) for t in tickets))
-            self.night.builder.give_baseline(wt)
-            # on purpose only the first spec (the lowest number): one spec.md, as a ticket has;
-            # a night that spans specs is rare, and the review reads every ticket anyway
-            for spec in sorted({parent_number(t) for t in tickets} - {None})[:1]:
-                self.night.builder.write_spec(wt, spec)
-            # the review runs the fast checks (lint, types, unit tests), so it needs the project's dependencies
-            setup_error = self.night.builder.run_setup(wt)
-            note = ""
-            if setup_error:
-                self.night.log(
-                    f"review: {setup_error}; reviewing by reading only", kind="review-run"
-                )
-                (wt / handoff("setup-failed")).write_text(setup_error + "\n")
-                note = f"The review read the code without running the tests: {setup_error}\n\n"
-            self.night.log(f"reviewing {self.night.base} ({len(merged)} merged tickets)")
-            try:
-                ticket = Ticket("night", wt, None, None)  # the night branch, detached
-                facts = {"date": self.night.date}
-                out, problem = self.night.runner.run_step(night_review, ticket, facts=facts)
-                done = problem is None
-                findings, covered = proved(out) if done else ([], "")
-                text = out["message"] + covered if done else f"Review stopped: {problem}"
-                (self.night.state / "review.md").write_text(note + text)
-                fix = self.night.state / "fix.json"
-                if fix.exists():
-                    fix.unlink()  # a re-run's findings replace the last ones
-                if findings:
-                    self.fix_review(wt, findings, setup_error)
-            except (TicketStop, NightStop) as e:  # the cap, or a usage limit that resets too late
-                if isinstance(e, NightStop):
-                    self.night.stop_night(reason_of(e))
-                (self.night.state / "review.md").write_text(f"{note}Review stopped: {e}")
-                self.night.log(f"review stopped: {e}", kind="review-run")
-            except RuntimeError as e:  # a failed review must not lose the night's report
-                self.night.log(f"review failed: {e}", kind="review-run")
-            finally:
-                close_worktree(wt, self.night.state / "wt")
-                self.night.runner.close_tmp("night")
-
-    def fix_review(self, wt, findings, setup_error=None):
-        """One agent fixes what it safely can of the review's findings, on a branch from the night
-        branch that ships like a ticket. fix.json says which findings were fixed and which are left.
-        The review already ran `setup` in `wt`; if it failed (`setup_error`), the fix stops
-        before it starts."""
-        fix = {"findings": findings, "status": "running", "left": {}}
-
-        def save(**fields):
-            fix.update(fields)
-            (self.night.state / "fix.json").write_text(json.dumps(fix, indent=2))
-
-        save()
-        try:
-            reason = setup_error or self.fix_findings(wt, findings, save)
-        except TicketStop as e:  # e.g. the fix agent hit maxBudgetUsd: only the fix stops
-            reason = str(e)
-        except NightStop as e:
-            self.night.stop_night(reason_of(e))
-            reason = str(e)
-        except Exception as e:  # a failed fix must not lose the night's report
-            reason = f"error: {e}"
-        if reason:
-            save(status="stopped", reason=reason)
-            self.night.log(f"REVIEW FIX STOPPED: {reason}")
-        else:
-            save(status="merged")
-            self.night.log("review fix merged")
-
-    def fix_findings(self, wt, findings, save):
-        """Return a reason the fix stopped, or None once its PR merged."""
-        branch = f"review-fix/{self.night.date}-{datetime.datetime.now():%H%M%S}"
-        # the night review's tidy already undid what its test run rewrote
-        run("git", "switch", "-C", branch, cwd=wt)
-        tests = merge_protected(*(v.get("protected") for k, v in self.night.tickets.items()))
-        before = head(wt)
-        self.night.log(f"fixing {len(findings)} review findings on {branch}")
-        facts = {
-            "date": self.night.date,
-            "base": self.night.base,
-            "findings": findings,
-            "tests": tests,
-        }
-        ticket = Ticket("night", wt, branch, None)
-        out, problem = self.night.runner.run_step(night_fix, ticket, tests=tests, facts=facts)
-        if out.get("status") == "done":
-            save(left={str(x["finding"]): x["why"] for x in out["left"]})
-        if problem:
-            return str(problem)
-        # "fixed" only where the script sees a change for the finding (#136)
-        changed = run("git", "diff", "--name-only", f"{before}..HEAD", cwd=wt).splitlines()
-        checked = verified(findings, out, changed)
-        save(verified=checked)
-        _, reason = self.night.shipper.ship(
-            ticket,
-            f"Fixes from the review of {self.night.base}",
-            fix_body(self.night.base, findings, out, checked),
-            tests,
-            lambda pr: save(pr=pr),
-        )
-        return reason
