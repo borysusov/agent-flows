@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.10.15
+
+- Opening the night and the night's review fetch only night-flow's own `night-start-*` tags, not every tag: a tag the owner moved on GitHub (`v1`, `latest`) no longer fails the fetch with "would clobber existing tag" and crashes the night before any ticket (#387).
+
 ## 0.10.14
 
 - Once a ticket's PR (or the review fix's) merges, the script deletes its branch on GitHub, also for a ticket whose PR merged while the night was cut off. A merged `ticket/<n>-*` branch left there kept a partial or reopened ticket from ever running again; a branch the repo already deleted is no matter (#385).

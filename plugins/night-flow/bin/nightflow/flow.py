@@ -597,7 +597,13 @@ class Flow:
 
     def open_night_worktree(self):
         """The night review's worktree: the night branch, detached. Return it."""
-        process.run("git", "fetch", "origin", "--tags", self.of.base)
+        process.run(
+            "git",
+            "fetch",
+            "origin",
+            "+refs/tags/night-start-*:refs/tags/night-start-*",
+            self.of.base,
+        )
         exclude_night_folder()  # `review` on a clone where `start` never ran
         wt = self.folder.worktree("review")
         open_worktree(wt, self.folder.worktrees, "--detach", f"origin/{self.of.base}")
