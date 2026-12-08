@@ -1717,7 +1717,9 @@ class GhClock(FakeGh):
     def night(self, **kw):
         """Night parts (fix_night(**kw)) on the real GitHub, which runs the fake gh; their log
         lines, GitHub's too, go to self.logged."""
-        n = fix_night(github=nf.GitHub(log=lambda msg: n.say.log(msg, kind=nf.StopKind.GITHUB)), **kw)
+        n = fix_night(
+            github=nf.GitHub(log=lambda msg: n.say.log(msg, kind=nf.StopKind.GITHUB)), **kw
+        )
         n.say.log = lambda msg, *a, **k: self.logged.append(msg)
         return n
 
