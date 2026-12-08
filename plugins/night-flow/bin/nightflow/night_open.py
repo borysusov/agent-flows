@@ -92,7 +92,7 @@ class NightOpen:
         self.snap = self.folder.strict_snapshot()
         if self.snap is None:
             sys.exit(
-                f"STOP: the night's queue ({self.folder.snapshot_path()}) is missing or can't "
+                f"STOP: the night's queue ({self.folder.snapshot}) is missing or can't "
                 f"be read, so the night of {date} can't go on: `night-flow start` starts a new "
                 "night, with its own id and branch, from the queue as GitHub has it now"
             )
@@ -141,7 +141,7 @@ class NightOpen:
         CI wait reads the names (#322). Recorded once, when the night first opens: on a resumed
         night, a check that went red since is no failure from before it. GitHub not answering
         lists nothing and records nothing, so a resumed night asks again."""
-        if self.folder.known_failing() is not None:
+        if self.folder.read_failing_checks() is not None:
             return
         try:
             failed = known_failures(self.of.repo, self.of.default, self.github)
@@ -151,6 +151,6 @@ class NightOpen:
             )
             return
         text = failures_text(self.of.default, failed)
-        self.folder.write_known_failures(text, [name for name, _ in failed])
+        self.folder.write_failing(text, [name for name, _ in failed])
         if text:
             self.say.log(text.strip(), not self.view.live)

@@ -705,7 +705,7 @@ class CiTries(unittest.TestCase):
         # already-failing.md records as failing on the default branch before the night
         github = FakeGitHub({"pr create": "https://pr/1"})
         n = fix_night(state=Path(tempfile.mkdtemp()), github=github, **cfg)
-        n.folder.write_known_failures(*known if known else ("", []))
+        n.folder.write_failing(*known if known else ("", []))
         n.flow.rebase = mock.Mock(return_value=None)
         n.flow.wait = mock.Mock(side_effect=results)
         n.flow.fix_ci = mock.Mock(return_value=(None, {"t.js": [["x"]]}))
@@ -860,7 +860,7 @@ class ResolvedFollowUps(unittest.TestCase):
         return build(claude=agent, to_merged=outcome, state=state)
 
     def open_titles(self, n):
-        return [f["title"] for f in nf.merged_follow_ups(n.folder.follow_ups())]
+        return [f["title"] for f in nf.merged_follow_ups(n.folder.read_follow_ups())]
 
     def test_one_its_merged_ticket_resolved_is_no_longer_open(self):
         self.assertEqual(self.open_titles(self.run_ticket(("https://pr/1", None))), [])
@@ -2003,8 +2003,8 @@ class DefaultBranch(unittest.TestCase):
             }
         )
         n.opener.known_failures()
-        self.assertEqual(n.folder.known_failing(), {"ci/circleci"})
-        self.assertIn("- ci/circleci: failure", n.folder.known_failures())
+        self.assertEqual(n.folder.read_failing_checks(), {"ci/circleci"})
+        self.assertIn("- ci/circleci: failure", n.folder.read_failing_note())
 
     def test_a_green_last_run_lists_nothing(self):
         green = [{"databaseId": 42, "headSha": "abc1234def", "conclusion": "success"}]

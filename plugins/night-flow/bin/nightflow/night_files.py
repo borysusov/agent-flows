@@ -31,5 +31,5 @@ def read_night(folder_path):
         took=spans(log),
         fix=folder.read_fix(),
         review=folder.text(REVIEW),
-        follow=tuple(folder.follow_ups()),
+        follow=tuple(folder.read_follow_ups()),
     )

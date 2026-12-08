@@ -52,7 +52,7 @@ class AgentRuns:
         folder, lock = self.folder, self.of.lock
         give_follow_ups(folder, lock, ticket.worktree)
         ask = functools.partial(self.ask, cfg=cfg, trying=trying)
-        outcome = run_step(ask, step, ticket, known=folder.known_failures(), **kw)
+        outcome = run_step(ask, step, ticket, known=folder.read_failing_note(), **kw)
         keep_follow_ups(folder, lock, ticket.number, step.STEP.run, outcome.answer)
         return outcome
 
@@ -206,7 +206,7 @@ class AgentRuns:
         left = stop_marked(self.mark())
         if left:
             self.say.log(f"stopped {left} process(es) an earlier start of this night left running")
-        shutil.rmtree(self.folder.tmp(), ignore_errors=True)
+        shutil.rmtree(self.folder.tmps, ignore_errors=True)
 
 
 def out_of_credit(data):

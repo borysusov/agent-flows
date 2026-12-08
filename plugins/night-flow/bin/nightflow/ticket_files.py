@@ -49,7 +49,7 @@ class TicketFiles:
 
     def give_baseline(self, wt):
         """The default branch's failures before tonight, if any, into the worktree `wt`."""
-        found = self.folder.known_failures()
+        found = self.folder.read_failing_note()
         if found:
             (wt / handoff("already-failing")).parent.mkdir(exist_ok=True)
             (wt / handoff("already-failing")).write_text(found)
@@ -87,7 +87,7 @@ class TicketFiles:
             else []
         )
         if files:
-            kept = self.folder.images(n)
+            kept = self.folder.images_of(n)
             kept.mkdir(parents=True, exist_ok=True)
             for f in files:
                 shutil.copyfile(f, kept / f.name)

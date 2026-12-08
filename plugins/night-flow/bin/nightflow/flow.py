@@ -518,7 +518,7 @@ class Flow:
         if isinstance(result, ci_wait.Stop):
             return result.reason, tests
         if isinstance(result, ci_wait.Red):
-            known = self.folder.known_failing() or set()
+            known = self.folder.read_failing_checks() or set()
             before = [c["name"] for c in result.failed if c["name"] in known]
             if before:  # red before the night: a fix on the ticket's branch can't turn them green
                 were = "was" if len(before) == 1 else "were"
