@@ -96,7 +96,7 @@ def limit_wait(err, github):
 
 # a rate_limit answer github_reset can't read: a missing or odd field, or a reset that
 # fromtimestamp can't place (OverflowError, OSError)
-UNREADABLE = (
+_UNREADABLE = (
     RuntimeError,
     LookupError,
     AttributeError,
@@ -119,5 +119,5 @@ def github_reset(err, github):
         spent = {k: v["reset"] for k, v in res.items() if v.get("remaining") == 0}
         reset = spent.get(key) or max(spent.values(), default=None)
         return datetime.datetime.fromtimestamp(reset) if reset else None
-    except UNREADABLE:
+    except _UNREADABLE:
         return None

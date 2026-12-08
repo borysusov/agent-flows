@@ -1,8 +1,18 @@
-"""The repo facts a night reads through GitHub: its CI workflows, required checks, merge methods and a PR's checks."""
+"""Repo facts: GitHub's answers about the repo's CI and merges, read into plain values."""
 
 import re
 
 from .core import MERGE_METHODS
+
+__all__ = [
+    "ACTIONS",
+    "check_apps",
+    "ci_workflows",
+    "merge_methods",
+    "pr_checks",
+    "protection_checks",
+    "ruleset_checks",
+]
 
 
 def ci_workflows(repo, github):
