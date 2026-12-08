@@ -775,7 +775,13 @@ if args[:2] == ["api", "rate_limit"]:
     sys.exit(0)
 with open(os.path.join(d, "queue")) as f:
     q = json.load(f)
-r = q.pop(0) if q else {}
+if isinstance(q, dict):  # by command: the longest key the args start with, each in turn
+    line = " ".join(args)
+    keys = [k for k in q if line.startswith(k)]
+    turns = q[max(keys, key=len)] if keys else [{}]
+    r = turns.pop(0) if len(turns) > 1 else turns[0]
+else:  # in order
+    r = q.pop(0) if q else {}
 with open(os.path.join(d, "queue"), "w") as f:
     json.dump(q, f)
 sys.stdout.write(r.get("stdout", ""))
@@ -785,7 +791,8 @@ sys.exit(r.get("code", 0))
 
 
 class FakeGh(unittest.TestCase):
-    """A fake `gh` on PATH that answers from a queue, and a fake clock that sleeps no time."""
+    """A fake `gh` on PATH that answers from a queue, or by command, and a fake clock that
+    sleeps no time."""
 
     T0 = datetime.datetime(2026, 12, 7, 4, 0)
 
@@ -815,7 +822,16 @@ class FakeGh(unittest.TestCase):
         self.github = nf.GitHub(log=self.lines.append)  # the real one, on the fake gh
 
     def answers(self, *answers, reset_in=None):
-        (self.dir / "queue").write_text(json.dumps(list(answers)))
+        """gh's answers, one per call in order."""
+        self.queue(list(answers), reset_in)
+
+    def answers_by(self, answers):
+        """gh's answers by command: a call gets the answer of the longest key its args start
+        with, a list's in turn (its last one again once they run out); else none."""
+        self.queue({k: v if isinstance(v, list) else [v] for k, v in answers.items()})
+
+    def queue(self, answers, reset_in=None):
+        (self.dir / "queue").write_text(json.dumps(answers))
         reset = (self.T0 + datetime.timedelta(minutes=reset_in or 0)).timestamp()
         (self.dir / "rate_limit").write_text(
             json.dumps(
@@ -1827,6 +1843,24 @@ class DefaultCap(RepoAndHome):
         self.assertNotIn("cap", of.cfg)
 
 
+# what a fresh repo's start asks gh: a GitHub Actions workflow, and nothing set up or red
+FRESH_START = {
+    "--version": {"stdout": "gh version 2.94.0 (2026-06-10)"},
+    "auth status": {},  # signed in
+    "api repos/o/app/rules/branches/night": {"stdout": "[]"},  # no ruleset on night/**
+    "api repos/o/app/rulesets": {"stdout": "[]"},  # no ruleset blocks the night
+    "api graphql": {"stdout": "{}"},  # no classic branch protection
+    "api repos/o/app/actions/workflows": {"stdout": json.dumps(CI)},
+    "run list": {"stdout": "[]"},  # main's latest CI: no completed run, so nothing red (#381)
+    "api repos/o/app/commits/main/status": {"stdout": "{}"},
+    "api repos/o/app/commits/main/check-runs": {"stdout": "{}"},  # no other app's check run
+    "api repos/o/app/rules/branches/main": {"stdout": "[]"},  # main requires no check (#298)
+    "api repos/o/app/branches/main/protection": {"stdout": "{}"},  # nor its classic protection
+    "issue list": {"stdout": "[]"},  # the queue: no ticket assigned to someone else
+    "label create": {},  # the stop label and tonight's
+}
+
+
 class FreshRepo(RepoAndHome):
     """#92, #93, #96: a fresh GitHub repo with CI and nothing set up for night-flow (no
     ruleset, no .night-flow.json, no file under ~/.night-flow, auto-merge off): `night-flow
@@ -1841,30 +1875,20 @@ class FreshRepo(RepoAndHome):
             "squashMergeAllowed": True,
             "mergeCommitAllowed": True,
         }
-        self.answers(
-            {"stdout": json.dumps(repo)},  # gh repo view: the name and the merge methods at once
-            {"stdout": "[]"},  # no ruleset on night/**
-            {"stdout": "gh version 2.94.0 (2026-06-10)"},
-            {},  # gh auth status: signed in
-            {"stdout": "[]"},  # no ruleset blocks the night
-            {"stdout": "{}"},  # no classic branch protection
-            {"stdout": json.dumps(CI)},  # one GitHub Actions workflow
-            {"stdout": "[]"},  # main's latest CI: no completed run, so nothing red (#381)
-            {"stdout": "{}"},  # no commit status on main
-            {"stdout": "{}"},  # no other app's check run on main
-            {"stdout": "[]"},  # main's rulesets require no check (#298)
-            {"stdout": "{}"},  # nor does main's classic branch protection
-            {"stdout": "[]"},  # the queue: no ticket assigned to someone else
-            {},  # the stop label
-            {},  # tonight's label
-            {"stdout": self.PR},  # gh pr create
-            pr_view("abc", check("test", "pending")),
-            pr_view("abc", check("test", "pass")),
-            {},  # no workflow run still going (#362)
-            pr_view("abc", check("test", "pass")),
-            {},
-            {},  # the merge
-            MERGED,
+        self.answers_by(
+            {
+                **FRESH_START,
+                "repo view": {"stdout": json.dumps(repo)},  # the name and merge methods at once
+                "pr create": {"stdout": self.PR},
+                "pr view": [
+                    pr_view("abc", check("test", "pending")),
+                    pr_view("abc", check("test", "pass")),
+                    pr_view("abc", check("test", "pass")),
+                    MERGED,
+                ],
+                "api repos/o/r/actions/runs": {},  # no workflow run still going (#362)
+                "pr merge": {},
+            }
         )
         n = nf.start_night(self.github, date="2026-12-06").parts
         self.assertEqual(len(self.calls()), 2)  # building the night itself read nothing
@@ -1893,23 +1917,8 @@ class FreshRepo(RepoAndHome):
 
     def test_the_laptop_warning_alone_is_no_gap(self):
         # #227: it is advice for the owner before the night, not something that went wrong
-        self.answers(
-            {"stdout": '{"nameWithOwner": "o/app", "defaultBranchRef": {"name": "main"}}'},
-            {"stdout": "[]"},
-            {"stdout": "gh version 2.94.0 (2026-06-10)"},
-            {},  # gh auth status: signed in
-            {"stdout": "[]"},
-            {"stdout": "{}"},
-            {"stdout": json.dumps(CI)},
-            {"stdout": "[]"},  # main's latest CI: no completed run (#381)
-            {"stdout": "{}"},  # no commit status on main
-            {"stdout": "{}"},  # no other app's check run on main
-            {"stdout": "[]"},  # main's rulesets require no check (#298)
-            {"stdout": "{}"},  # nor does main's classic branch protection
-            {"stdout": "[]"},  # the queue
-            {},
-            {},
-        )
+        repo = {"nameWithOwner": "o/app", "defaultBranchRef": {"name": "main"}}
+        self.answers_by({**FRESH_START, "repo view": {"stdout": json.dumps(repo)}})
         lid = "a laptop: keep the lid open and the charger in (a closed lid sleeps it all night)"
         n = nf.start_night(self.github, date="2026-12-06").parts
         state = n.folder.path
@@ -1991,22 +2000,29 @@ class CommandsCantHang(GhClock):
                 os.close(fd)
 
 
+PROTECTION = "api repos/o/r/branches/night/2026-12-06/protection"  # the night branch's
+
+
 class BranchProtection(GhClock):
     """#106: classic branch protection's required checks count too."""
 
     def test_the_night_adds_them_to_a_rulesets_and_waits_for_them(self):
         n = self.night(requiredChecks=["test"], sources=self.sources("ruleset"))
-        self.answers(
-            {"stdout": json.dumps({"contexts": ["e2e"]})},  # the protection
-            pr_view("aaa", check("test", "pass")),  # e2e hasn't shown: not green
-            pr_view("aaa", check("test", "pass")),
-            pr_view("aaa", check("test", "pass"), check("e2e", "pending")),
-            pr_view("aaa", check("test", "pass"), check("e2e", "pass")),
-            {},  # no workflow run still going (#362)
-            pr_view("aaa", check("test", "pass"), check("e2e", "pass")),
-            {},
-            {},  # the merge
-            MERGED,
+        both = pr_view("aaa", check("test", "pass"), check("e2e", "pass"))
+        self.answers_by(
+            {
+                PROTECTION: {"stdout": json.dumps({"contexts": ["e2e"]})},
+                "pr view": [
+                    pr_view("aaa", check("test", "pass")),  # e2e hasn't shown: not green
+                    pr_view("aaa", check("test", "pass")),
+                    pr_view("aaa", check("test", "pass"), check("e2e", "pending")),
+                    both,
+                    both,
+                    MERGED,
+                ],
+                "api repos/o/r/actions/runs": {},  # no workflow run still going (#362)
+                "pr merge": {},
+            }
         )
         n.opener.protection()
         self.assertEqual(n.of.cfg["requiredChecks"], ["e2e", "test"])
@@ -2017,7 +2033,7 @@ class BranchProtection(GhClock):
 
     def test_a_list_from_a_config_file_stays_the_owners(self):
         n = self.night(requiredChecks=["test"], sources=self.sources("per-repo"))
-        self.answers({"stdout": json.dumps({"contexts": ["e2e"]})})
+        self.answers_by({PROTECTION: {"stdout": json.dumps({"contexts": ["e2e"]})}})
         n.opener.protection()
         self.assertEqual(n.of.cfg["requiredChecks"], ["test"])
 
