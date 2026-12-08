@@ -59,6 +59,14 @@ class GitHub:
     def json(self, *args):
         return json.loads(self.gh(*args) or "null")
 
+    def rate_limit(self):
+        """`gh api rate_limit`'s answer, read once: no retry and no rate-limit wait, since it
+        runs inside one. A failed read raises RuntimeError."""
+        r = process.try_run("gh", "api", "rate_limit")
+        if r.returncode:
+            raise failed(("gh", "api", "rate_limit"), (r.stderr or r.stdout).strip())
+        return json.loads(r.stdout or "null")
+
     def quiet(self, *args, retry=True):
         """gh() that never throws, for a comment or a label on the way out: its output, or ""."""
         try:
@@ -147,7 +155,7 @@ def github_reset(err, github):
     for a secondary limit, which has none. `gh api rate_limit` does not count against the
     limit."""
     try:
-        res = github.json("api", "rate_limit")["resources"]
+        res = github.rate_limit()["resources"]
     except (RuntimeError, ValueError, KeyError, TypeError):
         return None
     spent = {k: v["reset"] for k, v in res.items() if v.get("remaining") == 0}
