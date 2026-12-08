@@ -5,14 +5,12 @@ import re
 from . import agent_processes
 from .core import QUEUE_LIMIT
 from .kinds import GAPS
-from .night_folder import (
-    MAX_EVIDENCE,
-    REVIEW_NOT_DONE,
-    is_stop,
-    stop_line,
-)
+from .night_folder import REVIEW_NOT_DONE
+from .night_log import is_stop, stop_line
 from .text import cut, elapsed
 from .tickets import BY_YOU
+
+MAX_EVIDENCE = 10  # lines per gap; the rest are counted
 
 
 def far_above(values, floor):

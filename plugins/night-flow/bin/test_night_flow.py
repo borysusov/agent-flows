@@ -22,7 +22,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from fakes import (  # noqa: E402
     CI,
-    agent_runner,
+    agent_runs_night,
     bare,
     commit,
     fake_agents,
@@ -666,7 +666,7 @@ class LiveView(unittest.TestCase):
         return try_run
 
     def test_a_usage_limit_wait_shows_on_its_ticket(self):
-        n = agent_runner(view=nf.View(live=False))
+        n = agent_runs_night(view=nf.View(live=False))
         n.view.thread.key = 2
         clock = [datetime.datetime(2026, 12, 7, 4, 0)]
         seen = []
@@ -680,7 +680,7 @@ class LiveView(unittest.TestCase):
             mock.patch.object(nf.process, "pause", pause),
             mock.patch.object(nf.process, "clock", lambda: 0.0),
         ):
-            n.runner.wait_for_usage("#2 build", datetime.datetime(2026, 12, 7, 4, 5))
+            n.agent_runs.wait_for_usage("#2 build", datetime.datetime(2026, 12, 7, 4, 5))
         self.assertEqual(set(seen), {"#2 usage limit, retrying at 04:05 (0 s)"})
         self.assertEqual(n.view.lines([]), [])
 
@@ -1083,7 +1083,7 @@ class ClearLabels(unittest.TestCase):
 
     def test_finish_clears_labels_and_ctrl_c_does_not(self):
         n = self.night({"1": ["night-flow:tonight"]})
-        n.flow.night_review = n.cleanup.clear_worktrees = n.runner.clear_tmp = (
+        n.flow.night_review = n.cleanup.clear_worktrees = n.agent_runs.clear_tmp = (
             n.cleanup.clean_stopped
         ) = lambda *a: None
         n.cleanup.clear_labels = mock.Mock()
@@ -1463,7 +1463,7 @@ class TicketFixBudget(unittest.TestCase):
         self.assertNotIn("maxTicketFixes", nf.DEFAULTS)
 
 
-class ShipLimits(unittest.TestCase):
+class ToMergedLimits(unittest.TestCase):
     """#145: a conflict that stays dirty."""
 
     def night(self, **cfg):
@@ -1478,7 +1478,7 @@ class ShipLimits(unittest.TestCase):
         n.flow.wait = mock.Mock(return_value=nf.ci_wait.Conflict())
         wt = Path(tempfile.mkdtemp())
         with mock.patch.object(nf.process, "run", mock.Mock(return_value="")):
-            _, reason = n.flow.ship(
+            _, reason = n.flow.to_merged(
                 nf.Ticket(1, wt, "ticket/1-x", None), "t", "b", {}, lambda pr: None
             )
         self.assertEqual(reason.kind, "rebase")
@@ -1492,7 +1492,7 @@ class ShipLimits(unittest.TestCase):
         n = self.night(maxFixTries=1)
         del n.flow.rebase  # the real rebase(): the local git rebase conflicts, the agent fixes it
         n.flow.wait = mock.Mock(side_effect=[nf.ci_wait.Conflict(), nf.ci_wait.Merged()])
-        n.runner.run_step = mock.Mock(return_value=(None, None))
+        n.agent_runs.run_step = mock.Mock(return_value=(None, None))
         n.say.note = lambda *a, **k: None
         n.view.thread = mock.Mock()
         local = iter([0, 1])  # the first push's rebase is clean, the conflict's isn't
@@ -1507,12 +1507,12 @@ class ShipLimits(unittest.TestCase):
             mock.patch.object(nf.process, "try_run", git),
             mock.patch.object(nf.worktrees, "close_worktree", lambda *a: None),
         ):
-            _, reason = n.flow.ship(
+            _, reason = n.flow.to_merged(
                 nf.Ticket(1, wt, "ticket/1-x", None), "t", "b", {}, lambda pr: None
             )
         self.assertIsNone(reason)
-        self.assertEqual(n.runner.run_step.call_count, 1)
-        self.assertEqual(n.runner.run_step.call_args.args[0], nf.rebase)
+        self.assertEqual(n.agent_runs.run_step.call_count, 1)
+        self.assertEqual(n.agent_runs.run_step.call_args.args[0], nf.rebase)
         self.assertEqual(n.flow.budget(wt).attempt("rebase"), "1/1")
 
 
@@ -1596,12 +1596,12 @@ class PersonDuringNight(unittest.TestCase):
         git("push", "-q", "origin", "ticket/1-x", cwd=clone)
         own = [git("rev-parse", "HEAD", cwd=clone)]
         n = fix_night()
-        self.assertIsNone(n.shipper.foreign_push("ticket/1-x", self.PR, own))
+        self.assertIsNone(n.ticket_branch.foreign_push("ticket/1-x", self.PR, own))
         git("switch", "-q", "ticket/1-x", cwd=origin)
         commit(origin, {"app.js": "x = 3\n"}, "a person's fix")
         sha = git("rev-parse", "HEAD", cwd=origin)
         git("switch", "-q", "night/2026-12-06", cwd=origin)
-        reason = n.shipper.foreign_push("ticket/1-x", self.PR, own)
+        reason = n.ticket_branch.foreign_push("ticket/1-x", self.PR, own)
         self.assertEqual(reason.kind, "changed-by-person")
         self.assertIn(sha[:7], reason)
         state = night_state(
@@ -1879,7 +1879,7 @@ class FreshRepo(RepoAndHome):
         self.assertEqual(n.flow.no_ci_wait, nf.NO_CI_WAIT)
         n.flow.rebase = mock.Mock(return_value=None)
         with mock.patch.object(nf.process, "run", lambda *c, cwd=None: ""):
-            pr, reason = n.flow.ship(
+            pr, reason = n.flow.to_merged(
                 nf.Ticket(1, self.top, "ticket/1-x", None), "t", "b", [], lambda pr: None
             )
         self.assertEqual((pr, reason), (self.PR, None))
@@ -1934,7 +1934,7 @@ class CiRequired(GhClock):
             mock.patch.object(nf.process, "run_command", lambda *a, **k: ran.append(a) or (0, "")),
             mock.patch.object(nf.ci_wait, "POLL", 30),
         ):
-            pr, reason = n.flow.ship(
+            pr, reason = n.flow.to_merged(
                 nf.Ticket(1, Path("."), "ticket/1-x", None), "t", "b", [], lambda pr: None
             )
         self.assertEqual(pr, self.PR)
@@ -2707,7 +2707,7 @@ class Attribution(unittest.TestCase):
         github = mock.Mock()
         stops = night_stops(night_state(), github)
         stops.tickets.start(1, title="a")
-        stops.skip(1, nf.Reason("ci", "CI red"))
+        stops.stop_ticket(1, nf.Reason("ci", "CI red"))
         body = github.quiet.call_args_list[0][0][4]
         self.assertTrue(body.startswith("night-flow stopped on this ticket"))
         self.assert_signed(body)
@@ -2795,7 +2795,7 @@ class FollowUps(unittest.TestCase):
         self.assertNotIn("## Follow-ups", nf.render_report(night_state({"3": {"title": "a"}})))
 
     def test_each_agent_run_keeps_its_follow_ups(self):
-        k = agent_runner()
+        k = agent_runs_night()
         state = k.folder.path
         answers = [
             self.answer({"title": "Fix A", "why": "a"}),
@@ -2805,7 +2805,7 @@ class FollowUps(unittest.TestCase):
         outcomes = [nf.Outcome(a, None) for a in answers]
         with mock.patch.object(nf.agent_run, "run_step", side_effect=outcomes):
             for t, step in ((3, nf.build), (4, nf.build), ("night", nf.night_review)):
-                k.runner.run_step(step, nf.Ticket(t, state, None, None))
+                k.agent_runs.run_step(step, nf.Ticket(t, state, None, None))
         self.assertEqual(
             [(f["ticket"], f["role"], f["title"]) for f in nf.read_night(state).follow],
             [(3, "build", "Fix A"), ("night", "night-review", "Fix B")],
@@ -2835,8 +2835,8 @@ class FollowUps(unittest.TestCase):
             nf.Outcome({**self.answer(), "resolved": ["add a test for parse."]}, None),
         ]
         with mock.patch.object(nf.agent_run, "run_step", side_effect=run_step):
-            n.runner.run_step(nf.build, nf.Ticket(3, wt, "ticket/3-x", None))
-            n.runner.run_step(nf.night_fix, nf.Ticket("night", wt, "review-fix/x", None))
+            n.agent_runs.run_step(nf.build, nf.Ticket(3, wt, "ticket/3-x", None))
+            n.agent_runs.run_step(nf.night_fix, nf.Ticket("night", wt, "review-fix/x", None))
         self.assertIsNone(seen[0])  # nothing open yet: no file
         self.assertIn("Add a test for parse (#3): untested", seen[1])
         self.assertIn("Rename the config key (#3)", seen[1])

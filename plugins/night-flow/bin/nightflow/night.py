@@ -10,7 +10,7 @@ from pathlib import Path
 
 from . import nights
 from .agent_processes import stop_agent
-from .agent_run import AgentRunner, RunnerOf, mark_of
+from .agent_run import AgentRuns, AgentRunsOf, mark_of
 from .board import Board, BoardOf
 from .ci_wait import MergeMethods
 from .cleanup import Cleanup
@@ -18,18 +18,19 @@ from .core import CAP, NightOf
 from .end_report import EndReport
 from .flow import Flow, FlowParts
 from .github import GitHub
-from .night_folder import NightFolder, read_runs
+from .night_folder import NightFolder
 from .night_open import NightOpen
 from .night_queue import Queue, QueueOf
-from .night_ship import Shipper
 from .night_stops import NightStops
 from .process import too_late
 from .say import Say
 from .settings import repo_dir, settings_lines
 from .stops import NetworkError, Stopped, crash
 from .text import clip
+from .ticket_branch import TicketBranch
 from .ticket_files import TicketFiles
 from .tickets import Tickets
+from .tonight import read_runs
 from .view import View
 
 # how a start of a night goes: `continued`, the date of the cut-off night it continues, if
@@ -43,7 +44,7 @@ NightStart = collections.namedtuple(
 # its settings (`of`, a NightOf), its `folder`, its `view` and its ticket records (`tickets`)
 NightParts = collections.namedtuple(
     "NightParts",
-    "of folder view tickets say github stops runner queue shipper files cleanup opener board "
+    "of folder view tickets say github stops agent_runs queue ticket_branch files cleanup opener board "
     "end_report flow",
 )
 
@@ -59,15 +60,15 @@ def build_parts(of, folder, view, tickets, github=None, launch=None):
     )
     stops = NightStops(say, tickets, github, of.base, lock)
     # each claude -p, its temp folder, usage-limit waits
-    runner_of = RunnerOf(of.cfg, lock, stops.stopping, mark_of(of.repo, of.date))
-    runner = AgentRunner(say, view, folder, tickets, runner_of, launch)
+    runs_of = AgentRunsOf(of.cfg, lock, stops.stopping, mark_of(of.repo, of.date))
+    agent_runs = AgentRuns(say, view, folder, tickets, runs_of, launch)
     # which tickets start, and the machine slots they hold
-    queue = Queue(say, view, tickets, github, stops, QueueOf(runner, of.cap, lock))
-    shipper = Shipper(view, github, folder, of)  # a ticket's branch: push, PR, merge
+    queue = Queue(say, view, tickets, github, stops, QueueOf(agent_runs, of.cap, lock))
+    ticket_branch = TicketBranch(view, github, folder, of)  # rebase, push, PR
     files = TicketFiles(say, github, folder, tickets, of.base)  # the handoff files of a worktree
     cleanup = Cleanup(say, github, folder, tickets, of)  # tickets undone, worktrees, labels
     opener = NightOpen(say, view, github, folder, of)  # everything before the first ticket
-    board = Board(say, view, of, BoardOf(lock, tickets, queue, runner, stops, opener))
+    board = Board(say, view, of, BoardOf(lock, tickets, queue, agent_runs, stops, opener))
     end_report = EndReport(say, view, github, folder, of, board)
     flow = Flow(
         FlowParts(
@@ -77,9 +78,9 @@ def build_parts(of, folder, view, tickets, github=None, launch=None):
             github,
             folder,
             stops,
-            runner,
+            agent_runs,
             queue,
-            shipper,
+            ticket_branch,
             files,
             cleanup,
             opener,
@@ -95,9 +96,9 @@ def build_parts(of, folder, view, tickets, github=None, launch=None):
         say,
         github,
         stops,
-        runner,
+        agent_runs,
         queue,
-        shipper,
+        ticket_branch,
         files,
         cleanup,
         opener,
@@ -197,7 +198,7 @@ class Night:
         stops = self.parts.stops
         stops.stop_night(reason)
         for n in flight:
-            stops.skip(
+            stops.stop_ticket(
                 n,
                 reason,
                 f"night-flow stopped the night ({self.parts.of.base}) while on this ticket:\n\n{reason}",
@@ -208,7 +209,7 @@ class Night:
         """Start no new agent and stop the running ones; return them and the tickets in flight."""
         with self.lock:
             self.parts.stops.ctrl_c = True
-            agents = list(self.parts.runner.launch.agents.values())
+            agents = self.parts.agent_runs.running()
             flight = sorted(self.parts.queue.running)
         for a in agents:
             stop_agent(a.process)

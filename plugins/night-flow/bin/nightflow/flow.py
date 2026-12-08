@@ -28,17 +28,17 @@ from .worktrees import (
 __all__ = ["FixBudget", "Flow", "FlowParts", "night_runs", "ticket_runs"]
 
 # the parts a night's flow is given: its lines (`say`), its `view`, its ticket records
-# (`tickets`), `github`, its `folder`, its `stops`, the agent `runner`, the `queue`, the
-# `shipper`, the ticket `files`, the `cleanup`, the `opener` (NightOpen) and the `end_report`
+# (`tickets`), `github`, its `folder`, its `stops`, its `agent_runs`, the `queue`, the
+# `ticket_branch`, the ticket `files`, the `cleanup`, the `opener` (NightOpen) and the `end_report`
 FlowParts = collections.namedtuple(
     "FlowParts",
-    "say view tickets github folder stops runner queue shipper files cleanup opener end_report",
+    "say view tickets github folder stops agent_runs queue ticket_branch files cleanup opener end_report",
 )
 
 
 def night_runs(tries):
     """The most agent runs the night's own steps take with maxFixTries `tries`, once a night:
-    its review and its fix, then the fix's ship, with a FixBudget of its own like a ticket's:
+    its review and its fix, then taking the fix to merged, with a FixBudget of its own like a ticket's:
     twice `tries` CI fix or rebase runs (#295). Return (the count, the words for them)."""
     if not tries:
         return 2, "the night's review and its fix"
@@ -86,13 +86,12 @@ class Flow:
     try, re-run, merge) is made here. Steps and parts only report what they found."""
 
     def __init__(self, parts, of):
-        # each part a field of its own, so a reader sees where each one comes from
-        (self.say, self.view, self.tickets, self.github, self.folder, self.stops, self.runner) = (
-            parts[:7]
-        )
-        (self.queue, self.shipper, self.files, self.cleanup, self.opener, self.end_report) = parts[
-            7:
-        ]
+        # each part a field of its own, by name, so a reader sees where each one comes from
+        self.say, self.view, self.tickets = parts.say, parts.view, parts.tickets
+        self.github, self.folder, self.stops = parts.github, parts.folder, parts.stops
+        self.agent_runs, self.queue, self.files = parts.agent_runs, parts.queue, parts.files
+        self.ticket_branch, self.cleanup = parts.ticket_branch, parts.cleanup
+        self.opener, self.end_report = parts.opener, parts.end_report
         self.of = of  # the night's settings: a NightOf
         self.no_ci_wait = NO_CI_WAIT  # seconds a PR with no check waits before it stops (#262)
         self.budgets = {}  # worktree -> its FixBudget
@@ -110,7 +109,7 @@ class Flow:
         self.opener.preflight()
         snap = self.opener.open()
         self.opener.protection()
-        self.runner.clear_tmp()
+        self.agent_runs.clear_tmp()
         self.cleanup.retry_cut_off()
         self.opener.known_failures()
         # the pid tells a later report whether a ticket still `running` lost its night
@@ -130,14 +129,14 @@ class Flow:
         self.cleanup.clear_worktrees()
         self.cleanup.clear_labels(self.opener.snap)
         self.cleanup.person_commits()
-        self.runner.clear_tmp()
+        self.agent_runs.clear_tmp()
         self.end_report.branch_state(self.tickets)
         return self.end_report.write(self.tickets, self.stops)
 
     # -- one ticket --------------------------------------------------------------
     def ticket(self, issue):
         """One ticket, on its own thread: open it, the test writer (unless the ticket's tests
-        are off), the build, the ticket review and one fix try, then ship it and close its
+        are off), the build, the ticket review and one fix try, then take it to merged and close its
         issue. A problem anywhere raises a TicketStop, a failed setup a NightStop: the queue
         records the stop."""
         ticket, cfg, setup = self.open_ticket(issue)
@@ -162,7 +161,7 @@ class Flow:
             raise TicketStop(problem)
         changed = files.changed_tests(n, wt, built, tests, start)
         body = files.pr_body(n, wt, answer["message"], changed, partial)
-        pr, reason = self.ship(ticket, f"{issue['title']} (#{n})", body, tests, on_pr)
+        pr, reason = self.to_merged(ticket, f"{issue['title']} (#{n})", body, tests, on_pr)
         if reason:
             raise TicketStop(reason)
         self.close(n, pr, partial)
@@ -202,7 +201,7 @@ class Flow:
         self.view.doing("running setup")
         setup = self.of.cfg["setup"]
         code, output = process.run_command(
-            setup, wt, self.runner.env(wt, setup=True), stopping=self.stops.stopping
+            setup, wt, self.agent_runs.env(wt, setup=True), stopping=self.stops.stopping
         )
         if code is None:  # it may hang on this ticket only: the night goes on (#223)
             raise TicketStop(Reason("setup", f"setup `{setup}` {ran_over()}"))
@@ -227,7 +226,7 @@ class Flow:
         """The test writer commits failing acceptance tests from the ticket alone, before any
         code (HEAD at `start`). Return its own lines, which no later agent may change (#101)."""
         n, wt = ticket.number, ticket.worktree
-        _, problem = self.runner.run_step(steps.test_writer, ticket, cfg=cfg)
+        _, problem = self.agent_runs.run_step(steps.test_writer, ticket, cfg=cfg)
         if problem:  # a no-tests answer is one: its verify never believes it
             raise TicketStop(problem)
         files = changed_files(wt, start)
@@ -258,7 +257,7 @@ class Flow:
     def build(self, ticket, cfg, tests):
         """The build makes the tests pass, and may not touch the test writer's lines. Return
         (its answer, why the ticket is only partly done or "")."""
-        answer, problem = self.runner.run_step(steps.build, ticket, cfg=cfg, tests=tests)
+        answer, problem = self.agent_runs.run_step(steps.build, ticket, cfg=cfg, tests=tests)
         if problem:
             raise TicketStop(problem)
         partial = (answer.get("partial") or "").strip()
@@ -270,7 +269,7 @@ class Flow:
         """A fresh ticket review reads only this ticket's change, and answers the build's
         `partial` claim, if any. Its findings get one fix try (none with maxFixTries 0), then a
         second review of those findings. Return (a reason to stop the ticket: the findings that
-        still stand, or None to ship; why the ticket is partly done, as the script keeps it)."""
+        still stand, or None to take it to merged; why the ticket is partly done, as the script keeps it)."""
         n, wt = ticket.number, ticket.worktree
         claim = wt / handoff("partial")
         if partial:
@@ -305,7 +304,7 @@ class Flow:
         """One fix try of `findings`, the review's findings that point at real lines, then a
         second review of all it `found`: a dropped one is only left out of the fix's input
         (#320). Return a reason to stop the ticket (the findings that still stand), or None to
-        ship."""
+        take it to merged."""
         n, wt = ticket.number, ticket.worktree
         if not findings:  # nothing a fix could find: they stand as the review said them
             return Reason(
@@ -320,7 +319,7 @@ class Flow:
         )
         what = "ticket review findings"
         # the board shows "fix agent running (<what>)"
-        _, reason = self.runner.run_step(steps.review_fix, ticket, tests=tests, trying=what)
+        _, reason = self.agent_runs.run_step(steps.review_fix, ticket, tests=tests, trying=what)
         if reason:
             return Reason(reason.kind, f"{what}; {reason}. The review found: {numbered(found)}")
         # the second look checks every finding, the ones the fix never read too
@@ -354,7 +353,7 @@ class Flow:
             stale.write_text(found)
         elif stale.exists():
             stale.unlink()
-        answer, problem = self.runner.run_step(steps.ticket_review, ticket)
+        answer, problem = self.agent_runs.run_step(steps.ticket_review, ticket)
         if problem:
             raise TicketStop(problem)
         return answer
@@ -381,7 +380,7 @@ class Flow:
             self.folder.resolve_follow_ups(n)
 
     # -- a branch to merged: push, the CI wait, fixes ------------------------------
-    def ship(self, ticket, title, body, tests, on_pr):
+    def to_merged(self, ticket, title, body, tests, on_pr):
         """Take `ticket`'s branch (a Ticket with no PR yet) to merged: rebase it, push it, open
         its PR into the night branch, and the CI wait, which merges it once its checks pass.
         Up to maxFixTries CI fix runs while red, a rebase on conflict. Return (pr, None) once
@@ -389,13 +388,13 @@ class Flow:
         budget, own, conflict = self.budget(ticket.worktree), [], False
         while True:
             reason = self.rebase_for(ticket, tests, budget, conflict)
-            reason = reason or self.shipper.foreign_push(ticket.branch, ticket.pr, own)
+            reason = reason or self.ticket_branch.foreign_push(ticket.branch, ticket.pr, own)
             if reason:
                 return ticket.pr, reason
             ticket = self.push(ticket, title, body, own, on_pr)
             result = self.ci_wait(ticket, conflict, own)
             if isinstance(result, ci_wait.Merged):
-                self.shipper.merged(ticket)
+                self.ticket_branch.merged(ticket)
                 return ticket.pr, None
             reason = self.after_wait(ticket, result, tests, budget)
             if reason:
@@ -425,11 +424,11 @@ class Flow:
     def push(self, ticket, title, body, own, on_pr):
         """Push the branch, keeping its head in `own`, and open its PR the first time; return
         the Ticket with its PR."""
-        pushed = self.shipper.push(ticket)
+        pushed = self.ticket_branch.push(ticket)
         if pushed:
             own.append(pushed)
         if ticket.pr is None:
-            pr = self.shipper.open_pr(ticket, title, body)
+            pr = self.ticket_branch.open_pr(ticket, title, body)
             on_pr(pr)
             ticket = ticket._replace(pr=pr)
             self.say.log(f"{who(ticket.number)} PR {pr}")
@@ -474,12 +473,12 @@ class Flow:
         like a fix agent: a changed line of the test writer's stops at once. The script starts
         each rebase and hands its agent the conflicted files (#322). Return a reason to stop the
         ticket, or None once the branch sits on the night branch."""
-        conflicts = self.shipper.rebase_onto_night(ticket)
+        conflicts = self.ticket_branch.rebase_onto_night(ticket)
         budget, onto = self.budget(ticket.worktree), f"origin/{self.of.base}"
         while conflicts is not None:
             why = budget.take("rebase")
             if why:
-                self.shipper.abort_rebase(ticket)
+                self.ticket_branch.abort_rebase(ticket)
                 return Reason(
                     "rebase", f"could not rebase {ticket.branch} onto {self.of.base} {why}"
                 )
@@ -489,25 +488,25 @@ class Flow:
             )
             trying = f"{attempt}: conflict with {self.of.base}"
             facts = {"onto": onto, "conflicts": conflicts}
-            _, problem = self.runner.run_step(
+            _, problem = self.agent_runs.run_step(
                 steps.rebase, ticket, tests=tests, facts=facts, trying=trying
             )
             if problem:
                 return Reason(problem.kind, f"rebase conflict; {problem}")
-            if self.shipper.on_night_branch(ticket):
+            if self.ticket_branch.on_night_branch(ticket):
                 return None
-            conflicts = self.shipper.rebase_onto_night(ticket)
+            conflicts = self.ticket_branch.rebase_onto_night(ticket)
         return None
 
     def fix_ci(self, ticket, failed, tests, attempt):
         """CI is red after a re-run: one CI fix on `ticket`'s branch. Return a reason to stop
         the ticket, or None when there is a fix commit to push."""
-        log = self.shipper.failed_logs(failed)
+        log = self.ticket_branch.failed_logs(failed)
         what = f"CI red ({names(failed)})"
         self.say.note(f"#{ticket.number} {what}, fix try {attempt}", kind="ci")
         trying = f"{attempt}: {what}"  # the board: "fix agent running (...)"
         facts = {"checks": names(failed), "log": log}
-        _, problem = self.runner.run_step(
+        _, problem = self.agent_runs.run_step(
             steps.ci_fix, ticket, tests=tests, facts=facts, trying=trying
         )
         return Reason(problem.kind, f"{what}; {problem}") if problem else None
@@ -536,7 +535,7 @@ class Flow:
         """Review the whole night branch while the owner sleeps, then fix what it found; the
         report shows both in the morning. Neither stopping loses the night's report."""
         with self.view.owner("night"):
-            self.runner.open_tmp("night")
+            self.agent_runs.open_tmp("night")
             merged = self.tickets.numbers("merged")
             self.view.doing("setting up the review")
             wt = self.open_night_worktree()
@@ -560,7 +559,7 @@ class Flow:
                 self.say.log(f"review failed: {e}", kind="review-run")
             finally:
                 worktrees.close_worktree(wt, self.folder.worktrees)
-                self.runner.close_tmp("night")
+                self.agent_runs.close_tmp("night")
 
     def review_stop(self, e, note):
         """The night's review stopped on `e`: its review.md, led by `note`, says why."""
@@ -605,7 +604,7 @@ class Flow:
         led by `note`. Return its findings that hold."""
         ticket = Ticket("night", wt, None, None)
         facts = {"date": self.of.date}
-        answer, problem = self.runner.run_step(steps.night_review, ticket, facts=facts)
+        answer, problem = self.agent_runs.run_step(steps.night_review, ticket, facts=facts)
         findings, covered = proved(answer) if problem is None else ([], "")
         if problem is None:
             self.folder.write_review(note + answer["message"] + covered)
@@ -616,7 +615,7 @@ class Flow:
 
     def fix_review(self, wt, findings, setup_error=None):
         """One night fix of what it safely can of the review's findings, on a branch from the
-        night branch that ships like a ticket. fix.json says which findings were fixed and which
+        night branch, taken to merged like a ticket's. fix.json says which findings were fixed and which
         are left. The review already ran `setup` in `wt`; if it failed (`setup_error`), the fix
         stops before it starts."""
         fix = {"findings": findings, "status": "running", "left": {}}
@@ -629,9 +628,8 @@ class Flow:
         try:
             reason = setup_error or self.fix_findings(wt, findings, save)
         except Exception as e:  # a failed fix must not lose the night's report
-            reason = self.night_stop_of(
-                e
-            )  # e.g. the fix agent hit maxBudgetUsd: only the fix stops
+            # e.g. the fix agent hit maxBudgetUsd: only the fix stops
+            reason = self.night_stop_of(e)
         if reason == BY_YOU:  # untagged, no kind: Ctrl+C is the owner's, not a gap
             save(status="stopped", reason=BY_YOU)
             self.say.log(f"review fix {BY_YOU}")
@@ -644,7 +642,7 @@ class Flow:
             self.say.events.fix_merged()
 
     def fix_findings(self, wt, findings, save):
-        """The night fix on a new branch in `wt`, then its ship. Return a reason the fix
+        """The night fix on a new branch in `wt`, then taken to merged. Return a reason the fix
         stopped, or None once its PR merged."""
         branch = f"review-fix/{self.of.date}-{datetime.datetime.now():%H%M%S}"
         # the night review's tidy already undid what its test run rewrote
@@ -656,7 +654,9 @@ class Flow:
             self.files.protected_tests(wt, tests)
         facts = {"date": self.of.date, "base": self.of.base, "findings": findings}
         ticket = Ticket("night", wt, branch, None, f"night-start-{self.of.date}")
-        answer, problem = self.runner.run_step(steps.night_fix, ticket, tests=tests, facts=facts)
+        answer, problem = self.agent_runs.run_step(
+            steps.night_fix, ticket, tests=tests, facts=facts
+        )
         if answer.get("status") == "done":
             save(left={str(x["finding"]): x["why"] for x in answer["left"]})
         if problem:
@@ -664,7 +664,7 @@ class Flow:
         # "fixed" only where the script sees a change for the finding (#136)
         checked = steps.night_fix.fixed(ticket, before, answer, findings)
         save(verified=checked)
-        _, reason = self.ship(
+        _, reason = self.to_merged(
             ticket,
             f"Fixes from the review of {self.of.base}",
             fix_body(self.of.base, findings, answer, checked),

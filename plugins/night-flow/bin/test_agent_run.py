@@ -18,7 +18,7 @@ from fakes import (
     CRASH,
     DONE_OUT,
     FakeLaunch,
-    agent_runner,
+    agent_runs_night,
     claude_out,
     issue,
     limited,
@@ -33,7 +33,7 @@ class AgentRun(unittest.TestCase):
     """#144, #183: the budget, usage-limit and retry rules of one agent run."""
 
     def setUp(self):
-        self.n = agent_runner()
+        self.n = agent_runs_night()
         self.wt = Path(tempfile.mkdtemp())
         self.clock, self.paused = [T0], []
 
@@ -52,8 +52,8 @@ class AgentRun(unittest.TestCase):
             self.addCleanup(p.stop)
 
     def ask(self, *answers, kind="build", **kw):
-        self.launch = self.n.runner.launch = FakeLaunch(*answers)
-        return self.n.runner.ask(nf.Ticket(1, self.wt, None, None), "x", kind, **kw)
+        self.launch = self.n.agent_runs.launch = FakeLaunch(*answers)
+        return self.n.agent_runs.ask(nf.Ticket(1, self.wt, None, None), "x", kind, **kw)
 
     def test_an_answer_comes_back_from_the_command_the_night_s_settings_make(self):
         out = self.ask(claude_out(DONE_OUT), schema=nf.REVIEW_SCHEMA)
@@ -102,7 +102,7 @@ class AgentRun(unittest.TestCase):
             self.ask(claude_out(limited(FIVE)), claude_out(DONE_OUT))["status"], "done"
         )
         self.assertEqual(len(self.launch.calls), 2)
-        self.assertEqual(self.n.runner.paused_until, datetime.datetime.fromtimestamp(FIVE))
+        self.assertEqual(self.n.agent_runs.paused_until, datetime.datetime.fromtimestamp(FIVE))
         self.assertGreaterEqual(self.clock[0], datetime.datetime.fromtimestamp(FIVE))
 
     def test_a_usage_limit_that_never_lifts_stops_the_night(self):
@@ -156,7 +156,7 @@ print(json.dumps({"structured_output": {"status": "done", "message": "ok"}}))
 """
 
     def setUp(self):
-        self.n = agent_runner(view=nf.View(live=False))
+        self.n = agent_runs_night(view=nf.View(live=False))
         self.lines = self.n.lines
         self.pids = Path(tempfile.mkdtemp())
         env = mock.patch.dict(os.environ, {"PIDS": str(self.pids)})
@@ -165,7 +165,7 @@ print(json.dumps({"structured_output": {"status": "done", "message": "ok"}}))
 
     def launch(self, n, code, wt=None):
         cmd = nf.AgentCommand([sys.executable, "-c", code], n, "build")
-        return self.n.runner.launch(cmd, wt or Path(tempfile.mkdtemp()))
+        return self.n.agent_runs.launch(cmd, wt or Path(tempfile.mkdtemp()))
 
     def kids(self):
         return [int(p) for p in (self.pids / "pids").read_text().split()]
@@ -179,16 +179,16 @@ print(json.dumps({"structured_output": {"status": "done", "message": "ok"}}))
         return False
 
     def test_a_run_leaves_no_process_and_the_ticket_no_temp_folder(self):
-        self.n.runner.open_tmp(3)
-        tmp = self.n.runner.tmp(3)
+        self.n.agent_runs.open_tmp(3)
+        tmp = self.n.agent_runs.tmp(3)
         r = self.launch(3, self.AGENT)
         self.assertEqual(r.code, 0, r.stderr)
         self.assertEqual(json.loads(r.stdout)["structured_output"]["status"], "done")
         self.assertEqual((tmp / "copy-of-data.txt").read_text(), "private")  # its TMPDIR
         self.assertTrue(all(self.gone(p) for p in self.kids()), self.kids())
         self.assertIn("#3 build run left 2 process(es) running: stopped them", self.lines)
-        self.assertEqual(self.n.runner.launch.agents, {})
-        self.n.runner.close_tmp(3)
+        self.assertEqual(self.n.agent_runs.launch.agents, {})
+        self.n.agent_runs.close_tmp(3)
         self.assertFalse(tmp.exists())
         self.assertEqual(self.n.tickets.data["3"]["tmp"], "removed")
 
@@ -208,27 +208,27 @@ print(json.dumps({"structured_output": {"status": "done", "message": "ok"}}))
             raise nf.TicketStop("gate `lint` failed")
 
         stops = mock.Mock()
-        stops.skip = lambda n, reason, *a: self.n.tickets.stopped(n, reason)
+        stops.stop_ticket = lambda n, reason, *a: self.n.tickets.stopped(n, reason)
         stops.stopping.return_value = False
-        queue_of = nf.QueueOf(self.n.runner, 1, threading.Lock())
+        queue_of = nf.QueueOf(self.n.agent_runs, 1, threading.Lock())
         queue = nf.Queue(self.n.say, self.n.view, self.n.tickets, None, stops, queue_of)
         queue.work(issue(4), build_ticket)
         self.assertEqual(self.n.tickets.data["4"]["status"], "stopped")
         self.assertEqual(self.n.tickets.data["4"]["tmp"], "removed")
-        self.assertFalse(self.n.runner.tmp(4).exists())
+        self.assertFalse(self.n.agent_runs.tmp(4).exists())
         self.assertTrue(all(self.gone(p) for p in self.kids()))
 
     def test_a_resumed_night_removes_what_a_cut_off_start_left(self):
-        left = self.n.runner.tmp(5)
+        left = self.n.agent_runs.tmp(5)
         left.mkdir(parents=True)
-        mark = {nf.RUN_MARK: f"{self.n.runner.mark(5)}build-1"}
+        mark = {nf.RUN_MARK: f"{self.n.agent_runs.mark(5)}build-1"}
         sleeper = subprocess.Popen(
             [sys.executable, "-c", "import time; time.sleep(60)"],
             env={**os.environ, **mark},
             start_new_session=True,
         )
         self.addCleanup(sleeper.kill)
-        self.n.runner.clear_tmp()
+        self.n.agent_runs.clear_tmp()
         self.assertFalse(left.exists())
         self.assertTrue(self.gone(sleeper.pid))
         self.assertIn(
@@ -238,7 +238,7 @@ print(json.dumps({"structured_output": {"status": "done", "message": "ok"}}))
     def test_an_agent_run_gets_no_port_variable(self):
         # #263: agents start no servers, so no ticket gets a port of its own
         wt = Path(tempfile.mkdtemp())
-        self.n.runner.open_tmp(1)
+        self.n.agent_runs.open_tmp(1)
         code = (
             "import os; open('env.txt', 'w')"
             ".write(' '.join(k for k in os.environ if k.split('_')[-1] == 'PORT'))"
@@ -247,14 +247,14 @@ print(json.dumps({"structured_output": {"status": "done", "message": "ok"}}))
             os.environ.pop("PORT", None)
             self.launch(1, code, wt)
         self.assertEqual((wt / "env.txt").read_text(), "")
-        self.assertEqual(self.n.runner.env(wt)["CI"], "1")
-        self.assertNotIn("PORT", self.n.runner.env(wt, setup=True))
+        self.assertEqual(self.n.agent_runs.env(wt)["CI"], "1")
+        self.assertNotIn("PORT", self.n.agent_runs.env(wt, setup=True))
 
     def test_no_agent_starts_after_ctrl_c(self):
         self.n.stopping = True  # Ctrl+C
         with self.assertRaises(nf.Stopped):
             self.launch(1, "print(1)")
-        self.assertEqual(self.n.runner.launch.agents, {})
+        self.assertEqual(self.n.agent_runs.launch.agents, {})
 
 
 if __name__ == "__main__":

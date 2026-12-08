@@ -1,4 +1,4 @@
-"""The shared runner: one agent run for a step, in a real repo, with a fake agent that edits
+"""run_step: one agent run for a step, in a real repo, with a fake agent that edits
 the repo the way the step's agent would."""
 
 import tempfile
@@ -9,7 +9,7 @@ from pathlib import Path
 from fakes import commit, git, identity, nf
 
 
-class SharedRunner(unittest.TestCase):
+class SharedChecks(unittest.TestCase):
     def setUp(self):
         identity(self)
         self.wt = Path(tempfile.mkdtemp())

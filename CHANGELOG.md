@@ -2,6 +2,14 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.9.20
+
+Structure only: same log lines, board lines, stop texts, files on disk and exit codes.
+
+- The code uses the glossary's words: the agent runs are `AgentRuns` (was `AgentRunner`), a ticket's branch is `TicketBranch` in `ticket_branch.py` (was `Shipper` in `night_ship.py`), and the flow's `to_merged()` (was `ship()`) takes a branch to merged. GLOSSARY.md adds **Ticket branch**. The consistency check's known hits are gone, so it enforces these words from now on (#351).
+- Each module has one job: follow-ups move to `follow_ups.py` and a step's brief with the rules every agent shares to `brief.py` (both out of `agent_step.py`); night.log's writers and readers move to `night_log.py`, and the night read back for the report to `tonight.py` (both out of `night_folder.py`).
+- Smaller cleanups: `NightStops.stop_ticket()` (was `skip()`), the board asks `AgentRuns.running()`, `Flow` takes its parts by name, the night folder's readers take a `folder`, and `HISTORY` has one meaning (`view.DONE_SHOWN`, `stale_docs.CHANGELOG`).
+
 ## 0.9.19
 
 Fixes from a review of 0.9.3–0.9.17.

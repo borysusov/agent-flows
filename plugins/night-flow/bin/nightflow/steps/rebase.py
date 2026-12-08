@@ -1,7 +1,7 @@
 """The rebase step: resolve the conflicts of one branch's rebase onto the night branch."""
 
 from .. import process
-from ..agent_step import Brief
+from ..brief import Brief
 from ..core import STATUS_SCHEMA
 from ..stops import Reason
 
@@ -37,7 +37,7 @@ def tidy(ticket):
 def verify(ticket, before, answer):
     """The facts behind the rebase agent's answer: every commit of the branch at `before` is
     still on it, by subject (#320). Whether the branch now sits on the night branch decides
-    another try, in the ship code."""
+    another try, in the flow's rebase."""
     wt = ticket.worktree
     now = set(subjects(wt, f"{before}..HEAD"))
     dropped = [s for s in subjects(wt, f"HEAD..{before}") if s not in now]

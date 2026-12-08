@@ -1,5 +1,5 @@
 """The night review step's verify: given the night branch's worktree, the state before and an
-answer, the problem it reports, or none; and its work through the shared runner."""
+answer, the problem it reports, or none; and its work through run_step."""
 
 import tempfile
 import unittest

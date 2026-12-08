@@ -6,7 +6,7 @@ from . import process
 
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{3,}")  # a word-like token of 4+ characters
 DOCS = ("*.md", "*.mdx", "*.markdown")
-HISTORY = re.compile(r"(^|/)CHANGELOG[^/]*$", re.I)  # a removed name there is history
+CHANGELOG = re.compile(r"(^|/)CHANGELOG[^/]*$", re.I)  # a removed name there is history
 MAX_HITS = 20  # few, so a big removal doesn't flood the review
 
 
@@ -47,7 +47,7 @@ def stale_docs(wt, diff):
     for line in grep(wt, names, DOCS, "-n"):
         path, num, text = line.split(":", 2)
         found = sorted(set(NAME.findall(text)) & names)
-        if found and not HISTORY.search(path):
+        if found and not CHANGELOG.search(path):
             named = ", ".join(f"`{f}`" for f in found)
             hits.append(f"- {path}:{num} names {named}: {text.strip()[:200]}\n")
     if not hits:

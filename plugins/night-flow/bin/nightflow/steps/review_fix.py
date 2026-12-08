@@ -1,6 +1,7 @@
 """The review fix step: fix the ticket review's findings on one ticket's branch."""
 
-from ..agent_step import Brief, keeps_tests, untouched
+from ..agent_step import keeps_tests, untouched
+from ..brief import Brief
 from ..core import STATUS_SCHEMA, handoff
 
 RUN = "fix"  # names its run: its run file, its board line, its model

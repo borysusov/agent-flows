@@ -1,4 +1,4 @@
-"""The live board: what each ticket is doing now, drawn on the terminal and written to night.log."""
+"""The board's heartbeat: when the board is redrawn and written to night.log (view.py draws it)."""
 
 import collections
 import shutil
@@ -9,9 +9,9 @@ from .settings import settings_short
 from .view import board_rows
 
 # what the board reads: the night's `lock`, its ticket records (`tickets`), its `queue` (the
-# tickets in flight), the agent `runner` (the agents running), its `stops`, and `opener` (the
+# tickets in flight), its `agent_runs` (the agents running), its `stops`, and `opener` (the
 # queue as the night started, once open)
-BoardOf = collections.namedtuple("BoardOf", "lock tickets queue runner stops opener")
+BoardOf = collections.namedtuple("BoardOf", "lock tickets queue agent_runs stops opener")
 
 
 class Board:
@@ -28,7 +28,7 @@ class Board:
         last = process.clock()
         while not done.wait(VIEW_EVERY if live else HEARTBEAT):
             with self.parts.lock:
-                agents = list(self.parts.runner.launch.agents.values())
+                agents = self.parts.agent_runs.running()
             lines = self.view.lines(agents)
             if live:
                 self.view.draw(self.screen())
@@ -43,7 +43,7 @@ class Board:
         p, of = self.parts, self.of
         with p.lock:
             results = {k: dict(v) for k, v in p.tickets.data.items()}
-            running, agents = set(p.queue.running), list(p.runner.launch.agents.values())
+            running, agents = set(p.queue.running), p.agent_runs.running()
             stops = list(p.stops.reasons)
         settings = settings_short(of.cfg, of.sources)
         head = (of.repo, of.date, of.cap, of.cfg["model"], settings)

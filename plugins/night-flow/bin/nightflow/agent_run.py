@@ -13,7 +13,7 @@ import time
 
 from . import process
 from .agent_processes import RUN_MARK, stop_agent, stop_marked
-from .agent_step import give_follow_ups, keep_follow_ups, run_step
+from .agent_step import run_step
 from .core import (
     MONTHS,
     NO_CREDIT,
@@ -24,6 +24,7 @@ from .core import (
     USAGE_MARGIN,
     USAGE_WAITS,
 )
+from .follow_ups import give_follow_ups, keep_follow_ups
 from .preflight import claude_signed_in
 from .process import too_late
 from .stops import NightStop, Reason, Stopped, TicketStop
@@ -45,7 +46,7 @@ Ran = collections.namedtuple("Ran", "stdout stderr code wall_ms", defaults=(0,))
 # what the agent runs read besides their parts: `cfg`, the night's settings (a ticket's own may
 # replace them); the night's `lock`; `stopping()`, whether Ctrl+C is stopping the night; and
 # `mark`, the RUN_MARK prefix of this night's runs (mark_of())
-RunnerOf = collections.namedtuple("RunnerOf", "cfg lock stopping mark")
+AgentRunsOf = collections.namedtuple("AgentRunsOf", "cfg lock stopping mark")
 
 AGENT_RETRY = 60  # seconds before a failed claude -p runs once more: a network blip passes (#183)
 
@@ -65,7 +66,7 @@ def agent_cmd(cfg, prompt, kind, wt, schema=STATUS_SCHEMA):
         "Bash(gh pr merge:*)",
         "Bash(gh issue:*)",
         "Bash(gh api:*)",
-        # repo settings only, not the runner's own skills, hooks and MCP servers. Not --bare: it would
+        # repo settings only, not the machine owner's own skills, hooks and MCP servers. Not --bare: it would
         # also skip night-flow's guard hook, which --plugin-dir loads.
         "--setting-sources",
         "project",
@@ -140,22 +141,21 @@ def usage_reset(data, at):
         return None
 
 
-class AgentRunner:
+class AgentRuns:
     """A night's agent runs: each one's command, its answer, the usage-limit waits, the
     retries, and its run file. `launch(cmd, wt)` runs one AgentCommand in the worktree `wt`
     and returns a Ran: the real one is ClaudeLaunch, the tests' a FakeLaunch."""
 
     def __init__(self, say, view, folder, tickets, of, launch=None):
         self.say, self.view, self.folder, self.tickets = say, view, folder, tickets
-        self.of = of  # a RunnerOf: the night's settings, lock, Ctrl+C check and run mark
+        self.of = of  # a AgentRunsOf: the night's settings, lock, Ctrl+C check and run mark
         self.launch = launch or ClaudeLaunch(say, folder, of)
         self.paused_until = None  # a usage limit's reset: no new ticket starts before it
 
     def run_step(self, step, ticket, cfg=None, trying=None, **kw):
-        """One agent run for `step` on `ticket` (a Ticket) through the shared runner (see
-        run_step()), on `cfg` (the ticket's settings, else the night's); `trying` names a fix
-        or rebase try on the board. Return Outcome. The follow-ups in its answer are kept for
-        the report (#118)."""
+        """One agent run for `step` on `ticket` (a Ticket) through run_step(), on `cfg` (the
+        ticket's settings, else the night's); `trying` names a fix or rebase try on the board.
+        Return Outcome. The follow-ups in its answer are kept for the report (#118)."""
         folder, lock = self.folder, self.of.lock
         give_follow_ups(folder, lock, ticket.worktree)
         ask = functools.partial(self.ask, cfg=cfg, trying=trying)
@@ -245,7 +245,7 @@ class AgentRunner:
         """claude -p failed with `error`: pause before the one more run, or, failed `before`
         too, stop the ticket; signed out, the night."""
         if not before:
-            self.say.events.note(
+            self.say.log(
                 f"#{n} {kind} run failed, running it again in {AGENT_RETRY}s: {cut(error, 200)}",
                 kind="agent-error",
             )
@@ -286,6 +286,11 @@ class AgentRunner:
         """A usage limit hasn't reset yet."""
         with self.of.lock:
             return self.paused_until is not None and process.now() < self.paused_until
+
+    def running(self):
+        """The Agent of each claude -p running now, for the board and for Ctrl+C. The caller
+        holds the night's lock."""
+        return list(self.launch.agents.values())
 
     def env(self, wt, setup=False):
         """What a command or agent run in the worktree `wt` runs with (see agent_env())."""
@@ -348,7 +353,7 @@ class ClaudeLaunch:
 
     def __init__(self, say, folder, of):
         self.say, self.folder = say, folder
-        self.of = of  # a RunnerOf: the night's lock, Ctrl+C check and run mark
+        self.of = of  # a AgentRunsOf: the night's lock, Ctrl+C check and run mark
         self.agents = {}  # pid -> Agent of each running claude -p
 
     def __call__(self, cmd, wt):

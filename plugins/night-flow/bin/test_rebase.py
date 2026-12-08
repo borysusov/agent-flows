@@ -1,5 +1,5 @@
 """The rebase step's verify: given a branch's worktree, the state before and an answer, the
-problem it reports, or none; and its work through the shared runner."""
+problem it reports, or none; and its work through run_step."""
 
 import subprocess
 import tempfile

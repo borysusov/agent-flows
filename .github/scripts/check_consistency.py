@@ -27,19 +27,7 @@ NIGHTFLOW = f"{PLUGIN}/bin/nightflow"
 
 # Hits on main that wait on other work: {(path, word or name): (how many lines hit, issue)}.
 # More hits than that fail (a new one came in); fewer fail too, so the count only goes down.
-KNOWN = {
-    (f"{NIGHTFLOW}/agent_run.py", "Runner"): (6, "#351"),
-    (f"{NIGHTFLOW}/agent_step.py", "Runner"): (2, "#351"),
-    (f"{NIGHTFLOW}/board.py", "Runner"): (4, "#351"),
-    (f"{NIGHTFLOW}/flow.py", "Runner"): (16, "#351"),
-    (f"{NIGHTFLOW}/flow.py", "Shipper"): (12, "#351"),
-    (f"{NIGHTFLOW}/night.py", "Runner"): (9, "#351"),
-    (f"{NIGHTFLOW}/night.py", "Shipper"): (5, "#351"),
-    (f"{NIGHTFLOW}/night_queue.py", "Runner"): (9, "#351"),
-    (f"{NIGHTFLOW}/night_ship.py", "Shipper"): (1, "#351"),
-    (f"{NIGHTFLOW}/process.py", "Runner"): (1, "#351"),
-    (f"{NIGHTFLOW}/view.py", "HISTORY"): (1, "#351"),
-}
+KNOWN = {}
 
 
 # -- avoid-word ------------------------------------------------------------------------------
@@ -151,6 +139,7 @@ REMOVED = {
     "agents": False,
     "night_agents": True,
     "patch_all": True,
+    "night_ship": True,
 }
 
 

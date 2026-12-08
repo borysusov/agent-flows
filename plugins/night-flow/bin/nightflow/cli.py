@@ -33,7 +33,7 @@ from .core import CAP, PLUGIN
 from .flow import night_runs, ticket_runs
 from .github import GitHub, merge_methods, ruleset_checks
 from .night import Night, NightStart
-from .night_folder import NightFolder, read_night
+from .night_folder import NightFolder
 from .nights import (
     clean_night,
     drop_old_nights,
@@ -56,6 +56,7 @@ from .settings import (
 )
 from .stops import Stopped
 from .tickets import Tickets
+from .tonight import read_night
 
 # what a night reads of its repo, in one `gh repo view`: its name and the merge methods it allows
 REPO_FIELDS = (

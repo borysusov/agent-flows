@@ -58,21 +58,23 @@ class TicketEnds(unittest.TestCase):
 
     def test_a_ticket_stop_stops_the_ticket_only(self):
         n = self.end(nf.TicketStop(nf.Reason("budget", "build agent run hit maxBudgetUsd ($5)")))
-        n.skip.assert_called_once_with(7, "build agent run hit maxBudgetUsd ($5)")
-        self.assertEqual(n.skip.call_args.args[1].kind, "budget")
+        n.stop_ticket.assert_called_once_with(7, "build agent run hit maxBudgetUsd ($5)")
+        self.assertEqual(n.stop_ticket.call_args.args[1].kind, "budget")
         n.stop_night.assert_not_called()
 
     def test_a_network_error_stops_the_ticket_only(self):
         # #237: it outlasted its tries
         n = self.end(nf.NetworkError("gh pr view 9 failed: connection reset"))
-        n.skip.assert_called_once_with(7, "network error: gh pr view 9 failed: connection reset")
+        n.stop_ticket.assert_called_once_with(
+            7, "network error: gh pr view 9 failed: connection reset"
+        )
         n.stop_night.assert_not_called()
 
     def test_a_night_stop_stops_the_night_on_this_ticket(self):
         n = self.end(nf.NightStop(nf.Reason("setup", "#7 setup failed: npm ERR!")))
         n.stop_night.assert_called_once_with("#7 setup failed: npm ERR!", 7)
         self.assertEqual(n.stop_night.call_args.args[0].kind, "setup")
-        n.skip.assert_not_called()
+        n.stop_ticket.assert_not_called()
 
     def test_a_surprise_stops_the_night_and_names_its_ticket(self):
         n = self.end(KeyError("boom"))
@@ -82,7 +84,7 @@ class TicketEnds(unittest.TestCase):
     def test_after_ctrl_c_an_ending_is_its_echo_not_a_stop(self):
         for e in (nf.TicketStop("x"), nf.NightStop("x"), KeyError("boom")):
             n = self.end(e, stopping=True)
-            n.skip.assert_not_called()
+            n.stop_ticket.assert_not_called()
             n.stop_night.assert_not_called()
 
     def test_a_ticket_stop_after_ctrl_c_leaves_the_ticket_stopped_by_you(self):
@@ -103,9 +105,9 @@ class TicketEnds(unittest.TestCase):
         # flow's own stops (a review's findings, a PR not merged) travel as TicketStop
         n = queue_night([])
         n.flow.ticket = mock.Mock(side_effect=nf.TicketStop(nf.Reason("review", "findings")))
-        n.stops.skip, n.stops.stop_night = mock.Mock(), mock.Mock()
+        n.stops.stop_ticket, n.stops.stop_night = mock.Mock(), mock.Mock()
         n.queue.work(issue(7), n.flow.ticket)
-        n.stops.skip.assert_called_once_with(7, "findings")
+        n.stops.stop_ticket.assert_called_once_with(7, "findings")
 
 
 class Recorded(unittest.TestCase):
@@ -114,7 +116,7 @@ class Recorded(unittest.TestCase):
     def test_a_stop_and_its_log_line_carry_the_kind(self):
         state = night_state({"1": {"title": "a", "status": "running"}})
         reason = nf.Reason("slow-ci", "timed out after 60 min waiting for CI on x")
-        night_stops(state).skip(1, reason)
+        night_stops(state).stop_ticket(1, reason)
         saved = json.loads((state / "results.json").read_text())["1"]
         self.assertEqual((saved["status"], saved["kind"]), ("stopped", "slow-ci"))
         line = (state / "night.log").read_text()
@@ -135,7 +137,7 @@ class Recorded(unittest.TestCase):
 
     def test_a_plain_text_stop_files_under_stop_instead_of_raising(self):
         state = night_state({"1": {"title": "a", "status": "running"}})
-        night_stops(state).skip(1, "no PR")
+        night_stops(state).stop_ticket(1, "no PR")
         night_stops(state).stop_night("claude -p is gone")
         saved = json.loads((state / "results.json").read_text())
         self.assertEqual((saved["1"]["reason"], saved["1"]["kind"]), ("no PR", "stop"))

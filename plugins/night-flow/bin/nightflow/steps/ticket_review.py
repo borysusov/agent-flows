@@ -3,7 +3,8 @@
 import re
 
 from .. import process
-from ..agent_step import Brief, undo_rewrites
+from ..agent_step import undo_rewrites
+from ..brief import Brief
 from ..core import REVIEW_SCHEMA
 from ..stops import Reason
 from ..worktrees import head

@@ -68,9 +68,9 @@ def night(continued=None, **kw):
     return nf.Night(parts(**kw), continued)
 
 
-def agent_runner(launch=None, view=None):
-    """An AgentRunner built on its own: a new night folder, empty ticket records, `view` (else
-    a mock) and `launch` (else the real claude -p). A namespace of the runner, its `tickets`,
+def agent_runs_night(launch=None, view=None):
+    """An AgentRuns built on its own: a new night folder, empty ticket records, `view` (else
+    a mock) and `launch` (else the real claude -p). A namespace of the agent_runs, its `tickets`,
     `folder` and `view`, its log lines (`lines`) and `stopping` (set it for Ctrl+C)."""
     folder = nf.NightFolder(Path(tempfile.mkdtemp()) / "2026-12-06")
     folder.runs.mkdir(parents=True)
@@ -79,8 +79,10 @@ def agent_runner(launch=None, view=None):
     k.tickets, k.stopping = nf.Tickets({}, folder.results, lock), False
     k.say = nf.Say(k.view, folder, lock)
     k.say.log = lambda msg, terminal=True, kind=None: k.lines.append(msg)
-    of = nf.RunnerOf(dict(nf.DEFAULTS), lock, lambda: k.stopping, nf.mark_of("o/app", "2026-12-06"))
-    k.runner = nf.AgentRunner(k.say, k.view, folder, k.tickets, of, launch)
+    of = nf.AgentRunsOf(
+        dict(nf.DEFAULTS), lock, lambda: k.stopping, nf.mark_of("o/app", "2026-12-06")
+    )
+    k.agent_runs = nf.AgentRuns(k.say, k.view, folder, k.tickets, of, launch)
     return k
 
 
@@ -233,14 +235,14 @@ def merged_now(n, number, **fields):
 
 
 def agent_night(tickets=(1,), **kw):
-    """A queue_night whose tickets each run one build agent through the night's runner, then
+    """A queue_night whose tickets each run one build agent through the night's agent_runs, then
     merge; its log lines go to n.lines. `kw`: as queue_night() takes them."""
     n = queue_night(list(tickets), **kw)
     logged(n)
     n.wt = Path(tempfile.mkdtemp())
 
     def build_ticket(i):
-        n.runner.ask(nf.Ticket(i["number"], n.wt, None, None), "x", "build")
+        n.agent_runs.ask(nf.Ticket(i["number"], n.wt, None, None), "x", "build")
         merged_now(n, i["number"])
 
     n.flow.ticket = build_ticket
@@ -265,10 +267,10 @@ def night_stops(state, github=None):
 
 
 def stopped_on(reason, title="a"):
-    """Stop ticket #1 with `reason` through the night's own skip(), in a fresh state folder,
+    """Stop ticket #1 with `reason` through the night's own stop_ticket(), in a fresh state folder,
     and return the morning report."""
     state = night_state({"1": {"title": title, "status": "running"}})
-    night_stops(state).skip(1, reason)
+    night_stops(state).stop_ticket(1, reason)
     return nf.render_report(state)
 
 
@@ -498,5 +500,5 @@ class FakeLaunch:
 def fake_agents(n, *answers):
     """Night parts `n`'s agents run on a FakeLaunch of `answers` (see there), their run files in
     its night folder; return the launch."""
-    n.runner.launch = FakeLaunch(*answers)
-    return n.runner.launch
+    n.agent_runs.launch = FakeLaunch(*answers)
+    return n.agent_runs.launch
