@@ -16,7 +16,6 @@ from .kinds import Reason
 from .preflight import ALREADY_FAILING
 from .process import run
 from .protected_lines import TEST_PATH
-from .worktrees import exclude_night_folder, open_worktree
 
 
 class TicketFiles:
@@ -91,7 +90,7 @@ class TicketFiles:
 
     def changed_tests(self, n, wt, since, protected, start=None):
         """Existing tests this ticket changed: those the test writer extended (`start..since`,
-        #253) and those the builder changed since `since` (none of the test writer's lines:
+        #253) and those the build changed since `since` (none of the test writer's lines:
         broken() checked). Recorded for the report, written for the ticket review, and
         returned for the PR body. A test file is one the test writer wrote in, or one whose
         path says so."""
@@ -123,13 +122,9 @@ class TicketFiles:
             note.unlink()
         return files
 
-    def night_worktree(self, merged):
-        """The night review's worktree, the night branch detached, with the handoff files it
-        reads: the `merged` tickets, the failures before tonight and the first spec. Return it."""
-        run("git", "fetch", "origin", "--tags", self.night.base)
-        exclude_night_folder()  # `review` on a clone where `start` never ran
-        wt = self.night.state / "wt" / "review"
-        open_worktree(wt, self.night.state / "wt", "--detach", f"origin/{self.night.base}")
+    def night_review(self, wt, merged):
+        """The handoff files the night review reads in its worktree `wt`: the `merged`
+        tickets, the failures before tonight and the first spec."""
         (wt / ".night-flow").mkdir(exist_ok=True)
         tickets = [
             self.night.github.json("issue", "view", k, "--json", TICKET_FIELDS)
@@ -141,4 +136,3 @@ class TicketFiles:
         # a night that spans specs is rare, and the review reads every ticket anyway
         for spec in sorted({parent_number(t) for t in tickets} - {None})[:1]:
             self.write_spec(wt, spec)
-        return wt

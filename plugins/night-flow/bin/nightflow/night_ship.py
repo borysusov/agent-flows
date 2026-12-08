@@ -6,7 +6,7 @@ from .issues import body_hash
 from .kinds import Reason
 from .process import clock, pause, run, try_run
 from .shipping import foreign
-from .text import clip, names, pr_number, run_ids, who
+from .text import clip, names, pr_number, run_ids
 from .worktrees import close_worktree
 
 
@@ -52,7 +52,7 @@ class Shipper:
 
     def open_pr(self, ticket, title, body):
         """Open `ticket`'s PR into the night branch; return its URL."""
-        pr = self.night.github.gh(
+        return self.night.github.gh(
             "pr",
             "create",
             "--base",
@@ -65,8 +65,6 @@ class Shipper:
             self.night.signed(body),
             retry=False,
         )
-        self.night.log(f"{who(ticket.number)} PR {pr}")
-        return pr
 
     def merged(self, ticket):
         """`ticket`'s PR merged: its worktree and its local branch go."""

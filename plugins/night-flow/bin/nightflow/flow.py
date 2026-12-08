@@ -20,7 +20,16 @@ from .stale_docs import stale_docs
 from .text import cut, names, who
 from .tickets import BY_YOU
 from .view import TAGS
-from .worktrees import close_worktree, copy_env_files, head, open_worktree, repo_top
+from .worktrees import (
+    close_worktree,
+    copy_env_files,
+    exclude_night_folder,
+    head,
+    open_worktree,
+    repo_top,
+)
+
+__all__ = ["Flow"]  # Stop and go_on are this module's own
 
 
 class Stop(Exception):
@@ -313,6 +322,7 @@ class Flow:
             pr = self.night.shipper.open_pr(ticket, title, body)
             on_pr(pr)
             ticket = ticket._replace(pr=pr)
+            self.night.log(f"{who(ticket.number)} PR {pr}")
         return ticket
 
     def ci_wait(self, ticket, settle, own):
@@ -448,7 +458,8 @@ class Flow:
             self.night.runner.open_tmp("night")
             merged = self.night.tickets.numbers("merged")
             self.night.view.doing("setting up the review")
-            wt = self.night.files.night_worktree(merged)
+            wt = self.open_night_worktree()
+            self.night.files.night_review(wt, merged)
             # the review runs the fast checks (lint, types, unit tests): it needs the dependencies
             setup_error = self.run_setup(wt)
             note = ""
@@ -473,6 +484,14 @@ class Flow:
             finally:
                 close_worktree(wt, self.night.state / "wt")
                 self.night.runner.close_tmp("night")
+
+    def open_night_worktree(self):
+        """The night review's worktree: the night branch, detached. Return it."""
+        run("git", "fetch", "origin", "--tags", self.night.base)
+        exclude_night_folder()  # `review` on a clone where `start` never ran
+        wt = self.night.state / "wt" / "review"
+        open_worktree(wt, self.night.state / "wt", "--detach", f"origin/{self.night.base}")
+        return wt
 
     def review_night(self, wt, note):
         """The night review on the night branch, detached in `wt`: its review.md written,
