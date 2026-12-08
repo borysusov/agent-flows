@@ -21,22 +21,20 @@ HERE = Path(__file__).resolve().parent
 
 sys.path.insert(0, str(HERE))
 from fakes import (  # noqa: E402
-    BUDGET,
     CI,
-    DONE_OUT,
     MODULES,
     PR,
     agent_night,
     bare,
     bare_night,
     commit,
+    fake_agents,
     fake_board,
     fix_night,
     gaps_of,
     git,
     identity,
     issue,
-    limited,
     load,
     most_at_once,
     nf,
@@ -197,81 +195,6 @@ class Package(unittest.TestCase):
             patch_all(missing)
 
 
-class AgentRunner(unittest.TestCase):
-    """#144: the budget and usage-limit rules, against the Runner with a fake launcher."""
-
-    def runner(self, *outputs, wait=None, signed_in=True):
-        runs = iter(outputs)
-
-        def launch(n, kind, wt, cmd):
-            out = next(runs)
-            if isinstance(out, str):  # not JSON: claude -p crashed, or the network went away
-                return subprocess.CompletedProcess(cmd, 1, out, "connection reset")
-            return subprocess.CompletedProcess(
-                cmd, 0 if "structured_output" in out else 1, json.dumps(out), ""
-            )
-
-        self.paused = []
-        for p in (
-            patch_all("retry_pause", self.paused.append),
-            # in the runner's module only: the test checks the real one too
-            mock.patch.object(
-                sys.modules["nightflow.agents"], "claude_signed_in", lambda: signed_in
-            ),
-        ):
-            p.start()
-            self.addCleanup(p.stop)
-        return nf.Runner(dict(nf.DEFAULTS), launch, wait or mock.Mock())
-
-    def test_an_answer_comes_back(self):
-        self.assertEqual(
-            self.runner(DONE_OUT).ask(1, Path("."), "x", "build"), DONE_OUT["structured_output"]
-        )
-
-    def test_a_budget_hit_stops_only_the_ticket(self):
-        with self.assertRaises(nf.TicketStop) as e:
-            self.runner(BUDGET).ask(1, Path("."), "x", "fix")
-        self.assertEqual(str(e.exception), "fix agent run hit maxBudgetUsd ($5)")
-        self.assertEqual(nf.reason_of(e.exception).kind, "budget")
-
-    def test_a_usage_limit_waits_then_runs_again(self):
-        wait = mock.Mock()
-        r = self.runner(limited(1767240000), DONE_OUT, wait=wait)
-        self.assertEqual(r.ask(1, Path("."), "x", "build")["status"], "done")
-        wait.assert_called_once()
-        self.assertEqual(wait.call_args.args[0], "#1 build")
-
-    def test_a_usage_limit_that_never_lifts_stops_the_night(self):
-        r = self.runner(*[limited(1767240000)] * nf.USAGE_WAITS)
-        with self.assertRaises(nf.NightStop):
-            r.ask(1, Path("."), "x", "build")
-
-    def test_a_failed_run_is_retried_once_after_a_pause(self):
-        # #183: a network blip after the laptop wakes ends nothing
-        for failed in ("oops", {"is_error": True, "result": "API Error: 529 Overloaded"}):
-            r = self.runner(failed, DONE_OUT)
-            self.assertEqual(r.ask(1, Path("."), "x", "build")["status"], "done")
-            self.assertEqual(self.paused, [nf.AGENT_RETRY])
-
-    def test_a_second_failure_stops_only_its_ticket(self):
-        r = self.runner("oops", {"is_error": True, "result": "API Error: 500"})
-        with self.assertRaises(nf.TicketStop) as e:
-            r.ask(1, Path("."), "x", "build")
-        reason = nf.reason_of(e.exception)
-        self.assertEqual(reason.kind, "agent-error")
-        self.assertIn("build agent run failed twice", reason)
-        self.assertIn("API Error: 500", reason)
-
-    def test_signed_out_still_stops_the_night(self):
-        r = self.runner("oops", "oops", signed_in=False)
-        with self.assertRaises(nf.NightStop) as e:
-            r.ask(1, Path("."), "x", "build")
-        self.assertIn("claude -p is not signed in", str(e.exception))
-        self.assertFalse(nf.claude_signed_in(lambda *a: '{"loggedIn": false}'))
-        self.assertTrue(nf.claude_signed_in(lambda *a: '{"loggedIn": true}'))
-        self.assertFalse(nf.claude_signed_in(mock.Mock(side_effect=RuntimeError("x"))))
-
-
 class ReviewNames(unittest.TestCase):
     """#144: each review has its own name in run files, models and the terminal."""
 
@@ -347,104 +270,7 @@ class SoloStartsAtOnce(unittest.TestCase):
 
 
 class Cleanup(unittest.TestCase):
-    """#109: each ticket's agents get their own TMPDIR, deleted when the ticket ends, and
-    nothing an agent run started is left running after it, even in a session of its own."""
-
-    AGENT = """
-import json, os, subprocess, sys
-tmp = os.environ["TMPDIR"]
-open(os.path.join(tmp, "copy-of-data.txt"), "w").write("private")
-sleep = [sys.executable, "-c", "import time; time.sleep(60)"]
-kids = [subprocess.Popen(sleep), subprocess.Popen(sleep, start_new_session=True)]
-open(os.path.join(os.environ["PIDS"], "pids"), "w").write(" ".join(str(k.pid) for k in kids))
-print(json.dumps({"structured_output": {"status": "done", "message": "ok"}}))
-"""
-
-    def setUp(self):
-        self.n = queue_night([])
-        self.n.repo, self.n.date, self.n.base = "o/app", "2026-12-06", "night/2026-12-06"
-        (self.n.state / "runs").mkdir()
-        self.lines = []
-        self.n.log = lambda msg, terminal=True, kind=None: self.lines.append(msg)
-        self.pids = Path(tempfile.mkdtemp())
-        env = mock.patch.dict(os.environ, {"PIDS": str(self.pids)})
-        env.start()
-        self.addCleanup(env.stop)
-
-    def kids(self):
-        return [int(p) for p in (self.pids / "pids").read_text().split()]
-
-    def gone(self, pid):
-        end = time.time() + 10
-        while time.time() < end:
-            if not nf.running_pid(pid):
-                return True
-            time.sleep(0.05)
-        return False
-
-    def test_a_run_leaves_no_process_and_the_ticket_no_temp_folder(self):
-        wt = Path(tempfile.mkdtemp())
-        self.n.runner.open_tmp(3)
-        tmp = self.n.runner.tmp(3)
-        r = self.n.runner.agent_run(3, "build", wt, [sys.executable, "-c", self.AGENT])
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual((tmp / "copy-of-data.txt").read_text(), "private")  # its TMPDIR
-        self.assertTrue(all(self.gone(p) for p in self.kids()), self.kids())
-        self.assertIn("#3 build run left 2 process(es) running: stopped them", self.lines)
-        self.n.runner.close_tmp(3)
-        self.assertFalse(tmp.exists())
-        self.assertEqual(self.n.results["3"]["tmp"], "removed")
-
-    def test_a_run_file_records_the_run_s_real_wall_time(self):
-        # the agent says 8 ms; the run took at least 300 (#256)
-        agent = (
-            "import json, time; time.sleep(0.3); "
-            "print(json.dumps({'duration_ms': 8, 'result': 'ok'}))"
-        )
-        self.n.runner.agent_run(3, "build", Path(tempfile.mkdtemp()), [sys.executable, "-c", agent])
-        [f] = (self.n.state / "runs").glob("3-build-*.json")
-        data = json.loads(f.read_text())
-        self.assertEqual(data["duration_ms"], 8)  # the agent's own field, kept
-        self.assertGreaterEqual(data["wall_ms"], 300)
-        self.assertLess(data["wall_ms"], 60000)
-        self.assertEqual(data["result"], "ok")
-
-    def test_a_run_file_that_is_not_json_is_kept_as_it_is(self):
-        agent = "import sys; sys.stderr.write('boom')"
-        self.n.runner.agent_run(3, "build", Path(tempfile.mkdtemp()), [sys.executable, "-c", agent])
-        [f] = (self.n.state / "runs").glob("3-build-*.json")
-        self.assertEqual(f.read_text(), "boom")
-
-    def test_a_stopped_ticket_cleans_up_too(self):
-        def build_ticket(i):
-            self.n.runner.agent_run(i["number"], "build", wt, [sys.executable, "-c", self.AGENT])
-            raise nf.TicketStop("gate `lint` failed")
-
-        wt = Path(tempfile.mkdtemp())
-        self.n.flow.ticket = build_ticket
-        self.n.skip = lambda n, reason, *a: self.n.tickets.stopped(n, reason)
-        self.n.queue.work(issue(4), self.n.flow.ticket)
-        self.assertEqual(self.n.results["4"]["status"], "stopped")
-        self.assertEqual(self.n.results["4"]["tmp"], "removed")
-        self.assertFalse(self.n.runner.tmp(4).exists())
-        self.assertTrue(all(self.gone(p) for p in self.kids()))
-
-    def test_a_resumed_night_removes_what_a_cut_off_start_left(self):
-        left = self.n.runner.tmp(5)
-        left.mkdir(parents=True)
-        mark = {nf.RUN_MARK: f"{self.n.runner.mark(5)}build-1"}
-        sleeper = subprocess.Popen(
-            [sys.executable, "-c", "import time; time.sleep(60)"],
-            env={**os.environ, **mark},
-            start_new_session=True,
-        )
-        self.addCleanup(sleeper.kill)
-        self.n.runner.clear_tmp()
-        self.assertFalse(left.exists())
-        self.assertTrue(self.gone(sleeper.pid))
-        self.assertIn(
-            "stopped 1 process(es) an earlier start of this night left running", self.lines
-        )
+    """#109: the report says each ticket's temp folder went (test_agent_run has the rest)."""
 
     def test_the_report_says_the_temp_folder_went(self):
         state = night_state(
@@ -590,12 +416,12 @@ class StaleDocs(unittest.TestCase):
         n = fix_night()
         seen = []
 
-        def claude(n_, wt, prompt, kind, schema=None, cfg=None):
-            f = wt / nf.handoff("stale-docs")
+        def agent(asked):
+            f = asked.worktree / nf.handoff("stale-docs")
             seen.append(f.read_text() if f.exists() else None)
             return {"status": "done", "message": "ok", "findings": []}
 
-        n.runner.claude = claude
+        fake_agents(n, agent)
         n.flow.reviewed(nf.Ticket(1, self.wt, "ticket/1-x", None))
         return seen[0]
 
@@ -1092,7 +918,7 @@ class Board(unittest.TestCase):
                 "6": {"status": "running"},
             }
             n.queue.running = {3: "default"}
-            n.runner.agents = {7: nf.Agent(3, "build", 50.0, None)}
+            n.runner.launch.agents = {7: nf.Agent(3, "build", 50.0, None)}
             n.view.queue({4: "waiting for a free slot"})
             with n.view.owner(3):
                 n.view.doing("running setup")
@@ -3145,28 +2971,6 @@ class PastCosts(unittest.TestCase):
         self.assertIn("`night-flow cost`", text)
 
 
-class NoPorts(unittest.TestCase):
-    """#263: agents start no servers, so no ticket gets a port of its own."""
-
-    AGENT = (
-        "import json, os; open('env.txt', 'w').write(' '.join(k for k in os.environ if k.split('_')[-1] == 'PORT')); "
-        'print(json.dumps({"structured_output": {"status": "done", "message": "ok"}}))'
-    )
-
-    def test_an_agent_run_gets_no_port_variable(self):
-        n = queue_night([])
-        n.repo, n.date, n.base = "o/app", "2026-12-06", "night/2026-12-06"
-        (n.state / "runs").mkdir()
-        wt = Path(tempfile.mkdtemp())
-        n.runner.open_tmp(1)
-        with mock.patch.dict(os.environ, {}, clear=False):
-            os.environ.pop("PORT", None)
-            n.runner.agent_run(1, "build", wt, [sys.executable, "-c", self.AGENT])
-        self.assertEqual((wt / "env.txt").read_text(), "")
-        self.assertEqual(n.runner.env(wt)["CI"], "1")
-        self.assertNotIn("PORT", n.runner.env(wt, setup=True))
-
-
 class Attribution(unittest.TestCase):
     """#119: everything night-flow writes on GitHub says it is from night-flow and ends with
     its own line (#263: no `attribution` setting, nothing read from AGENTS.md). #255: the ticket review reviews the code; the build agent
@@ -3218,12 +3022,12 @@ class Attribution(unittest.TestCase):
         n = fix_night()
         n.base = "night/x"
         finding = "src/sum.py:3: spec: sum([]) raises; the ticket says it returns 0"
-        n.runner.claude = mock.Mock(return_value={"status": "done", "findings": [finding]})
+        launch = fake_agents(n, {"status": "done", "findings": [finding]})
         wt = Path(tempfile.mkdtemp())
         (wt / ".night-flow").mkdir()
         with patch_all("run", lambda *c, cwd=None: ""):
             self.assertEqual(n.flow.reviewed(nf.Ticket(3, wt, "ticket/3-x", None)), [finding])
-        prompt = bare(n.runner.claude.call_args[0][2])
+        prompt = bare(launch.calls[-1].prompt)
         self.assertEqual(prompt, "/night-flow:ticket-review 3")  # the skill above is its prompt
 
 
@@ -3484,18 +3288,6 @@ class ReportPage(unittest.TestCase):
         )
         self.assertIsNone(nf.write_html(state))  # cleaned: the page it has stays
         self.assertIn("<h2>Tickets</h2>", (state / "report.html").read_text())
-
-    def test_each_agent_run_logs_its_start(self):
-        lines = []
-        out = {"structured_output": {"status": "done"}, "total_cost_usd": 0.5}
-        launch = lambda n, kind, wt, cmd: subprocess.CompletedProcess(cmd, 0, json.dumps(out), "")  # noqa: E731
-        nf.Runner(
-            dict(nf.DEFAULTS),
-            launch,
-            mock.Mock(),
-            log=nf.NightLog(lambda msg, kind=None: lines.append(msg)),
-        ).ask(3, Path("."), "x", "build")
-        self.assertEqual(lines, ["#3 build run started", "#3 build run: $0.50"])
 
     def test_the_morning_skill_writes_its_notes_and_offers_the_page(self):
         skill = (HERE.parent / "skills" / "morning" / "SKILL.md").read_text()

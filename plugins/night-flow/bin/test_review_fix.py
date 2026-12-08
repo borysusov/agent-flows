@@ -71,7 +71,8 @@ class ReviewFixVerify(unittest.TestCase):
             self.assertNotIn(repeated, text)
 
     def run_step(self, edit=None, answer=None):
-        def ask(n, wt, prompt, kind, schema=None, cfg=None):
+        def ask(ticket, prompt, kind, schema=None):
+            wt = ticket.worktree
             self.assertEqual((kind, schema), ("fix", nf.STATUS_SCHEMA))
             self.assertTrue(prompt.startswith("/night-flow:review-fix 1\n\n"), prompt)
             if edit:

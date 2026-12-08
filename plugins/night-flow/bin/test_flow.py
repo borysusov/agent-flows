@@ -17,6 +17,7 @@ from fakes import (
     bare,
     bare_night,
     commit,
+    fake_agents,
     fix_night,
     gaps_of,
     git,
@@ -64,21 +65,20 @@ def build(
     answers = iter(reviews)
     n.findings_seen = []  # review-findings.md, as each fix agent saw it
 
-    def agent(num, wt, prompt, kind, schema=None, cfg=None):
+    def agent(num, wt, prompt, kind, schema=None):
         n.last_run = kind
         if not kind.endswith("review"):
             f = wt / nf.handoff("review-findings")
             n.findings_seen.append(f.read_text() if f.exists() else None)
             if claude:
-                return claude(num, wt, prompt, kind, schema=schema, cfg=cfg)
+                return claude(num, wt, prompt, kind, schema=schema)
             return {"status": "done", "message": "ok"}
         n.reviewed_once = True
         return {"status": "done", "message": "# Review", "findings": list(next(answers))}
 
-    n.runner.claude = mock.Mock(side_effect=agent)
+    fake_agents(n, answering(agent))
     n.runner.run_step = mock.Mock(wraps=n.runner.run_step)
     n.flow.ship = mock.Mock(return_value=ship)
-    n.runner.broken = mock.Mock(return_value="")
     n.git = []
     n.github = FakeGitHub()  # its calls: every gh call the ticket made
     with (
@@ -114,8 +114,15 @@ def build_git(n, dirty, empty):
 TESTABLE_TICKET = "# #1 Sum\n\n## Acceptance criteria\n\n- [ ] `sum(1, 2)` returns 3\n"
 
 
+def answering(agent):
+    """A FakeLaunch answer from `agent(number, worktree, prompt, kind, schema=...)`."""
+    return lambda asked: agent(
+        asked.ticket, asked.worktree, asked.prompt, asked.kind, schema=asked.schema
+    )
+
+
 def agent_runs(n):
-    return [(bare(c.args[2]), c.args[3]) for c in n.runner.claude.call_args_list]
+    return [(bare(c.prompt), c.kind) for c in n.runner.launch.calls]
 
 
 TEST_LINES = "".join(f"t{i}\n" for i in range(1, 11))
@@ -172,7 +179,7 @@ class ClosingComment(unittest.TestCase):
 class ReviewBudgetCap(unittest.TestCase):
     def test_the_review_over_budget_is_in_the_report(self):
         n = ReviewFix.night(ReviewFix())
-        n.runner.claude.side_effect = nf.TicketStop("review agent run hit maxBudgetUsd ($5)")
+        n.runner.launch.answers = [nf.TicketStop("review agent run hit maxBudgetUsd ($5)")]
         issue = {"number": 3, "title": "t3", "body": "", "comments": [], "parent": None}
         n.github = FakeGitHub({"issue view": issue})
         with (
@@ -185,21 +192,21 @@ class ReviewBudgetCap(unittest.TestCase):
 
     def test_the_review_fix_over_budget_stops_the_fix(self):
         n = ReviewFix.night(ReviewFix())
-        n.runner.claude.side_effect = nf.TicketStop("fix agent run hit maxBudgetUsd ($5)")
+        n.runner.launch.answers = [nf.TicketStop("fix agent run hit maxBudgetUsd ($5)")]
         report = ReviewFix.fix(ReviewFix(), n)
         self.assertIn("Review fix stopped: fix agent run hit maxBudgetUsd ($5)", report)
 
     def test_the_review_fix_keeps_its_stop_s_kind(self):
         n = ReviewFix.night(ReviewFix())
         budget = nf.Reason("budget", "fix agent run hit maxBudgetUsd ($5)")
-        n.runner.claude.side_effect = nf.TicketStop(budget)
+        n.runner.launch.answers = [nf.TicketStop(budget)]
         ReviewFix.fix(ReviewFix(), n)
         fix = json.loads((n.state / "fix.json").read_text())
         self.assertEqual((fix["reason"], fix["kind"]), (budget, "budget"))
 
     def test_a_usage_limit_in_the_review_fix_stops_the_night_with_its_kind(self):
         n = ReviewFix.night(ReviewFix())
-        n.runner.claude.side_effect = nf.NightStop(nf.Reason("usage", "usage limit, resets 9:00"))
+        n.runner.launch.answers = [nf.NightStop(nf.Reason("usage", "usage limit, resets 9:00"))]
         ReviewFix.fix(ReviewFix(), n)
         night = json.loads((n.state / "results.json").read_text())["_night"]
         self.assertEqual(night["kinds"], {"usage limit, resets 9:00": "usage"})
@@ -237,14 +244,14 @@ class ReviewFix(unittest.TestCase):
         n.log = lambda msg, terminal=True, kind=None: None
         n.wt = n.state / "wt" / "review"
         (n.wt / ".night-flow").mkdir(parents=True)
-        n.runner.claude = mock.Mock(
-            return_value={
+        fake_agents(
+            n,
+            {
                 "status": "done",
                 "message": "fixed 1",
                 "left": [{"finding": 2, "why": "needs the owner"}],
-            }
+            },
         )
-        n.runner.broken = mock.Mock(return_value="")
         n.ship_reason = None
 
         def ship(ticket, title, body, tests, on_pr):
@@ -265,8 +272,7 @@ class ReviewFix(unittest.TestCase):
     def test_fix_agent_gets_numbered_findings_and_ships_into_the_night_branch(self):
         n = self.night()
         report = self.fix(n)
-        _, _, prompt, kind = n.runner.claude.call_args.args
-        schema = n.runner.claude.call_args.kwargs["schema"]
+        _, _, prompt, kind, schema, _ = n.runner.launch.calls[-1]
         self.assertEqual(
             (bare(prompt), kind, schema), ("/night-flow:fix 2026-12-05", "fix", nf.FIX_SCHEMA)
         )
@@ -332,8 +338,9 @@ class ReviewFix(unittest.TestCase):
 
     def test_changed_acceptance_test_is_not_shipped_and_named(self):
         n = self.night()
-        n.runner.broken.return_value = "test/api.test.js (lines the test writer wrote were changed)"
-        report = self.fix(n)
+        changed = "test/api.test.js (lines the test writer wrote were changed)"
+        with patch_all("broken", lambda *a: changed):
+            report = self.fix(n)
         n.flow.ship.assert_not_called()
         self.assert_all_left(report, "test/api.test.js")
 
@@ -341,7 +348,7 @@ class ReviewFix(unittest.TestCase):
         for setup, reason in (
             (
                 lambda n: setattr(
-                    n.runner.claude, "return_value", {"status": "blocked", "message": "no"}
+                    n.runner.launch, "answers", [{"status": "blocked", "message": "no"}]
                 ),
                 "blocked",
             ),
@@ -367,7 +374,7 @@ class ReviewFix(unittest.TestCase):
 
     def test_a_crash_is_reported_not_raised(self):
         n = self.night()
-        n.runner.claude.side_effect = RuntimeError("claude -p exit 1")
+        n.runner.launch.answers = [RuntimeError("claude -p exit 1")]
         self.assert_all_left(self.fix(n), "claude -p exit 1")
 
     def review(self, findings, setup_code=None, fix_review=True, failing=None, covered=(), **cfg):
@@ -397,7 +404,7 @@ class ReviewFix(unittest.TestCase):
             n.setup_failed = failed.read_text() if failed.exists() else None
             return fixed if prompt.startswith("/night-flow:fix") else review
 
-        n.runner.claude.side_effect = agent
+        n.runner.launch.answers = [answering(agent)]
         if fix_review:
             n.flow.fix_review = mock.Mock()
 
@@ -415,7 +422,7 @@ class ReviewFix(unittest.TestCase):
         ):
             n.github = FakeGitHub({"issue view": issue})
             n.flow.night_review()
-        self.assertEqual(n.runner.claude.call_args_list[0].kwargs["schema"], nf.NIGHT_REVIEW_SCHEMA)
+        self.assertEqual(n.runner.launch.calls[0].schema, nf.NIGHT_REVIEW_SCHEMA)
         return n
 
     def test_a_covered_item_shows_its_proof_in_the_report(self):
@@ -488,7 +495,7 @@ class ReviewFix(unittest.TestCase):
     def test_a_stopped_review_still_says_setup_failed(self):
         n = self.night()
         n.cfg["setup"] = "npm ci"
-        n.runner.claude.side_effect = nf.TicketStop("review agent run hit maxBudgetUsd ($5)")
+        n.runner.launch.answers = [nf.TicketStop("review agent run hit maxBudgetUsd ($5)")]
         issue = {"number": 3, "title": "t3", "body": "", "comments": [], "parent": None}
         with (
             patch_all("run", fake_git),
@@ -510,9 +517,8 @@ class ReviewFix(unittest.TestCase):
         self.review([]).flow.fix_review.assert_not_called()
 
     def test_nothing_protected_is_nothing_broken(self):
-        n = bare_night()
         with patch_all("try_run", mock.Mock()) as try_run:
-            self.assertEqual(n.runner.broken(Path("."), "abc", {}), "")
+            self.assertEqual(nf.broken(Path("."), "abc", {}), "")
         try_run.assert_not_called()
 
 
@@ -548,7 +554,7 @@ class TestWriterExtends(unittest.TestCase):
             (wt / nf.handoff("ticket")).write_text(TESTABLE_TICKET)
 
         n.files.write_ticket = write_ticket
-        n.runner.claude = mock.Mock(side_effect=claude)
+        fake_agents(n, answering(claude))
         n.flow.ship = mock.Mock(return_value=("https://pr/1", None))
         n.github = FakeGitHub()
         ticket_on(n, {"number": 1, "title": "Size cap", "labels": []})
@@ -573,7 +579,7 @@ class TestWriterExtends(unittest.TestCase):
         self.assertEqual(
             n.results["1"]["reason"], "the test writer committed files that aren't tests: sum.js"
         )
-        self.assertEqual([c.args[3] for c in n.runner.claude.call_args_list], ["tests"])
+        self.assertEqual([c.kind for c in n.runner.launch.calls], ["tests"])
 
     def test_an_extended_existing_test_is_listed_and_the_ticket_goes_on(self):
         n = self.night(self.extend)
@@ -721,9 +727,9 @@ class PartialTicket(unittest.TestCase):
 
     def test_the_build_agent_s_schema_offers_partial(self):
         n = self.partial()
-        (call,) = [c for c in n.runner.claude.call_args_list if c.args[3] == "build"]
-        self.assertIn("partial", call.kwargs["schema"]["properties"])
-        self.assertNotIn("partial", call.kwargs["schema"]["required"])
+        (call,) = [c for c in n.runner.launch.calls if c.kind == "build"]
+        self.assertIn("partial", call.schema["properties"])
+        self.assertNotIn("partial", call.schema["required"])
 
     def test_the_report_lists_it_merged_but_still_open_with_the_reason(self):
         n = self.partial()
@@ -773,7 +779,7 @@ class FixedE2ePorts(unittest.TestCase):
         port = s.getsockname()[1]
         config = f"webServer: {{ url: 'http://localhost:{port}', reuseExistingServer: true }}"
         n = build(files={"playwright.config.ts": config})
-        n.runner.claude.assert_called()
+        self.assertTrue(n.runner.launch.calls)
         self.assertFalse([x for x in n.lines if re.search(r"\bport\b", x, re.I)], n.lines)
         self.assertEqual(n.results["1"]["status"], "merged")
 
@@ -791,12 +797,12 @@ class SharedRules(unittest.TestCase):
 
     def test_each_ticket_agent_gets_the_rules_once(self):
         n = build(reviews=(["a.js:1 (spec): x"], []))  # a finding, its fix, a second look
-        runs = n.runner.claude.call_args_list
+        runs = n.runner.launch.calls
         self.assertEqual(
-            [c.args[3] for c in runs], ["tests", "build", "ticket-review", "fix", "ticket-review"]
+            [c.kind for c in runs], ["tests", "build", "ticket-review", "fix", "ticket-review"]
         )
-        self.assert_once([c.args[2] for c in runs])
-        self.assertTrue(runs[1].args[2].startswith("/night-flow:ticket 1\n"))
+        self.assert_once([c.prompt for c in runs])
+        self.assertTrue(runs[1].prompt.startswith("/night-flow:ticket 1\n"))
 
     def test_the_night_review_and_its_fix_get_the_rules_once(self):
         r = ReviewFix()
@@ -805,7 +811,7 @@ class SharedRules(unittest.TestCase):
         self.assert_once(n.prompts)
         n = r.night()
         r.fix(n)
-        self.assert_once([n.runner.claude.call_args.args[2]])
+        self.assert_once([n.runner.launch.calls[-1].prompt])
 
     REPO_RULES = "Follow the repo's checks and coding rules"
 
@@ -814,7 +820,7 @@ class SharedRules(unittest.TestCase):
         n = build(reviews=(["a.js:1 (spec): x"], []))
         r = ReviewFix()
         review = r.review(list(r.FINDINGS), fix_review=False)
-        prompts = [c.args[2] for c in n.runner.claude.call_args_list] + review.prompts
+        prompts = [c.prompt for c in n.runner.launch.calls] + review.prompts
         for prompt in prompts:
             self.assertEqual(prompt.count(self.REPO_RULES), 1, prompt)
         for part in ("claims", "`Closes`", "attribution line", "publishes", "PR procedure"):
@@ -893,7 +899,7 @@ class FastChecksOnly(unittest.TestCase):
         n = build(reviews=(["a.js:1 (spec): x"], []))
         r = ReviewFix()
         review = r.review(list(r.FINDINGS), fix_review=False)
-        prompts = [c.args[2] for c in n.runner.claude.call_args_list] + review.prompts
+        prompts = [c.prompt for c in n.runner.launch.calls] + review.prompts
         skills = [(HERE.parent / "skills" / s / "SKILL.md").read_text() for s in self.SKILLS]
         return prompts, prompts + self.ship_prompts() + skills
 
@@ -982,7 +988,7 @@ class NoTests(unittest.TestCase):
 
     def test_the_test_writer_may_answer_no_tests(self):
         n = self.build(BY_HAND_TICKET)
-        schema = n.runner.claude.call_args_list[0].kwargs["schema"]
+        schema = n.runner.launch.calls[0].schema
         self.assertIn("no-tests", schema["properties"]["status"]["enum"])
         # the builder and the review answer only done, question or blocked
         self.assertNotIn("no-tests", nf.STATUS_SCHEMA["properties"]["status"]["enum"])
@@ -1009,13 +1015,9 @@ class TicketLabels(unittest.TestCase):
     REVIEW = ("ticket-review", nf.DEFAULTS["model"])  # the ticket review keeps the night's model
 
     def models(self, n):
-        """(kind, model) of each agent run, from the --model it would get; a run without its own
-        cfg uses the night's."""
-        out = []
-        for c in n.runner.claude.call_args_list:
-            cmd = nf.agent_cmd(c.kwargs.get("cfg") or n.cfg, "x", c.args[3], Path("."))
-            out.append((c.args[3], cmd[cmd.index("--model") + 1]))
-        return out
+        """(kind, model) of each agent run, from the --model it got; a run without its own cfg
+        uses the night's."""
+        return [(c.kind, c.model) for c in n.runner.launch.calls]
 
     def test_no_labels_runs_every_agent_on_model(self):
         n = self.build(model="m-night")
@@ -1032,9 +1034,7 @@ class TicketLabels(unittest.TestCase):
 
     def test_tests_off_label_skips_the_test_writer(self):
         n = self.build(labels=["night-flow:tests-off"])
-        self.assertEqual(
-            [c.args[3] for c in n.runner.claude.call_args_list], ["build", "ticket-review"]
-        )
+        self.assertEqual([c.kind for c in n.runner.launch.calls], ["build", "ticket-review"])
         self.assertTrue((n.state / "wt" / "1" / ".night-flow" / "no-test-writer.md").exists())
         self.assertEqual(n.flow.ship.call_args.args[3], {})
         self.assertIsNone(n.results["1"]["setup"]["tests"])
@@ -1085,7 +1085,7 @@ class TicketReview(unittest.TestCase):
     def test_a_clean_review_ships_and_reads_only_the_tickets_diff(self):
         n = build()
         self.assertEqual(agent_runs(n)[-1], self.REVIEW)
-        self.assertEqual(n.runner.claude.call_args.kwargs["schema"], nf.REVIEW_SCHEMA)
+        self.assertEqual(n.runner.launch.calls[-1].schema, nf.REVIEW_SCHEMA)
         self.assertIn(("git", "diff", "origin/night/2026-12-06...HEAD"), n.git)
         self.assertEqual((self.wt(n) / nf.handoff("diff")).read_text(), "+the ticket's change\n")
         self.assertEqual(n.results["1"]["review"], [])
@@ -1123,11 +1123,11 @@ class TicketReview(unittest.TestCase):
     def review_with_no_fix_commit(self, second_look, fix_status="done"):
         """ticket_review where the fix agent commits nothing (it thinks a finding is wrong)."""
         n = fix_night()
-        n.runner.claude = mock.Mock(return_value={"status": fix_status, "message": "1 is wrong"})
         n.flow.reviewed = mock.Mock(side_effect=[[self.F1], second_look])
         wt = Path(tempfile.mkdtemp())
         (wt / ".night-flow").mkdir()
         n.state, n.lock, n.results = wt, threading.Lock(), {}
+        fake_agents(n, {"status": fix_status, "message": "1 is wrong"})
         with patch_all("run", lambda *c, cwd=None: "0" if "rev-list" in c else ""):
             return n, n.flow.review(nf.Ticket(1, wt, "ticket/1-x", None), {"t.js": [["x"]]})
 
@@ -1151,9 +1151,7 @@ class TicketReview(unittest.TestCase):
 
     def test_a_review_that_commits_stops_the_ticket(self):
         n = fix_night()
-        n.runner.claude = mock.Mock(
-            return_value={"status": "done", "message": "ok", "findings": []}
-        )
+        fake_agents(n, {"status": "done", "message": "ok", "findings": []})
         heads = iter(["a", "b"])  # HEAD before the review, HEAD after it
         wt = Path(tempfile.mkdtemp())
         (wt / ".night-flow").mkdir()
@@ -1167,9 +1165,7 @@ class TicketReview(unittest.TestCase):
 
     def test_a_tree_already_dirty_before_the_review_is_not_its_doing(self):
         n = fix_night()
-        n.runner.claude = mock.Mock(
-            return_value={"status": "done", "message": "ok", "findings": []}
-        )
+        fake_agents(n, {"status": "done", "message": "ok", "findings": []})
         wt = Path(tempfile.mkdtemp())
         (wt / ".night-flow").mkdir()
 
@@ -1181,7 +1177,7 @@ class TicketReview(unittest.TestCase):
 
     def test_a_blocked_review_stops_the_ticket(self):
         n = fix_night()
-        n.runner.claude = mock.Mock(return_value={"status": "blocked", "message": "empty diff"})
+        fake_agents(n, {"status": "blocked", "message": "empty diff"})
         wt = Path(tempfile.mkdtemp())
         (wt / ".night-flow").mkdir()
         with (
@@ -1238,17 +1234,17 @@ class RebaseTries(unittest.TestCase):
                 git("rebase", "--continue", cwd=wt)
             return {"status": "done", "message": "ok"}
 
-        return mock.Mock(side_effect=claude)
+        return answering(claude)
 
-    def rebase(self, claude, **cfg):
+    def rebase(self, answer, **cfg):
         n = fix_night(**cfg)
-        n.runner.claude = claude
+        self.launch = fake_agents(n, answer)
         return n.flow.rebase(nf.Ticket(1, self.wt, "ticket/1-x", None), {self.TEST: [["new"]]})
 
     def test_resolved_without_touching_the_tests_goes_on(self):
         claude = self.agent()
         self.assertIsNone(self.rebase(claude))
-        self.assertEqual(claude.call_count, 1)
+        self.assertEqual(len(self.launch.calls), 1)
         self.assertEqual(
             (self.wt / self.TEST).read_text(), TEST_LINES.replace("t1\n", "T1\n") + "new\n"
         )
@@ -1258,23 +1254,23 @@ class RebaseTries(unittest.TestCase):
         reason = self.rebase(claude)
         self.assertIn("rebase agent changed the acceptance tests", reason)
         self.assertIn(self.TEST, reason)
-        self.assertEqual(claude.call_count, 1)
+        self.assertEqual(len(self.launch.calls), 1)
 
     def test_at_most_max_fix_tries_runs_then_stop(self):
         claude = self.agent(finish=False)
         reason = self.rebase(claude, maxFixTries=2)
-        self.assertEqual(claude.call_count, 2)
+        self.assertEqual(len(self.launch.calls), 2)
         self.assertIn("2 tries", reason)
 
     def test_a_blocked_agent_stops_at_once(self):
-        claude = mock.Mock(return_value={"status": "blocked", "message": "both sides rewrote it"})
+        claude = {"status": "blocked", "message": "both sides rewrote it"}
         reason = self.rebase(claude, maxFixTries=3)
-        self.assertEqual(claude.call_count, 1)
+        self.assertEqual(len(self.launch.calls), 1)
         self.assertIn("both sides rewrote it", reason)
 
     def test_no_tests_to_guard_still_rebases(self):
         n = fix_night()
-        n.runner.claude = self.agent()
+        fake_agents(n, self.agent())
         self.assertIsNone(n.flow.rebase(nf.Ticket(1, self.wt, "ticket/1-x", None), {}))
 
 
@@ -1294,7 +1290,8 @@ class TestsChangedKind(unittest.TestCase):
             return {"status": "done", "message": "ok"}
 
         n = fix_night()
-        n.runner.claude, n.view, n.github = claude, mock.Mock(), mock.Mock()
+        fake_agents(n, answering(claude))
+        n.view, n.github = mock.Mock(), mock.Mock()
         n.github.quiet = mock.Mock(return_value="")
         red = [{"name": "test", "link": "x/runs/5/job/1"}]
         (self.wt / ".night-flow").mkdir(exist_ok=True)  # the CI log goes there
@@ -1316,7 +1313,8 @@ class TestsChangedKind(unittest.TestCase):
             return {"status": "done", "message": "ok"}
 
         n = fix_night()
-        n.runner.claude, n.view, n.github = drop, mock.Mock(), mock.Mock()
+        fake_agents(n, answering(drop))
+        n.view, n.github = mock.Mock(), mock.Mock()
         n.github.quiet = mock.Mock(return_value="")
         red = [{"name": "test", "link": "x/runs/5/job/1"}]
         (self.wt / ".night-flow").mkdir(exist_ok=True)  # the CI log goes there
@@ -1332,9 +1330,7 @@ class TestsChangedKind(unittest.TestCase):
 
     def test_a_rebase_agent_that_changes_the_acceptance_tests_is_tests_changed(self):
         n = fix_night()
-        n.runner.claude = RebaseTries.agent(
-            self, test_edit=lambda t: t.replace("new\n", "weaker\n")
-        )
+        fake_agents(n, RebaseTries.agent(self, test_edit=lambda t: t.replace("new\n", "weaker\n")))
         n.view = mock.Mock()
         reason = n.flow.rebase(nf.Ticket(1, self.wt, "ticket/1-x", None), {self.TEST: [["new"]]})
         gaps = gaps_of(stopped_on(n, reason))
@@ -1570,7 +1566,7 @@ class DefaultBranch(unittest.TestCase):
             fix_review=False,
             failing=failing.read_text() if failing.exists() else None,
         )
-        return [c.args[2] for c in n.runner.claude.call_args_list] + review.prompts
+        return [c.prompt for c in n.runner.launch.calls] + review.prompts
 
     RED_RUN = ({"databaseId": 41, "headSha": "abc1234def", "conclusion": "failure"},)
     RED_JOBS = (

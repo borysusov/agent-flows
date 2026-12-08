@@ -49,7 +49,8 @@ class NightReviewVerify(unittest.TestCase):
         )
 
     def run_step(self, answer):
-        def ask(n, wt, prompt, kind, schema=None, cfg=None):
+        def ask(ticket, prompt, kind, schema=None):
+            n = ticket.number
             self.assertEqual(n, "night")  # names its run file and its board line
             self.assertEqual((kind, schema), ("night-review", nf.NIGHT_REVIEW_SCHEMA))
             self.assertEqual(prompt.split("\n\n")[0], "/night-flow:review 2026-12-05")

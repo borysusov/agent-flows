@@ -81,7 +81,8 @@ class NightFixVerify(unittest.TestCase):
         self.assertEqual(night_fix.fixed(self.ticket, self.before, answer, findings), [1])
 
     def run_step(self, edit=None, answer=None):
-        def ask(n, wt, prompt, kind, schema=None, cfg=None):
+        def ask(ticket, prompt, kind, schema=None):
+            n, wt = ticket.number, ticket.worktree
             self.assertEqual((n, kind, schema), ("night", "fix", nf.FIX_SCHEMA))
             self.assertEqual(prompt.split("\n\n")[0], "/night-flow:fix 2026-12-05")
             self.assertIn(FINDINGS[0], (wt / nf.handoff("findings")).read_text())

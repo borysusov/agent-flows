@@ -2,19 +2,27 @@
 on night PRs among them, #262), and what only warns."""
 
 import collections
+import json
 import os
 import re
 import shutil
 import sys
 
-from .agents import claude_signed_in
 from .core import QUEUE_LIMIT, STOP_LABEL, TONIGHT
 from .github import ci_workflows
-from .process import try_run
+from .process import run, try_run
 from .settings import ignored_files
 
 MIN_GH = (2, 94, 0)  # the issue fields blockedBy, parent, subIssuesSummary in --json came in 2.94.0
 PASSED = ("success", "skipped", "neutral")  # a check's conclusion that is no failure
+
+
+def claude_signed_in(run_cmd=run):
+    """Whether `claude auth status` says claude -p is signed in."""
+    try:
+        return bool(json.loads(run_cmd("claude", "auth", "status")).get("loggedIn"))
+    except (RuntimeError, ValueError, AttributeError):
+        return False
 
 
 def known_failures(default, github):

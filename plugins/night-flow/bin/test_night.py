@@ -387,7 +387,7 @@ class Terminal(unittest.TestCase):
             n.run()
         beats = [x for x in n.lines if x.startswith("#1 build agent running (0 s)")]
         self.assertGreaterEqual(len(beats), 2)
-        self.assertEqual(n.runner.agents, {})
+        self.assertEqual(n.runner.launch.agents, {})
 
     def test_ctrl_c_stops_the_agents_and_says_what_was_in_flight(self):
         n = agent_night()
@@ -397,9 +397,9 @@ class Terminal(unittest.TestCase):
         class CtrlC(threading.Event):
             def wait(self, timeout=None):  # Ctrl+C once the agent runs
                 end = time.time() + 10
-                while not n.runner.agents and time.time() < end:
+                while not n.runner.launch.agents and time.time() < end:
                     time.sleep(0.01)
-                pids.extend(n.runner.agents)
+                pids.extend(n.runner.launch.agents)
                 raise KeyboardInterrupt
 
         n.queue.wake = CtrlC()
@@ -435,14 +435,16 @@ class Terminal(unittest.TestCase):
         # the review runs on the main thread, so Ctrl+C lands inside its claude() call
         n = agent_night(())
         n.results["1"] = {"status": "merged"}
-        n.flow.night_review = lambda: n.runner.claude("night", n.wt, "x", "review")
+        n.flow.night_review = lambda: n.runner.ask(
+            nf.Ticket("night", n.wt, None, None), "x", "review"
+        )
         pids = []
 
         def ctrl_c():
             end = time.time() + 10
-            while not n.runner.agents and time.time() < end:
+            while not n.runner.launch.agents and time.time() < end:
                 time.sleep(0.01)
-            pids.extend(n.runner.agents)
+            pids.extend(n.runner.launch.agents)
             os.kill(os.getpid(), signal.SIGINT)
 
         threading.Thread(target=ctrl_c, daemon=True).start()
@@ -461,7 +463,7 @@ class Terminal(unittest.TestCase):
         n = agent_night()
         n.stopping = True
         with self.assertRaises(nf.Stopped):
-            n.runner.claude(1, n.wt, "x", "build")
+            n.runner.ask(nf.Ticket(1, n.wt, None, None), "x", "build")
 
 
 class BudgetCap(unittest.TestCase):
@@ -491,7 +493,7 @@ class BudgetCap(unittest.TestCase):
             patch_all("claude_signed_in", lambda *a: False),
             self.assertRaises(nf.NightStop) as e,
         ):
-            n.runner.claude(1, n.wt, "x", "build")
+            n.runner.ask(nf.Ticket(1, n.wt, None, None), "x", "build")
         self.assertEqual(paused, [nf.AGENT_RETRY])  # it ran once more first
         self.assertIn("Not logged in", str(e.exception))
         self.assertEqual(nf.reason_of(e.exception).kind, "agent-error")
@@ -575,7 +577,7 @@ class UsageLimit(unittest.TestCase):
         n = self.night()
         five = int(datetime.datetime(2026, 12, 7, 5, 0).timestamp())
         with patch_all("agent_cmd", agent_printing(limited(five), DONE_OUT)):
-            out = n.runner.claude(1, n.wt, "x", "build")
+            out = n.runner.ask(nf.Ticket(1, n.wt, None, None), "x", "build")
         self.assertEqual(out["status"], "done")
         self.assertIn(
             "#1 build: usage limit, retrying at 05:00; no new ticket starts before", n.lines
@@ -586,7 +588,7 @@ class UsageLimit(unittest.TestCase):
     def test_a_reset_too_far_away_stops_the_night(self):
         n = self.night()
         later = int(datetime.datetime(2026, 12, 9, 15, 0).timestamp())
-        n.flow.ticket = lambda i: n.runner.claude(1, n.wt, "x", "build")
+        n.flow.ticket = lambda i: n.runner.ask(nf.Ticket(1, n.wt, None, None), "x", "build")
         with patch_all("agent_cmd", agent_printing(limited(later))):
             n.queue.work(issue(1), n.flow.ticket)
         reason = "usage limit, resets at 15:00, more than 5 h away"
@@ -602,7 +604,7 @@ class UsageLimit(unittest.TestCase):
             patch_all("agent_cmd", agent_printing(limited(later))),
             self.assertRaises(nf.NightStop) as e,
         ):
-            n.runner.claude(1, n.wt, "x", "build")
+            n.runner.ask(nf.Ticket(1, n.wt, None, None), "x", "build")
         self.assertEqual(str(e.exception), "usage limit, resets at 15:00, more than 5 h away")
 
     def test_no_new_ticket_starts_while_waiting(self):

@@ -16,6 +16,7 @@ from unittest import mock
 from fakes import (
     CI,
     FakeGitHub,
+    FakeLaunch,
     commit,
     fake_board,
     fix_night,
@@ -90,7 +91,7 @@ class PreFlight(unittest.TestCase):
         n.github = FakeGitHub({"api repos/o/app/actions/workflows": CI, **(answers or {})})
         n.warned = []
         n.warn = lambda line, *a, **k: n.warned.append(line)
-        n.runner.agent_run = mock.Mock()
+        n.runner.launch = FakeLaunch()
         n.open_night = mock.Mock()
         for p in (
             patch_all("run", run),
@@ -107,7 +108,7 @@ class PreFlight(unittest.TestCase):
         with self.assertRaises(SystemExit) as e:
             n.flow.run()
         n.open_night.assert_not_called()  # nothing pushed, no queue read
-        n.runner.agent_run.assert_not_called()
+        self.assertEqual(n.runner.launch.calls, [])
         return str(e.exception).splitlines()
 
     def test_only_githubs_own_workflows_stops(self):
@@ -426,7 +427,7 @@ class PreFlight(unittest.TestCase):
                 n.flow.run()
             except SystemExit as e:  # a stop: nothing pushed, no ticket started
                 n.open_night.assert_not_called()
-                n.runner.agent_run.assert_not_called()
+                self.assertEqual(n.runner.launch.calls, [])
                 return str(e).splitlines() + n.warned, False
             except AssertionError:  # past the preflight: the night opened
                 n.open_night.assert_called_once()

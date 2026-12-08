@@ -50,7 +50,8 @@ class BuildThroughTheRunner(unittest.TestCase):
         self.tests = nf.added_lines(self.wt, start)
 
     def run_step(self, edit=None, answer=None):
-        def ask(n, wt, prompt, kind, schema=None, cfg=None):
+        def ask(ticket, prompt, kind, schema=None):
+            wt = ticket.worktree
             self.assertEqual((kind, schema), ("build", build.SCHEMA))
             if edit:
                 edit(wt)
