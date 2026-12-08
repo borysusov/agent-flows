@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.10.9
+
+- `snapshot.json`, `fix.json`, `review.md` and `already-failing.md` are written whole (a temp file, then renamed over), like `results.json`: a write cut off half way leaves the previous file readable (#367).
+
 ## 0.10.8
 
 Skill text only.

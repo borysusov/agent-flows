@@ -1,5 +1,6 @@
 """A night's folder: its paths, its record files, and night.log's writers and readers."""
 
+import contextlib
 import html
 import json
 import tempfile
@@ -15,6 +16,19 @@ def written(write):
     lines = []
     write(nf.NightLog(lambda msg, kind=None: lines.append(f"[{kind}] {msg}" if kind else msg)))
     return lines
+
+
+@contextlib.contextmanager
+def cut_off():
+    """Every file write inside stops half way, as Ctrl+C in the middle of it would."""
+    real = Path.write_text
+
+    def half(self, text):
+        real(self, text[: len(text) // 2])
+        raise KeyboardInterrupt
+
+    with mock.patch.object(nf.Path, "write_text", half), contextlib.suppress(KeyboardInterrupt):
+        yield
 
 
 class LogLines(unittest.TestCase):
@@ -162,6 +176,27 @@ class Records(unittest.TestCase):
         with mock.patch.object(nf.Path, "write_text", half), self.assertRaises(KeyboardInterrupt):
             nf.write_json(path, {"1": {"status": "merged"}, "2": {"status": "running"}})
         self.assertEqual(json.loads(path.read_text()), {"1": {"status": "merged"}})
+
+    def test_a_snapshot_cut_off_half_way_leaves_the_previous_queue_readable(self):
+        folder = nf.NightFolder(night_state({}))
+        folder.write_snapshot({"tickets": [1]})
+        with cut_off():
+            folder.write_snapshot({"tickets": [1, 2]})
+        self.assertEqual(folder.read_snapshot(), {"tickets": [1]})
+
+    def test_a_fix_cut_off_half_way_leaves_the_previous_fix_readable(self):
+        folder = nf.NightFolder(night_state({}))
+        folder.write_fix({"status": "running"})
+        with cut_off():
+            folder.write_fix({"status": "open", "pr": "https://pr/1"})
+        self.assertEqual(folder.read_fix(), {"status": "running"})
+
+    def test_a_review_cut_off_half_way_leaves_the_previous_review_readable(self):
+        folder = nf.NightFolder(night_state({}))
+        folder.write_review("The review read the code.")
+        with cut_off():
+            folder.write_review("A longer review, cut off before its end.")
+        self.assertEqual(folder.text(nf.REVIEW), "The review read the code.")
 
     def test_the_status_file_is_replaced_whole(self):
         path = Path(tempfile.mkdtemp()) / "results.json"
