@@ -43,7 +43,7 @@ NightStart = collections.namedtuple(
 )
 
 # the parts of a night, each a plain object built once (build_parts()), and what they share:
-# its settings (`of`, a NightOf), its `folder`, its `view` and its ticket records (`tickets`)
+# its settings (`of`, a NightOf), its `folder`, its `view` and its tickets' records (`tickets`)
 NightParts = collections.namedtuple(
     "NightParts",
     "of folder view tickets say github stops agent_runs queue ticket_branch files cleanup opener board "

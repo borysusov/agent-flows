@@ -11,7 +11,7 @@ from .text import step_name
 from .view import Board as BoardView
 from .view import BoardTicket, Doing, board_rows
 
-# what the board reads: the night's `lock`, its ticket records (`tickets`), its `queue` (the
+# what the board reads: the night's `lock`, its tickets' records (`tickets`), its `queue` (the
 # tickets in flight), its `agent_runs` (the agents running), its `stops`, and `opener` (the
 # queue as the night started, once open)
 BoardOf = collections.namedtuple("BoardOf", "lock tickets queue agent_runs stops opener")

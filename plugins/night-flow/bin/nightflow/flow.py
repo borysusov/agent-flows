@@ -34,7 +34,7 @@ __all__ = ["Built", "FixBudget", "Flow", "FlowParts", "night_runs", "ticket_runs
 # started from (`start`)
 Built = collections.namedtuple("Built", "answer partial tests start")
 
-# the parts a night's flow is given: its lines (`say`), its `view`, its ticket records
+# the parts a night's flow is given: its lines (`say`), its `view`, its tickets' records
 # (`tickets`), `github`, its `folder`, its `stops`, its `agent_runs`, the `queue`, the
 # `ticket_branch`, the ticket `files`, the `cleanup`, the `opener` (NightOpen) and the `end_report`
 FlowParts = collections.namedtuple(
