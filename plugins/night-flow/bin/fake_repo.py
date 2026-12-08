@@ -1,5 +1,5 @@
 """A real git repo for the tests: git, commits, an identity to commit with, and the test
-files the guard tests share."""
+files the protected-lines and test-path tests share."""
 
 import os
 import subprocess

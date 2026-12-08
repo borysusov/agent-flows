@@ -68,7 +68,8 @@ def run_step(ask, step, ticket, *, tests=None, facts=None, known=""):
 def checked(step, ticket, before, answer, tests):
     """The problem `step`'s work on `ticket` shows since `before`: the checks every step shares,
     then its own verify. A problem (a Reason), or None."""
-    changed = broken(ticket.worktree, before, tests or {})
+    changed = ", ".join(broken(ticket.worktree, before, tests or {}))
+    changed = changed and f"{changed} (lines the test writer wrote were changed or removed)"
     return common_checks(step.STEP, answer, changed) or step.verify(ticket, before, answer)
 
 

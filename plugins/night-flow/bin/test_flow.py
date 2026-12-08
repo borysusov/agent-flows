@@ -354,8 +354,7 @@ class ReviewFix(unittest.TestCase):
 
     def test_changed_acceptance_test_is_not_shipped_and_named(self):
         n = self.night()
-        changed = "test/api.test.js (lines the test writer wrote were changed)"
-        with mock.patch.object(nf.agent_step, "broken", lambda *a: changed):
+        with mock.patch.object(nf.agent_step, "broken", lambda *a: ["test/api.test.js"]):
             report = self.fix(n)
         n.flow.to_merged.assert_not_called()
         self.assert_all_left(report, "test/api.test.js")
@@ -593,7 +592,7 @@ class ReviewFix(unittest.TestCase):
 
     def test_nothing_protected_is_nothing_broken(self):
         with mock.patch.object(nf.process, "try_run", mock.Mock()) as try_run:
-            self.assertEqual(nf.broken(Path("."), "abc", {}), "")
+            self.assertEqual(nf.broken(Path("."), "abc", {}), [])
         try_run.assert_not_called()
 
 

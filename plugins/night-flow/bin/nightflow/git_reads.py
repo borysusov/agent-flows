@@ -5,8 +5,8 @@ from . import process
 
 
 class DiffFailed(RuntimeError):
-    """A `git diff` the test guard reads failed: without it the guard can't tell which lines
-    to protect, so its ticket stops (#368)."""
+    """A `git diff` the protected lines are read from failed: without it the script can't tell
+    which lines to protect, so its ticket stops (#368)."""
 
 
 def git_diff(wt, *args):

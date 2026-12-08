@@ -66,6 +66,10 @@ _Avoid_: cleanup (that is the end of the night's chores)
 One `claude -p` for a step's agent, from its command line to its answer: the usage-limit waits, the one retry, the budget and credit checks, and its run file. A launch starts the process and returns what it printed and its exit code; the tests' fake launch scripts the agents' answers instead.
 _Avoid_: claude call, agent call, Runner
 
+**Protected lines**:
+The lines the test writer's commits added to a ticket's tests, which no other agent may change: after every step the script checks they are still there, unchanged, and stops the ticket if not. In code, `protected_lines.py`; its stop and gap say "test guard".
+_Avoid_: guarded tests, locked tests
+
 **Handoff**:
 The files passed between the script and a step's agent: the brief going in and the answer coming back.
 _Avoid_: context, payload
