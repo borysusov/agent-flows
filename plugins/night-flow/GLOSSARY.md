@@ -17,7 +17,7 @@ One GitHub issue in the night's queue, built as one pull request into the night 
 _Avoid_: task, job
 
 **Lane**:
-A group of tickets that run one after another, never at the same time.
+A group of tickets that run one after another, never at the same time. A ticket with no `lane:*` label is in a lane of its own.
 _Avoid_: track, chain
 
 **Flow**:
