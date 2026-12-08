@@ -135,7 +135,7 @@ class Cleanup:
             if r.get("reason") == BY_YOU or r.get("cleaned"):
                 continue
             if self.undo(k, r) == "MERGED":
-                self.say.log(f"#{k} stopped, but its PR merged: left as it is")
+                self.say.log(f"#{k} stopped, but its PR merged: only its branch on GitHub goes")
                 continue
             self.tickets.note(int(k), cleaned=True)
             self.say.log(

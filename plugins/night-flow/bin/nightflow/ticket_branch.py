@@ -9,8 +9,8 @@ from .text import run_ids
 class TicketBranch:
     """A ticket's branch (or the night fix's), as the glossary's ticket branch: each method
     does one thing to it outside an agent run (a rebase, a push, its PR, its failed checks'
-    logs, its branches and worktree once the CI wait merged it) and reports; the flow decides what comes
-    next."""
+    logs, its branches and worktree once the CI wait merged it) and reports; the flow decides
+    what comes next."""
 
     def __init__(self, view, github, folder, of):
         self.view, self.github, self.folder = view, github, folder

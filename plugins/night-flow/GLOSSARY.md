@@ -29,7 +29,7 @@ What takes a ticket's PR from open to merged, or to the reason it can't be: it l
 _Avoid_: shipping, Shipper
 
 **Ticket branch**:
-A ticket's own branch (or the night fix's), and what the script does to it outside an agent run: rebase it onto the night branch, push it, open its PR, read its failed checks' logs, and remove it with its worktree once the CI wait merged it. The flow takes a branch to merged through these and the CI wait.
+A ticket's own branch (or the night fix's), and what the script does to it outside an agent run: rebase it onto the night branch, push it, open its PR, read its failed checks' logs, and remove it, on GitHub too, with its worktree once the CI wait merged it. The flow takes a branch to merged through these and the CI wait.
 _Avoid_: ship, Shipper
 
 **Night folder**:

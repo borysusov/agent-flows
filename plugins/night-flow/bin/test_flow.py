@@ -21,6 +21,7 @@ from fakes import (
     gaps_of,
     git,
     identity,
+    issue,
     logged,
     nf,
     night_state,
@@ -688,7 +689,7 @@ class TestWriterExtends(unittest.TestCase):
 
 
 class CiTries(unittest.TestCase):
-    def to_merged(self, results, known="", tried=None, **cfg):
+    def to_merged(self, results, known="", **cfg):
         # its wt/ in a new folder: "." below is not in it, so nothing goes; `known`: what
         # already-failing.md records as failing on the default branch before the night
         github = FakeGitHub({"pr create": "https://pr/1"})
@@ -701,7 +702,7 @@ class CiTries(unittest.TestCase):
         def run(*c, cwd=None):
             return "https://pr/1"
 
-        self.tried = tried or mock.Mock()  # every try_run: git commands that may fail
+        self.tried = mock.Mock()  # every try_run: git commands that may fail
         with (
             mock.patch.object(nf.process, "run", run),
             mock.patch.object(nf.process, "try_run", self.tried),
@@ -759,12 +760,6 @@ class CiTries(unittest.TestCase):
         self.assertIsNone(reason)
         delete = mock.call("git", "push", "origin", "--delete", "ticket/1-x")
         self.assertIn(delete, self.tried.mock_calls)
-
-    def test_a_branch_github_already_deleted_still_merges(self):
-        # a repo that deletes head branches itself: git's delete fails, and that is fine
-        gone = subprocess.CompletedProcess([], 1, "", "error: remote ref does not exist")
-        _, reason = self.to_merged([nf.ci_wait.Merged()], tried=mock.Mock(return_value=gone))
-        self.assertIsNone(reason)
 
     def test_a_branch_still_red_stays_on_github(self):
         self.to_merged([self.RED] * 3, maxFixTries=2)
@@ -1772,6 +1767,48 @@ def master_queue_night(answers=()):
     n.github.answers.update(answers)
     del n.opener.known_failures  # queue_night's no-op: the real one runs
     return n
+
+
+class MergedBranchGoes(unittest.TestCase):
+    """#385: a merged PR's branch is deleted on GitHub (a real origin here), so a partial or
+    reopened ticket is a candidate again the next night, and the review fix's branch goes too."""
+
+    def setUp(self):
+        identity(self)
+        root = Path(tempfile.mkdtemp())
+        origin, self.top = root / "origin", root / "app"
+        git("init", "-q", "--bare", "-b", "main", str(origin), cwd=root)
+        git("clone", "-q", str(origin), str(self.top), cwd=root)
+        commit(self.top, {"app.js": "x = 1\n"}, "base")
+        for branch in ("main", "ticket/5-x", "review-fix/2026-12-06-010203"):
+            git("push", "-q", "origin", f"HEAD:refs/heads/{branch}", cwd=self.top)
+        here = os.getcwd()
+        os.chdir(self.top)
+        self.addCleanup(os.chdir, here)
+        self.n = fix_night(state=root / "state", results={}, github=FakeGitHub())
+
+    def merged(self, n, branch):
+        self.n.ticket_branch.merged(nf.Ticket(n, self.top.parent / "wt" / str(n), branch, None))
+
+    def on_github(self):
+        return git("ls-remote", "--heads", "origin", cwd=self.top)
+
+    def test_a_merged_tickets_branch_goes_and_the_ticket_is_ready_again(self):
+        self.merged(5, "ticket/5-x")
+        self.assertNotIn("ticket/5-x", self.on_github())
+        found = dict(issue(5), labels=[{"name": "night-flow:tonight"}], blockedBy=None)
+        self.n.github.answers["issue view 5"] = found
+        (c,) = self.n.queue.candidates([5])
+        self.assertIsNone(nf.not_ready(c, {}, "night-flow:tonight"))
+
+    def test_the_review_fixs_branch_goes_too(self):
+        self.merged("night", "review-fix/2026-12-06-010203")
+        self.assertNotIn("review-fix/", self.on_github())
+
+    def test_a_branch_github_already_deleted_is_no_matter(self):
+        git("push", "-q", "origin", "--delete", "ticket/5-x", cwd=self.top)
+        self.merged(5, "ticket/5-x")  # the repo deletes head branches itself: no error
+        self.assertIn("refs/heads/main", self.on_github())
 
 
 class DefaultBranch(unittest.TestCase):
