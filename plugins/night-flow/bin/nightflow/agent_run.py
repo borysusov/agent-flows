@@ -58,8 +58,8 @@ class AgentRuns:
 
     def ask(self, ticket, prompt, kind, schema=STATUS_SCHEMA, cfg=None, trying=None):
         """One agent run on `ticket` (a Ticket: its number and worktree), on `cfg` (a ticket's
-        own, else the night's); return its structured answer (status, message, ...). The agent answering blocked or question is the caller's
-        to handle. claude -p itself failing:
+        own, else the night's); return its structured answer (status, message, ...). The agent
+        answering blocked or question is the caller's to handle. claude -p itself failing:
         - maxBudgetUsd hit: TicketStop, only this ticket (or the review, or its fix) stops;
         - the usage limit: wait for its reset and run it again, or NightStop if that's too late;
         - out of credit (#241): NightStop at once;
