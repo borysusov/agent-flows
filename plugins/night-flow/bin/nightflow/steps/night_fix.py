@@ -4,11 +4,14 @@ from .. import process
 from ..agent_step import done_means_committed, keeps_tests, untouched
 from ..brief import Brief
 from ..core import FIX_SCHEMA
+from ..kinds import StopKind
 from ..report import findings_md, verified
 
 RUN = "fix"  # names its run: its run file, its board line, its model
 NAME = "fix agent"  # how a problem names it
-KIND = "question"  # the kind of a stop when its agent says it can't finish, or commits nothing
+KIND = (
+    StopKind.QUESTION
+)  # the kind of a stop when its agent says it can't finish, or commits nothing
 
 SCHEMA = FIX_SCHEMA  # its answer: a status, a message, and the findings it fixed and left
 

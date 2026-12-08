@@ -12,6 +12,7 @@ from .issues import (
     tonight_markdown,
     trusted,
 )
+from .kinds import StopKind
 from .protected_lines import edited_tests, protected_md
 from .stops import Reason
 
@@ -32,7 +33,7 @@ class TicketFiles:
         was = snap.get("bodies", {}).get(str(n))
         if was and was != body_hash(issue["body"]):
             return Reason(
-                "edited", "the issue text changed after the night started; review it again"
+                StopKind.EDITED, "the issue text changed after the night started; review it again"
             )
         (wt / handoff("ticket")).parent.mkdir(exist_ok=True)
         (wt / handoff("ticket")).write_text(ticket_markdown(issue))

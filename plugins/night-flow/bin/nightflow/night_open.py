@@ -8,6 +8,7 @@ from . import process, worktrees
 from .core import QUEUE_FIELDS, QUEUE_LIMIT, TONIGHT
 from .github import protection_checks
 from .issues import body_hash
+from .kinds import StopKind
 from .preflight import LAPTOP, PreflightOf, failures_text, known_failures, run_preflight
 from .queue import lane
 from .worktrees import exclude_night_folder
@@ -31,7 +32,7 @@ class NightOpen:
         )
         found = run_preflight(checked, self.github, process.run)
         for line in found.warnings:
-            self.say.warn(f"WARNING: {line}", kind=None if line == LAPTOP else "config")
+            self.say.warn(f"WARNING: {line}", kind=None if line == LAPTOP else StopKind.CONFIG)
         if found.stops:
             sys.exit("\n".join(f"STOP: {line}" for line in found.stops))
         if found.ci_names:
@@ -135,7 +136,9 @@ class NightOpen:
         try:
             failed = known_failures(self.of.repo, self.of.default, self.github)
         except RuntimeError as e:
-            self.say.log(f"the last CI run on {self.of.default} is unknown: {e}", kind="github")
+            self.say.log(
+                f"the last CI run on {self.of.default} is unknown: {e}", kind=StopKind.GITHUB
+            )
             return
         text = failures_text(self.of.default, failed)
         self.folder.write_known_failures(text, [name for name, _ in failed])

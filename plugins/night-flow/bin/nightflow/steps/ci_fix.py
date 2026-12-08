@@ -3,10 +3,11 @@
 from ..agent_step import done_means_committed, keeps_tests, untouched
 from ..brief import Brief
 from ..core import STATUS_SCHEMA, handoff
+from ..kinds import StopKind
 
 RUN = "fix"  # names its run: its run file, its board line, its model
 NAME = "fix agent"  # how a problem names it
-KIND = "ci"  # the kind of a stop when its agent says it can't finish, or commits nothing
+KIND = StopKind.CI  # the kind of a stop when its agent says it can't finish, or commits nothing
 
 SCHEMA = STATUS_SCHEMA  # its answer: a status and a message
 

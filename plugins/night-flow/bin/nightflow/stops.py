@@ -2,7 +2,7 @@
 kind."""
 
 from .core import RATE_LIMITED
-from .kinds import GAPS
+from .kinds import StopKind
 
 
 class Stopped(BaseException):
@@ -26,14 +26,14 @@ class TicketStop(RuntimeError):
 
 
 class Reason(str):
-    """A stop's text, word for word what is printed and commented, and its kind: a GAPS key the
+    """A stop's text, word for word what is printed and commented, and its kind: a StopKind the
     report files it under, given where the stop happens instead of guessed from its words."""
 
     def __new__(cls, kind, text):
+        if not isinstance(kind, StopKind):  # a plain string could be a typo: name its member
+            raise TypeError(f"a stop's kind is a StopKind, not {kind!r}")
         r = super().__new__(cls, text)
-        # a kind with no gap entry is a typo here (a test checks every one): a live night
-        # files it under the catch-all instead of crashing
-        r.kind = kind if kind in GAPS else "stop"
+        r.kind = kind
         return r
 
 
@@ -44,12 +44,12 @@ def reason_of(e):
 
 def as_reason(text):
     """`text` as a Reason: one already is; plain text files under the catch-all."""
-    return text if isinstance(text, Reason) else Reason("stop", str(text))
+    return text if isinstance(text, Reason) else Reason(StopKind.STOP, str(text))
 
 
 def crash(text):
     """An unexpected error's reason: "github" when GitHub's rate limit is in its words."""
-    return Reason("github" if RATE_LIMITED.search(text) else "crash", text)
+    return Reason(StopKind.GITHUB if RATE_LIMITED.search(text) else StopKind.CRASH, text)
 
 
 def stop_of(exception, stopping=False):
@@ -60,5 +60,5 @@ def stop_of(exception, stopping=False):
     if isinstance(exception, (TicketStop, NightStop)):
         return reason_of(exception)
     if isinstance(exception, NetworkError):  # it outlasted its tries (#237)
-        return Reason("github", f"network error: {exception}")
+        return Reason(StopKind.GITHUB, f"network error: {exception}")
     return crash(f"error: {exception}")

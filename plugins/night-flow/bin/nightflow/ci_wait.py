@@ -17,6 +17,7 @@ from .core import (
 )
 from .github import pr_checks
 from .issues import body_hash
+from .kinds import StopKind
 from .night_log import WAITING_FOR_CI
 from .stops import NetworkError, Reason, Stopped
 from .text import clip, names, pr_number, run_ids, who
@@ -159,10 +160,12 @@ class CiWait:
     def no_ci(self, pr, no_ci_wait):
         """No check showed on the head commit within `no_ci_wait`, and none is required: night-flow
         merges only what CI checked (#262)."""
-        self.tell.note(f"{who(pr.issue)} no CI checks ran on {pr.url}", warn=True, kind="no-ci")
+        self.tell.note(
+            f"{who(pr.issue)} no CI checks ran on {pr.url}", warn=True, kind=StopKind.NO_CI
+        )
         return Stop(
             Reason(
-                "no-ci",
+                StopKind.NO_CI,
                 f"no CI checks ran on {pr.url} within {no_ci_wait // 60} minutes: night-flow "
                 "merges only what CI checked; check that the repo's CI runs on pull requests "
                 "into night/**",
@@ -186,7 +189,7 @@ class CiWait:
         if refused:
             # one that calls the PR not mergeable is a conflict, which the rebase that follows
             # logs and handles: no gap of its own (#227)
-            kind = None if UNMERGEABLE.search(refused) else "unmerged"
+            kind = None if UNMERGEABLE.search(refused) else StopKind.UNMERGED
             self.tell.note(f"{pr.url} merge refused: {refused}", warn=True, kind=kind)
         return after_merge(watch, refused)
 
@@ -198,7 +201,9 @@ class CiWait:
         body = self.github.json("issue", "view", str(pr.issue), "--json", "body")["body"]
         if body_hash(body) == pr.snapshot:
             return None
-        return Reason("edited", f"{pr.url} not merged: the issue changed while the ticket ran")
+        return Reason(
+            StopKind.EDITED, f"{pr.url} not merged: the issue changed while the ticket ran"
+        )
 
     def merge_call(self, url, methods, sha):
         """Merge the PR, only if its head is still `sha`, by the first method the repo allows
@@ -253,7 +258,7 @@ def wait_ended(s, v, now):
     if v["state"] == "MERGED":
         return Merged()
     if v["state"] == "CLOSED":
-        return Stop(Reason("closed", f"{url} was closed without merging"))
+        return Stop(Reason(StopKind.CLOSED, f"{url} was closed without merging"))
     if v["mergeStateStatus"] == "DIRTY":
         return Conflict()
     if now >= s.deadline:
@@ -318,14 +323,14 @@ def after_merge(watch, refused):
         return s, Conflict()
     if refused and not MOVED.search(refused):
         why = f"{s.url} not merged: GitHub refused the merge: {refused}"
-        return s, Stop(Reason("unmerged", why))
+        return s, Stop(Reason(StopKind.UNMERGED, why))
     return s, None
 
 
 def stalled(url, merge_state, refused):
     """A stop for a green PR that didn't merge and didn't change for STALL_LIMIT."""
     return Reason(
-        "unmerged",
+        StopKind.UNMERGED,
         f"{url} not merged: checks green, merge state {merge_state}, "
         f"nothing changed for {STALL_LIMIT // 60} min"
         + (f"; GitHub said: {refused}" if refused else ""),
@@ -335,7 +340,7 @@ def stalled(url, merge_state, refused):
 def foreign(url, sha):
     """A stop for a commit on a ticket's branch that night-flow didn't make (#146)."""
     return Reason(
-        "changed-by-person",
+        StopKind.CHANGED_BY_PERSON,
         f"{url} not merged: its branch has commit {sha[:7]}, which night-flow didn't push",
     )
 
@@ -343,7 +348,7 @@ def foreign(url, sha):
 def timed_out(url):
     """The CI wait's stop once its CI_TIMEOUT is up."""
     return Stop(
-        Reason("slow-ci", f"timed out after {CI_TIMEOUT // 60} min waiting for CI on {url}")
+        Reason(StopKind.SLOW_CI, f"timed out after {CI_TIMEOUT // 60} min waiting for CI on {url}")
     )
 
 

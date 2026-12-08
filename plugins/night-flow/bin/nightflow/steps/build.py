@@ -4,11 +4,12 @@ from .. import process
 from ..agent_step import done_means_committed, untouched
 from ..brief import Brief
 from ..core import STATUS_SCHEMA
+from ..kinds import StopKind
 from ..stops import Reason
 
 RUN = "build"  # names its run: its run file, its board line, its model
 NAME = "implementer"  # how a problem names it
-KIND = "question"  # the kind of a stop when its agent says it can't finish
+KIND = StopKind.QUESTION  # the kind of a stop when its agent says it can't finish
 
 # its answer: a status and a message, and maybe why the ticket is only partly done: its PR then
 # closes nothing and the issue stays open after the merge (#251)
@@ -27,7 +28,7 @@ def brief(ticket):
     return Brief(skill="ticket", line="", handoffs={})
 
 
-committed = done_means_committed("no-change", NAME)
+committed = done_means_committed(StopKind.NO_CHANGE, NAME)
 
 
 def verify(ticket, before, answer):
@@ -39,4 +40,4 @@ def verify(ticket, before, answer):
         return problem
     if process.try_run("git", "diff", "--quiet", before, "HEAD", cwd=ticket.worktree).returncode:
         return None
-    return Reason("no-change", f"the {NAME} said done but its commits change no file")
+    return Reason(StopKind.NO_CHANGE, f"the {NAME} said done but its commits change no file")

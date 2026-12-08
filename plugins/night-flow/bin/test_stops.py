@@ -16,11 +16,11 @@ class StopOf(unittest.TestCase):
     """stop_of turns any exception into the Reason the night records, or None after Ctrl+C."""
 
     def test_a_ticket_stop_keeps_its_reason_and_kind(self):
-        reason = nf.stop_of(nf.TicketStop(nf.Reason("budget", "build agent run hit maxBudgetUsd")))
+        reason = nf.stop_of(nf.TicketStop(nf.Reason(nf.StopKind.BUDGET, "build agent run hit maxBudgetUsd")))
         self.assertEqual((reason, reason.kind), ("build agent run hit maxBudgetUsd", "budget"))
 
     def test_a_night_stop_keeps_its_reason_and_kind(self):
-        reason = nf.stop_of(nf.NightStop(nf.Reason("usage", "usage limit, resets at 05:00")))
+        reason = nf.stop_of(nf.NightStop(nf.Reason(nf.StopKind.USAGE, "usage limit, resets at 05:00")))
         self.assertEqual((reason, reason.kind), ("usage limit, resets at 05:00", "usage"))
 
     def test_a_plain_text_stop_files_under_stop(self):
@@ -57,7 +57,7 @@ class TicketEnds(unittest.TestCase):
         return stops
 
     def test_a_ticket_stop_stops_the_ticket_only(self):
-        n = self.end(nf.TicketStop(nf.Reason("budget", "build agent run hit maxBudgetUsd ($5)")))
+        n = self.end(nf.TicketStop(nf.Reason(nf.StopKind.BUDGET, "build agent run hit maxBudgetUsd ($5)")))
         n.stop_ticket.assert_called_once_with(7, "build agent run hit maxBudgetUsd ($5)")
         self.assertEqual(n.stop_ticket.call_args.args[1].kind, "budget")
         n.stop_night.assert_not_called()
@@ -71,7 +71,7 @@ class TicketEnds(unittest.TestCase):
         n.stop_night.assert_not_called()
 
     def test_a_night_stop_stops_the_night_on_this_ticket(self):
-        n = self.end(nf.NightStop(nf.Reason("setup", "#7 setup failed: npm ERR!")))
+        n = self.end(nf.NightStop(nf.Reason(nf.StopKind.SETUP, "#7 setup failed: npm ERR!")))
         n.stop_night.assert_called_once_with("#7 setup failed: npm ERR!", 7)
         self.assertEqual(n.stop_night.call_args.args[0].kind, "setup")
         n.stop_ticket.assert_not_called()
@@ -94,7 +94,7 @@ class TicketEnds(unittest.TestCase):
         n = queue_night([])
         n.tickets.start(7)
         n.stops.ctrl_c = True
-        n.queue.stop(7, nf.TicketStop(nf.Reason("review", "the ticket review's findings")))
+        n.queue.stop(7, nf.TicketStop(nf.Reason(nf.StopKind.REVIEW, "the ticket review's findings")))
         n.tickets.stopped_by_you(7)
         saved = n.tickets.get(7)
         self.assertEqual((saved["status"], saved["reason"]), ("stopped", nf.BY_YOU))
@@ -104,7 +104,7 @@ class TicketEnds(unittest.TestCase):
     def test_a_flow_stop_reaches_the_queue_as_a_ticket_stop(self):
         # flow's own stops (a review's findings, a PR not merged) travel as TicketStop
         n = queue_night([])
-        n.flow.ticket = mock.Mock(side_effect=nf.TicketStop(nf.Reason("review", "findings")))
+        n.flow.ticket = mock.Mock(side_effect=nf.TicketStop(nf.Reason(nf.StopKind.REVIEW, "findings")))
         n.stops.stop_ticket, n.stops.stop_night = mock.Mock(), mock.Mock()
         n.queue.work(issue(7), n.flow.ticket)
         n.stops.stop_ticket.assert_called_once_with(7, "findings")
@@ -115,7 +115,7 @@ class Recorded(unittest.TestCase):
 
     def test_a_stop_and_its_log_line_carry_the_kind(self):
         state = night_state({"1": {"title": "a", "status": "running"}})
-        reason = nf.Reason("slow-ci", "timed out after 60 min waiting for CI on x")
+        reason = nf.Reason(nf.StopKind.SLOW_CI, "timed out after 60 min waiting for CI on x")
         night_stops(state).stop_ticket(1, reason)
         saved = json.loads((state / "results.json").read_text())["1"]
         self.assertEqual((saved["status"], saved["kind"]), ("stopped", "slow-ci"))
@@ -129,7 +129,7 @@ class Recorded(unittest.TestCase):
     def test_a_night_stop_keeps_its_text_and_gains_a_kind(self):
         state = night_state({})
         night_stops(state).stop_night(
-            nf.Reason("new-issues", "new issue(s) created during the night: #9")
+            nf.Reason(nf.StopKind.NEW_ISSUES, "new issue(s) created during the night: #9")
         )
         night = json.loads((state / "results.json").read_text())["_night"]
         self.assertEqual(night["stops"], ["new issue(s) created during the night: #9"])

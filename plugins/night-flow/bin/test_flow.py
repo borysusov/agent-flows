@@ -205,7 +205,7 @@ class ReviewBudgetCap(unittest.TestCase):
 
     def test_the_review_fix_keeps_its_stop_s_kind(self):
         n = ReviewFix.night(ReviewFix())
-        budget = nf.Reason("budget", "fix agent run hit maxBudgetUsd ($5)")
+        budget = nf.Reason(nf.StopKind.BUDGET, "fix agent run hit maxBudgetUsd ($5)")
         n.agent_runs.launch.answers = [nf.TicketStop(budget)]
         ReviewFix.fix(ReviewFix(), n)
         fix = json.loads((n.state / "fix.json").read_text())
@@ -213,7 +213,7 @@ class ReviewBudgetCap(unittest.TestCase):
 
     def test_a_usage_limit_in_the_review_fix_stops_the_night_with_its_kind(self):
         n = ReviewFix.night(ReviewFix())
-        n.agent_runs.launch.answers = [nf.NightStop(nf.Reason("usage", "usage limit, resets 9:00"))]
+        n.agent_runs.launch.answers = [nf.NightStop(nf.Reason(nf.StopKind.USAGE, "usage limit, resets 9:00"))]
         ReviewFix.fix(ReviewFix(), n)
         night = json.loads((n.state / "results.json").read_text())["_night"]
         self.assertEqual(night["kinds"], {"usage limit, resets 9:00": "usage"})
@@ -387,7 +387,7 @@ class ReviewFix(unittest.TestCase):
 
     def test_pr_not_merged_leaves_every_finding(self):
         n = self.night()
-        n.merge_reason = nf.Reason("ci", "CI still red after a fix attempt (test)")
+        n.merge_reason = nf.Reason(nf.StopKind.CI, "CI still red after a fix attempt (test)")
         self.assert_all_left(self.fix(n), "CI still red")
 
     def test_a_crash_is_reported_not_raised(self):
@@ -843,7 +843,7 @@ class ResolvedFollowUps(unittest.TestCase):
         self.assertEqual(self.open_titles(n), ["Add a lint step"])
 
     def test_one_a_stopped_ticket_resolved_stays_open(self):
-        stopped = ("https://pr/1", nf.Reason("ci", "CI still red"))
+        stopped = ("https://pr/1", nf.Reason(nf.StopKind.CI, "CI still red"))
         n = self.run_ticket(stopped)
         self.assertEqual(n.tickets.data["1"]["status"], "stopped")
         self.assertEqual(self.open_titles(n), ["Add a lint step"])
@@ -1624,7 +1624,7 @@ class StuckPr(unittest.TestCase):
     def test_a_stuck_pr_stops_its_ticket_not_the_night(self):
         n = TestWriterSwitch.build(
             TestWriterSwitch(),
-            to_merged=("https://pr/1", nf.Reason("unmerged", "https://pr/1 not merged")),
+            to_merged=("https://pr/1", nf.Reason(nf.StopKind.UNMERGED, "https://pr/1 not merged")),
         )
         self.assertEqual(n.tickets.data["1"]["status"], "stopped")
         self.assertEqual(n.stops.reasons, [])

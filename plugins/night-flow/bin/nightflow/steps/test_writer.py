@@ -4,13 +4,14 @@ from .. import process
 from ..agent_step import committed, untouched
 from ..brief import Brief
 from ..core import STATUS_SCHEMA, TEST_WRONG
+from ..kinds import StopKind
 from ..protected_lines import changed_files, is_test
 from ..stops import Reason
 from ..text import cut
 
 RUN = "tests"  # names its run: its run file, its board line, its model
 NAME = "test writer"  # how a problem names it
-KIND = "question"  # the kind of a stop when its agent says it can't finish
+KIND = StopKind.QUESTION  # the kind of a stop when its agent says it can't finish
 
 NO_TESTS = "no-tests"  # the test writer found no criterion a test can check
 
@@ -42,16 +43,19 @@ def verify(ticket, before, answer):
     wt = ticket.worktree
     left = process.run("git", "status", "--porcelain", "--untracked-files=no", cwd=wt)
     if left:
-        return Reason("no-change", f"the {NAME} left changes it didn't commit: {cut(left, 200)}")
+        return Reason(
+            StopKind.NO_CHANGE, f"the {NAME} left changes it didn't commit: {cut(left, 200)}"
+        )
     files = changed_files(wt, before)
     if answer["status"] == NO_TESTS:
         return verify_no_tests(wt, before, answer, files)
     if not committed(wt, before):
-        return Reason("no-change", f"the {NAME} said done but made no commits")
+        return Reason(StopKind.NO_CHANGE, f"the {NAME} said done but made no commits")
     others = [f for f in files if not is_test(f)]
     if others:
         return Reason(
-            "tests-changed", f"the {NAME} committed files that aren't tests: {', '.join(others)}"
+            StopKind.TESTS_CHANGED,
+            f"the {NAME} committed files that aren't tests: {', '.join(others)}",
         )
     return None
 
@@ -61,11 +65,11 @@ def verify_no_tests(wt, before, answer, files):
     unguarded, else a ticket with a criterion that isn't marked by hand."""
     if committed(wt, before):
         return Reason(
-            "tests-changed",
+            StopKind.TESTS_CHANGED,
             f"the {NAME} said {NO_TESTS} but committed: {', '.join(files) or 'empty commits'}",
         )
     return Reason(
-        "question",
+        StopKind.QUESTION,
         f"{NAME} says blocked: it found nothing to test, but not every acceptance "
         f"criterion is marked by hand: {answer['message']}",
     )
