@@ -13,8 +13,8 @@ The branch a night merges its tickets into, so the default branch stays untouche
 _Avoid_: base branch, target branch
 
 **Ticket**:
-One GitHub issue in the night's queue, built as one pull request into the night branch.
-_Avoid_: task, job
+One GitHub issue in the night's queue, built as one pull request into the night branch. In code, a `Ticket` is also what a step runs on: the ticket's number, worktree, branch, PR and start (the ref its own work branched from: the night branch, or the night start tag for the night's steps). The night's steps (its review and its fix) run on one whose number is "night".
+_Avoid_: task, job, ticket record, context, target
 
 **Lane**:
 A group of tickets that run one after another, never at the same time. A ticket with no `lane:*` label is in a lane of its own.
@@ -45,10 +45,6 @@ _Avoid_: night state, night data
 **Step**:
 One agent's job, with one answer, such as writing a ticket's tests or reviewing it. In code, a module in `steps/` with its `Step` record (STEP), its brief and its verify.
 _Avoid_: role, stage, phase, agent (when meaning the step)
-
-**Ticket record**:
-What a step runs on: a ticket's number, worktree, branch, PR and start (the ref its own work branched from: the night branch, or the night start tag for the night's steps). The night's steps (its review and its fix) run on one whose number is "night".
-_Avoid_: context, target
 
 **Brief**:
 What a step's agent is given: its instructions and the files it reads.

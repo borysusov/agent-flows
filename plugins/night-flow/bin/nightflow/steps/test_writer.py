@@ -2,7 +2,7 @@
 
 from ..agent_step import Step, made_commits, uncommitted
 from ..brief import Brief
-from ..core import STATUS_SCHEMA, TEST_WRONG
+from ..core import STATUS_SCHEMA
 from ..kinds import StopKind
 from ..protected_lines import changed_files, is_test
 from ..stops import Reason
@@ -10,11 +10,12 @@ from ..stops import Reason
 NO_TESTS = "no-tests"  # the test writer found no criterion a test can check
 
 # its answer: a status and a message, where the status may also be NO_TESTS
+STATUS = STATUS_SCHEMA["properties"]["status"]
 SCHEMA = {
     **STATUS_SCHEMA,
     "properties": {
         **STATUS_SCHEMA["properties"],
-        "status": {"type": "string", "enum": ["done", "question", "blocked", TEST_WRONG, NO_TESTS]},
+        "status": {**STATUS, "enum": [*STATUS["enum"], NO_TESTS]},
     },
 }
 
@@ -67,6 +68,6 @@ def verify_no_tests(ticket, before, answer, files):
         )
     return Reason(
         STEP.stops_as,
-        f"{STEP.name} says blocked: it found nothing to test, but not every acceptance "
+        f"the {STEP.name} says blocked: it found nothing to test, but not every acceptance "
         f"criterion is marked by hand: {answer['message']}",
     )

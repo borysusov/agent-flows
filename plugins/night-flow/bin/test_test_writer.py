@@ -103,7 +103,7 @@ class TestWriterVerify(unittest.TestCase):
             self.assertEqual(problem.kind, "question")
             self.assertEqual(
                 str(problem),
-                "test writer says blocked: it found nothing to test, but not every acceptance "
+                "the test writer says blocked: it found nothing to test, but not every acceptance "
                 "criterion is marked by hand: nothing to test",
             )
 

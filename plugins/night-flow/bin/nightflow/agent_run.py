@@ -153,7 +153,7 @@ class AgentRuns:
         self.launch = launch or ClaudeLaunch(say, folder, of)
         self.paused_until = None  # a usage limit's reset: no new ticket starts before it
 
-    def run_step(self, step, ticket, cfg=None, trying=None, **kw):
+    def step(self, step, ticket, cfg=None, trying=None, **kw):
         """One agent run for `step` on `ticket` (a Ticket) through run_step(), on `cfg` (the
         ticket's settings, else the night's); `trying` names a fix or rebase try on the board.
         Return Outcome. The follow-ups in its answer are kept for the report (#118)."""
