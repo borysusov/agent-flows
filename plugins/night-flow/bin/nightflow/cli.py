@@ -5,7 +5,8 @@
                               run tonight's queue as a new night (from the target repo's
                               checkout); --resume continues the latest night that was cut off;
                               --cap N runs at most N tickets at once (default 3).
-                              A new night first deletes reviewed nights beyond the last 5
+                              A new night first deletes reviewed nights beyond the last 5.
+                              Neither starts while the latest night still runs
   night-flow check            what would stop a night here, or might hurt it, without starting one
   night-flow config           print the settings a night would run on, each with its source,
                               and the other lockfiles, at the root and below it
@@ -68,13 +69,17 @@ REPO_FIELDS = (
 def start_night(github, date=None, cap=None, resume=False):
     """Read what a night needs from git and GitHub, then build it: the Night itself reads
     nothing from the network. `date`: that night (`review`). Else a fresh night with its own
-    id, or with `resume` the latest night that was cut off, after midnight too."""
+    id, or with `resume` the latest night that was cut off, after midnight too. Exit if the
+    latest night still runs: it is not cut off, and a second night would take its tickets."""
     top = worktrees.repo_top()
     os.chdir(top)
     info = github.json("repo", "view", "--json", REPO_FIELDS)
     repo = info["nameWithOwner"]
     root = repo_dir(Path.home(), repo)
     cut = None if date else unfinished_night(root)
+    pid = cut and nights.night_running(nights.results_of(root / cut))
+    if pid:  # not cut off: a second night would build the same tickets (#384)
+        sys.exit(f"night-flow: the night of {cut} is still running (pid {pid})")
     continued = None
     if resume:
         if not cut:

@@ -2213,6 +2213,26 @@ class Resume(RepoAndHome):
         ):
             self.assertIsNone(nf.night_running({"_night": {"pid": 4242}}))
 
+    def test_a_second_start_while_a_night_runs_starts_nothing(self):
+        # #384: a running night is not cut off; a second night would build the same tickets
+        self.night_folder()
+        self.answers(
+            {"stdout": '{"nameWithOwner": "o/app", "defaultBranchRef": {"name": "main"}}'},
+        )
+        out = io.StringIO()
+        with (
+            mock.patch.object(nf.nights, "night_running", lambda results: 4242),
+            contextlib.redirect_stdout(out),
+            self.assertRaises(SystemExit) as e,
+        ):
+            nf.start_night(self.github)
+        self.assertEqual(
+            str(e.exception.code),
+            "night-flow: the night of 2026-12-06 is still running (pid 4242)",
+        )
+        self.assertEqual(out.getvalue(), "")
+        self.assertEqual(nf.night_names(self.home / ".night-flow" / "o-app"), ["2026-12-06"])
+
     def test_the_tickets_in_flight_run_again_from_the_start(self):
         pr2, pr5 = self.PR + "2", self.PR + "5"
         results = {
