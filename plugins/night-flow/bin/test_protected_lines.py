@@ -90,6 +90,10 @@ class TestGuard(unittest.TestCase):
         with failing, self.assertRaisesRegex(RuntimeError, "-U0.*bad object"):
             nf.added_lines(self.wt, self.start)
 
+    def test_a_failed_file_list_throws_the_guards_own_error(self):
+        with self.assertRaisesRegex(nf.DiffFailed, "no-such-ref"):
+            nf.added_lines(self.wt, "no-such-ref")
+
     def test_a_last_added_lines_trailing_spaces_are_kept(self):
         commit(self.wt, {self.FILE: OLD_TEST + "\n" + NEW_TEST + "// end  \n"}, "test: more")
         self.assertEqual(nf.added_lines(self.wt, self.head), {self.FILE: [["// end  "]]})

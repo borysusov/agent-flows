@@ -6,18 +6,29 @@ import re
 from . import process
 
 
+class DiffFailed(RuntimeError):
+    """A `git diff` the test guard reads failed: without it the guard can't tell which lines
+    to protect, so its ticket stops (#368)."""
+
+
+def git_diff(wt, *args):
+    """`git diff args` in `wt`, its output as is: process.run strips it, and a guarded last
+    line's trailing spaces count. Throw DiffFailed if it fails: an empty diff would turn the
+    guard off quietly (#368)."""
+    cmd = ("git", "diff", *args)
+    r = process.try_run(*cmd, cwd=wt)
+    if r.returncode:
+        raise DiffFailed(f"{' '.join(cmd)} failed: {(r.stderr or r.stdout).strip()[-500:]}")
+    return r.stdout
+
+
 def added_lines(wt, since, until="HEAD"):
     """The test writer's own lines: what the commits `since..until` added, as {file: [block]},
     a block being the lines one diff hunk added, in file order. Blank-only blocks are left out:
     they guard nothing. The script, not an agent, protects exactly these lines (#101)."""
     out = {}
     for name in changed_files(wt, since, until):
-        cmd = ("git", "diff", "-U0", "--no-color", "--no-renames", f"{since}..{until}", "--", name)
-        r = process.try_run(*cmd, cwd=wt)
-        if r.returncode:  # an empty diff would turn the guard off for this file (#368)
-            raise process.failed(cmd, (r.stderr or r.stdout).strip())
-        # not process.run: it strips the output, and a last line's trailing spaces are guarded
-        diff = r.stdout
+        diff = git_diff(wt, "-U0", "--no-color", "--no-renames", f"{since}..{until}", "--", name)
         blocks, block = [], None
         for line in diff.splitlines():
             if line.startswith("@@"):
@@ -83,7 +94,12 @@ def is_test(path):
 
 def changed_files(wt, since, until="HEAD"):
     """The files the commits `since..until` added, changed or deleted, a rename as both."""
-    names = process.run("git", "diff", "--name-only", "--no-renames", f"{since}..{until}", cwd=wt)
+    try:
+        names = process.run(
+            "git", "diff", "--name-only", "--no-renames", f"{since}..{until}", cwd=wt
+        )
+    except RuntimeError as e:  # the guard reads this list too
+        raise DiffFailed(str(e)) from e
     return [f for f in names.splitlines() if f]
 
 

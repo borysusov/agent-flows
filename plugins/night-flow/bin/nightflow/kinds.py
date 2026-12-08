@@ -32,6 +32,7 @@ class StopKind(str, enum.Enum):
     CLAIM = "claim"
     TESTS_CHANGED = "tests-changed"
     TEST_WRONG = "test-wrong"
+    TEST_GUARD = "test-guard"
     NO_CHANGE = "no-change"
     CLOSED = "closed"
     CHANGED_BY_PERSON = "changed-by-person"
@@ -158,6 +159,12 @@ GAPS = {  # StopKind -> Gap, in the order the report lists them
         "Read the test it names against the ticket criterion it says the test contradicts: a "
         "wrong test points at the test writer, a right one at the agent.",
         "night-flow: acceptance tests that contradict their ticket",
+    ),
+    StopKind.TEST_GUARD: Gap(
+        "The test guard couldn't read a ticket's diff",
+        "Read git's error in the stop: run the same `git diff` in the ticket's worktree. Without "
+        "it the script can't tell which test lines to protect, so it stops the ticket.",
+        "night-flow: git diffs the test guard can't read",
     ),
     StopKind.NO_CHANGE: Gap(
         "An agent said done but committed nothing",

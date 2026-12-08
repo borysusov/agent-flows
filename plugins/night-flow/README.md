@@ -106,6 +106,7 @@ The rest of the night goes on. A stopped ticket gets a comment (its reason, and 
 - the test writer commits a file that isn't a test, or answers `no-tests` (nothing to test). When the ticket marks each criterion "by hand" or "manual", the script skips the test writer, the implementer builds the ticket without tests and the report says so;
 - a check still fails after `maxFixTries`;
 - the ticket review's findings survive one fix try;
+- the script can't read the test writer's commits with `git diff`, so it can't tell which lines to protect;
 - an agent changed or removed a line the test writer wrote. A test moved unchanged to another file is fine. Other lines, in the same test files too, the implementer may change (say the ticket tightens an existing check); the PR and the report list each existing test it changed;
 - a CI fix, review fix or night fix changed or deleted a test file (or a conftest, test tool config, fixture or mock) that was there before the ticket (for the night fix, the night) began, or touched `.github/workflows/`. Tests the ticket or night added it may fix, and new ones add;
 - the issue was edited after the night started (checked when the ticket starts, and again before its PR merges);
