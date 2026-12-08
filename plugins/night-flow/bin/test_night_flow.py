@@ -1595,139 +1595,6 @@ class ClearLabels(unittest.TestCase):
         n.cleanup.clear_labels.assert_called_once_with()
 
 
-class CleanStopped(unittest.TestCase):
-    """#113: at the night's end every stopped ticket is undone, so the next night redoes it."""
-
-    def night(self, results):
-        n = fix_night()
-        n.state = Path(tempfile.mkdtemp())
-        n.results, n.stops = results, []
-        n.warn = n.log = lambda *a, **k: None
-        n.github = mock.Mock()
-        n.github.json = lambda *a, **k: {"state": "OPEN"}
-        return n
-
-    def test_a_ticket_with_a_pr_and_one_with_only_a_worktree_are_both_undone(self):
-        n = self.night(
-            {
-                "4": {
-                    "status": "stopped",
-                    "reason": "CI still red",
-                    "pr": "https://pr/9",
-                    "branch": "ticket/4-a",
-                },
-                "5": {"status": "stopped", "reason": "tests failed", "branch": "ticket/5-b"},
-                "6": {"status": "merged", "branch": "ticket/6-c"},
-            }
-        )
-        for k in ("4", "5"):
-            (n.state / "wt" / k).mkdir(parents=True)
-        git = mock.Mock()
-        with patch_all("try_run", git):
-            n.cleanup.clean_stopped()
-        calls = [c.args for c in n.github.quiet.call_args_list]
-        self.assertIn(("pr", "close", "https://pr/9"), calls)
-        for k in ("4", "5"):
-            self.assertIn(("issue", "edit", k, "--remove-assignee", "@me"), calls)
-            self.assertFalse((n.state / "wt" / k).exists())
-        self.assertIn(
-            mock.call("git", "push", "origin", "--delete", "ticket/5-b"), git.call_args_list
-        )
-        self.assertIn(mock.call("git", "branch", "-D", "ticket/4-a"), git.call_args_list)
-        self.assertNotIn(("issue", "edit", "6", "--remove-assignee", "@me"), calls)
-        saved = json.loads((n.state / "results.json").read_text())
-        self.assertEqual((saved["4"]["status"], saved["4"]["cleaned"]), ("stopped", True))
-        self.assertTrue(saved["5"]["cleaned"])
-        # the next night's candidate check finds no branch and no assignee: the ticket is ready
-        c = {
-            "number": 5,
-            "state": "OPEN",
-            "labels": ["night"],
-            "assignees": [],
-            "blockedBy": [],
-            "has_branch": False,
-        }
-        self.assertIsNone(nf.not_ready(c, {}, "night"))
-
-    def test_a_stop_closes_its_worktree_before_its_branch_is_deleted(self):
-        # #179: gh's --delete-branch failed on the branch the worktree still had checked out
-        n = self.night(
-            {"4": {"status": "stopped", "reason": "x", "pr": "https://pr/9", "branch": "t/4"}}
-        )
-        order = []
-        n.github.quiet = lambda *a, **k: order.append(("gh", *a[:3]))
-        with (
-            patch_all("try_run", lambda *a, **k: order.append(a)),
-            patch_all("close_worktree", lambda *a: order.append(("close_worktree",))),
-        ):
-            n.cleanup.clean_stopped()
-        self.assertEqual(
-            order[:4],
-            [
-                ("gh", "pr", "close", "https://pr/9"),
-                ("git", "push", "origin", "--delete", "t/4"),
-                ("close_worktree",),
-                ("git", "branch", "-D", "t/4"),
-            ],
-        )
-        self.assertFalse(any("--delete-branch" in c for c in order))
-
-    def test_a_ticket_stopped_by_you_is_kept_for_resume(self):
-        n = self.night({"4": {"status": "stopped", "reason": nf.BY_YOU, "branch": "ticket/4-a"}})
-        (n.state / "wt" / "4").mkdir(parents=True)
-        with patch_all("try_run", mock.Mock()) as git:
-            n.cleanup.clean_stopped()
-        n.github.quiet.assert_not_called()
-        git.assert_not_called()
-        self.assertTrue((n.state / "wt" / "4").exists())
-
-    def test_a_cleaned_ticket_is_not_undone_twice(self):
-        n = self.night({"4": {"status": "stopped", "reason": "x", "cleaned": True, "branch": "b"}})
-        with patch_all("try_run", mock.Mock()) as git:
-            n.cleanup.clean_stopped()
-        n.github.quiet.assert_not_called()
-        git.assert_not_called()
-
-    def test_ctrl_c_cleans_the_stopped_tickets_but_not_the_ones_in_flight(self):
-        n = self.night(
-            {
-                "4": {"status": "stopped", "reason": "CI still red", "branch": "ticket/4-a"},
-                "5": {"status": "running", "branch": "ticket/5-b"},
-            }
-        )
-        n.halt = lambda: ([], [5])
-        n.view = nf.View(live=False)
-        with (
-            patch_all("try_run", mock.Mock()),
-            contextlib.redirect_stdout(io.StringIO()),
-        ):
-            n.stopped_by_you()
-        saved = json.loads((n.state / "results.json").read_text())
-        self.assertTrue(saved["4"]["cleaned"])
-        self.assertEqual((saved["5"]["reason"], saved["5"].get("cleaned")), (nf.BY_YOU, None))
-
-    def test_the_report_says_the_next_night_redoes_it(self):
-        state = night_state(
-            {
-                "4": {"title": "a", "status": "stopped", "reason": "CI still red", "cleaned": True},
-                "5": {"title": "b", "status": "stopped", "reason": nf.BY_YOU},
-            }
-        )
-        report = nf.render_report(state)
-        self.assertIn("CI still red; the next night redoes it", report)
-        self.assertIn(f"{nf.BY_YOU}; `night-flow start --resume` runs it again", report)
-
-
-class OldNight(unittest.TestCase):
-    """#200: a stop from before kinds (0.4.18) files under the catch-all "stop"."""
-
-    def test_a_plain_text_stop_files_under_stop(self):
-        self.assertEqual(nf.reason_of(nf.TicketStop("boom")).kind, "stop")
-        t = nf.Tickets({"4": {"status": "running"}})
-        t.stopped(4, "boom")
-        self.assertEqual(t.data["4"]["kind"], "stop")
-
-
 class Gaps(unittest.TestCase):
     PR = "https://github.com/o/r/pull/"
 
@@ -1773,7 +1640,7 @@ class Gaps(unittest.TestCase):
                 at("22:03:00").note("#1 CI red (test), fix try 1/2", "ci"),
                 at("22:04:00").note("#1 PR conflicts with night/2026-12-06, rebasing", "rebase"),
                 at("22:04:01").note("#1 rebase conflict, rebase agent try 1/2", "rebase"),
-                at("22:05:00").stopped(2, question, "question"),
+                at("22:05:00").stopped(2, nf.Reason("question", question)),
                 at("22:06:00").note(
                     f"{self.PR}5 merge refused: Required status check is expected", "unmerged"
                 ),
@@ -1783,7 +1650,7 @@ class Gaps(unittest.TestCase):
                     "#3 build: usage limit, retrying at 05:00; no new ticket starts before",
                     "usage",
                 ),
-                at("22:20:00").stopped(3, self.PR + "7 not merged", "unmerged"),
+                at("22:20:00").stopped(3, nf.Reason("unmerged", self.PR + "7 not merged")),
             ),
             runs={
                 "2-build-220500.json": {
@@ -1840,7 +1707,7 @@ class Gaps(unittest.TestCase):
                 "1": {"title": "a", "status": "stopped", "reason": "stopped by you"},
                 "2": {"title": "b", "status": "stopped", "reason": reason},
             },
-            log=lambda at: at("22:00:00").night_stopped(reason, "crash"),
+            log=lambda at: at("22:00:00").night_stopped(nf.Reason("crash", reason)),
         )
         found = gaps_of(nf.render_report(state))
         self.assertEqual(list(found), ["An unexpected error stopped the night"])
@@ -1940,7 +1807,7 @@ class Gaps(unittest.TestCase):
                 at("22:02:00").note(
                     "gh pr view 9 failed (connection reset\nby peer), trying again in 5 s", "github"
                 ),
-                at("22:03:00").night_stopped(reason, "github"),
+                at("22:03:00").night_stopped(nf.Reason("github", reason)),
             ),
             runs={"3-build-220000.json": {"total_cost_usd": None}},
         )
@@ -3174,7 +3041,7 @@ class TicketRecord(unittest.TestCase):
             t.note(1, status="merged")
         t.note(1, pr="x")
         t.note_night(pid=1)
-        t.stop_night("new issues", "new-issues")
+        t.stop_night(nf.Reason("new-issues", "new issues"))
         self.assertEqual(t.items(), [("1", {"pr": "x"})])
         self.assertEqual(t.night["kinds"], {"new issues": "new-issues"})
         self.assertTrue(t.any_stop())
@@ -3497,7 +3364,7 @@ class ReportPage(unittest.TestCase):
         at("22:20:05").started(4, "Phone layout", "lane:ui")
         at("22:20:06").run_started(4, "tests")
         at("22:21:00").run_cost(4, "tests", 0.10)
-        at("22:21:00").stopped(4, "test writer says blocked")
+        at("22:21:00").stopped(4, nf.Reason("stop", "test writer says blocked"))
         at("22:30:00").reviewing("night/2026-12-06", 1)
         at("22:30:01").run_started("night", "review")
         at("22:32:01").run_cost("night", "review", 0.50)

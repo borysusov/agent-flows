@@ -9,7 +9,7 @@ import threading
 import time
 
 from .core import GH_BACKOFF, GH_TRIES, NETWORK_GIT, TRANSIENT
-from .errors import NetworkError, Stopped
+from .stops import NetworkError, Stopped
 
 GIT_LOCK = threading.Lock()  # one git command at a time: worktrees share refs
 

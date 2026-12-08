@@ -6,9 +6,8 @@ import json
 import re
 
 from .core import LIMIT_WAITS, MERGE_METHODS, RATE_LIMITED, SECONDARY_WAIT
-from .errors import NightStop
-from .kinds import Reason
 from .process import failed, now, pause, retrying, try_run
+from .stops import NightStop, Reason
 
 
 class GitHub:

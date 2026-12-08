@@ -5,11 +5,10 @@ import re
 import threading
 
 from .core import ISSUE_POLL, NIGHT, POLL, QUEUE_LIMIT, READY_FIELDS, SOLO, TONIGHT
-from .errors import NetworkError, NightStop, Stopped, TicketStop
-from .kinds import Reason, crash, reason_of
 from .preflight import known_failures
 from .process import clock, run
 from .queue import fits, lane, not_ready, pick, queue_waits, slot
+from .stops import NetworkError, NightStop, Reason, Stopped, TicketStop, stop_of
 
 
 class Queue:
@@ -78,7 +77,7 @@ class Queue:
                 try:
                     started = self.start_ready(snap, woke, checked, ticket)
                 except NightStop as e:  # GitHub's rate limit resets too late
-                    self.night.stop_night(reason_of(e))
+                    self.night.stop_night(stop_of(e))
                 except NetworkError as e:  # #237: with nothing running the night is cut off
                     if idle:
                         raise
@@ -187,24 +186,27 @@ class Queue:
                 ticket(issue)
             except Stopped:
                 pass  # Ctrl+C: stopped_by_you reports it
-            except TicketStop as e:  # e.g. an agent run hit maxBudgetUsd
-                if not self.night.stopping:
-                    self.night.skip(n, reason_of(e))
-            except NightStop as e:  # a plain reason, e.g. a limit that resets too late
-                if not self.night.stopping:
-                    self.night.stop_night(reason_of(e), n)
-            except NetworkError as e:  # it outlasted its tries: this ticket only (#237)
-                if not self.night.stopping:
-                    self.night.skip(n, Reason("github", f"network error: {e}"))
-            except Exception as e:  # any surprise stops the night, never silently skips
-                if not self.night.stopping:  # after Ctrl+C an error is its echo, not the ticket's
-                    self.night.stop_night(crash(f"#{n} error: {e}"), n)
+            except Exception as e:  # any ending is a stop, a surprise too: never silently skipped
+                self.stop(n, e)
             finally:
                 self.runner.close_tmp(n)
                 with self.night.lock:
                     self.running.pop(n, None)
                     self.parked.discard(n)
                 self.wake.set()
+
+    def stop(self, n, e):
+        """Ticket `n` ended with `e`. A TicketStop, or a network error that outlasted its tries
+        (#237), stops this ticket only; a NightStop or any surprise stops the night."""
+        reason = stop_of(e, self.night.stopping)
+        if reason is None:
+            return
+        if isinstance(e, (TicketStop, NetworkError)):
+            self.night.skip(n, reason)
+        elif isinstance(e, NightStop):
+            self.night.stop_night(reason, n)
+        else:  # a surprise names its ticket
+            self.night.stop_night(Reason(reason.kind, f"#{n} {reason}"), n)
 
     @contextlib.contextmanager
     def parked_while(self, n):

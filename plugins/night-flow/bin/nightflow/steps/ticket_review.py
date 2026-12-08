@@ -2,7 +2,7 @@
 
 from ..agent_step import Brief, undo_rewrites
 from ..core import REVIEW_SCHEMA
-from ..kinds import Reason
+from ..stops import Reason
 from ..worktrees import head
 
 RUN = "ticket-review"  # names its run: its run file, its board line, its model

@@ -60,10 +60,11 @@ class Tickets:
             kind=None,
         )
 
-    def stopped(self, n, reason, kind=None):
+    def stopped(self, n, reason):
         """It stops with `reason` (a Reason: its kind goes beside it)."""
-        kind = kind or getattr(reason, "kind", "stop")
-        return self._move(n, lambda e: not final(e), status="stopped", reason=reason, kind=kind)
+        return self._move(
+            n, lambda e: not final(e), status="stopped", reason=reason, kind=reason.kind
+        )
 
     def stopped_by_you(self, n):
         return self._move(n, lambda e: not final(e), status="stopped", reason=BY_YOU, kind=None)
@@ -88,12 +89,12 @@ class Tickets:
             self.data.setdefault(NIGHT, {}).update(fields)
             self._save()
 
-    def stop_night(self, reason, kind):
-        """A night stop: its text in the list, its kind in the map beside it."""
+    def stop_night(self, reason):
+        """A night stop (a Reason): its text in the list, its kind in the map beside it."""
         with self.lock:
             night = self.data.setdefault(NIGHT, {})
             night.setdefault("stops", []).append(reason)
-            night.setdefault("kinds", {})[reason] = kind
+            night.setdefault("kinds", {})[reason] = reason.kind
             self._save()
 
     # -- queries: the night's own entry is never a ticket

@@ -5,10 +5,9 @@ import json
 import re
 
 from .core import MONTHS, NO_CREDIT, PLUGIN, STATUS_SCHEMA, USAGE_LIMIT, USAGE_WAITS
-from .errors import NightStop, TicketStop
-from .kinds import Reason
 from .night_folder import NightLog
 from .process import now, pause, run
+from .stops import NightStop, Reason, TicketStop
 from .text import cut, who
 
 # what every night agent shares, added once to each prompt (#208): its skill says the rest

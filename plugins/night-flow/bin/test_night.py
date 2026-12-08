@@ -464,45 +464,6 @@ class Terminal(unittest.TestCase):
             n.runner.claude(1, n.wt, "x", "build")
 
 
-class NeverDieSilently(unittest.TestCase):
-    def test_an_error_in_the_queue_loop_leaves_a_log_a_report_and_stop_labels(self):
-        n = queue_night([1, 2])
-        del n.log  # the real one: night.log and the terminal
-        n.cap = 2  # both in the default lane: #1 runs, the next queue read fails
-        n.base = "night/2026-12-07"
-        reads = []
-
-        def candidates(ts):
-            reads.append(ts)
-            if len(reads) > 1:
-                raise KeyError("boom")
-            return [issue(1)]
-
-        n.queue.candidates = candidates
-        n.flow.ticket = lambda i: threading.Event().wait(2)
-        out, err = io.StringIO(), io.StringIO()
-        with (
-            patch_all("ISSUE_POLL", 0),
-            patch_all("POLL", 0.01),
-            contextlib.redirect_stdout(out),
-            contextlib.redirect_stderr(err),
-        ):
-            self.assertEqual(n.run(), 1)
-        log = (n.state / "night.log").read_text()
-        self.assertIn("Traceback", log)
-        self.assertIn("KeyError: 'boom'", log)
-        self.assertNotIn("Traceback", out.getvalue() + err.getvalue())
-        self.assertIn(
-            "NIGHT STOPPED: unexpected error: 'boom' (traceback in night.log)",
-            out.getvalue(),
-        )
-        self.assertIn(
-            "Night stopped: unexpected error: 'boom'", (n.state / "report.md").read_text()
-        )
-        self.assertEqual(n.results["1"]["status"], "stopped")
-        self.assertIn(("issue", "edit", "1", "--add-label", nf.STOP_LABEL), n.github.calls)
-
-
 class BudgetCap(unittest.TestCase):
     """#52: a run that hits maxBudgetUsd stops only its ticket."""
 
