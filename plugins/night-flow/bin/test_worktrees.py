@@ -154,7 +154,10 @@ class WorktreeFiles(unittest.TestCase):
         self.assertEqual(env["VIRTUAL_ENV"], str(self.wt / ".venv"))
 
     def test_only_a_subfolder_venv_is_on_path_without_being_the_active_venv(self):
-        (self.wt / "api" / ".venv" / "bin").mkdir(parents=True)
+        for venv in ("api/.venv", "half/.venv", ".night-flow/.venv"):
+            (self.wt / venv / "bin").mkdir(parents=True)
+        for venv in ("api/.venv", ".night-flow/.venv"):  # half/: a setup that stopped midway
+            (self.wt / venv / "bin" / "python").write_text("")
         env = nf.worktree_env(self.wt, {"PATH": "/usr/bin"})
         self.assertEqual(
             env,
