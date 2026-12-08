@@ -171,22 +171,6 @@ def proved(out):
     return findings, "\n\n## Covered\n\n" + "\n".join(lines) if lines else ""
 
 
-def verified(findings, out, changed):
-    """The findings (numbers) the fix agent said it fixed and the script sees a change for: a
-    file the fix commits changed is the one the agent named for it, or is named in the finding
-    itself (#136). The others are "not verified", never "fixed"."""
-    left = {x["finding"] for x in out.get("left") or []}
-    named = {x["finding"]: x.get("file", "") for x in out.get("fixed") or []}
-    out_ = []
-    for i, f in enumerate(findings, 1):
-        if i in left:
-            continue
-        own = named.get(i, "").split(":")[0].strip()
-        if (own and own in changed) or any(c in f for c in changed):
-            out_.append(i)
-    return out_
-
-
 def fix_state(i, done, checked):
     """A finding in the PR body and the report: fixed, not verified, or left."""
     if i not in done:

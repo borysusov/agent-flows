@@ -1,11 +1,9 @@
 """The night review step: find the problems where the night's tickets meet, on the night branch."""
 
-from ..agent_step import Step, undo_rewrites
+from ..agent_step import Step, read_only, undo_rewrites
 from ..brief import Brief
 from ..core import NIGHT_REVIEW_SCHEMA
 from ..kinds import StopKind
-from ..stops import Reason
-from ..worktrees import head
 
 # its answer: a status, a message, its findings and what it covered; what its test run rewrote
 # is undone right after its agent
@@ -28,6 +26,4 @@ def verify(ticket, before, answer):
     """The facts behind the review's answer, in the night branch's worktree, where HEAD
     was at `before`: a problem (a Reason), or None. A review only reads the code, so a commit
     is a problem."""
-    if head(ticket.worktree) != before:
-        return Reason(STEP.stops_as, f"the {STEP.name} committed; it may only read the code")
-    return None
+    return read_only(ticket, before, STEP)

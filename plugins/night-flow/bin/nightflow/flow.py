@@ -8,6 +8,7 @@ import re
 from . import ci_wait, process, steps, worktrees
 from .agent_step import Ticket
 from .core import NO_CI_WAIT, handoff
+from .findings import fixed, located
 from .issues import all_by_hand, merged_comment, signed
 from .kinds import StopKind
 from .process import Clock, ran_over
@@ -410,7 +411,7 @@ class Flow:
     def located(self, wt, findings, lead):
         """The `findings` whose every `file:line` is a real line in `wt`: only those go to a fix.
         Each other one is logged, led by `lead` (#320)."""
-        kept, dropped = steps.ticket_review.located(wt, findings)
+        kept, dropped = located(wt, findings)
         for pointer, f in dropped:
             self.say.log(
                 f"{lead} finding dropped, {pointer} is no line here: {f}", kind=StopKind.CLAIM
@@ -756,15 +757,13 @@ class Flow:
             self.files.protected_tests(wt, tests)
         facts = {"date": self.of.date, "base": self.of.base, "findings": findings}
         ticket = Ticket("night", wt, branch, None, f"night-start-{self.of.date}")
-        answer, problem = self.agent_runs.step(
-            steps.night_fix, ticket, tests=tests, facts=facts
-        )
+        answer, problem = self.agent_runs.step(steps.night_fix, ticket, tests=tests, facts=facts)
         if answer.get("status") == "done":
             save(left={str(x["finding"]): x["why"] for x in answer["left"]})
         if problem:
             return problem
         # "fixed" only where the script sees a change for the finding (#136)
-        checked = steps.night_fix.fixed(ticket, before, answer, findings)
+        checked = fixed(ticket, before, answer, findings)
         save(verified=checked)
         _, reason = self.to_merged(
             ticket,

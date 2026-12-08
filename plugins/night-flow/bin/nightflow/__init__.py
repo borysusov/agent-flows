@@ -10,6 +10,7 @@ from .cleanup import *  # noqa: F403
 from .cli import *  # noqa: F403
 from .core import *  # noqa: F403
 from .end_report import *  # noqa: F403
+from .findings import *  # noqa: F403
 from .flow import *  # noqa: F403
 from .follow_ups import *  # noqa: F403
 from .github import *  # noqa: F403

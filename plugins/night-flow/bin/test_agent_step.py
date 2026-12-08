@@ -95,3 +95,43 @@ class SharedChecks(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SharedVerifies(unittest.TestCase):
+    """The verifies two steps share: a fix's (ci fix, night fix) and a review's (ticket review,
+    night review)."""
+
+    STEP = nf.Step(run="x-fix", name="x agent", stops_as=nf.StopKind.CI)
+
+    def setUp(self):
+        identity(self)
+        self.wt = Path(tempfile.mkdtemp())
+        self.ticket = nf.Ticket(1, self.wt, "ticket/1-x", None)
+        git("init", "-q", cwd=self.wt)
+        commit(self.wt, {"app.js": "x = 1\n", "test/a.test.js": "it()\n"}, "base")
+        self.before = nf.head(self.wt)
+
+    def test_a_fix_that_commits_a_change_to_code_passes(self):
+        commit(self.wt, {"app.js": "x = 2\n"}, "fix")
+        self.assertIsNone(nf.committed_fix(self.ticket, self.before, self.STEP))
+
+    def test_a_fix_that_made_no_commits_stops_as_its_step(self):
+        problem = nf.committed_fix(self.ticket, self.before, self.STEP)
+        self.assertEqual(
+            (problem.kind, str(problem)), ("ci", "the x agent said done but made no commits")
+        )
+
+    def test_a_fix_that_changed_an_existing_test_stops_first(self):
+        commit(self.wt, {"test/a.test.js": "it.skip()\n"}, "fix")
+        problem = nf.committed_fix(self.ticket, self.before, self.STEP)
+        self.assertEqual(problem.kind, nf.StopKind.TESTS_CHANGED)
+
+    def test_a_review_that_committed_nothing_passes(self):
+        self.assertIsNone(nf.read_only(self.ticket, self.before, self.STEP))
+
+    def test_a_review_that_committed_stops_as_its_step(self):
+        commit(self.wt, {"app.js": "x = 2\n"}, "oops")
+        problem = nf.read_only(self.ticket, self.before, self.STEP)
+        self.assertEqual(
+            (problem.kind, str(problem)), ("ci", "the x agent committed; it may only read the code")
+        )
