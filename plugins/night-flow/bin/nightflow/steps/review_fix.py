@@ -5,7 +5,7 @@ from ..brief import Brief
 from ..core import handoff
 from ..kinds import StopKind
 
-STEP = Step(run="fix", name="fix agent", stops_as=StopKind.REVIEW)
+STEP = Step(run="review-fix", name="review fix agent", stops_as=StopKind.REVIEW)
 
 
 def brief(ticket):

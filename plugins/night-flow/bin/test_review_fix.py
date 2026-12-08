@@ -41,7 +41,7 @@ class ReviewFixVerify(unittest.TestCase):
             (problem.kind, str(problem)),
             (
                 "tests-changed",
-                f"the fix agent changed existing tests or CI workflows: {TEST}, "
+                f"the review fix agent changed existing tests or CI workflows: {TEST}, "
                 ".github/workflows/ci.yml",
             ),
         )
@@ -59,7 +59,7 @@ class ReviewFixVerify(unittest.TestCase):
                     (problem.kind, str(problem)),
                     (
                         "tests-changed",
-                        f"the fix agent changed existing tests or CI workflows: {path}",
+                        f"the review fix agent changed existing tests or CI workflows: {path}",
                     ),
                 )
 
@@ -90,7 +90,7 @@ class ReviewFixVerify(unittest.TestCase):
     def run_step(self, edit=None, answer=None):
         def ask(ticket, prompt, kind, schema=None):
             wt = ticket.worktree
-            self.assertEqual((kind, schema), ("fix", nf.STATUS_SCHEMA))
+            self.assertEqual((kind, schema), ("review-fix", nf.STATUS_SCHEMA))
             self.assertTrue(prompt.startswith("/night-flow:review-fix 1\n\n"), prompt)
             if edit:
                 edit(wt)
@@ -101,7 +101,8 @@ class ReviewFixVerify(unittest.TestCase):
     def test_a_fix_that_stops_is_a_review_problem(self):
         problem = self.run_step(answer={"status": "blocked", "message": "1 is wrong"}).problem
         self.assertEqual(
-            (problem.kind, str(problem)), ("review", "the fix agent says blocked: 1 is wrong")
+            (problem.kind, str(problem)),
+            ("review", "the review fix agent says blocked: 1 is wrong"),
         )
 
     def test_a_deleted_test_writer_line_stops_naming_the_file(self):
@@ -110,7 +111,7 @@ class ReviewFixVerify(unittest.TestCase):
             lambda wt: commit(wt, {TEST: OLD_TEST + "\n" + drop}, "fix")
         ).problem
         self.assertEqual(problem.kind, "tests-changed")
-        self.assertIn(f"the fix agent changed the acceptance tests: {TEST}", str(problem))
+        self.assertIn(f"the review fix agent changed the acceptance tests: {TEST}", str(problem))
 
 
 if __name__ == "__main__":

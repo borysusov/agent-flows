@@ -34,7 +34,7 @@ class CiFixVerify(unittest.TestCase):
     def test_done_without_a_commit_is_a_ci_problem(self):
         problem = ci_fix.verify(self.ticket, self.before, DONE)
         self.assertEqual(
-            (problem.kind, str(problem)), ("ci", "the fix agent said done but made no commits")
+            (problem.kind, str(problem)), ("ci", "the CI fix agent said done but made no commits")
         )
 
     def test_a_head_moved_back_over_existing_tests_is_tests_changed_not_no_commits(self):
@@ -42,7 +42,7 @@ class CiFixVerify(unittest.TestCase):
         problem = ci_fix.verify(self.ticket._replace(start=self.start), self.before, DONE)
         self.assertEqual(
             (problem.kind, str(problem)),
-            ("tests-changed", f"the fix agent changed existing tests or CI workflows: {TEST}"),
+            ("tests-changed", f"the CI fix agent changed existing tests or CI workflows: {TEST}"),
         )
 
     def test_a_skipped_existing_test_is_tests_changed(self):
@@ -51,7 +51,7 @@ class CiFixVerify(unittest.TestCase):
         problem = ci_fix.verify(self.ticket, self.before, DONE)
         self.assertEqual(
             (problem.kind, str(problem)),
-            ("tests-changed", f"the fix agent changed existing tests or CI workflows: {TEST}"),
+            ("tests-changed", f"the CI fix agent changed existing tests or CI workflows: {TEST}"),
         )
 
     def test_a_deleted_test_and_a_changed_workflow_are_tests_changed(self):
@@ -62,7 +62,7 @@ class CiFixVerify(unittest.TestCase):
         self.assertEqual(problem.kind, "tests-changed")
         self.assertEqual(
             str(problem),
-            f"the fix agent changed existing tests or CI workflows: {TEST}, "
+            f"the CI fix agent changed existing tests or CI workflows: {TEST}, "
             ".github/workflows/ci.yml",
         )
 
@@ -78,7 +78,7 @@ class CiFixVerify(unittest.TestCase):
         problem = ci_fix.verify(self.ticket._replace(start=self.start), before, DONE)
         self.assertEqual(
             (problem.kind, str(problem)),
-            ("tests-changed", f"the fix agent changed existing tests or CI workflows: {TEST}"),
+            ("tests-changed", f"the CI fix agent changed existing tests or CI workflows: {TEST}"),
         )
 
     def test_a_loosened_shared_fixture_is_tests_changed(self):
@@ -88,7 +88,7 @@ class CiFixVerify(unittest.TestCase):
         problem = ci_fix.verify(self.ticket, before, DONE)
         self.assertEqual(
             str(problem),
-            "the fix agent changed existing tests or CI workflows: fixtures/limits.json",
+            "the CI fix agent changed existing tests or CI workflows: fixtures/limits.json",
         )
 
     def test_its_brief_names_the_red_checks_and_hands_over_their_logs(self):
@@ -112,7 +112,7 @@ class CiFixVerify(unittest.TestCase):
     def run_step(self, edit=None, answer=None):
         def ask(ticket, prompt, kind, schema=None):
             wt = ticket.worktree
-            self.assertEqual((kind, schema), ("fix", nf.STATUS_SCHEMA))
+            self.assertEqual((kind, schema), ("ci-fix", nf.STATUS_SCHEMA))
             self.assertTrue(prompt.startswith("/night-flow:ci-fix 1\n\nRequired CI"), prompt)
             self.assertEqual((wt / nf.handoff("ci-log")).read_text(), "FAIL sums\n")
             if edit:
@@ -125,7 +125,7 @@ class CiFixVerify(unittest.TestCase):
     def test_a_fix_that_stops_is_a_ci_problem(self):
         problem = self.run_step(answer={"status": "blocked", "message": "flaky service"}).problem
         self.assertEqual(
-            (problem.kind, str(problem)), ("ci", "the fix agent says blocked: flaky service")
+            (problem.kind, str(problem)), ("ci", "the CI fix agent says blocked: flaky service")
         )
 
     def test_a_deleted_test_writer_line_stops_naming_the_file(self):
@@ -134,7 +134,7 @@ class CiFixVerify(unittest.TestCase):
             lambda wt: commit(wt, {TEST: OLD_TEST + "\n" + drop}, "fix")
         ).problem
         self.assertEqual(problem.kind, "tests-changed")
-        self.assertIn(f"the fix agent changed the acceptance tests: {TEST}", str(problem))
+        self.assertIn(f"the CI fix agent changed the acceptance tests: {TEST}", str(problem))
 
 
 if __name__ == "__main__":

@@ -151,3 +151,28 @@ class SharedVerifies(unittest.TestCase):
         reason = nf.stop_of(stop.exception)
         self.assertEqual(reason.kind, nf.StopKind.TEST_GUARD)
         self.assertIn("the test guard can't read", reason)
+
+
+class StepCards(unittest.TestCase):
+    # the test writer answers in fix mode as itself: its two cards share one run and name
+    CARDS = tuple(
+        s for s in vars(nf.steps).values() if hasattr(s, "STEP") and s is not nf.test_answer
+    )
+
+    def test_each_step_has_its_own_run_and_agent_name(self):
+        # its run file, night.log lines, board line and stop messages tell it apart (#376)
+        runs = sorted(card.STEP.run for card in self.CARDS)
+        self.assertEqual(
+            runs,
+            [
+                "build",
+                "ci-fix",
+                "night-fix",
+                "night-review",
+                "rebase",
+                "review-fix",
+                "tests",
+                "ticket-review",
+            ],
+        )
+        self.assertEqual(len({card.STEP.name for card in self.CARDS}), len(self.CARDS))

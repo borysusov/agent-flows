@@ -295,7 +295,7 @@ class ReviewFix(unittest.TestCase):
         report = self.fix(n)
         _, _, prompt, kind, schema, _ = n.agent_runs.launch.calls[-1]
         self.assertEqual(
-            (bare(prompt), kind, schema), ("/night-flow:fix 2026-12-05", "fix", nf.FIX_SCHEMA)
+            (bare(prompt), kind, schema), ("/night-flow:fix 2026-12-05", "night-fix", nf.FIX_SCHEMA)
         )
         findings = (n.wt / ".night-flow" / "findings.md").read_text()
         self.assertIn(f"1. {self.FINDINGS[0]}\n2. {self.FINDINGS[1]}\n", findings)
@@ -827,7 +827,7 @@ class TestWriterSwitch(unittest.TestCase):
             pr = wt / nf.handoff("pr")
             if kind == "build":
                 pr.write_text("## Summary\n\nAdds sum, off by one.\n")
-            elif kind == "fix" and nf.handoff("pr") in prompt:
+            elif kind == "review-fix" and nf.handoff("pr") in prompt:
                 pr.write_text("## Summary\n\nAdds sum.\n")
             return {"status": "done", "message": "ok"}
 
@@ -872,7 +872,7 @@ class ResolvedFollowUps(unittest.TestCase):
 
     def test_one_the_merged_night_fix_resolved_is_no_longer_open(self):
         n = ReviewFix().night()
-        pending = {"ticket": "night", "role": "fix", "pending": "Add a lint step"}
+        pending = {"ticket": "night", "role": "night-fix", "pending": "Add a lint step"}
         n.folder.add_follow_ups([{**LINT, "ticket": 3}, pending])
         ReviewFix().fix(n)
         self.assertEqual(self.open_titles(n), [])
@@ -1003,7 +1003,7 @@ class TicketStart(unittest.TestCase):
     def test_each_step_of_a_ticket_starts_from_the_night_branch(self):
         n = build(reviews=(["a.js:1 wrong"], []))
         steps = [c.args[0].STEP.run for c in n.steps_run]
-        self.assertEqual(steps, ["tests", "build", "ticket-review", "fix", "ticket-review"])
+        self.assertEqual(steps, ["tests", "build", "ticket-review", "review-fix", "ticket-review"])
         starts = {c.args[1].start for c in n.steps_run}
         self.assertEqual(starts, {f"origin/{n.of.base}"})
 
@@ -1040,7 +1040,8 @@ class SharedRules(unittest.TestCase):
         n = build(reviews=(["a.js:1 (spec): x"], []))  # a finding, its fix, a second look
         runs = n.agent_runs.launch.calls
         self.assertEqual(
-            [c.kind for c in runs], ["tests", "build", "ticket-review", "fix", "ticket-review"]
+            [c.kind for c in runs],
+            ["tests", "build", "ticket-review", "review-fix", "ticket-review"],
         )
         self.assert_once([c.prompt for c in runs])
         self.assertTrue(runs[1].prompt.startswith("/night-flow:ticket 1\n"))
@@ -1137,7 +1138,7 @@ class FastChecksOnly(unittest.TestCase):
         ):
             self.assertIsNone(n.flow.rebase(nf.Ticket(1, wt, "ticket/1-x", None), {}))
         runs = n.agent_runs.step.call_args_list
-        self.assertEqual([c.args[0].STEP.run for c in runs], ["fix", "rebase"])
+        self.assertEqual([c.args[0].STEP.run for c in runs], ["ci-fix", "rebase"])
         briefs = [c.args[0].brief(c.args[1], **c.kwargs["facts"]) for c in runs]
         return [f"/night-flow:{b.skill} 1\n\n{b.line}" for b in briefs]
 
@@ -1327,7 +1328,7 @@ class TicketReview(unittest.TestCase):
 
     F1, F2 = "sum.js:4 standards: a magic number", "sum.js:9 spec: an empty list throws"
     REVIEW = ("/night-flow:ticket-review 1", "ticket-review")
-    FIX = "fix"
+    FIX = "review-fix"
 
     def wt(self, n):
         return n.state / "wt" / "1"
@@ -1438,7 +1439,7 @@ class TicketReview(unittest.TestCase):
 
     def test_a_blocked_fix_agent_stops_and_names_the_findings(self):
         n, reason = self.review_with_no_fix_commit(second_look=[], fix_status="blocked")
-        self.assertIn("the fix agent says blocked: 1 is wrong", reason)
+        self.assertIn("the review fix agent says blocked: 1 is wrong", reason)
         self.assertIn(self.F1, reason)
         n.flow.reviewed.assert_called_once()  # no second look
 
@@ -1612,7 +1613,7 @@ class TestsChangedKind(unittest.TestCase):
             {self.TEST: [["new"]]},
             nf.FixBudget(2, 4),
         )
-        self.assertTrue(reason.startswith("CI red (test); the fix agent changed"))  # as before
+        self.assertTrue(reason.startswith("CI red (test); the CI fix agent changed"))  # as before
         gaps = gaps_of(stopped_on(reason))
         self.assertIn("An agent changed the acceptance tests", gaps)
         self.assertNotIn("CI went red on a PR", gaps)
@@ -1639,7 +1640,7 @@ class TestsChangedKind(unittest.TestCase):
             nf.FixBudget(2, 4),
         )
         self.assertIn(
-            "the fix agent changed existing tests or CI workflows: test/other.test.js", reason
+            "the CI fix agent changed existing tests or CI workflows: test/other.test.js", reason
         )
         gaps = gaps_of(stopped_on(reason))
         self.assertIn("An agent changed the acceptance tests", gaps)
