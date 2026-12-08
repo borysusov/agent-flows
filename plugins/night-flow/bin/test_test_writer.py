@@ -49,11 +49,6 @@ class TestWriterVerify(unittest.TestCase):
             self.assertIn("the test writer left changes it didn't commit", str(problem))
             self.assertIn("app.js", str(problem))
 
-    def test_no_tests_on_a_ticket_checked_all_by_hand_is_no_problem(self):
-        self.ticket(BY_HAND)
-        answer = {"status": test_writer.NO_TESTS, "message": "every criterion is by hand"}
-        self.assertIsNone(test_writer.verify(self.record, self.before, answer))
-
     def test_a_commit_outside_test_files_is_tests_changed_naming_the_files(self):
         # #321: a stub or a source edit would become protected and stop the build
         commit(
@@ -77,16 +72,19 @@ class TestWriterVerify(unittest.TestCase):
             str(problem), "the test writer said no-tests but committed: test/sum.test.js"
         )
 
-    def test_no_tests_on_a_ticket_a_test_could_check_is_a_question(self):
-        self.ticket(TESTABLE)
-        answer = {"status": test_writer.NO_TESTS, "message": "nothing to test"}
-        problem = test_writer.verify(self.record, self.before, answer)
-        self.assertEqual(problem.kind, "question")
-        self.assertEqual(
-            str(problem),
-            "test writer says blocked: it found nothing to test, but not every acceptance "
-            "criterion is marked by hand: nothing to test",
-        )
+    def test_no_tests_is_a_question_whatever_the_ticket_file_says(self):
+        # #321: the script runs no test writer on an all-by-hand ticket, so a ticket file
+        # that says so now was rewritten in the worktree, which proves nothing
+        for text in (TESTABLE, BY_HAND):
+            self.ticket(text)
+            answer = {"status": test_writer.NO_TESTS, "message": "nothing to test"}
+            problem = test_writer.verify(self.record, self.before, answer)
+            self.assertEqual(problem.kind, "question")
+            self.assertEqual(
+                str(problem),
+                "test writer says blocked: it found nothing to test, but not every acceptance "
+                "criterion is marked by hand: nothing to test",
+            )
 
 
 if __name__ == "__main__":

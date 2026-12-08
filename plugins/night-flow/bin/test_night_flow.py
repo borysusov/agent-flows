@@ -841,6 +841,20 @@ class TestWriterExtends(unittest.TestCase):
             commit(wt, {"app.js": "x = 2\n"}, "build (#1)")
         return {"status": "done", "message": "ok", "findings": []}
 
+    def test_a_test_writer_that_commits_code_stops_the_ticket(self):
+        # #321: its stub would become guarded and stop the build
+        def stub(num, wt, prompt, kind, **kw):
+            commit(wt, {self.FILE: OLD_TEST + "it('sums')\n", "sum.js": "stub\n"}, "test: #1")
+            return {"status": "done", "message": "ok"}
+
+        n = self.night(stub)
+        self.assertEqual(n.results["1"]["status"], "stopped")
+        self.assertEqual(n.results["1"]["kind"], "tests-changed")
+        self.assertEqual(
+            n.results["1"]["reason"], "the test writer committed files that aren't tests: sum.js"
+        )
+        self.assertEqual([c.args[3] for c in n.runner.claude.call_args_list], ["tests"])
+
     def test_an_extended_existing_test_is_listed_and_the_ticket_goes_on(self):
         n = self.night(self.extend)
         self.assertNotEqual(n.results["1"].get("status"), "stopped", n.results["1"])
@@ -1555,22 +1569,13 @@ class NoTests(unittest.TestCase):
 
         return build(claude=agent, empty=empty)
 
-    def test_all_by_hand_runs_the_builder_without_tests(self):
+    def test_a_test_writer_that_rewrites_the_ticket_to_by_hand_still_stops(self):
+        # #321: no-tests is never believed; the script skips the test writer itself
         n = self.build(BY_HAND_TICKET)
-        self.assertEqual(
-            agent_runs(n),
-            [
-                ("/night-flow:tests 1", "tests"),
-                ("/night-flow:ticket 1", "build"),
-                ("/night-flow:ticket-review 1", "ticket-review"),
-            ],
-        )
-        note = (n.state / "wt" / "1" / nf.handoff("no-test-writer")).read_text()
-        self.assertIn("Write no acceptance tests", note)
-        self.assertEqual(n.flow.ship.call_args.args[3], {})  # no acceptance tests to guard
-        self.assertEqual(n.results["1"]["status"], "merged")
-        self.assertIs(n.results["1"]["noTests"], True)
-        self.assertIn("no automated tests: criteria are by hand", nf.render_report(n.state))
+        self.assertEqual(agent_runs(n), [("/night-flow:tests 1", "tests")])
+        self.assertEqual(n.results["1"]["status"], "stopped")
+        self.assertIn("not every acceptance criterion is marked by hand", n.results["1"]["reason"])
+        self.assertNotIn("noTests", n.results["1"])
 
     def test_a_ticket_file_all_by_hand_skips_the_test_writer(self):
         # #321: the script sees it from the ticket file: no test writer run to wait for

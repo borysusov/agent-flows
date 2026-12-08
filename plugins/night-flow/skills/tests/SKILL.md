@@ -21,7 +21,7 @@ Never:
 - push, open a PR, or change branches.
 
 Stop early, without guessing, and report it:
-- `no-tests`: every acceptance criterion is marked by hand, so there is nothing for a test to check. Commit nothing; the implementer builds the ticket without tests. The script accepts it only when the ticket marks each criterion so, and stops the ticket otherwise.
+- `no-tests`: you found nothing for a test to check. Commit nothing. The script runs you only when a criterion isn't marked by hand ("by hand" or "manual"), so it stops the ticket for the owner.
 - `blocked`: a criterion that isn't marked by hand can't be tested as written, or the ticket doesn't say which interface to test it through. Say exactly what's missing.
 - `question`: the answer to a question would change the tests. Ask it in one or two sentences.
 
