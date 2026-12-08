@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.10.23
+
+- Structure only, from the code walk (#378). `fakes.py` is split by job: `fake_github.py` (the in-memory GitHub), `fake_launch.py` (the fake clock and claude -p) and `fake_repo.py` (a real git repo, with `cloned()` for the tests that each built their own origin and clone), beside the test-night builders. `GitHubSeam`, a `typing.Protocol`, says what `GitHub` and `FakeGitHub` share, and a test checks both match it; `FakeGitHub.try_gh` logs the error it swallows as the real one does. The night folder's names say what they hold (`read_failing_note()`, `read_failing_checks()`, `write_failing()`, `read_follow_ups()`); a fixed file's path is a property and a keyed one a method (`tmps`/`tmp(key)`, `images`/`images_of(n)`, `snapshot` for `snapshot_path()`); `REVIEW_NOT_DONE` moved to `report_gaps.py`; night.log's tests have their own file. `protected_lines.py` keeps the protected lines only: `which_tests.py` has the test-path rule, `edited_tests` and `WORKFLOWS`, and `git_reads.py` the git helpers. `broken()` returns the files and `agent_step.checked()` words the problem. GLOSSARY.md gains **Protected lines**. The night folder's record files are written through a temporary file of their own, synced to disk before the rename. One narrowing: a `.snap` file counts as a test only next to a test (`x.test.js.snap`) or in a `snapshots/` folder, so a Snapcraft package is no longer guarded.
+
 ## 0.10.22
 
 - The CI fix, the review fix and the night fix each have their own run (`ci-fix`, `review-fix`, `night-fix`) and name ("CI fix agent", "review fix agent", "night fix agent"), so their run files, night.log lines, board lines and stop messages tell them apart. The report's timeline colours them as fixes, and ticket and night review runs as reviews (#376).
