@@ -165,7 +165,7 @@ FIX_SCHEMA = with_fields(
 )
 
 
-POLL = int(os.environ.get("NIGHT_FLOW_POLL", "10"))
+POLL = int(os.environ.get("NIGHT_FLOW_POLL", "30"))
 
 
 STOP_LABEL = "night-flow:stopped"  # own label, so it never mixes with a repo's needs-human

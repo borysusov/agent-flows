@@ -45,8 +45,8 @@ guard = load("guard", HERE.parent / "hooks" / "guard.py")
 
 
 class Pick(unittest.TestCase):
-    def pick(self, cands, running=None, cap=2):
-        return nf.pick(cands, running or {}, cap, "night-flow:tonight")
+    def pick(self, cands, running=None, cap=2, held=()):
+        return nf.pick(cands, running or {}, cap, "night-flow:tonight", held)
 
     def test_different_lanes_run_together_up_to_cap(self):
         cands = [issue(1, "text"), issue(2, "math"), issue(3, "ui")]
@@ -56,8 +56,10 @@ class Pick(unittest.TestCase):
         self.assertEqual(self.pick([issue(1, "math"), issue(2, "math")]), [1])
         self.assertEqual(self.pick([issue(2, "math")], running={1: "lane:math"}), [])
 
-    def test_no_lane_label_is_one_default_lane(self):
-        self.assertEqual(self.pick([issue(1), issue(2)]), [1])
+    def test_a_ticket_with_no_lane_label_is_in_a_lane_of_its_own(self):
+        self.assertEqual(self.pick([issue(1), issue(2)]), [1, 2])
+        self.assertEqual(self.pick([issue(2)], running={1: nf.slot(issue(1))}), [2])
+        self.assertEqual(self.pick([issue(2), issue(3)], held={nf.lane(issue(1))}), [2, 3])
 
     def test_open_blocker_skips_closed_blocker_allows(self):
         cands = [issue(2, "a", blocked_by=[(1, "OPEN")]), issue(3, "b", blocked_by=[(1, "CLOSED")])]

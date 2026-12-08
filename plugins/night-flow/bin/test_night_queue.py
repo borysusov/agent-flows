@@ -28,3 +28,12 @@ class FewerGitHubCalls(unittest.TestCase):
         new_issues = [a for a in n.github.calls if "--search" in a]
         self.assertEqual(len(new_issues), 1)
         self.assertEqual(new_issues[0][new_issues[0].index("--limit") + 1], "7")
+
+
+class Lanes(unittest.TestCase):
+    def test_two_unlabelled_tickets_start_together_under_cap_2(self):
+        n = queue_night([1, 2])  # its fake tickets carry no lane:* label
+        n.queue.cap = 2
+        with mock.patch.object(nf.night_queue, "POLL", 0.01):
+            n.flow.run()  # each ticket 0.2 s
+        self.assertLess(abs(n.started[1] - n.started[2]), 0.1)

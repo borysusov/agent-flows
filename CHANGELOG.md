@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.10.13
+
+- A ticket with no `lane:*` label is in a lane of its own, so unlabelled tickets run side by side up to `cap` instead of one at a time in one shared lane. The CI wait polls every 30 s, not 10 s: a third of the `gh` calls; a merge needs two green polls in a row, so it comes up to 40 s later. The queue's idle check and the usage-limit wait share that poll (#375).
+
 ## 0.10.12
 
 - `night-flow start` exits with "the night of X is still running (pid N)" while the latest night still runs, instead of calling it cut off and starting a second night on the same tickets (#384).
