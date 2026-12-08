@@ -209,7 +209,7 @@ class Cleanup:
 
     def clear_worktrees(self):
         """The night is over: remove every worktree in wt/ but a ticket's stopped by you (kept
-        for `start --resume`), so the state folder holds logs and reports, not checkouts and node_modules.
+        for `start --resume`), so the night folder holds logs and reports, not checkouts and node_modules.
         A merged ticket's branch is on GitHub; removing a worktree keeps its local branch."""
         folder = self.folder.worktrees
         if not folder.is_dir():

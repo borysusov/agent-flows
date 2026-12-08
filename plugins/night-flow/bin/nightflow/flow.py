@@ -363,7 +363,7 @@ class Flow:
         with self.tickets.lock:
             self.folder.resolve_follow_ups(n)
 
-    # -- shipping a branch: push, the CI wait, fixes -------------------------------
+    # -- a branch to merged: push, the CI wait, fixes ------------------------------
     def ship(self, ticket, title, body, tests, on_pr):
         """Take `ticket`'s branch (a Ticket with no PR yet) to merged: rebase it, push it, open
         its PR into the night branch, and the CI wait, which merges it once its checks pass.
