@@ -2,7 +2,9 @@
 
 Give Claude your GitHub issues in the evening. In the morning, you get one branch of tested, reviewed work to check.
 
-night-flow is a Claude Code plugin plus a small Python command. It's for people who already use Claude Code on a GitHub repo with CI.
+night-flow keeps the AI on a short leash. A deterministic script does everything it can, Claude only gets small single jobs, and the script checks each answer.
+
+It's a Claude Code plugin plus a small Python command, for people who already use Claude Code on a GitHub repo with CI.
 
 ## The idea: a script runs the night, Claude only writes
 
@@ -23,7 +25,7 @@ The script is deterministic: the same input gives the same result, every time. C
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/night-dark.svg">
-  <img alt="One night: open, a queue of tickets in parallel, the night review and fix, cleanup and report, then you merge in the morning. Grey is script, coral is Claude." src="docs/images/night.svg" width="680">
+  <img alt="One night: you and Claude pick tickets in the evening, then the script opens the night, runs a queue of tickets in parallel, the night review and fix, cleanup and report, and you merge in the morning. Grey is deterministic script, coral is Claude." src="docs/images/night.svg" width="680">
 </picture>
 
 <picture>
