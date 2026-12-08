@@ -3,28 +3,27 @@
 import re
 
 from .. import process
-from ..agent_step import undo_rewrites
+from ..agent_step import Step, undo_rewrites
 from ..brief import Brief
 from ..core import REVIEW_SCHEMA
 from ..kinds import StopKind
 from ..stops import Reason
 from ..worktrees import head
 
-RUN = "ticket-review"  # names its run: its run file, its board line, its model
-NAME = "ticket review"  # how a problem names it
-KIND = StopKind.REVIEW  # the kind of a stop when its agent says it can't finish
-
-SCHEMA = REVIEW_SCHEMA  # its answer: a status, a message and its findings
-
-DONE = ("done",)  # the statuses that say its job is done; any other is the agent stopping
-
-# right after its agent, before any check: what its test run rewrote is undone
-tidy = undo_rewrites
+# its answer: a status, a message and its findings; what its test run rewrote is undone right
+# after its agent
+STEP = Step(
+    run="ticket-review",
+    name="ticket review",
+    stops_as=StopKind.REVIEW,
+    schema=REVIEW_SCHEMA,
+    tidy=undo_rewrites,
+)
 
 
 def brief(ticket):
     """The `ticket`'s review runs its skill on the diff and the ticket files the script wrote."""
-    return Brief(skill="ticket-review", line="", handoffs={})
+    return Brief("ticket-review")
 
 
 def verify(ticket, before, answer):
@@ -32,7 +31,7 @@ def verify(ticket, before, answer):
     `before`: a problem (a Reason), or None. A review only reads the code, so a commit is a
     problem (what its test run rewrote, its tidy undid)."""
     if head(ticket.worktree) != before:
-        return Reason(StopKind.REVIEW, f"the {NAME} committed; it may only read the code")
+        return Reason(StopKind.REVIEW, "the ticket review committed; it may only read the code")
     return None
 
 

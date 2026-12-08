@@ -43,7 +43,7 @@ _Avoid_: night state, night data
 ## Steps
 
 **Step**:
-One agent's job, with one answer, such as writing a ticket's tests or reviewing it.
+One agent's job, with one answer, such as writing a ticket's tests or reviewing it. In code, a module in `steps/` with its `Step` record (STEP), its brief and its verify.
 _Avoid_: role, stage, phase, agent (when meaning the step)
 
 **Ticket record**:
@@ -85,7 +85,7 @@ Something that went wrong in night-flow itself during a night, as opposed to in 
 _Avoid_: bug, incident
 
 **Kind**:
-The category a stop or gap is filed under, set where it happens rather than guessed from its words.
+The category a stop or gap is filed under, set where it happens rather than guessed from its words. In code, a `StopKind`.
 _Avoid_: type, category
 
 **Follow-up**:

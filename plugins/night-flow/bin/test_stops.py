@@ -16,11 +16,15 @@ class StopOf(unittest.TestCase):
     """stop_of turns any exception into the Reason the night records, or None after Ctrl+C."""
 
     def test_a_ticket_stop_keeps_its_reason_and_kind(self):
-        reason = nf.stop_of(nf.TicketStop(nf.Reason(nf.StopKind.BUDGET, "build agent run hit maxBudgetUsd")))
+        reason = nf.stop_of(
+            nf.TicketStop(nf.Reason(nf.StopKind.BUDGET, "build agent run hit maxBudgetUsd"))
+        )
         self.assertEqual((reason, reason.kind), ("build agent run hit maxBudgetUsd", "budget"))
 
     def test_a_night_stop_keeps_its_reason_and_kind(self):
-        reason = nf.stop_of(nf.NightStop(nf.Reason(nf.StopKind.USAGE, "usage limit, resets at 05:00")))
+        reason = nf.stop_of(
+            nf.NightStop(nf.Reason(nf.StopKind.USAGE, "usage limit, resets at 05:00"))
+        )
         self.assertEqual((reason, reason.kind), ("usage limit, resets at 05:00", "usage"))
 
     def test_a_plain_text_stop_files_under_stop(self):
@@ -57,7 +61,9 @@ class TicketEnds(unittest.TestCase):
         return stops
 
     def test_a_ticket_stop_stops_the_ticket_only(self):
-        n = self.end(nf.TicketStop(nf.Reason(nf.StopKind.BUDGET, "build agent run hit maxBudgetUsd ($5)")))
+        n = self.end(
+            nf.TicketStop(nf.Reason(nf.StopKind.BUDGET, "build agent run hit maxBudgetUsd ($5)"))
+        )
         n.stop_ticket.assert_called_once_with(7, "build agent run hit maxBudgetUsd ($5)")
         self.assertEqual(n.stop_ticket.call_args.args[1].kind, "budget")
         n.stop_night.assert_not_called()
@@ -94,7 +100,9 @@ class TicketEnds(unittest.TestCase):
         n = queue_night([])
         n.tickets.start(7)
         n.stops.ctrl_c = True
-        n.queue.stop(7, nf.TicketStop(nf.Reason(nf.StopKind.REVIEW, "the ticket review's findings")))
+        n.queue.stop(
+            7, nf.TicketStop(nf.Reason(nf.StopKind.REVIEW, "the ticket review's findings"))
+        )
         n.tickets.stopped_by_you(7)
         saved = n.tickets.get(7)
         self.assertEqual((saved["status"], saved["reason"]), ("stopped", nf.BY_YOU))
@@ -104,7 +112,9 @@ class TicketEnds(unittest.TestCase):
     def test_a_flow_stop_reaches_the_queue_as_a_ticket_stop(self):
         # flow's own stops (a review's findings, a PR not merged) travel as TicketStop
         n = queue_night([])
-        n.flow.ticket = mock.Mock(side_effect=nf.TicketStop(nf.Reason(nf.StopKind.REVIEW, "findings")))
+        n.flow.ticket = mock.Mock(
+            side_effect=nf.TicketStop(nf.Reason(nf.StopKind.REVIEW, "findings"))
+        )
         n.stops.stop_ticket, n.stops.stop_night = mock.Mock(), mock.Mock()
         n.queue.work(issue(7), n.flow.ticket)
         n.stops.stop_ticket.assert_called_once_with(7, "findings")

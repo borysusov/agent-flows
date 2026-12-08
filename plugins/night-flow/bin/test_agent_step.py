@@ -1,6 +1,7 @@
 """run_step: one agent run for a step, in a real repo, with a fake agent that edits
 the repo the way the step's agent would."""
 
+import dataclasses
 import tempfile
 import types
 import unittest
@@ -39,12 +40,8 @@ class SharedChecks(unittest.TestCase):
 
     def test_its_handoff_files_are_written_before_its_agent_runs_with_its_task(self):
         step = types.SimpleNamespace(
-            RUN="review",
-            NAME="reviewer",
-            SCHEMA=nf.STATUS_SCHEMA,
-            DONE=("done",),
+            STEP=nf.Step(run="review", name="reviewer", stops_as=nf.StopKind.REVIEW),
             brief=lambda ticket: nf.Brief("ticket-review", "Check the diff.", {"diff": "+x = 2\n"}),
-            tidy=nf.untouched,
             verify=lambda ticket, before, answer: None,
         )
         seen = []
@@ -57,6 +54,12 @@ class SharedChecks(unittest.TestCase):
 
         self.assertIsNone(nf.run_step(ask, step, self.ticket._replace(number=2)).problem)
         self.assertEqual(seen, [("+x = 2\n", ["/night-flow:ticket-review 2", "Check the diff."])])
+
+    def test_a_brief_says_only_what_differs_from_the_skill_on_the_ticket(self):
+        brief = nf.Brief("ticket")
+        self.assertEqual(brief, nf.Brief("ticket", line="", handoffs={}, on=None))
+        prompt = nf.write_brief(brief, self.ticket)
+        self.assertEqual(prompt, f"/night-flow:ticket 1\n\n{nf.NIGHT_RULES}")
 
     def test_its_work_passes_the_shared_checks_then_its_verify(self):
         out = self.run_step(lambda wt: commit(wt, {"t.test.js": "it()\n"}, "test"))
@@ -91,6 +94,40 @@ class SharedChecks(unittest.TestCase):
         ).problem
         self.assertEqual(problem.kind, "tests-changed")
         self.assertIn("the test writer changed the acceptance tests: test/a.test.js", str(problem))
+
+
+class StepRecords(unittest.TestCase):
+    """Each step says who it is in one frozen record, not in loose strings."""
+
+    STEPS = (
+        "build",
+        "ci_fix",
+        "night_fix",
+        "night_review",
+        "rebase",
+        "review_fix",
+        "test_writer",
+        "ticket_review",
+    )
+
+    def test_every_step_has_one_frozen_step_and_no_loose_strings(self):
+        for name in self.STEPS:
+            with self.subTest(name):
+                step = getattr(nf, name)
+                self.assertIsInstance(step.STEP, nf.Step)
+                self.assertIsInstance(step.STEP.stops_as, nf.StopKind)
+                for loose in ("RUN", "NAME", "KIND", "DONE", "tidy"):
+                    self.assertNotIn(loose, vars(step))
+                with self.assertRaises(dataclasses.FrozenInstanceError):
+                    step.STEP.name = "other"
+
+    def test_a_step_is_done_with_done_and_tidies_nothing_unless_it_says(self):
+        step = nf.Step(run="build", name="implementer", stops_as=nf.StopKind.QUESTION)
+        self.assertEqual(
+            (step.done, step.tidy, step.schema), (("done",), nf.untouched, nf.STATUS_SCHEMA)
+        )
+        self.assertEqual(nf.test_writer.STEP.done, ("done", nf.test_writer.NO_TESTS))
+        self.assertEqual(nf.ticket_review.STEP.tidy, nf.undo_rewrites)
 
 
 if __name__ == "__main__":

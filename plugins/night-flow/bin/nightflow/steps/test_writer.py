@@ -1,17 +1,13 @@
 """The test writer step: commit failing acceptance tests for one ticket, before any code."""
 
 from .. import process
-from ..agent_step import committed, untouched
+from ..agent_step import Step, made_commits
 from ..brief import Brief
 from ..core import STATUS_SCHEMA, TEST_WRONG
 from ..kinds import StopKind
 from ..protected_lines import changed_files, is_test
 from ..stops import Reason
 from ..text import cut
-
-RUN = "tests"  # names its run: its run file, its board line, its model
-NAME = "test writer"  # how a problem names it
-KIND = StopKind.QUESTION  # the kind of a stop when its agent says it can't finish
 
 NO_TESTS = "no-tests"  # the test writer found no criterion a test can check
 
@@ -24,14 +20,19 @@ SCHEMA = {
     },
 }
 
-DONE = ("done", NO_TESTS)  # the statuses that say its job is done; any other is the agent stopping
-
-tidy = untouched  # nothing to put back after its agent, before the checks
+# its job is done with tests, or with none to write (never believed: its verify says why)
+STEP = Step(
+    run="tests",
+    name="test writer",
+    stops_as=StopKind.QUESTION,
+    schema=SCHEMA,
+    done=("done", NO_TESTS),
+)
 
 
 def brief(ticket):
     """The `ticket`'s test writer runs its skill on the ticket files the script already wrote."""
-    return Brief(skill="tests", line="", handoffs={})
+    return Brief("tests")
 
 
 def verify(ticket, before, answer):
@@ -44,32 +45,32 @@ def verify(ticket, before, answer):
     left = process.run("git", "status", "--porcelain", "--untracked-files=no", cwd=wt)
     if left:
         return Reason(
-            StopKind.NO_CHANGE, f"the {NAME} left changes it didn't commit: {cut(left, 200)}"
+            StopKind.NO_CHANGE, f"the test writer left changes it didn't commit: {cut(left, 200)}"
         )
     files = changed_files(wt, before)
     if answer["status"] == NO_TESTS:
-        return verify_no_tests(wt, before, answer, files)
-    if not committed(wt, before):
-        return Reason(StopKind.NO_CHANGE, f"the {NAME} said done but made no commits")
+        return verify_no_tests(ticket, before, answer, files)
+    if not made_commits(ticket, before):
+        return Reason(StopKind.NO_CHANGE, "the test writer said done but made no commits")
     others = [f for f in files if not is_test(f)]
     if others:
         return Reason(
             StopKind.TESTS_CHANGED,
-            f"the {NAME} committed files that aren't tests: {', '.join(others)}",
+            f"the test writer committed files that aren't tests: {', '.join(others)}",
         )
     return None
 
 
-def verify_no_tests(wt, before, answer, files):
+def verify_no_tests(ticket, before, answer, files):
     """The facts behind a no-tests answer, always a problem: commits the build would get
     unguarded, else a ticket with a criterion that isn't marked by hand."""
-    if committed(wt, before):
+    if made_commits(ticket, before):
         return Reason(
             StopKind.TESTS_CHANGED,
-            f"the {NAME} said {NO_TESTS} but committed: {', '.join(files) or 'empty commits'}",
+            f"the test writer said {NO_TESTS} but committed: {', '.join(files) or 'empty commits'}",
         )
     return Reason(
         StopKind.QUESTION,
-        f"{NAME} says blocked: it found nothing to test, but not every acceptance "
+        "test writer says blocked: it found nothing to test, but not every acceptance "
         f"criterion is marked by hand: {answer['message']}",
     )

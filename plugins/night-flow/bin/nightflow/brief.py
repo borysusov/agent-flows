@@ -1,14 +1,20 @@
 """A step's brief: what its agent is given, from its files in the worktree to its prompt."""
 
-import collections
+import dataclasses
 
 from .core import handoff
 
-# what a step's agent is given: `skill`, the night-flow skill it runs; `line`, one more line of
-# instructions after it (or ""); `handoffs`, {handoff name: text} the script writes in the
-# worktree first; `on`, what the skill runs on: the ticket's number when None, the night's
-# date for the night's steps
-Brief = collections.namedtuple("Brief", "skill line handoffs on", defaults=(None,))
+
+@dataclasses.dataclass(frozen=True)
+class Brief:
+    """What a step's agent is given: a step passes only what differs from its skill alone on
+    the ticket."""
+
+    skill: str  # the night-flow skill it runs
+    line: str = ""  # one more line of instructions after it, if any
+    # {handoff name: text} the script writes in the worktree first
+    handoffs: dict = dataclasses.field(default_factory=dict)
+    on: object = None  # what the skill runs on: the ticket's number when None, else a night's date
 
 
 # what every night agent shares, added once to each prompt (#208): its skill says the rest

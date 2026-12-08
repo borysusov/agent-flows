@@ -2,6 +2,15 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.10.2
+
+Structure only: same log lines, board lines, stop texts, files on disk and exit codes (#352).
+
+- Each step module holds one frozen `Step` record (`STEP`: its run, name, stop kind, schema, done statuses and tidy) instead of loose `RUN`, `NAME`, `KIND`, `DONE` and `tidy`.
+- Every stop and gap kind is a `StopKind` enum member. `Reason` takes only a `StopKind`, so a misspelled kind fails where it is written instead of filing under the catch-all.
+- `Brief` has defaults (`line=""`, `handoffs={}`, `on=None`), and each step passes only what differs.
+- `done_means_committed` and `keeps_tests` are gone: each verify calls `made_commits()` and `changed_tests()` and writes its own message.
+
 ## 0.10.1
 
 Structure only: same log lines, stop texts and waits.

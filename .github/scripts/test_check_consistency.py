@@ -117,8 +117,8 @@ class Constants(unittest.TestCase):
 
     def test_each_step_module_declares_the_step_contract(self):
         sources = {
-            "steps/build.py": "NAME = 'build'\nDONE = ('done',)\n",
-            "steps/rebase.py": "NAME = 'rebase'\nDONE = ('done',)\n",
+            "steps/build.py": "STEP = Step('build')\nSCHEMA = {}\n",
+            "steps/rebase.py": "STEP = Step('rebase')\nSCHEMA = {}\n",
         }
         self.assertEqual(cc.constant_hits(sources), [])
 
