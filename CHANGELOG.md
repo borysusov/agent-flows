@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.9.12
+
+- `night-flow review` on a night with nothing merged prints one line, starts no agent and exits 0, as the night's own end already skips the review then. The morning skill says a report without `## Review` is normal when nothing merged, and runs `night-flow review` only when something merged (#292).
+
 ## 0.9.11
 
 - `night-flow config` ends with the lockfiles git tracks below the repo's root, one line per folder with its lockfiles and their install (`api: requirements.txt -> python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`), from the same `LOCKFILES` list `setup` uses at the root, so a Python package in a subfolder is found too. Root lockfiles aren't repeated there. The prep skill reads those lines to propose a monorepo `setup` and has no lockfile list of its own (#294).
