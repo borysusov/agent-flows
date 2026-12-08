@@ -65,7 +65,6 @@ LAPTOP_CONFIG = Path(HOME_DIR) / "config.json"  # the laptop-wide file: no longe
 REPO_SETTINGS = "config.json"  # in ~/.night-flow/<owner>-<repo>/: one repo's settings, any key
 
 
-# `setup` when no file sets it: the first lockfile at the repo's root decides
 ATTRIBUTION = "🤖 Written by night-flow, an AI agent workflow"  # the last line of what it posts
 
 
