@@ -18,12 +18,12 @@ def added_lines(wt, since, until="HEAD"):
             raise process.failed(cmd, r.stderr.strip())
         # not process.run: it strips the output, and a last line's trailing spaces are guarded
         diff = r.stdout
-        blocks, block, hunks = [], None, False
+        blocks, block = [], None
         for line in diff.splitlines():
             if line.startswith("@@"):
-                hunks, block = True, []
+                block = []
                 blocks.append(block)
-            elif hunks and line.startswith("+"):
+            elif block is not None and line.startswith("+"):  # not the "+++ b/name" header
                 block.append(line[1:])
         blocks = [trim(b) for b in blocks if any(x.strip() for x in b)]
         if blocks:
@@ -76,8 +76,8 @@ WORKFLOWS = ".github/workflows/"  # the repo's CI, which no fix step may change
 
 
 def is_test(path):
-    """A file that holds tests or their support, by its path: the one test-path rule, for the report, the test
-    writer's verify and the fix steps' (#101, #321)."""
+    """A file that holds tests or their support, by its path: the one test-path rule, for the
+    report, the test writer's verify and the fix steps' (#101, #321)."""
     return bool(TEST_PATH.search(path))
 
 
