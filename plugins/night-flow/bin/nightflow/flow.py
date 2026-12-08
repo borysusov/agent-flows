@@ -531,9 +531,7 @@ class Flow:
         snapshot = (self.opener.snap or {}).get("bodies", {}).get(str(n))
         pr = ci_wait.WaitPr(ticket.pr, n, snapshot)
         required = of.cfg["requiredChecks"] or []
-        # names set in the per-repo file narrow the list; from GitHub's rules they only add to it
-        only = required if of.sources.get("requiredChecks") == "per-repo" else None
-        gates = ci_wait.Gates(required, only, self.no_ci_wait, of.methods)
+        gates = ci_wait.Gates(required, self.no_ci_wait, of.methods)
 
         def outside(checks):  # the checks outside the gate, for the report
             if isinstance(n, int):

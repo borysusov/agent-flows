@@ -118,13 +118,13 @@ CONCLUSION_BUCKETS = {
 }
 
 
-def pr_checks(rollup, only=None):
+def pr_checks(rollup):
     """The checks in a PR's statusCheckRollup, like `gh pr checks`.
 
-    Each is {name, bucket (pass, fail, cancel or pending), link, actions}; `only`: just these
-    names. `actions`: a GitHub Actions check run, not an outside app's check or a status.
+    Each is {name, bucket (pass, fail, cancel or pending), link, actions}. `actions`: a GitHub
+    Actions check run, not an outside app's check or a status.
     """
-    return [rollup_check(c) for c in rollup or [] if only is None or rollup_name(c) in only]
+    return [rollup_check(c) for c in rollup or []]
 
 
 def rollup_name(c):

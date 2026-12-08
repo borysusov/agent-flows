@@ -491,6 +491,49 @@ class PreFlight(unittest.TestCase):
                 self.assertFalse([x for x in checked if "no CI" in x and x != stop], checked)
                 self.assertEqual(ran, [])
 
+    def test_a_gating_check_red_on_the_default_branch_stops_check_and_start(self):
+        # #381: every ticket would run, then stop at the CI wait with nothing merged
+        answers = {
+            "run list": [{"databaseId": 9, "headSha": "abc", "conclusion": "failure"}],
+            "run view 9": {
+                "jobs": [
+                    {"name": "test", "conclusion": "failure"},
+                    {"name": "lint", "conclusion": "success"},
+                ]
+            },
+        }
+        case = self.same_repo(answers, False)
+        checked = self.check_lines(*case)
+        started, went_on = self.start_lines(*case)
+        self.assertFalse(went_on)
+        self.assertEqual(sorted(checked), sorted(started))
+        (stop,) = [x for x in checked if x.startswith("STOP: ")]
+        self.assertIn('"test"', stop)
+        self.assertIn("master", stop)
+        self.assertIn("no ticket can merge while it's red", stop)
+        self.assertNotIn("lint", stop)
+
+    def test_a_red_status_outside_the_gate_doesnt_stop_the_night(self):
+        # #381: a red commit status nothing waits for (Codecov) holds no merge; one in
+        # requiredChecks does
+        answers = {
+            "api repos/o/app/commits/master/status": {
+                "statuses": [{"context": "codecov/patch", "state": "failure"}]
+            },
+        }
+        top, home, github, cfg = self.same_repo(answers, False)
+        self.assertEqual(
+            [x for x in self.check_lines(top, home, github, cfg) if x.startswith("STOP: ")], []
+        )
+        cfg["requiredChecks"] = ["codecov/patch"]
+        (stop,) = [x for x in self.check_lines(top, home, github, cfg) if x.startswith("STOP: ")]
+        self.assertIn('"codecov/patch"', stop)
+
+    def test_a_default_branch_whose_ci_cant_be_read_doesnt_stop_the_night(self):
+        # #381: a stop never comes from a GitHub error
+        case = self.same_repo({"run list": RuntimeError("HTTP 502")}, False)
+        self.assertEqual([x for x in self.check_lines(*case) if x.startswith("STOP: ")], [])
+
     def test_check_and_start_say_nothing_about_a_taken_fixed_e2e_port(self):
         # #263: no port check before the night either
         server = socket.socket()
@@ -682,15 +725,14 @@ class PreFlight(unittest.TestCase):
         (line,) = self.outside_warnings()
         self.assertIn('"ci/circleci"', line)
         self.assertIn("master", line)
-        # every check master requires, the Actions one too: a set list is all the CI wait
-        # waits for, so leaving `test` out would stop it counting
-        self.assertIn("""night-flow config set requiredChecks '["ci/circleci", "test"]'""", line)
+        # only the checks Actions doesn't run: the list adds to the Actions checks (#382)
+        self.assertIn("""night-flow config set requiredChecks '["ci/circleci"]'`""", line)
 
     def test_the_command_keeps_the_names_already_set(self):
         # #298: a name the owner set stays, first
         cfg = {"requiredChecks": ["lint"]}
         (line,) = self.outside_warnings(cfg=cfg)
-        want = """requiredChecks '["lint", "ci/circleci", "test"]'"""
+        want = """requiredChecks '["lint", "ci/circleci"]'`"""
         self.assertIn(want, line)
 
     def test_a_required_check_already_in_required_checks_gives_no_warning(self):

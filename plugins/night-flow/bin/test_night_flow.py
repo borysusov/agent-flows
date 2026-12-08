@@ -1371,7 +1371,7 @@ class Gaps(unittest.TestCase):
 
 
 class FewerGitHubCalls(unittest.TestCase):
-    def test_required_checks_from_the_rollup(self):
+    def test_checks_from_the_rollup(self):
         rollup = [
             {
                 "__typename": "CheckRun",
@@ -1395,7 +1395,7 @@ class FewerGitHubCalls(unittest.TestCase):
             },
         ]
         self.assertEqual(
-            nf.pr_checks(rollup, ["test", "lint", "deploy"]),
+            nf.pr_checks(rollup),
             [
                 {
                     "name": "test",
@@ -1405,6 +1405,7 @@ class FewerGitHubCalls(unittest.TestCase):
                 },
                 {"name": "lint", "bucket": "pending", "link": "", "actions": True},
                 {"name": "deploy", "bucket": "pending", "link": "x", "actions": False},
+                {"name": "optional", "bucket": "fail", "link": "", "actions": True},
             ],
         )
 

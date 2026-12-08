@@ -403,7 +403,8 @@ def outside_actions(repo, default, cfg, github):
     GitHub Actions job ran on its latest commit and that isn't in `requiredChecks` (#298): a
     night waits only for Actions checks and those, so its PRs would merge without it. A check
     the latest commit doesn't show, or GitHub that can't be read: no line. The command it gives
-    lists every check `default` requires, not only those."""
+    adds every check `default` requires that Actions doesn't run, not only those: the list
+    adds to the Actions checks (#382)."""
     try:
         required = set(ruleset_checks(repo, default, github))
         required |= set(protection_checks(repo, default, github))
@@ -412,14 +413,30 @@ def outside_actions(repo, default, cfg, github):
         return []
     have = list(cfg["requiredChecks"] or [])
     outside = sorted(c for c in required if c in apps and apps[c] != ACTIONS and c not in have)
-    # a set list is all the CI wait waits for: it names every check `default` requires, the
-    # Actions ones too, or they would stop counting
-    every = have + sorted(c for c in required if c not in have)
+    every = have + sorted(c for c in required if c not in have and apps.get(c) != ACTIONS)
     command = f"night-flow config set requiredChecks '{json.dumps(every)}'"
     return [
         f'{default} requires the check "{c}", which GitHub Actions doesn\'t run, so a night PR '
         f"would merge without waiting for it: add it with `{command}`"
         for c in outside
+    ]
+
+
+def red_gate_stops(repo, default, cfg, github):
+    """A line for each gating check red on `default` (#381): a failed job of its latest CI
+    run, which an Actions check is, or a red commit status named in `requiredChecks`. The CI
+    wait holds every ticket's merge on it, and no fix on a ticket's branch is for it, so each
+    ticket would run and then stop. GitHub that can't be read: no line."""
+    named = cfg["requiredChecks"] or []
+    try:
+        failed = failed_jobs(default, github)
+        failed += [s for s in failed_statuses(repo, default, github) if s[0] in named]
+    except RuntimeError:
+        return []
+    return [
+        f'"{name}" is red ({conclusion}) on {default}\'s latest commit, and it gates every '
+        f"night PR, so no ticket can merge while it's red: make it pass on {default} first"
+        for name, conclusion in failed
     ]
 
 
@@ -505,6 +522,7 @@ def run_preflight(of, github, run_cmd=None):
     workflows, ci_names, why = night_pr_ci(workflows, files, base, default)
     stop = no_ci_stop(workflows, cfg, why)
     stops += [stop] if stop else []
+    stops += red_gate_stops(repo, default, cfg, github)
     warnings = warning_lines(run_cmd) + paths_warnings(files, base)
     warnings += outside_actions(repo, default, cfg, github)
     warnings += unmerged_nights(default, base, github, run_cmd)
