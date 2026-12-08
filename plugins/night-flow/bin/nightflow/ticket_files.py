@@ -14,8 +14,7 @@ from .issues import (
 )
 from .kinds import Reason
 from .preflight import ALREADY_FAILING
-from .process import run
-from .protected_lines import TEST_PATH, protected_md
+from .protected_lines import edited_tests, protected_md
 
 
 class TicketFiles:
@@ -100,16 +99,9 @@ class TicketFiles:
         returned for the PR body. A test file is one the test writer wrote in, or one whose
         path says so."""
 
-        def changed(a, b):
-            rows = run("git", "diff", "--name-status", "--no-renames", f"{a}..{b}", cwd=wt)
-            return [
-                name
-                for status, _, name in (r.partition("\t") for r in rows.splitlines())
-                if status in ("M", "D") and (name in protected or TEST_PATH.search(name))
-            ]
-
-        extended = changed(start, since) if start and start != since else []
-        files = extended + [f for f in changed(since, "HEAD") if f not in extended]
+        extended = edited_tests(wt, start, since, protected) if start and start != since else []
+        later = edited_tests(wt, since, "HEAD", protected)
+        files = extended + [f for f in later if f not in extended]
         if files and files != self.night.results.get(str(n), {}).get("changedTests"):
             self.night.note(f"#{n} changed existing tests: {', '.join(files)}")
         self.night.record(n, changedTests=files)

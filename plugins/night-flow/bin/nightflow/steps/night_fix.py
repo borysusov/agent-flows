@@ -1,6 +1,6 @@
 """The night fix step: fix the night review's findings, on a branch from the night branch."""
 
-from ..agent_step import Brief, done_means_committed, untouched
+from ..agent_step import Brief, done_means_committed, keeps_tests, untouched
 from ..core import FIX_SCHEMA
 from ..process import run
 from ..report import findings_md, verified
@@ -22,8 +22,9 @@ def brief(ticket, date, base, findings):
     return Brief(skill="fix", line="", handoffs={"findings": findings_md(base, findings)}, on=date)
 
 
-# the facts behind its answer: done means it committed a fix to ship
-verify = done_means_committed(KIND, NAME)
+# the facts behind its answer: done means it committed a fix to ship, which changes no existing
+# test and no CI workflow
+verify = keeps_tests(NAME, done_means_committed(KIND, NAME))
 
 
 def fixed(ticket, before, answer, findings):

@@ -11,7 +11,7 @@ Fix what the review of night `$ARGUMENTS` found. The current directory is a bran
    A finding about one reader of a file, schema or function covers them all: search the repo for every reader or caller of it (`grep` or `git grep`, not from memory) and fix each one that breaks the same way, or name it in `left`. Fixing only the reader the finding names leaves the others to throw.
 3. Behaviour stays the same, except where a finding shows the code breaks the spec or a ticket (a spec bug). For a spec bug, first commit a new test that fails on it, then the fix.
 4. Leave a finding whose fix changes stored data (what is saved, or its format) or an API answer (a response's shape, status or values), unless the spec or a ticket asks for exactly that change. Say which in `why`.
-5. Never edit, skip or delete an existing test. If a fix needs one changed, leave the finding.
+5. Never edit, skip or delete an existing test, or change `.github/workflows/`. If a fix needs one changed, leave the finding.
 6. Commit each fix; each message names the finding numbers, e.g. `review fix 1, 3`. Then, before you answer `done`, run the fast checks (lint, typecheck and the unit tests for the files you touched) on your last commit; CI runs e2e and the full suite on the PR. All must pass, except those already failing before tonight. If they fail and you can't fix that, `git revert` the commits of the finding that broke them and leave that finding.
 
 Never push, open or merge a PR, or change branches.

@@ -67,10 +67,28 @@ def merge_protected(*protected):
     return out
 
 
-# a file that holds tests, by its path: the report lists edits to such files (#101)
+# a file that holds tests, by its path: the one rule is_test() reads (#101, #321)
 TEST_PATH = re.compile(
     r"(^|/)(tests?|specs?|__tests__|e2e)/|[._-](test|spec)\.\w+$|(^|/)test_[^/]*$", re.I
 )
+
+
+def is_test(path):
+    """A file that holds tests, by its path: the one test-path rule, for the report, the test
+    writer's verify and the fix steps' (#101, #321)."""
+    return bool(TEST_PATH.search(path))
+
+
+def edited_tests(wt, since, until="HEAD", tests=()):
+    """The files that held tests at `since` and that the commits `since..until` changed or
+    deleted: by their path, or named in `tests`. A new test file is not in it: adding a test
+    changes none."""
+    rows = run("git", "diff", "--name-status", "--no-renames", f"{since}..{until}", cwd=wt)
+    return [
+        name
+        for status, _, name in (r.partition("\t") for r in rows.splitlines())
+        if status in ("M", "D") and (name in tests or is_test(name))
+    ]
 
 
 def missing(wt, ref, protected, elsewhere=()):

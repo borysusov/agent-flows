@@ -19,6 +19,7 @@ class TestWriterVerify(unittest.TestCase):
         self.wt = Path(tempfile.mkdtemp())
         self.record = nf.Ticket(1, self.wt, "ticket/1-x", None)
         git("init", "-q", cwd=self.wt)
+        (self.wt / ".git" / "info" / "exclude").write_text(".night-flow/\n")  # as a night has it
         commit(self.wt, {"app.js": "x = 1\n"}, "base")
         self.before = git("rev-parse", "HEAD", cwd=self.wt)
 
@@ -52,6 +53,29 @@ class TestWriterVerify(unittest.TestCase):
         self.ticket(BY_HAND)
         answer = {"status": test_writer.NO_TESTS, "message": "every criterion is by hand"}
         self.assertIsNone(test_writer.verify(self.record, self.before, answer))
+
+    def test_a_commit_outside_test_files_is_tests_changed_naming_the_files(self):
+        # #321: a stub or a source edit would become protected and stop the build
+        commit(
+            self.wt,
+            {"test/sum.test.js": "it('sums')\n", "app.js": "x = 2\n", "src/sum.js": "stub\n"},
+            "test: acceptance tests",
+        )
+        problem = test_writer.verify(self.record, self.before, {"status": "done", "message": ""})
+        self.assertEqual(problem.kind, "tests-changed")
+        self.assertEqual(
+            str(problem), "the test writer committed files that aren't tests: app.js, src/sum.js"
+        )
+
+    def test_no_tests_with_a_commit_is_tests_changed(self):
+        self.ticket(BY_HAND)
+        commit(self.wt, {"test/sum.test.js": "it('sums')\n"}, "test: acceptance tests")
+        answer = {"status": test_writer.NO_TESTS, "message": "every criterion is by hand"}
+        problem = test_writer.verify(self.record, self.before, answer)
+        self.assertEqual(problem.kind, "tests-changed")
+        self.assertEqual(
+            str(problem), "the test writer said no-tests but committed: test/sum.test.js"
+        )
 
     def test_no_tests_on_a_ticket_a_test_could_check_is_a_question(self):
         self.ticket(TESTABLE)

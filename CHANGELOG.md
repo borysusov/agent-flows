@@ -2,6 +2,15 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.9.2
+
+Agents can't weaken tests: four guards, each in its step's verify (#321).
+
+- **The test writer commits only test files.** A commit that touches a file whose path doesn't say it holds tests stops the ticket (`tests-changed`), naming the files; before, a stub or source edit became guarded and stopped the build. The test-path rule is one function, `is_test`, shared with the test guard and the report's "changed existing tests".
+- **A no-tests answer commits nothing.** A test writer that answers `no-tests` but committed stops the ticket (`tests-changed`): what it committed would have reached the build unguarded.
+- **No test writer for an all-by-hand ticket.** When the ticket file marks every acceptance criterion by hand, the script skips the test writer (no agent run) and writes the same no-test-writer handoff, note and record as a `no-tests` answer. night.log says `test writer skipped: every acceptance criterion is by hand`; the report adds `the test writer was skipped`.
+- **Fix steps may add tests, not change them.** The CI fix, the review fix and the night fix stop (`tests-changed`) when their commits change or delete an existing test file, or touch `.github/workflows/`; a new test file is fine. Before, only the test writer's own lines were guarded, so a fix that skipped, loosened or deleted another test merged once CI was green. The three skills say the same rule in one line each.
+
 ## 0.9.1
 
 - When a workflow's `pull_request` trigger has a branch filter that leaves out night PRs (`branches: [main]`, or a `branches-ignore:` pattern that matches `night/**`), `night-flow check` and `start` name that file and the one-line edit (add `'night/**'` to its `branches:`, or remove the pattern), instead of saying to add a workflow; prep shows that edit, not a new `ci.yml`. A repo with no `pull_request` trigger keeps the old line (#291). The root README's requirements name the GitHub Actions workflow a night needs (#297).

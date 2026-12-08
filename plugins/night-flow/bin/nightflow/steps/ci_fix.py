@@ -1,6 +1,6 @@
 """The CI fix step: fix the required checks that stayed red on one branch, after their re-run."""
 
-from ..agent_step import Brief, done_means_committed, untouched
+from ..agent_step import Brief, done_means_committed, keeps_tests, untouched
 from ..core import STATUS_SCHEMA, handoff
 
 RUN = "fix"  # names its run: its run file, its board line, its model
@@ -25,5 +25,6 @@ def brief(ticket, checks, log):
     )
 
 
-# the facts behind its answer: done means it committed a fix to push
-verify = done_means_committed(KIND, NAME)
+# the facts behind its answer: done means it committed a fix to push, which changes no existing
+# test and no CI workflow
+verify = keeps_tests(NAME, done_means_committed(KIND, NAME))

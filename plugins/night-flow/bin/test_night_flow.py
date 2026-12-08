@@ -815,13 +815,19 @@ class TestWriterExtends(unittest.TestCase):
         here = os.getcwd()
         os.chdir(self.top)
         self.addCleanup(os.chdir, here)
+        nf.exclude_night_folder()  # as the night's start does
 
     def night(self, claude):
         n = fix_night()
         n.state = self.top.parent / "state"
         n.state.mkdir()
         n.results, n.stops, n.warn = {}, [], lambda *a, **k: None
-        n.files.write_ticket = lambda num, wt: (wt / ".night-flow").mkdir() and None
+
+        def write_ticket(num, wt):
+            (wt / ".night-flow").mkdir()
+            (wt / nf.handoff("ticket")).write_text(TESTABLE_TICKET)
+
+        n.files.write_ticket = write_ticket
         n.runner.claude = mock.Mock(side_effect=claude)
         n.flow.ship = mock.Mock(return_value=("https://pr/1", None))
         with patch_all("gh", mock.Mock(return_value="")):
@@ -1155,12 +1161,15 @@ def build(
     claude=None,
     files=(),
     state=None,
+    empty=(),
     **cfg,
 ):
     """build_ticket(#1) with fake agents and git: each ticket review answers the next of
     `reviews` (its findings), every other agent run is `claude` (else a plain done);
     `dirty` is what `git status` shows once a review ran; `files` (name: text) are in the
-    worktree; `state` is the night's folder (else a new one)."""
+    worktree, over a ticket file with one criterion a test can check; `empty` the kinds of
+    agent run that commit nothing (every other commits one test file); `state` is the night's
+    folder (else a new one)."""
     n = fix_night(**cfg)
     n.state = state or Path(tempfile.mkdtemp())
     n.lock, n.results, n.stops = threading.Lock(), {}, []
@@ -1169,7 +1178,7 @@ def build(
 
     def write_ticket(num, wt):
         (wt / ".night-flow").mkdir(parents=True)
-        for name, text in dict(files).items():
+        for name, text in {nf.handoff("ticket"): TESTABLE_TICKET, **dict(files)}.items():
             (wt / name).write_text(text)
 
     n.files.write_ticket = write_ticket
@@ -1177,6 +1186,7 @@ def build(
     n.findings_seen = []  # review-findings.md, as each fix agent saw it
 
     def agent(num, wt, prompt, kind, schema=None, cfg=None):
+        n.last_run = kind
         if not kind.endswith("review"):
             f = wt / nf.handoff("review-findings")
             n.findings_seen.append(f.read_text() if f.exists() else None)
@@ -1191,19 +1201,9 @@ def build(
     n.runner.broken = mock.Mock(return_value="")
     n.git = []
 
-    def fake_run(*c, cwd=None):  # the test writer committed one test; nothing touched it
-        n.git.append(c)
-        if c[1] == "diff":
-            if "--" in c:
-                return ""
-            return "+the ticket's change" if "..." in c[2] else "test/a.test.js"
-        if c[1] == "status":
-            return dirty if getattr(n, "reviewed_once", False) else ""
-        return "1" if c[1] == "rev-list" else "abc"
-
     n.gh = mock.Mock(return_value="")  # every gh call the ticket made
     with (
-        patch_all("run", fake_run),
+        patch_all("run", build_git(n, dirty, empty)),
         patch_all("gh", n.gh),
         patch_all("try_run", mock.Mock()),
         patch_all("added_lines", lambda wt, since: dict(PROTECTED)),
@@ -1213,6 +1213,29 @@ def build(
 
 
 PROTECTED = {"test/a.test.js": [["it('sums')"]]}  # the fake test writer's own lines
+
+
+def build_git(n, dirty, empty):
+    """build()'s `run`: the test writer committed one test and nothing touched it; `git
+    status` shows `dirty` once a review ran; an agent run of a kind in `empty` committed
+    nothing. Every git call goes to `n.git`."""
+
+    def fake_run(*c, cwd=None):
+        n.git.append(c)
+        if c[1] == "diff":
+            if "--" in c:
+                return ""
+            return "+the ticket's change" if "..." in c[2] else "test/a.test.js"
+        if c[1] == "status":
+            return dirty if getattr(n, "reviewed_once", False) else ""
+        if c[1] == "rev-list":
+            return "0" if getattr(n, "last_run", None) in empty else "1"
+        return "abc"
+
+    return fake_run
+
+
+TESTABLE_TICKET = "# #1 Sum\n\n## Acceptance criteria\n\n- [ ] `sum(1, 2)` returns 3\n"
 
 
 def bare(prompt):
@@ -1519,14 +1542,18 @@ class NoTests(unittest.TestCase):
     """#95: a test writer that finds nothing to test answers no-tests, and the builder still
     runs, but only when the ticket marks every criterion by hand."""
 
-    def build(self, ticket):
+    def build(self, ticket, empty=("tests",)):
+        """A night whose test writer, starting on a ticket a test can check, turns the ticket
+        file into `ticket` and answers no-tests; the agent runs of the kinds in `empty` commit
+        nothing."""
+
         def agent(num, wt, prompt, kind, **kw):
             if kind == "tests":
                 (wt / nf.handoff("ticket")).write_text(ticket)
                 return {"status": "no-tests", "message": "every criterion is by hand"}
             return {"status": "done", "message": "ok"}
 
-        return build(claude=agent)
+        return build(claude=agent, empty=empty)
 
     def test_all_by_hand_runs_the_builder_without_tests(self):
         n = self.build(BY_HAND_TICKET)
@@ -1544,6 +1571,32 @@ class NoTests(unittest.TestCase):
         self.assertEqual(n.results["1"]["status"], "merged")
         self.assertIs(n.results["1"]["noTests"], True)
         self.assertIn("no automated tests: criteria are by hand", nf.render_report(n.state))
+
+    def test_a_ticket_file_all_by_hand_skips_the_test_writer(self):
+        # #321: the script sees it from the ticket file: no test writer run to wait for
+        n = build(files={nf.handoff("ticket"): BY_HAND_TICKET})
+        self.assertEqual(
+            agent_runs(n),
+            [("/night-flow:ticket 1", "build"), ("/night-flow:ticket-review 1", "ticket-review")],
+        )
+        note = (n.state / "wt" / "1" / nf.handoff("no-test-writer")).read_text()
+        self.assertIn("Write no acceptance tests", note)
+        self.assertEqual(n.flow.ship.call_args.args[3], {})  # no acceptance tests to guard
+        self.assertEqual(n.results["1"]["status"], "merged")
+        self.assertIs(n.results["1"]["noTests"], True)
+        self.assertIn("#1 test writer skipped: every acceptance criterion is by hand", n.lines)
+        self.assertIn(
+            "no automated tests: criteria are by hand; the test writer was skipped",
+            nf.render_report(n.state),
+        )
+
+    def test_no_tests_with_a_commit_stops_the_ticket(self):
+        # what it committed would go to the build unguarded
+        n = self.build(BY_HAND_TICKET, empty=())
+        self.assertEqual(agent_runs(n), [("/night-flow:tests 1", "tests")])
+        self.assertEqual(n.results["1"]["status"], "stopped")
+        self.assertEqual(n.results["1"]["kind"], "tests-changed")
+        self.assertIn("the test writer said no-tests but committed", n.results["1"]["reason"])
 
     def test_a_criterion_not_by_hand_stops_the_ticket(self):
         n = self.build(BY_HAND_TICKET + "- [ ] `sum(1, 2)` returns 3\n")
@@ -3741,6 +3794,30 @@ class Kinds(unittest.TestCase):
             nf.Ticket(1, self.wt, "ticket/1-x", None), red, {self.TEST: [["new"]]}, "1/2"
         )
         self.assertTrue(reason.startswith("CI red (test); the fix agent changed"))  # as before
+        gaps = gaps_of(stopped_on(n, reason))
+        self.assertIn("An agent changed the acceptance tests", gaps)
+        self.assertNotIn("CI went red on a PR", gaps)
+
+    def test_a_fix_agent_that_deletes_another_test_is_tests_changed(self):
+        # a fix that drops a test it didn't write would merge once CI is green
+        commit(self.wt, {"test/other.test.js": "it('other')\n"}, "an older test")
+
+        def drop(n, wt, prompt, kind, schema=None):
+            git("rm", "-q", "test/other.test.js", cwd=wt)
+            git("commit", "-qm", "fix: drop the flaky test", cwd=wt)
+            return {"status": "done", "message": "ok"}
+
+        n = fix_night()
+        n.runner.claude, n.view, n.github = drop, mock.Mock(), mock.Mock()
+        n.github.quiet = mock.Mock(return_value="")
+        red = [{"name": "test", "link": "x/runs/5/job/1"}]
+        (self.wt / ".night-flow").mkdir(exist_ok=True)  # the CI log goes there
+        reason = n.flow.fix_ci(
+            nf.Ticket(1, self.wt, "ticket/1-x", None), red, {self.TEST: [["new"]]}, "1/2"
+        )
+        self.assertIn(
+            "the fix agent changed existing tests or CI workflows: test/other.test.js", reason
+        )
         gaps = gaps_of(stopped_on(n, reason))
         self.assertIn("An agent changed the acceptance tests", gaps)
         self.assertNotIn("CI went red on a PR", gaps)
