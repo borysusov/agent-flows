@@ -76,15 +76,21 @@ def repo_dir(home, repo):
 PY_CONFIGS = ("pyproject.toml", "pytest.ini", "setup.cfg", "setup.py", "tox.ini")
 
 
-def lockfile_setup(top):
-    """`setup` from the first lockfile at the repo's root: (command, lockfile), or None.
+def root_lockfiles(top):
+    """The lockfiles at the repo's root, in LOCKFILES' order: (install, names) per pattern.
     Every requirements*.txt there goes into one install, with pytest when it runs the tests
     (#224)."""
+    found = []
     for pattern, cmd in LOCKFILES:
-        found = sorted(p.name for p in Path(top).glob(pattern) if p.is_file())
-        if found:
-            return install(pattern, cmd, Path(top), found), ", ".join(found)
-    return None
+        names = sorted(p.name for p in Path(top).glob(pattern) if p.is_file())
+        if names:
+            found.append((install(pattern, cmd, Path(top), names), ", ".join(names)))
+    return found
+
+
+def lockfile_setup(top):
+    """`setup` from the first lockfile at the repo's root: (command, lockfile), or None."""
+    return next(iter(root_lockfiles(top)), None)
 
 
 def install(pattern, cmd, folder, names):
@@ -120,11 +126,19 @@ def lockfiles_below(top):
     ]
 
 
-def lockfiles_below_lines(top):
-    """`night-flow config`'s lines for lockfiles_below(): none when there are none."""
+ROOT_HEADER = "other lockfiles at the root, for a setup that chains their installs:"
+
+
+def more_lockfiles_lines(top):
+    """`night-flow config`'s lines for the lockfiles `setup` doesn't come from: the root's after
+    the first (#360), then lockfiles_below(); no lines for none."""
+    root = root_lockfiles(top)[1:]
     below = lockfiles_below(top)
-    lines = [f"  {folder}: {names} -> {cmd}" for folder, names, cmd in below]
-    return [BELOW_HEADER, *lines] if below else []
+    root_lines = [f"  {names} -> {cmd}" for cmd, names in root]
+    below_lines = [f"  {folder}: {names} -> {cmd}" for folder, names, cmd in below]
+    return ([ROOT_HEADER, *root_lines] if root else []) + (
+        [BELOW_HEADER, *below_lines] if below else []
+    )
 
 
 def with_pytest(cmd, top):

@@ -8,7 +8,7 @@
                               A new night first deletes reviewed nights beyond the last 5
   night-flow check            what would stop a night here, or might hurt it, without starting one
   night-flow config           print the settings a night would run on, each with its source,
-                              and the lockfiles below the repo's root
+                              and the lockfiles `setup` doesn't come from
   night-flow config set K V   set one for this repo, in ~/.night-flow/<owner>-<repo>/config.json
   night-flow cost             what this repo's last 3 finished nights cost; with none, the most
                               a ticket can cost with the settings
@@ -50,7 +50,7 @@ from .report import render_report
 from .report_html import write_html
 from .settings import (
     ignored_files,
-    lockfiles_below_lines,
+    more_lockfiles_lines,
     repo_dir,
     set_setting,
     settings_file,
@@ -217,7 +217,7 @@ def config(github, args):
         sys.exit("night-flow: usage: night-flow config [set KEY VALUE]")
     base = f"night/{datetime.date.today().isoformat()}"
     cfg, sources = settings.load_config(top, home, repo, ruleset_checks(repo, base, github))
-    print("\n".join(settings_lines(cfg, sources, repo) + lockfiles_below_lines(top)))
+    print("\n".join(settings_lines(cfg, sources, repo) + more_lockfiles_lines(top)))
     for line in ignored_files(top, home, repo):
         print(f"WARNING: {line}")
     return 0

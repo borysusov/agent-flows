@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.10.7
+
+- `night-flow config` also names the other lockfiles at the repo's root, each with its install, not only the first one `setup` comes from: a root with `package-lock.json` and `pyproject.toml` shows both, so prep proposes one chained `setup`. Only the first of each kind (Node, Python) counts: `uv.lock` and its `pyproject.toml` are one project (#360).
+
 ## 0.10.6
 
 - A `.venv` in any subfolder is git-excluded in night worktrees, and each `.venv/bin` one folder down (a monorepo's `api/.venv/bin`) is on the agents' PATH, after the root venv (#361).
