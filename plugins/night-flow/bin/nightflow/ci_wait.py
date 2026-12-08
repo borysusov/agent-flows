@@ -247,12 +247,14 @@ class CiWait:
                 raise
             except RuntimeError as e:
                 error = str(e).split(" failed: ", 1)[-1]
-            now_ = methods.refused(method) if METHOD_REFUSED.search(error) else None
-            if now_ is None:
+            next_method = methods.refused(method) if METHOD_REFUSED.search(error) else None
+            if next_method is None:
                 return clip(error)
-            if now_ != method:
-                self.tell.log(f"GitHub refused {method} merging here: night PRs merge with {now_}")
-            method = now_
+            if next_method != method:
+                self.tell.log(
+                    f"GitHub refused {method} merging here: night PRs merge with {next_method}"
+                )
+            method = next_method
 
 
 # a workflow run's status while it hasn't finished (GitHub's `status`; done is "completed")
@@ -325,9 +327,9 @@ def red(s, failed):
 
 
 def not_red(s, v, now, gate, gates, running):
-    """No failed check (and, if `running`, a run still going): merge once green on
-    GREEN_POLLS looks in a row; no check at all for
-    no_ci_wait is no CI; green with nothing changing for STALL_LIMIT stops; else poll."""
+    """No failed check: merge once green on GREEN_POLLS looks in a row (a look with a run
+    still `running` is not green); no check at all for no_ci_wait is no CI; green with nothing
+    changing for STALL_LIMIT stops; else poll."""
     # a required or re-run check that hasn't shown yet is not green
     missing = (set(gates.required) | set(s.stale.values())) - {c["name"] for c in gate}
     green = bool(gate) and not missing and all(c["bucket"] == "pass" for c in gate)
