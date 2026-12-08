@@ -70,7 +70,10 @@ class TicketBranch:
         )
 
     def merged(self, ticket):
-        """`ticket`'s PR merged: its worktree and its local branch go."""
+        """`ticket`'s PR merged: its branch on GitHub, its worktree and its local branch go.
+        A branch on GitHub would keep a partial or reopened ticket from running again (#385);
+        one already gone (a repo that deletes head branches itself) is no matter."""
+        process.try_run("git", "push", "origin", "--delete", ticket.branch)
         worktrees.close_worktree(ticket.worktree, self.folder.worktrees)
         process.try_run("git", "branch", "-D", ticket.branch)
 

@@ -688,7 +688,7 @@ class TestWriterExtends(unittest.TestCase):
 
 
 class CiTries(unittest.TestCase):
-    def to_merged(self, results, known="", **cfg):
+    def to_merged(self, results, known="", tried=None, **cfg):
         # its wt/ in a new folder: "." below is not in it, so nothing goes; `known`: what
         # already-failing.md records as failing on the default branch before the night
         github = FakeGitHub({"pr create": "https://pr/1"})
@@ -701,9 +701,10 @@ class CiTries(unittest.TestCase):
         def run(*c, cwd=None):
             return "https://pr/1"
 
+        self.tried = tried or mock.Mock()  # every try_run: git commands that may fail
         with (
             mock.patch.object(nf.process, "run", run),
-            mock.patch.object(nf.process, "try_run", mock.Mock()),
+            mock.patch.object(nf.process, "try_run", self.tried),
         ):
             _, reason = n.flow.to_merged(
                 nf.Ticket(1, Path("."), "ticket/1-x", None),
@@ -750,6 +751,24 @@ class CiTries(unittest.TestCase):
         n, reason = self.to_merged([self.RED, nf.ci_wait.Merged()])
         self.assertIsNone(reason)
         self.assertEqual(n.flow.fix_ci.call_count, 1)
+
+    def test_a_merged_branch_is_deleted_on_github_so_its_ticket_can_run_again(self):
+        # #385: a ticket/<n>-* branch left on GitHub keeps a partial or reopened ticket from
+        # ever being a candidate again
+        _, reason = self.to_merged([nf.ci_wait.Merged()])
+        self.assertIsNone(reason)
+        delete = mock.call("git", "push", "origin", "--delete", "ticket/1-x")
+        self.assertIn(delete, self.tried.mock_calls)
+
+    def test_a_branch_github_already_deleted_still_merges(self):
+        # a repo that deletes head branches itself: git's delete fails, and that is fine
+        gone = subprocess.CompletedProcess([], 1, "", "error: remote ref does not exist")
+        _, reason = self.to_merged([nf.ci_wait.Merged()], tried=mock.Mock(return_value=gone))
+        self.assertIsNone(reason)
+
+    def test_a_branch_still_red_stays_on_github(self):
+        self.to_merged([self.RED] * 3, maxFixTries=2)
+        self.assertNotIn("--delete", [a for c in self.tried.mock_calls for a in c.args])
 
     def test_max_fix_tries_must_be_a_whole_number(self):
         for bad in (-1, "2", 1.5, None, True):

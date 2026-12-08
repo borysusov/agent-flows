@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.10.14
+
+- Once a ticket's PR (or the review fix's) merges, the script deletes its branch on GitHub, also for a ticket whose PR merged while the night was cut off. A merged `ticket/<n>-*` branch left there kept a partial or reopened ticket from ever running again; a branch the repo already deleted is no matter (#385).
+
 ## 0.10.13
 
 - A ticket with no `lane:*` label is in a lane of its own, so unlabelled tickets run side by side up to `cap` instead of one at a time in one shared lane. The CI wait polls every 30 s, not 10 s: a third of the `gh` calls; a merge needs two green polls in a row, so it comes up to 40 s later. The queue's idle check and the usage-limit wait share that poll (#375).
