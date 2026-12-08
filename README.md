@@ -39,5 +39,5 @@ If the night is still running, it says to wait; if it was cut off (a crash, a de
 - A ticket that can't be done stops, with the reason on the issue. The rest go on.
 - Nothing touches `main`. You merge the night branch yourself.
 
-Needs `gh` and `claude` signed in.
+Needs `gh` and `claude` signed in, and a GitHub Actions workflow that runs on pull requests into `night/**` ([CI on night PRs](plugins/night-flow/README.md#how-a-pr-merges)).
 Settings and stop rules: [reference](plugins/night-flow/README.md).

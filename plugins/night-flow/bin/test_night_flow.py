@@ -6969,9 +6969,13 @@ class PreFlight(unittest.TestCase):
     def test_check_and_start_stop_with_one_line_on_a_repo_without_ci_on_night_prs(self):
         # #262: a night needs CI; with none on night PRs nothing starts and nothing runs here
         main_only = "on:\n  pull_request:\n    branches: [main]\n"
-        for name, answers, files in (
-            ("no workflow", {"actions/workflows": DYNAMIC}, []),
-            ("CI only on PRs into main", {}, [("ci.yml", main_only)]),
+        push_main = "on:\n  push:\n    branches: [main]\n"
+        add = "add a workflow that runs on pull requests"
+        edit = "in ci.yml, add 'night/**' to `branches:`"  # #291
+        for name, answers, files, fix in (
+            ("no workflow", {"actions/workflows": DYNAMIC}, [], add),
+            ("CI only on PRs into main", {}, [("ci.yml", main_only)], edit),
+            ("CI only on pushes to main", {}, [("ci.yml", push_main)], add),
         ):
             with self.subTest(name):
                 top, home, github, cfg = self.same_repo(answers, False)
@@ -6986,7 +6990,7 @@ class PreFlight(unittest.TestCase):
                 self.assertFalse(went_on)
                 self.assertEqual(sorted(checked), sorted(started))
                 (stop,) = [x for x in checked if x.startswith("STOP: ")]
-                self.assertIn("add a workflow that runs on pull requests", stop)
+                self.assertIn(fix, stop)
                 self.assertFalse([x for x in checked if "no CI" in x and x != stop], checked)
                 self.assertEqual(ran, [])
 
@@ -7080,6 +7084,43 @@ class PreFlight(unittest.TestCase):
             _, lines, _ = self.machine()
         self.assertFalse([x for x in lines if x.startswith("CI: ")], lines)
         self.assertTrue([x for x in lines if x.startswith("STOP: no CI on night PRs")], lines)
+
+    def ci_stop(self, files):
+        """`night-flow check`'s one STOP line about CI on a repo with the workflow `files`."""
+        with patch_all("workflow_texts", lambda ref, show: files):
+            _, lines, _ = self.machine()
+        (stop,) = [x for x in lines if x.startswith("STOP: ") and "CI" in x]
+        return stop
+
+    def test_a_branches_filter_that_leaves_out_night_prs_names_its_file(self):
+        # #291: a one-line edit to the workflow there is, not a second workflow
+        stop = self.ci_stop(
+            [
+                ("ci.yml", "on:\n  pull_request:\n    branches: [main]\n"),
+                ("deploy.yml", "on:\n  push:\n    branches: [main]\n"),
+            ]
+        )
+        self.assertIn("in ci.yml, add 'night/**' to `branches:` under pull_request", stop)
+        self.assertNotIn("deploy.yml", stop)
+        self.assertNotIn("add a workflow", stop)
+
+    def test_a_branches_ignore_pattern_that_matches_night_prs_is_named(self):
+        # #291
+        ignore = "on:\n  pull_request:\n    branches-ignore: [release/*, 'night/*']\n"
+        stop = self.ci_stop([("pr.yaml", ignore)])
+        self.assertIn("in pr.yaml, remove 'night/*' from `branches-ignore:`", stop)
+        self.assertNotIn("release/*", stop)
+
+    def test_a_negated_branches_pattern_that_matches_night_prs_is_named(self):
+        # #291: adding 'night/**' alone wouldn't help
+        stop = self.ci_stop([("ci.yml", "on:\n  pull_request:\n    branches: ['**', '!n*/**']\n")])
+        self.assertIn("in ci.yml, remove '!n*/**' from `branches:`", stop)
+        self.assertNotIn("add 'night/**'", stop)
+
+    def test_every_workflow_whose_filter_leaves_out_night_prs_is_named(self):
+        main_only = "on:\n  pull_request:\n    branches: [main]\n"
+        stop = self.ci_stop([("a.yml", main_only), ("b.yml", main_only)])
+        self.assertIn("in a.yml, add 'night/**' to `branches:` under pull_request; in b.yml", stop)
 
     def test_each_machine_problem_says_what_to_do(self):
         _, lines, _ = self.machine(installed=False)
