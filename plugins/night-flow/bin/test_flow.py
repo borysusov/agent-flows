@@ -1664,6 +1664,7 @@ class RequiredChecksAdd(unittest.TestCase):
             }
 
         github = FakeGitHub({"pr view": in_turn(view(5), view(6))})
+        # set in the per-repo file, as check's command does: it once replaced the Actions checks
         sources = {**dict.fromkeys(nf.DEFAULTS, "default"), "requiredChecks": "per-repo"}
         n = fix_night(requiredChecks=["ci/circleci"], sources=sources, github=github)
         t = [0.0]

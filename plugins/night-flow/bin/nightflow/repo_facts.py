@@ -7,7 +7,7 @@ from .core import MERGE_METHODS
 __all__ = [
     "ACTIONS",
     "check_apps",
-    "ci_workflows",
+    "ci_workflow_files",
     "merge_methods",
     "pr_checks",
     "protection_checks",
@@ -21,16 +21,20 @@ __all__ = [
 RUN_GOING = frozenset({"queued", "in_progress", "pending", "requested"})
 
 
-def ci_workflows(repo, github):
-    """How many of the repo's workflows are files under .github/workflows/.
+def ci_workflow_files(repo, github):
+    """{file name: workflow name (None if not given)} for the repo's workflows that are files
+    under .github/workflows/; their count is how many workflows count as CI.
 
     The API also lists GitHub's own (Dependabot updates, Pages, Copilot review), which never
     run a PR's checks, so they don't count as CI (#180).
     """
     listed = github.json("api", f"repos/{repo}/actions/workflows?per_page=100") or {}
-    return sum(
-        w.get("path", "").startswith(".github/workflows/") for w in listed.get("workflows", [])
-    )
+    folder = ".github/workflows/"
+    return {
+        w["path"][len(folder) :]: w.get("name")
+        for w in listed.get("workflows", [])
+        if w.get("path", "").startswith(folder)
+    }
 
 
 def runs_going(repo, sha, github):
