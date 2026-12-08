@@ -2,6 +2,7 @@
 
 import ast
 import datetime
+import inspect
 import re
 import subprocess
 import unittest
@@ -34,6 +35,24 @@ class InMemoryGitHub(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             github.gh("pr", "merge", "7", "--rebase")
         self.assertEqual(github.try_gh("pr", "merge", "7", "--rebase"), "")
+
+    def test_try_gh_logs_the_error_it_swallows_as_the_real_one_does(self):
+        lines = []
+        for github in (FakeGitHub(log=lines.append), nf.GitHub(log=lines.append)):
+            with mock.patch.object(github, "gh", side_effect=RuntimeError("gh pr merge failed")):
+                self.assertEqual(github.try_gh("pr", "merge", "7"), "")
+        self.assertEqual(lines, ["gh pr merge failed", "gh pr merge failed"])
+
+    def test_both_adapters_have_every_method_of_the_seam_with_its_arguments(self):
+        members = [m for m in vars(nf.GitHubSeam) if not m.startswith("_")]
+        self.assertEqual(sorted(members), ["gh", "json", "rate_limit", "try_gh"])
+        for cls in (nf.GitHub, FakeGitHub):
+            for name in members:
+                self.assertEqual(
+                    inspect.signature(getattr(cls, name)),
+                    inspect.signature(getattr(nf.GitHubSeam, name)),
+                    f"{cls.__name__}.{name}",
+                )
 
     def test_a_function_answers_from_the_args(self):
         github = FakeGitHub({"issue view": lambda args: {"number": int(args[2])}})

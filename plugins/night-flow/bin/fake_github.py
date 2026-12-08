@@ -10,10 +10,12 @@ class FakeGitHub:
     answer of the longest key its arguments start with ("pr view 7" before "pr view"), else
     `default`. An answer is what `json` returns, and `gh` its text; an exception is raised; a
     function is called with the args and answers in turn (see in_turn). `calls`: the args of
-    every call, in order; `once`: of those not safe to repeat (a merge, a comment)."""
+    every call, in order; `once`: of those not safe to repeat (a merge, a comment). try_gh
+    logs the error it swallows to `log`, as GitHub does (else nowhere)."""
 
-    def __init__(self, answers=(), default=None):
+    def __init__(self, answers=(), default=None, log=None):
         self.answers, self.default = dict(answers), default
+        self.log = log or (lambda msg: None)
         self.calls, self.once = [], []
 
     def gh(self, *args, safe_to_repeat=True):
@@ -40,7 +42,8 @@ class FakeGitHub:
     def try_gh(self, *args, safe_to_repeat=True):
         try:
             return self.gh(*args, safe_to_repeat=safe_to_repeat)
-        except RuntimeError:
+        except RuntimeError as e:
+            self.log(str(e))
             return ""
 
     def sent(self, prefix):
