@@ -1,11 +1,12 @@
 """Opening a night: the checks branch protection adds, and the failures before tonight."""
 
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from fakes import FakeGitHub, nf, night_of
+from fakes import FakeGitHub, commit, git, identity, nf, night_of, parts
 
 PROTECTION = "api repos/o/r/branches/night/2026-12-06/protection/required_status_checks"
 
@@ -115,6 +116,47 @@ class OpenTheNight(unittest.TestCase):
                 self.open(git_with(), snapshot=text)
             self.assertIn("STOP: the night's queue (", str(e.exception.code), text)
             self.assertIn("snapshot.json) is missing or can't be read", str(e.exception.code), text)
+
+
+class AMovedTag(unittest.TestCase):
+    """#387: a tag of the owner's that moved on GitHub is none of the night's business."""
+
+    def setUp(self):
+        identity(self)
+        top = Path(tempfile.mkdtemp())
+        origin, self.clone, other = top / "origin.git", top / "clone", top / "other"
+        git("init", "-q", "--bare", str(origin), cwd=top)
+        git("clone", "-q", str(origin), str(other), cwd=top)
+        commit(other, {"a": "1\n"}, "one")
+        git("tag", "v1", cwd=other)
+        git("tag", "night-start-2026-12-06", cwd=other)
+        git(
+            "push",
+            "-q",
+            "origin",
+            "HEAD:refs/heads/main",
+            "HEAD:refs/heads/night/2026-12-06",
+            "--tags",
+            cwd=other,
+        )
+        git("clone", "-q", str(origin), str(self.clone), cwd=top)
+        commit(other, {"a": "2\n"}, "two")
+        git("tag", "-f", "v1", cwd=other)  # v1 moves on origin; the clone still has the old one
+        git("push", "-qf", "origin", "v1", cwd=other)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.clone)
+
+    def test_the_night_opens(self):
+        o = opener(FakeGitHub({"issue list": []}))
+        (o.folder.path / "snapshot.json").write_text('{"tickets": []}')
+        with mock.patch.object(nf.night_open, "exclude_night_folder"):
+            o.open()
+        self.assertIn("reusing night/2026-12-06", o.lines)
+
+    def test_the_night_review_opens_its_worktree(self):
+        with mock.patch.object(nf.flow, "exclude_night_folder"):
+            wt = parts().flow.open_night_worktree()
+        self.assertEqual(git("rev-parse", "HEAD", cwd=wt), git("rev-parse", "v1", cwd=self.clone))
 
 
 class KnownFailures(unittest.TestCase):
