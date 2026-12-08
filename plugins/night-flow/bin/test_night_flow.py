@@ -467,6 +467,8 @@ class ReviewFix(unittest.TestCase):
         self.assertIn(f"1. {self.FINDINGS[0]}\n2. {self.FINDINGS[1]}\n", findings)
         args = n.flow.ship.call_args.args
         self.assertTrue(args[0].branch.startswith("review-fix/2026-12-05"))
+        # its tests from before the night are those at the night's start tag (#321)
+        self.assertEqual(args[0].start, "night-start-2026-12-05")
         # the test writers' lines of tonight's tickets stay guarded
         self.assertEqual(args[3], {"test/api.test.js": [["it('sums')"]]})
         self.assertIn("it('sums')", (n.wt / nf.handoff("protected-tests")).read_text())
@@ -1211,6 +1213,7 @@ def build(
         return {"status": "done", "message": "# Review", "findings": list(next(answers))}
 
     n.runner.claude = mock.Mock(side_effect=agent)
+    n.runner.run_step = mock.Mock(wraps=n.runner.run_step)
     n.flow.ship = mock.Mock(return_value=ship)
     n.runner.broken = mock.Mock(return_value="")
     n.git = []
@@ -1223,6 +1226,7 @@ def build(
         patch_all("added_lines", lambda wt, since: dict(PROTECTED)),
     ):
         n.flow.ticket({"number": 1, "title": "Sum", "labels": list(labels)})
+    n.steps_run = n.runner.run_step.call_args_list
     return n
 
 
@@ -1259,6 +1263,18 @@ def bare(prompt):
 
 def agent_runs(n):
     return [(bare(c.args[2]), c.args[3]) for c in n.runner.claude.call_args_list]
+
+
+class TicketStart(unittest.TestCase):
+    """#321: every step of a ticket runs on a record whose start is the night branch, so a
+    fix step tells the tests the ticket found from those it added."""
+
+    def test_each_step_of_a_ticket_starts_from_the_night_branch(self):
+        n = build(reviews=(["a.js:1 wrong"], []))
+        steps = [c.args[0].RUN for c in n.steps_run]
+        self.assertEqual(steps, ["tests", "build", "ticket-review", "fix", "ticket-review"])
+        starts = {c.args[1].start for c in n.steps_run}
+        self.assertEqual(starts, {f"origin/{n.base}"})
 
 
 class FixedE2ePorts(unittest.TestCase):

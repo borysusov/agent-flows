@@ -1,4 +1,5 @@
-"""The test guard: the lines the test writer wrote, which no later agent may change."""
+"""The test guard: which files hold tests, and which of them, or of the test writer's lines,
+an agent changed since a commit."""
 
 import re
 
@@ -10,8 +11,7 @@ def added_lines(wt, since, until="HEAD"):
     a block being the lines one diff hunk added, in file order. Blank-only blocks are left out:
     they guard nothing. The script, not an agent, protects exactly these lines (#101)."""
     out = {}
-    names = run("git", "diff", "--name-only", "--no-renames", f"{since}..{until}", cwd=wt)
-    for name in names.splitlines():
+    for name in changed_files(wt, since, until):
         diff = try_run(
             "git",
             "diff",
@@ -140,8 +140,7 @@ def broken(wt, since, protected):
     too, any agent may change (#101, #134, #135)."""
     if not protected:
         return ""
-    changed = run("git", "diff", "--name-only", "--no-renames", f"{since}..HEAD", cwd=wt)
-    elsewhere = [f for f in changed.splitlines() if f]
+    elsewhere = changed_files(wt, since)
     was = set(missing(wt, since, protected, elsewhere))
     files = [f for f in missing(wt, "HEAD", protected, elsewhere) if f not in was]
     if not files:
