@@ -168,7 +168,7 @@ class NightFolder:
         and the checks' `names` for the script, always."""
         p = self.path / ALREADY_FAILING
         if text:
-            p.write_text(text)
+            write_whole(p, text)
         elif p.exists():
             p.unlink()
         write_json(self.path / KNOWN_FAILING, sorted(names))
