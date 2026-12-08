@@ -232,6 +232,14 @@ def agent_night(tickets=(1,)):
     return n
 
 
+def ticket_on(n, issue):
+    """Run ticket `issue` on night `n` as its queue thread does: an ending stops it."""
+    try:
+        n.flow.ticket(issue)
+    except Exception as e:
+        n.queue.stop(issue["number"], e)
+
+
 def stopped_on(n, reason, title="a"):
     """Stop ticket #1 of night `n` with `reason` through the script's own skip(), in a fresh
     state folder, and return the morning report."""

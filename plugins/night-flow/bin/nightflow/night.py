@@ -27,11 +27,10 @@ from .core import (
     TONIGHT,
     VIEW_EVERY,
 )
-from .errors import NetworkError, Stopped
 from .flow import Flow
 from .github import GitHub, protection_checks
 from .issues import body_hash, signed
-from .kinds import GAPS, crash
+from .kinds import GAPS
 from .night_agents import AgentRunner
 from .night_folder import NightFolder, NightLog, read_night, read_runs
 from .night_queue import Queue
@@ -50,6 +49,7 @@ from .queue import lane
 from .report import render_report
 from .report_html import write_html
 from .settings import repo_dir, settings_lines, settings_short
+from .stops import NetworkError, Stopped, crash
 from .text import clip, cut
 from .ticket_files import TicketFiles
 from .tickets import Tickets
@@ -159,11 +159,10 @@ class Night:
         """A problem with one ticket: stop that ticket, the rest of the night goes on.
         Tickets it blocks stay blocked, because it stays open. `reason` is a Reason: its kind
         goes to results.json next to the text."""
-        kind = getattr(reason, "kind", "stop")
-        if not self.tickets.stopped(n, reason, kind):  # stopped by you, or merged, already
+        if not self.tickets.stopped(n, reason):  # stopped by you, or merged, already
             self.log(f"#{n} would stop now ({cut(reason, 100)}), but it already ended")
             return
-        self.events.stopped(n, reason, kind)
+        self.events.stopped(n, reason)
         self.github.quiet(
             "issue",
             "comment",
@@ -179,16 +178,16 @@ class Night:
         self.github.quiet("issue", "edit", str(n), "--add-label", STOP_LABEL)
 
     def stop_night(self, reason, n=None):
-        """A problem with the whole night (setup, claude -p itself, new issues): start no new tickets."""
-        kind = getattr(reason, "kind", "stop")
+        """A problem with the whole night (setup, claude -p itself, new issues): start no new
+        tickets. `reason` is a Reason."""
         with self.lock:
             self.stops.append(reason)
         if n:
             self.skip(
                 n, reason, f"night-flow stopped the night ({self.base}) on this ticket:\n\n{reason}"
             )
-        self.tickets.stop_night(reason, kind)
-        self.events.night_stopped(reason, kind)
+        self.tickets.stop_night(reason)
+        self.events.night_stopped(reason)
 
     def too_late(self, at):
         """Why waiting until `at` for a limit to reset would end the night instead (the tail of

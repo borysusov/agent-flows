@@ -26,8 +26,8 @@ class LogLines(unittest.TestCase):
             log.run_started(3, "build")
             log.run_cost(3, "build", 1.234)
             log.merged(3)
-            log.stopped(4, "CI still red", "ci")
-            log.night_stopped("usage limit", "usage")
+            log.stopped(4, nf.Reason("ci", "CI still red"))
+            log.night_stopped(nf.Reason("usage", "usage limit"))
             log.reviewing("night/2026-12-06", 2)
             log.fixing(3, "review-fix/x")
             log.fix_merged()
@@ -62,8 +62,8 @@ class ReadBack(unittest.TestCase):
             at("22:05:02").note(nf.doing_line(1, f"{nf.WAITING_FOR_CI} 7", 0))
             at("22:09:00").merged(1)
             at("22:10:00").started(2, "b", "default")
-            at("22:12:00").stopped(2, "CI still red\nafter 2 tries", "ci")
-            at("22:13:00").night_stopped("usage limit", "usage")
+            at("22:12:00").stopped(2, nf.Reason("ci", "CI still red\nafter 2 tries"))
+            at("22:13:00").night_stopped(nf.Reason("usage", "usage limit"))
 
         return nf.read_log(night_state({}, log=log))
 

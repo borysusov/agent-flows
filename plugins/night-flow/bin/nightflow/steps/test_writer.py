@@ -2,9 +2,9 @@
 
 from ..agent_step import Brief, committed, untouched
 from ..core import STATUS_SCHEMA, TEST_WRONG
-from ..kinds import Reason
 from ..process import run
 from ..protected_lines import changed_files, is_test
+from ..stops import Reason
 from ..text import cut
 
 RUN = "tests"  # names its run: its run file, its board line, its model

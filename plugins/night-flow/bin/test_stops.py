@@ -1,0 +1,279 @@
+"""Any ending a ticket, the night's review or its fix meets becomes one stop: a Reason."""
+
+import contextlib
+import io
+import json
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from fakes import fix_night, issue, nf, night_state, patch_all, queue_night, stopped_on
+
+
+class StopOf(unittest.TestCase):
+    """stop_of turns any exception into the Reason the night records, or None after Ctrl+C."""
+
+    def test_a_ticket_stop_keeps_its_reason_and_kind(self):
+        reason = nf.stop_of(nf.TicketStop(nf.Reason("budget", "build agent run hit maxBudgetUsd")))
+        self.assertEqual((reason, reason.kind), ("build agent run hit maxBudgetUsd", "budget"))
+
+    def test_a_night_stop_keeps_its_reason_and_kind(self):
+        reason = nf.stop_of(nf.NightStop(nf.Reason("usage", "usage limit, resets at 05:00")))
+        self.assertEqual((reason, reason.kind), ("usage limit, resets at 05:00", "usage"))
+
+    def test_a_plain_text_stop_files_under_stop(self):
+        # #200: a stop from before kinds (0.4.18)
+        self.assertEqual(nf.stop_of(nf.TicketStop("boom")).kind, "stop")
+
+    def test_a_network_error_is_github(self):
+        reason = nf.stop_of(nf.NetworkError("gh pr view 9 failed: connection reset"))
+        self.assertEqual(reason, "network error: gh pr view 9 failed: connection reset")
+        self.assertEqual(reason.kind, "github")
+
+    def test_any_other_error_is_a_crash(self):
+        reason = nf.stop_of(KeyError("boom"))
+        self.assertEqual((reason, reason.kind), ("error: 'boom'", "crash"))
+
+    def test_an_error_with_github_s_rate_limit_in_its_words_is_github(self):
+        reason = nf.stop_of(RuntimeError("gh pr view 9 failed: API rate limit exceeded for user"))
+        self.assertEqual(reason.kind, "github")
+
+    def test_after_ctrl_c_no_ending_is_a_stop(self):
+        for e in (nf.TicketStop("x"), nf.NightStop("x"), nf.NetworkError("x"), KeyError("x")):
+            self.assertIsNone(nf.stop_of(e, stopping=True), e)
+
+
+class TicketEnds(unittest.TestCase):
+    """The queue records a ticket's ending once, by stop_of: the ticket or the whole night."""
+
+    def end(self, e, stopping=False):
+        n = queue_night([])
+        n.stopping = stopping
+        n.skip, n.stop_night = mock.Mock(), mock.Mock()
+        n.queue.stop(7, e)
+        return n
+
+    def test_a_ticket_stop_stops_the_ticket_only(self):
+        n = self.end(nf.TicketStop(nf.Reason("budget", "build agent run hit maxBudgetUsd ($5)")))
+        n.skip.assert_called_once_with(7, "build agent run hit maxBudgetUsd ($5)")
+        self.assertEqual(n.skip.call_args.args[1].kind, "budget")
+        n.stop_night.assert_not_called()
+
+    def test_a_network_error_stops_the_ticket_only(self):
+        # #237: it outlasted its tries
+        n = self.end(nf.NetworkError("gh pr view 9 failed: connection reset"))
+        n.skip.assert_called_once_with(7, "network error: gh pr view 9 failed: connection reset")
+        n.stop_night.assert_not_called()
+
+    def test_a_night_stop_stops_the_night_on_this_ticket(self):
+        n = self.end(nf.NightStop(nf.Reason("setup", "#7 setup failed: npm ERR!")))
+        n.stop_night.assert_called_once_with("#7 setup failed: npm ERR!", 7)
+        self.assertEqual(n.stop_night.call_args.args[0].kind, "setup")
+        n.skip.assert_not_called()
+
+    def test_a_surprise_stops_the_night_and_names_its_ticket(self):
+        n = self.end(KeyError("boom"))
+        n.stop_night.assert_called_once_with("#7 error: 'boom'", 7)
+        self.assertEqual(n.stop_night.call_args.args[0].kind, "crash")
+
+    def test_after_ctrl_c_an_ending_is_its_echo_not_a_stop(self):
+        for e in (nf.TicketStop("x"), nf.NightStop("x"), KeyError("boom")):
+            n = self.end(e, stopping=True)
+            n.skip.assert_not_called()
+            n.stop_night.assert_not_called()
+
+    def test_a_flow_stop_reaches_the_queue_as_a_ticket_stop(self):
+        # flow's own stops (a review's findings, a PR not merged) travel as TicketStop
+        n = queue_night([])
+        n.flow.ticket = mock.Mock(side_effect=nf.TicketStop(nf.Reason("review", "findings")))
+        n.skip, n.stop_night = mock.Mock(), mock.Mock()
+        n.queue.work(issue(7), n.flow.ticket)
+        n.skip.assert_called_once_with(7, "findings")
+
+
+class Recorded(unittest.TestCase):
+    """#141: a stop's Reason carries its kind into results.json and its night.log line."""
+
+    def test_a_stop_and_its_log_line_carry_the_kind(self):
+        n = fix_night()
+        stopped_on(n, nf.Reason("slow-ci", "timed out after 60 min waiting for CI on x"))
+        saved = json.loads((n.state / "results.json").read_text())["1"]
+        self.assertEqual((saved["status"], saved["kind"]), ("stopped", "slow-ci"))
+        line = (n.state / "night.log").read_text()
+        self.assertRegex(line, r"^\d\d:\d\d:\d\d \[slow-ci\] TICKET STOPPED: #1 timed out")
+        self.assertEqual(nf.read_log(n.state)[0].kind, "slow-ci")
+        self.assertTrue(nf.read_log(n.state)[0].msg.startswith("TICKET STOPPED: #1 timed out"))
+
+    def test_a_night_stop_keeps_its_text_and_gains_a_kind(self):
+        n = fix_night()
+        stopped_on(n, nf.Reason("ci", "x"))  # a state folder to stop in
+        n.stop_night(nf.Reason("new-issues", "new issue(s) created during the night: #9"))
+        night = json.loads((n.state / "results.json").read_text())["_night"]
+        self.assertEqual(night["stops"], ["new issue(s) created during the night: #9"])
+        self.assertEqual(
+            night["kinds"], {"new issue(s) created during the night: #9": "new-issues"}
+        )
+
+
+class NeverDieSilently(unittest.TestCase):
+    def test_an_error_in_the_queue_loop_leaves_a_log_a_report_and_stop_labels(self):
+        n = queue_night([1, 2])
+        del n.log  # the real one: night.log and the terminal
+        n.cap = 2  # both in the default lane: #1 runs, the next queue read fails
+        n.base = "night/2026-12-07"
+        reads = []
+
+        def candidates(ts):
+            reads.append(ts)
+            if len(reads) > 1:
+                raise KeyError("boom")
+            return [issue(1)]
+
+        n.queue.candidates = candidates
+        n.flow.ticket = lambda i: threading.Event().wait(2)
+        out, err = io.StringIO(), io.StringIO()
+        with (
+            patch_all("ISSUE_POLL", 0),
+            patch_all("POLL", 0.01),
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(err),
+        ):
+            self.assertEqual(n.run(), 1)
+        log = (n.state / "night.log").read_text()
+        self.assertIn("Traceback", log)
+        self.assertIn("KeyError: 'boom'", log)
+        self.assertNotIn("Traceback", out.getvalue() + err.getvalue())
+        self.assertIn(
+            "NIGHT STOPPED: unexpected error: 'boom' (traceback in night.log)",
+            out.getvalue(),
+        )
+        self.assertIn(
+            "Night stopped: unexpected error: 'boom'", (n.state / "report.md").read_text()
+        )
+        self.assertEqual(n.results["1"]["status"], "stopped")
+        self.assertIn(("issue", "edit", "1", "--add-label", nf.STOP_LABEL), n.github.calls)
+
+
+class CleanStopped(unittest.TestCase):
+    """#113: at the night's end every stopped ticket is undone, so the next night redoes it."""
+
+    def night(self, results):
+        n = fix_night()
+        n.state = Path(tempfile.mkdtemp())
+        n.results, n.stops = results, []
+        n.warn = n.log = lambda *a, **k: None
+        n.github = mock.Mock()
+        n.github.json = lambda *a, **k: {"state": "OPEN"}
+        return n
+
+    def test_a_ticket_with_a_pr_and_one_with_only_a_worktree_are_both_undone(self):
+        n = self.night(
+            {
+                "4": {
+                    "status": "stopped",
+                    "reason": "CI still red",
+                    "pr": "https://pr/9",
+                    "branch": "ticket/4-a",
+                },
+                "5": {"status": "stopped", "reason": "tests failed", "branch": "ticket/5-b"},
+                "6": {"status": "merged", "branch": "ticket/6-c"},
+            }
+        )
+        for k in ("4", "5"):
+            (n.state / "wt" / k).mkdir(parents=True)
+        git = mock.Mock()
+        with patch_all("try_run", git):
+            n.cleanup.clean_stopped()
+        calls = [c.args for c in n.github.quiet.call_args_list]
+        self.assertIn(("pr", "close", "https://pr/9"), calls)
+        for k in ("4", "5"):
+            self.assertIn(("issue", "edit", k, "--remove-assignee", "@me"), calls)
+            self.assertFalse((n.state / "wt" / k).exists())
+        self.assertIn(
+            mock.call("git", "push", "origin", "--delete", "ticket/5-b"), git.call_args_list
+        )
+        self.assertIn(mock.call("git", "branch", "-D", "ticket/4-a"), git.call_args_list)
+        self.assertNotIn(("issue", "edit", "6", "--remove-assignee", "@me"), calls)
+        saved = json.loads((n.state / "results.json").read_text())
+        self.assertEqual((saved["4"]["status"], saved["4"]["cleaned"]), ("stopped", True))
+        self.assertTrue(saved["5"]["cleaned"])
+        # the next night's candidate check finds no branch and no assignee: the ticket is ready
+        c = {
+            "number": 5,
+            "state": "OPEN",
+            "labels": ["night"],
+            "assignees": [],
+            "blockedBy": [],
+            "has_branch": False,
+        }
+        self.assertIsNone(nf.not_ready(c, {}, "night"))
+
+    def test_a_stop_closes_its_worktree_before_its_branch_is_deleted(self):
+        # #179: gh's --delete-branch failed on the branch the worktree still had checked out
+        n = self.night(
+            {"4": {"status": "stopped", "reason": "x", "pr": "https://pr/9", "branch": "t/4"}}
+        )
+        order = []
+        n.github.quiet = lambda *a, **k: order.append(("gh", *a[:3]))
+        with (
+            patch_all("try_run", lambda *a, **k: order.append(a)),
+            patch_all("close_worktree", lambda *a: order.append(("close_worktree",))),
+        ):
+            n.cleanup.clean_stopped()
+        self.assertEqual(
+            order[:4],
+            [
+                ("gh", "pr", "close", "https://pr/9"),
+                ("git", "push", "origin", "--delete", "t/4"),
+                ("close_worktree",),
+                ("git", "branch", "-D", "t/4"),
+            ],
+        )
+        self.assertFalse(any("--delete-branch" in c for c in order))
+
+    def test_a_ticket_stopped_by_you_is_kept_for_resume(self):
+        n = self.night({"4": {"status": "stopped", "reason": nf.BY_YOU, "branch": "ticket/4-a"}})
+        (n.state / "wt" / "4").mkdir(parents=True)
+        with patch_all("try_run", mock.Mock()) as git:
+            n.cleanup.clean_stopped()
+        n.github.quiet.assert_not_called()
+        git.assert_not_called()
+        self.assertTrue((n.state / "wt" / "4").exists())
+
+    def test_a_cleaned_ticket_is_not_undone_twice(self):
+        n = self.night({"4": {"status": "stopped", "reason": "x", "cleaned": True, "branch": "b"}})
+        with patch_all("try_run", mock.Mock()) as git:
+            n.cleanup.clean_stopped()
+        n.github.quiet.assert_not_called()
+        git.assert_not_called()
+
+    def test_ctrl_c_cleans_the_stopped_tickets_but_not_the_ones_in_flight(self):
+        n = self.night(
+            {
+                "4": {"status": "stopped", "reason": "CI still red", "branch": "ticket/4-a"},
+                "5": {"status": "running", "branch": "ticket/5-b"},
+            }
+        )
+        n.halt = lambda: ([], [5])
+        n.view = nf.View(live=False)
+        with (
+            patch_all("try_run", mock.Mock()),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            n.stopped_by_you()
+        saved = json.loads((n.state / "results.json").read_text())
+        self.assertTrue(saved["4"]["cleaned"])
+        self.assertEqual((saved["5"]["reason"], saved["5"].get("cleaned")), (nf.BY_YOU, None))
+
+    def test_the_report_says_the_next_night_redoes_it(self):
+        state = night_state(
+            {
+                "4": {"title": "a", "status": "stopped", "reason": "CI still red", "cleaned": True},
+                "5": {"title": "b", "status": "stopped", "reason": nf.BY_YOU},
+            }
+        )
+        report = nf.render_report(state)
+        self.assertIn("CI still red; the next night redoes it", report)
+        self.assertIn(f"{nf.BY_YOU}; `night-flow start --resume` runs it again", report)

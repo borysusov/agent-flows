@@ -185,11 +185,13 @@ class NightLog:
     def merged(self, n):
         self.write(f"#{n} merged")
 
-    def stopped(self, n, reason, kind=None):
-        self.write(f"{TICKET_STOPPED}#{n} {reason}", kind=kind)
+    def stopped(self, n, reason):
+        """Ticket `n` stopped with `reason`, a Reason: its kind tags the line."""
+        self.write(f"{TICKET_STOPPED}#{n} {reason}", kind=reason.kind)
 
-    def night_stopped(self, reason, kind=None):
-        self.write(f"{NIGHT_STOPPED}{reason}", kind=kind)
+    def night_stopped(self, reason):
+        """The night stopped with `reason`, a Reason: its kind tags the line."""
+        self.write(f"{NIGHT_STOPPED}{reason}", kind=reason.kind)
 
     def run_started(self, n, run):
         """An agent run for step `run` on ticket `n` starts; the report times it from here."""

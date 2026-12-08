@@ -15,11 +15,10 @@ from .core import (
     STALL_LIMIT,
     UNMERGEABLE,
 )
-from .errors import NetworkError, Stopped
 from .github import pr_checks
 from .issues import body_hash
-from .kinds import Reason
 from .night_folder import WAITING_FOR_CI
+from .stops import NetworkError, Reason, Stopped
 from .text import clip, names, pr_number, run_ids, who
 
 __all__ = ["CiWait", "Gates", "MergeMethods", "Tell", "WaitPr"]

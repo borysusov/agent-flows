@@ -21,10 +21,9 @@ from .agent_step import (
 )
 from .agents import Runner
 from .core import POLL, STATUS_SCHEMA, USAGE_MARGIN, handoff
-from .errors import NightStop, Stopped
-from .kinds import Reason
 from .process import clock, now, pause
 from .protected_lines import broken
+from .stops import NightStop, Reason, Stopped
 from .text import step_name, who
 from .worktrees import setup_env, worktree_env
 

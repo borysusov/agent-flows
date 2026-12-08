@@ -12,8 +12,8 @@ from .issues import (
     tonight_markdown,
     trusted,
 )
-from .kinds import Reason
 from .protected_lines import edited_tests, protected_md
+from .stops import Reason
 
 
 class TicketFiles:

@@ -1,32 +1,6 @@
-"""The kinds of stops and gaps, and a stop's reason: its text and its kind."""
+"""The kinds a stop or gap is filed under: each with its gap, how to check it."""
 
 import collections
-
-from .core import RATE_LIMITED
-
-
-class Reason(str):
-    """A stop's text, word for word what is printed and commented, and its kind: a GAPS key the
-    report files it under, given where the stop happens instead of guessed from its words."""
-
-    def __new__(cls, kind, text):
-        r = super().__new__(cls, text)
-        # a kind with no gap entry is a typo here (a test checks every one): a live night
-        # files it under the catch-all instead of crashing
-        r.kind = kind if kind in GAPS else "stop"
-        return r
-
-
-def reason_of(e):
-    """The Reason a TicketStop or NightStop carries; plain text files under the catch-all."""
-    arg = e.args[0] if e.args else ""
-    return arg if isinstance(arg, Reason) else Reason("stop", str(arg))
-
-
-def crash(text):
-    """An unexpected error's reason: "github" when GitHub's rate limit is in its words."""
-    return Reason("github" if RATE_LIMITED.search(text) else "crash", text)
-
 
 # -- gaps: what the night shows about night-flow itself ------------------------
 # Found by the script from the night's own files, never by an agent: each kind has one way

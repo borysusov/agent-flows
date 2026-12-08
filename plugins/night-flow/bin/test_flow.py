@@ -26,6 +26,7 @@ from fakes import (
     patch_all,
     queue_night,
     stopped_on,
+    ticket_on,
 )
 
 HERE = Path(__file__).resolve().parent
@@ -85,7 +86,7 @@ def build(
         patch_all("try_run", mock.Mock()),
         patch_all("added_lines", lambda wt, since: dict(PROTECTED)),
     ):
-        n.flow.ticket({"number": 1, "title": "Sum", "labels": list(labels)})
+        ticket_on(n, {"number": 1, "title": "Sum", "labels": list(labels)})
     n.steps_run = n.runner.run_step.call_args_list
     return n
 
@@ -187,6 +188,22 @@ class ReviewBudgetCap(unittest.TestCase):
         n.runner.claude.side_effect = nf.TicketStop("fix agent run hit maxBudgetUsd ($5)")
         report = ReviewFix.fix(ReviewFix(), n)
         self.assertIn("Review fix stopped: fix agent run hit maxBudgetUsd ($5)", report)
+
+    def test_the_review_fix_keeps_its_stop_s_kind(self):
+        n = ReviewFix.night(ReviewFix())
+        budget = nf.Reason("budget", "fix agent run hit maxBudgetUsd ($5)")
+        n.runner.claude.side_effect = nf.TicketStop(budget)
+        ReviewFix.fix(ReviewFix(), n)
+        fix = json.loads((n.state / "fix.json").read_text())
+        self.assertEqual((fix["reason"], fix["kind"]), (budget, "budget"))
+
+    def test_a_usage_limit_in_the_review_fix_stops_the_night_with_its_kind(self):
+        n = ReviewFix.night(ReviewFix())
+        n.runner.claude.side_effect = nf.NightStop(nf.Reason("usage", "usage limit, resets 9:00"))
+        ReviewFix.fix(ReviewFix(), n)
+        night = json.loads((n.state / "results.json").read_text())["_night"]
+        self.assertEqual(night["kinds"], {"usage limit, resets 9:00": "usage"})
+        self.assertEqual(json.loads((n.state / "fix.json").read_text())["kind"], "usage")
 
 
 class ReviewFix(unittest.TestCase):
@@ -345,7 +362,7 @@ class ReviewFix(unittest.TestCase):
 
     def test_pr_not_merged_leaves_every_finding(self):
         n = self.night()
-        n.ship_reason = "CI still red after a fix attempt (test)"
+        n.ship_reason = nf.Reason("ci", "CI still red after a fix attempt (test)")
         self.assert_all_left(self.fix(n), "CI still red")
 
     def test_a_crash_is_reported_not_raised(self):
@@ -534,7 +551,7 @@ class TestWriterExtends(unittest.TestCase):
         n.runner.claude = mock.Mock(side_effect=claude)
         n.flow.ship = mock.Mock(return_value=("https://pr/1", None))
         n.github = FakeGitHub()
-        n.flow.ticket({"number": 1, "title": "Size cap", "labels": []})
+        ticket_on(n, {"number": 1, "title": "Size cap", "labels": []})
         return n
 
     def extend(self, num, wt, prompt, kind, **kw):
@@ -1261,9 +1278,9 @@ class RebaseTries(unittest.TestCase):
         self.assertIsNone(n.flow.rebase(nf.Ticket(1, self.wt, "ticket/1-x", None), {}))
 
 
-class Kinds(unittest.TestCase):
-    """#141: every stop and notable event carries its kind from where it happens; the report
-    reads it instead of guessing from the words."""
+class TestsChangedKind(unittest.TestCase):
+    """#141: an agent that changes the acceptance tests stops its ticket as tests-changed, not
+    as the problem it was fixing; test_stops has how a kind is recorded."""
 
     TEST = RebaseTries.TEST
 
@@ -1324,26 +1341,6 @@ class Kinds(unittest.TestCase):
         self.assertEqual(list(gaps), ["An agent changed the acceptance tests"])
         self.assertIn(self.TEST, gaps["An agent changed the acceptance tests"])
 
-    def test_a_stop_and_its_log_line_carry_the_kind(self):
-        n = fix_night()
-        stopped_on(n, nf.Reason("slow-ci", "timed out after 60 min waiting for CI on x"))
-        saved = json.loads((n.state / "results.json").read_text())["1"]
-        self.assertEqual((saved["status"], saved["kind"]), ("stopped", "slow-ci"))
-        line = (n.state / "night.log").read_text()
-        self.assertRegex(line, r"^\d\d:\d\d:\d\d \[slow-ci\] TICKET STOPPED: #1 timed out")
-        self.assertEqual(nf.read_log(n.state)[0].kind, "slow-ci")
-        self.assertTrue(nf.read_log(n.state)[0].msg.startswith("TICKET STOPPED: #1 timed out"))
-
-    def test_a_night_stop_keeps_its_text_and_gains_a_kind(self):
-        n = fix_night()
-        stopped_on(n, nf.Reason("ci", "x"))  # a state folder to stop in
-        n.stop_night(nf.Reason("new-issues", "new issue(s) created during the night: #9"))
-        night = json.loads((n.state / "results.json").read_text())["_night"]
-        self.assertEqual(night["stops"], ["new issue(s) created during the night: #9"])
-        self.assertEqual(
-            night["kinds"], {"new issue(s) created during the night: #9": "new-issues"}
-        )
-
 
 class StuckPr(unittest.TestCase):
     """A green PR GitHub won't merge stops its ticket, not the night (#106); the CI wait's
@@ -1382,7 +1379,8 @@ class StuckPr(unittest.TestCase):
 
     def test_a_stuck_pr_stops_its_ticket_not_the_night(self):
         n = TestWriterSwitch.build(
-            TestWriterSwitch(), ship=("https://pr/1", "https://pr/1 not merged")
+            TestWriterSwitch(),
+            ship=("https://pr/1", nf.Reason("unmerged", "https://pr/1 not merged")),
         )
         self.assertEqual(n.results["1"]["status"], "stopped")
         self.assertEqual(n.stops, [])

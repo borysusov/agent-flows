@@ -8,14 +8,13 @@ import re
 from . import ci_wait, steps
 from .agent_step import Ticket
 from .core import NIGHT, handoff
-from .errors import NightStop, TicketStop
 from .issues import all_by_hand, merged_comment
-from .kinds import Reason, reason_of
 from .process import Clock, ran_over, run, run_command
 from .protected_lines import added_lines, changed_files, merge_protected
 from .report import findings_md, fix_body, numbered, proved
 from .settings import setup_text, ticket_cfg, ticket_setup, unknown_labels
 from .stale_docs import stale_docs
+from .stops import NightStop, Reason, TicketStop, stop_of
 from .text import cut, names, who
 from .tickets import BY_YOU
 from .view import TAGS
@@ -28,22 +27,7 @@ from .worktrees import (
     repo_top,
 )
 
-__all__ = ["FixBudget", "Flow"]  # Stop and go_on are this module's own
-
-
-class Stop(Exception):
-    """The flow ends one ticket early with `reason` (a Reason); with `night`, the whole night
-    stops too. Raised and caught in this module only."""
-
-    def __init__(self, reason, night=False):
-        super().__init__(reason)
-        self.reason, self.night = reason, night
-
-
-def go_on(problem, night=False):
-    """Go on with the ticket, or, with a `problem` (a Reason), stop it there."""
-    if problem:
-        raise Stop(problem, night)
+__all__ = ["FixBudget", "Flow"]
 
 
 class FixBudget:
@@ -121,32 +105,34 @@ class Flow:
     def ticket(self, issue):
         """One ticket, on its own thread: open it, the test writer (unless the ticket's tests
         are off), the build, the ticket review and one fix try, then ship it and close its
-        issue. A problem anywhere stops the ticket; a failed setup stops the night."""
+        issue. A problem anywhere raises a TicketStop, a failed setup a NightStop: the queue
+        records the stop."""
         ticket, cfg, setup = self.open_ticket(issue)
         n, wt, files = ticket.number, ticket.worktree, self.night.files
 
         def on_pr(pr):
             self.night.record(n, pr=pr)
 
-        try:
-            go_on(files.write_ticket(n, wt))
-            go_on(self.run_setup(wt), night=True)
-            start = head(wt)
-            tests = self.acceptance_tests(ticket, cfg, setup, start)
-            built = head(wt)  # the build starts here
-            answer, partial = self.build(ticket, cfg, tests)
-            files.changed_tests(n, wt, built, tests, start)  # for the ticket review
-            go_on(self.review(ticket, tests))
-            changed = files.changed_tests(n, wt, built, tests, start)
-            body = files.pr_body(n, wt, answer["message"], changed, partial)
-            pr, reason = self.ship(ticket, f"{issue['title']} (#{n})", body, tests, on_pr)
-            go_on(reason)
-            self.close(n, pr, partial)
-        except Stop as stop:
-            if stop.night:
-                self.night.stop_night(Reason(stop.reason.kind, f"#{n} {stop.reason}"), n)
-            else:
-                self.night.skip(n, stop.reason)
+        problem = files.write_ticket(n, wt)
+        if problem:
+            raise TicketStop(problem)
+        problem = self.run_setup(wt)
+        if problem:  # a failed setup stops the night
+            raise NightStop(Reason(problem.kind, f"#{n} {problem}"))
+        start = head(wt)
+        tests = self.acceptance_tests(ticket, cfg, setup, start)
+        built = head(wt)  # the build starts here
+        answer, partial = self.build(ticket, cfg, tests)
+        files.changed_tests(n, wt, built, tests, start)  # for the ticket review
+        problem = self.review(ticket, tests)
+        if problem:
+            raise TicketStop(problem)
+        changed = files.changed_tests(n, wt, built, tests, start)
+        body = files.pr_body(n, wt, answer["message"], changed, partial)
+        pr, reason = self.ship(ticket, f"{issue['title']} (#{n})", body, tests, on_pr)
+        if reason:
+            raise TicketStop(reason)
+        self.close(n, pr, partial)
 
     def open_ticket(self, issue):
         """Record the ticket as started, assign it, open its worktree on a new branch from the
@@ -209,7 +195,8 @@ class Flow:
         code (HEAD at `start`). Return its own lines, which no later agent may change (#101)."""
         n, wt = ticket.number, ticket.worktree
         _, problem = self.night.runner.run_step(steps.test_writer, ticket, cfg=cfg)
-        go_on(problem)  # a no-tests answer is one: its verify never believes it
+        if problem:  # a no-tests answer is one: its verify never believes it
+            raise TicketStop(problem)
         files = changed_files(wt, start)
         tests = added_lines(wt, start)
         self.night.record(n, tests=files, protected=tests)
@@ -239,7 +226,8 @@ class Flow:
         """The build makes the tests pass, and may not touch the test writer's lines. Return
         (its answer, why the ticket is only partly done or "")."""
         answer, problem = self.night.runner.run_step(steps.build, ticket, cfg=cfg, tests=tests)
-        go_on(problem)
+        if problem:
+            raise TicketStop(problem)
         partial = (answer.get("partial") or "").strip()
         if partial:
             self.night.record(ticket.number, partial=partial)
@@ -470,10 +458,11 @@ class Flow:
                 if findings:
                     self.fix_review(wt, findings, setup_error)
             except (TicketStop, NightStop) as e:  # the cap, or a usage limit that resets too late
+                reason = stop_of(e)
                 if isinstance(e, NightStop):
-                    self.night.stop_night(reason_of(e))
-                self.night.folder.review_stopped(note, e)
-                self.night.log(f"review stopped: {e}", kind="review-run")
+                    self.night.stop_night(reason)
+                self.night.folder.review_stopped(note, reason)
+                self.night.log(f"review stopped: {reason}", kind="review-run")
             except RuntimeError as e:  # a failed review must not lose the night's report
                 self.night.log(f"review failed: {e}", kind="review-run")
             finally:
@@ -516,15 +505,12 @@ class Flow:
         save()
         try:
             reason = setup_error or self.fix_findings(wt, findings, save)
-        except TicketStop as e:  # e.g. the fix agent hit maxBudgetUsd: only the fix stops
-            reason = str(e)
-        except NightStop as e:
-            self.night.stop_night(reason_of(e))
-            reason = str(e)
         except Exception as e:  # a failed fix must not lose the night's report
-            reason = f"error: {e}"
+            reason = stop_of(e)  # e.g. the fix agent hit maxBudgetUsd: only the fix stops
+            if isinstance(e, NightStop):
+                self.night.stop_night(reason)
         if reason:
-            save(status="stopped", reason=reason)
+            save(status="stopped", reason=reason, kind=reason.kind)
             self.night.log(f"REVIEW FIX STOPPED: {reason}")
         else:
             save(status="merged")
@@ -549,7 +535,7 @@ class Flow:
         if answer.get("status") == "done":
             save(left={str(x["finding"]): x["why"] for x in answer["left"]})
         if problem:
-            return str(problem)
+            return problem
         # "fixed" only where the script sees a change for the finding (#136)
         checked = steps.night_fix.fixed(ticket, before, answer, findings)
         save(verified=checked)

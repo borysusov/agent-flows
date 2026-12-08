@@ -27,7 +27,6 @@ import sys
 from pathlib import Path
 
 from .core import CAP, PLUGIN
-from .errors import Stopped
 from .github import GitHub, merge_methods, ruleset_checks
 from .night import Night, NightStart
 from .night_folder import NightFolder, read_night
@@ -54,6 +53,7 @@ from .settings import (
     settings_file,
     settings_lines,
 )
+from .stops import Stopped
 from .worktrees import need_repo, repo_top
 
 # what a night reads of its repo, in one `gh repo view`: its name and the merge methods it allows

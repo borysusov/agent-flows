@@ -5,9 +5,9 @@ import re
 
 from .agents import with_rules
 from .core import TEST_WRONG, handoff
-from .kinds import Reason
 from .process import run, try_run
 from .protected_lines import WORKFLOWS, broken, changed_files, edited_tests, held
+from .stops import Reason
 from .worktrees import head
 
 # what every step runs on: the ticket's `number` ("night" for the night's steps), its
