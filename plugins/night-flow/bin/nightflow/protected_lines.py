@@ -138,7 +138,7 @@ WORKFLOWS = ".github/workflows/"  # the repo's CI, which no fix step may change
 
 def is_test(path):
     """A file that holds tests or their support, by its path: the one test-path rule, for the
-    report, the test writer's verify and the fix steps' (#101, #321)."""
+    report, the test writer's verify (its fixed test too) and the fix steps' (#101, #321)."""
     return bool(TEST_PATH.search(path))
 
 
