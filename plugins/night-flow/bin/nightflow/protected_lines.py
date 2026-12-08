@@ -1,6 +1,7 @@
 """The test guard: which files hold tests, and which of them, or of the test writer's lines,
 an agent changed since a commit."""
 
+import difflib
 import re
 
 from . import process
@@ -54,14 +55,60 @@ def trim(block):
 def intact(lines, blocks):
     """Each block is still in `lines`, unchanged and in order: lines added around or between
     them don't matter."""
-    at = 0
+    return found_at(lines, blocks) is not None
+
+
+def found_at(lines, blocks):
+    """The indices in `lines` of each line of `blocks`, found unchanged and in order, else
+    None."""
+    at, out = 0, []
     for block in blocks:
         n = len(block)
         at = next((i for i in range(at, len(lines) - n + 1) if lines[i : i + n] == block), -1)
         if at < 0:
-            return False
+            return None
+        out += range(at, at + n)
         at += n
-    return True
+    return out
+
+
+def after_fix(wt, before, protected):
+    """The test writer's lines once it fixed its tests in the commits `before..HEAD` (#373): in
+    each file those commits changed, its lines from `protected` ({file: [block]}) where the fix
+    left them, together with every line the fix wrote, as blocks; in the other files, the blocks
+    as they were."""
+    out = {name: [list(b) for b in blocks] for name, blocks in protected.items()}
+    for name in changed_files(wt, before):
+        old, new = lines_at(wt, before, name), lines_at(wt, "HEAD", name)
+        guarded = set(found_at(old, [list(b) for b in protected.get(name, [])]) or [])
+        marked = set()
+        for op, i1, _, j1, j2 in difflib.SequenceMatcher(None, old, new, False).get_opcodes():
+            if op == "equal":
+                marked.update(j for j in range(j1, j2) if i1 + j - j1 in guarded)
+            else:  # the fix's own lines
+                marked.update(range(j1, j2))
+        blocks = [trim(b) for b in runs(new, marked) if any(x.strip() for x in b)]
+        out.pop(name, None)
+        if blocks:
+            out[name] = blocks
+    return out
+
+
+def lines_at(wt, ref, name):
+    """File `name`'s lines at commit `ref`, or none where it doesn't exist."""
+    r = process.try_run("git", "show", f"{ref}:{name}", cwd=wt)
+    return [] if r.returncode else r.stdout.splitlines()
+
+
+def runs(lines, marked):
+    """The runs of consecutive `lines` whose indices are in `marked`, as blocks."""
+    blocks, last = [], None
+    for i in sorted(marked):
+        if last is None or i != last + 1:
+            blocks.append([])
+        blocks[-1].append(lines[i])
+        last = i
+    return blocks
 
 
 def merge_protected(*protected):

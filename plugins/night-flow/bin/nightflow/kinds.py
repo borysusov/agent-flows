@@ -157,7 +157,9 @@ GAPS = {  # StopKind -> Gap, in the order the report lists them
     StopKind.TEST_WRONG: Gap(
         "An agent said a test is wrong",
         "Read the test it names against the ticket criterion it says the test contradicts: a "
-        "wrong test points at the test writer, a right one at the agent.",
+        "wrong test points at the test writer, a right one at the agent. After the "
+        "implementer's, the test writer already answered once: its fix or its reason is in the "
+        "stop.",
         "night-flow: acceptance tests that contradict their ticket",
     ),
     StopKind.TEST_GUARD: Gap(

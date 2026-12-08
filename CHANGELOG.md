@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.10.17
+
+- When the implementer answers `test-wrong`, the ticket no longer stops at once: the test writer gets one try, in the `tests` skill's new fix mode, to fix its test (tests only) or answer `test-right` with why, and the build runs again with that answer in `.night-flow/test-answer.md`. A fixed test is guarded anew, so the implementer still can't weaken it. A second `test-wrong` stops the ticket, naming both complaints and the answer. The cost cap counts the two extra runs (#373).
+
 ## 0.10.16
 
 - `night-flow check` and `start` stop with one `STOP:` line for each gating check red on the default branch: a failed job of its latest CI run in a workflow that runs on night PRs, or another app's check run or a commit status named in `requiredChecks`. A cancelled run doesn't count. No ticket can merge while it's red, so the night would pay for each ticket and merge none (#381).

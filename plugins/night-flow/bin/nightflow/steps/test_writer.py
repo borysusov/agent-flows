@@ -42,11 +42,9 @@ def verify(ticket, before, answer):
     believed: the script runs no test writer for a ticket whose every criterion is checked by
     hand, so one runs only when a criterion isn't (#321)."""
     wt = ticket.worktree
-    left = process.run("git", "status", "--porcelain", "--untracked-files=no", cwd=wt)
-    if left:
-        return Reason(
-            StopKind.NO_CHANGE, f"the {STEP.name} left changes it didn't commit: {cut(left, 200)}"
-        )
+    problem = uncommitted(ticket)
+    if problem:
+        return problem
     files = changed_files(wt, before)
     if answer["status"] == NO_TESTS:
         return verify_no_tests(ticket, before, answer, files)
@@ -57,6 +55,17 @@ def verify(ticket, before, answer):
         return Reason(
             StopKind.TESTS_CHANGED,
             f"the {STEP.name} committed files that aren't tests: {', '.join(others)}",
+        )
+    return None
+
+
+def uncommitted(ticket):
+    """A no-change Reason when the test writer left a change to a tracked file uncommitted in
+    the ticket's worktree, else None."""
+    left = process.run("git", "status", "--porcelain", "--untracked-files=no", cwd=ticket.worktree)
+    if left:
+        return Reason(
+            StopKind.NO_CHANGE, f"the {STEP.name} left changes it didn't commit: {cut(left, 200)}"
         )
     return None
 

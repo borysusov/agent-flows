@@ -228,6 +228,8 @@ HANDOFF = {
     "ci-log": "ci.log",  # failed CI logs, for the fix agent
     "follow-ups": "follow-ups.md",  # tonight's open follow-ups, for the agent to resolve
     "partial": "partial.md",  # the build's claim the ticket is only partly done, for the review
+    "test-wrong": "test-wrong.md",  # an agent's word that a test is wrong, for the test writer
+    "test-answer": "test-answer.md",  # the test writer's answer to it, for the agents after
 }
 
 

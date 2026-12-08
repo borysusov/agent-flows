@@ -11,7 +11,7 @@ from .core import NO_CI_WAIT, handoff
 from .issues import all_by_hand, merged_comment, signed
 from .kinds import StopKind
 from .process import Clock, ran_over
-from .protected_lines import DiffFailed, added_lines, changed_files, merge_protected
+from .protected_lines import DiffFailed, added_lines, after_fix, changed_files, merge_protected
 from .report import findings_md, fix_body, numbered, proved
 from .settings import setup_text, ticket_cfg, ticket_setup, unknown_labels
 from .stale_docs import stale_docs
@@ -48,12 +48,27 @@ def night_runs(tries):
 
 def ticket_runs(tries):
     """The most agent runs one ticket takes with maxFixTries `tries`, and what they are: its
-    test writer, build and review; with fix tries, one review fix and its re-review, then the
-    FixBudget's CI fix and rebase runs, twice `tries` in all (#295)."""
-    runs = ["test writer", "build", "review"]
+    test writer, build and review, and on a test-wrong the test writer's answer and a second
+    build (#373); with fix tries, one review fix and its re-review, then the FixBudget's CI fix
+    and rebase runs, twice `tries` in all (#295)."""
+    runs = [
+        "test writer",
+        "build",
+        "review",
+        "on a test-wrong the test writer's answer and a rebuild",
+    ]
     if tries:
         runs += ["review fix", "its re-review", f"{2 * tries} CI fix or rebase runs"]
-    return 5 + 2 * tries if tries else 3, runs
+    return 7 + 2 * tries if tries else 5, runs
+
+
+def guard_read(read):
+    """`read()`: the test guard's reads of the test writer's commits. A git diff that fails
+    stops this ticket only: without it the guard can't tell which lines to protect (#368)."""
+    try:
+        return read()
+    except DiffFailed as e:  # this ticket's git trouble, not the night's
+        raise TicketStop(Reason(StopKind.TEST_GUARD, f"the test guard can't read: {e}")) from e
 
 
 class FixBudget:
@@ -96,6 +111,8 @@ class Flow:
         self.of = of  # the night's settings: a NightOf
         self.no_ci_wait = NO_CI_WAIT  # seconds a PR with no check waits before it stops (#262)
         self.budgets = {}  # worktree -> its FixBudget
+        # worktree -> the first test-wrong and the test writer's answer to it: one per ticket
+        self.test_answers = {}
 
     # -- the night -------------------------------------------------------------
     def run(self):
@@ -154,8 +171,7 @@ class Flow:
             raise NightStop(Reason(problem.kind, f"#{n} {problem}"))
         start = head(wt)
         tests = self.acceptance_tests(ticket, cfg, setup, start)
-        built = head(wt)  # the build starts here
-        answer, partial = self.build(ticket, cfg, tests)
+        answer, partial, tests, built = self.build(ticket, cfg, tests)
         files.changed_tests(n, wt, built, tests, start)  # for the ticket review
         problem, partial = self.review(ticket, tests, partial)
         if problem:
@@ -232,11 +248,12 @@ class Flow:
         _, problem = self.agent_runs.run_step(steps.test_writer, ticket, cfg=cfg)
         if problem:  # a no-tests answer is one: its verify never believes it
             raise TicketStop(problem)
-        try:
-            files = changed_files(wt, start)
-            tests = added_lines(wt, start)
-        except DiffFailed as e:  # this ticket's git trouble, not the night's (#368)
-            raise TicketStop(Reason(StopKind.TEST_GUARD, f"the test guard can't read: {e}")) from e
+        files, tests = guard_read(lambda: (changed_files(wt, start), added_lines(wt, start)))
+        return self.guard(n, wt, files, tests)
+
+    def guard(self, n, wt, files, tests):
+        """The test writer's lines `tests` in its `files`, which no later agent may change: kept
+        for the report and handed to the later agents. Return them."""
         self.tickets.note(n, tests=files, protected=tests)
         self.files.protected_tests(wt, tests)
         return tests
@@ -261,15 +278,48 @@ class Flow:
         return {}
 
     def build(self, ticket, cfg, tests):
-        """The build makes the tests pass, and may not touch the test writer's lines. Return
-        (its answer, why the ticket is only partly done or "")."""
-        answer, problem = self.agent_runs.run_step(steps.build, ticket, cfg=cfg, tests=tests)
-        if problem:
-            raise TicketStop(problem)
+        """The build makes the tests pass, and may not touch the test writer's lines `tests`.
+        When it says a test writer's test is wrong, the test writer answers once and the build
+        runs again (#373). Return (its answer, why the ticket is only partly done or "", the
+        test writer's lines as they stand, the commit its last run started from)."""
+        while True:
+            built = head(ticket.worktree)
+            answer, problem = self.agent_runs.run_step(steps.build, ticket, cfg=cfg, tests=tests)
+            if problem is None:
+                break
+            if problem.kind != StopKind.TEST_WRONG or not tests:  # no test writer's to answer
+                raise TicketStop(problem)
+            tests = self.answer_test_wrong(ticket, cfg, tests, problem)
         partial = (answer.get("partial") or "").strip()
         if partial:
             self.tickets.note(ticket.number, partial=partial)
-        return answer, partial
+        return answer, partial, tests, built
+
+    def answer_test_wrong(self, ticket, cfg, tests, complaint):
+        """An agent says a test writer's test is wrong (`complaint`, a test-wrong Reason): the
+        test writer fixes or defends it, once a ticket, and its answer goes to the agents after
+        it. A second complaint stops the ticket, naming both and the answer. Return the test
+        writer's lines `tests` as they stand after its answer, guarded anew."""
+        n, wt = ticket.number, ticket.worktree
+        first = self.test_answers.get(wt)
+        if first:
+            raise TicketStop(
+                Reason(StopKind.TEST_WRONG, f"{complaint}, after the test writer's answer: {first}")
+            )
+        self.say.note(f"#{n} {cut(str(complaint), 100)}; the test writer answers it once")
+        before = head(wt)
+        facts = {"complaint": str(complaint)}
+        answer, problem = self.agent_runs.run_step(steps.test_answer, ticket, cfg=cfg, facts=facts)
+        if problem:
+            raise TicketStop(Reason(problem.kind, f"{complaint}; then {problem}"))
+        said = "fixed its test" if answer["status"] == "done" else "says its test is right"
+        self.test_answers[wt] = f"{complaint}; the test writer {said}: {answer['message']}"
+        (wt / handoff("test-answer")).write_text(
+            f"{complaint}\n\nThe test writer {said}: {answer['message']}\n"
+        )
+        files, tests = guard_read(lambda: (changed_files(wt, before), after_fix(wt, before, tests)))
+        files = list(dict.fromkeys(self.tickets.get(n).get("tests", []) + files))
+        return self.guard(n, wt, files, tests)
 
     def review(self, ticket, tests, partial=""):
         """A fresh ticket review reads only this ticket's change, and answers the build's
