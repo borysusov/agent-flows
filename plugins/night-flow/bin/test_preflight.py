@@ -117,10 +117,18 @@ class PreFlight(unittest.TestCase):
         self.assertIn("no CI in this repo", line)
         self.assertIn("add a workflow that runs on pull requests", line)
         self.assertEqual(
-            nf.ci_workflows("o/app", FakeGitHub({"api repos/o/app/actions/workflows": DYNAMIC})), 0
+            len(
+                nf.ci_workflow_files(
+                    "o/app", FakeGitHub({"api repos/o/app/actions/workflows": DYNAMIC})
+                )
+            ),
+            0,
         )
         self.assertEqual(
-            nf.ci_workflows("o/app", FakeGitHub({"api repos/o/app/actions/workflows": CI})), 1
+            len(
+                nf.ci_workflow_files("o/app", FakeGitHub({"api repos/o/app/actions/workflows": CI}))
+            ),
+            1,
         )
 
     def test_claude_signed_out_stops_before_any_agent(self):
@@ -528,6 +536,61 @@ class PreFlight(unittest.TestCase):
         cfg["requiredChecks"] = ["codecov/patch"]
         (stop,) = [x for x in self.check_lines(top, home, github, cfg) if x.startswith("STOP: ")]
         self.assertIn('"codecov/patch"', stop)
+
+    def red_runs(self, runs, files=None, checks=None, cfg=None):
+        """`night-flow check`'s STOP lines when master's latest CI is `runs` ((workflow name,
+        run conclusion, jobs) triples, jobs as {name: conclusion}), its workflow `files`
+        ((name, text) pairs, ci.yml "CI" and deploy.yml "Deploy" listed by the API), its
+        `checks` other apps' check runs, and `cfg` settings over the defaults."""
+        answers = {
+            "api repos/o/app/actions/workflows": {
+                "workflows": [
+                    {"path": ".github/workflows/ci.yml", "name": "CI"},
+                    {"path": ".github/workflows/deploy.yml", "name": "Deploy"},
+                ]
+            },
+            "run list": [
+                {"databaseId": i, "headSha": "abc", "conclusion": c, "workflowName": w}
+                for i, (w, c, _) in enumerate(runs)
+            ],
+            **{
+                f"run view {i}": {"jobs": [{"name": n, "conclusion": c} for n, c in j.items()]}
+                for i, (_, _, j) in enumerate(runs)
+            },
+            "api repos/o/app/commits/master/check-runs": {"check_runs": checks or []},
+        }
+        top, home, github, base = self.same_repo(answers, False)
+        with mock.patch.object(nf.preflight, "workflow_texts", lambda ref, show: files or []):
+            lines = self.check_lines(top, home, github, {**base, **(cfg or {})})
+        return [x for x in lines if x.startswith("STOP: ")]
+
+    def test_a_red_workflow_that_never_runs_on_a_night_pr_doesnt_stop_the_night(self):
+        # #381: a red deploy on pushes to master gates no night PR
+        files = [
+            ("ci.yml", "on:\n  pull_request:\n"),
+            ("deploy.yml", "on:\n  push:\n    branches: [master]\n"),
+        ]
+        runs = [("Deploy", "failure", {"ship": "failure"}), ("CI", "success", {"test": "success"})]
+        self.assertEqual(self.red_runs(runs, files), [])
+        runs[1] = ("CI", "failure", {"test": "failure"})
+        (stop,) = self.red_runs(runs, files)
+        self.assertIn('"test"', stop)
+
+    def test_a_cancelled_run_on_the_default_branch_doesnt_stop_the_night(self):
+        # #381: a run a newer push cancelled says nothing about the code
+        self.assertEqual(self.red_runs([("CI", "cancelled", {"test": "cancelled"})]), [])
+
+    def test_another_apps_red_check_named_in_required_checks_stops_the_night(self):
+        # #381, #382: a CircleCI check run gates when requiredChecks names it
+        circle = {
+            "name": "ci/circle",
+            "status": "completed",
+            "conclusion": "failure",
+            "app": {"slug": "circleci-checks"},
+        }
+        self.assertEqual(self.red_runs([], checks=[circle]), [])
+        (stop,) = self.red_runs([], checks=[circle], cfg={"requiredChecks": ["ci/circle"]})
+        self.assertIn('"ci/circle"', stop)
 
     def test_a_default_branch_whose_ci_cant_be_read_doesnt_stop_the_night(self):
         # #381: a stop never comes from a GitHub error

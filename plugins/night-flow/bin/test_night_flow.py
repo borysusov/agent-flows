@@ -1863,6 +1863,9 @@ class FreshRepo(RepoAndHome):
             {"stdout": "[]"},  # no ruleset blocks the night
             {"stdout": "{}"},  # no classic branch protection
             {"stdout": json.dumps(CI)},  # one GitHub Actions workflow
+            {"stdout": "[]"},  # main's latest CI: no completed run, so nothing red (#381)
+            {"stdout": "{}"},  # no commit status on main
+            {"stdout": "{}"},  # no other app's check run on main
             {"stdout": "[]"},  # main's rulesets require no check (#298)
             {"stdout": "{}"},  # nor does main's classic branch protection
             {"stdout": "[]"},  # the queue: no ticket assigned to someone else

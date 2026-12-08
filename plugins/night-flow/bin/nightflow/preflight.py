@@ -10,7 +10,13 @@ import sys
 
 from . import process
 from .core import QUEUE_LIMIT, STOP_LABEL, TONIGHT
-from .repo_facts import ACTIONS, check_apps, ci_workflows, protection_checks, ruleset_checks
+from .repo_facts import (
+    ACTIONS,
+    check_apps,
+    ci_workflow_files,
+    protection_checks,
+    ruleset_checks,
+)
 from .settings import ignored_files
 
 MIN_GH = (2, 94, 0)  # the issue fields blockedBy, parent, subIssuesSummary in --json came in 2.94.0
@@ -32,9 +38,10 @@ def known_failures(repo, default, github):
     return failed_jobs(default, github) + failed_statuses(repo, default, github)
 
 
-def failed_jobs(default, github):
+def failed_jobs(default, github, workflows=None):
     """The jobs that failed in the default branch's latest completed CI run: every workflow run
-    on the latest commit with a completed run; only a run that didn't pass is opened."""
+    on the latest commit with a completed run; only a run that didn't pass is opened.
+    `workflows`: only the runs of these workflow names (None: every run)."""
     runs = github.json(
         "run",
         "list",
@@ -45,12 +52,14 @@ def failed_jobs(default, github):
         "--limit",
         "20",
         "--json",
-        "databaseId,headSha,conclusion",
+        "databaseId,headSha,conclusion,workflowName",
     )
     runs = runs or []
     failed = []
     for r in runs:
         if r["headSha"] != runs[0]["headSha"] or r.get("conclusion") in PASSED:
+            continue
+        if workflows is not None and r.get("workflowName") not in workflows:
             continue
         jobs = (github.json("run", "view", str(r["databaseId"]), "--json", "jobs") or {})["jobs"]
         failed += [
@@ -403,8 +412,8 @@ def outside_actions(repo, default, cfg, github):
     GitHub Actions job ran on its latest commit and that isn't in `requiredChecks` (#298): a
     night waits only for Actions checks and those, so its PRs would merge without it. A check
     the latest commit doesn't show, or GitHub that can't be read: no line. The command it gives
-    adds every check `default` requires that Actions doesn't run, not only those: the list
-    adds to the Actions checks (#382)."""
+    names every check `default` requires that Actions doesn't run, shown or not; the Actions
+    ones gate anyway, since the list adds to them (#382)."""
     try:
         required = set(ruleset_checks(repo, default, github))
         required |= set(protection_checks(repo, default, github))
@@ -422,21 +431,38 @@ def outside_actions(repo, default, cfg, github):
     ]
 
 
-def red_gate_stops(repo, default, cfg, github):
+def red_gate_stops(repo, default, cfg, ci, github):
     """A line for each gating check red on `default` (#381): a failed job of its latest CI
-    run, which an Actions check is, or a red commit status named in `requiredChecks`. The CI
-    wait holds every ticket's merge on it, and no fix on a ticket's branch is for it, so each
-    ticket would run and then stop. GitHub that can't be read: no line."""
+    run in a workflow that runs on night PRs (`ci`, their names; None: any workflow), or
+    another app's check run or a commit status named in `requiredChecks`. The CI wait holds
+    every ticket's merge on it, and no fix on a ticket's branch is for it, so each ticket would
+    run and then stop. A cancelled run says nothing about the code, and GitHub that can't be
+    read: no line."""
     named = cfg["requiredChecks"] or []
     try:
-        failed = failed_jobs(default, github)
-        failed += [s for s in failed_statuses(repo, default, github) if s[0] in named]
+        failed = failed_jobs(default, github, ci)
+        failed += [(n, c) for n, c in failed_statuses(repo, default, github) if n in named]
+        failed += [(n, c) for n, c in failed_app_runs(repo, default, github) if n in named]
     except RuntimeError:
         return []
     return [
         f'"{name}" is red ({conclusion}) on {default}\'s latest commit, and it gates every '
         f"night PR, so no ticket can merge while it's red: make it pass on {default} first"
         for name, conclusion in failed
+        if conclusion != "cancelled"
+    ]
+
+
+def failed_app_runs(repo, default, github):
+    """The check runs of apps other than Actions (CircleCI, Jenkins) that failed on the
+    default branch's latest commit, as (name, conclusion) pairs."""
+    runs = github.json("api", f"repos/{repo}/commits/{default}/check-runs?per_page=100") or {}
+    return [
+        (r["name"], r.get("conclusion"))
+        for r in runs.get("check_runs") or []
+        if (r.get("app") or {}).get("slug") != ACTIONS
+        and r.get("status") == "completed"
+        and r.get("conclusion") not in PASSED
     ]
 
 
@@ -517,12 +543,14 @@ def run_preflight(of, github, run_cmd=None):
     if GH_SIGNED_OUT in stops:  # every check below asks GitHub
         return Preflight(stops, [], 0, [], [])
     process.try_run("git", "fetch", "origin")  # the default branch and the earlier night branches
-    workflows = ci_workflows(repo, github)
+    listed = ci_workflow_files(repo, github)
+    workflows = len(listed)
     files = workflow_texts(f"origin/{default}", run_cmd) if workflows else []
     workflows, ci_names, why = night_pr_ci(workflows, files, base, default)
     stop = no_ci_stop(workflows, cfg, why)
     stops += [stop] if stop else []
-    stops += red_gate_stops(repo, default, cfg, github)
+    ci = [listed.get(n) for n in ci_names]
+    stops += red_gate_stops(repo, default, cfg, ci if ci and all(ci) else None, github)
     warnings = warning_lines(run_cmd) + paths_warnings(files, base)
     warnings += outside_actions(repo, default, cfg, github)
     warnings += unmerged_nights(default, base, github, run_cmd)
