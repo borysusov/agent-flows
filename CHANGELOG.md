@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.10.11
+
+- A failed `git diff` while the test guard reads the test writer's commits stops only that ticket, as `test-guard`, naming the diff and git's error. Before, a failed diff of one file quietly left that file unguarded (#368).
+
 ## 0.10.10
 
 - The CI wait counts a look green only once no workflow run for the PR's head commit is still queued or running: a job with `needs:` shows its check only after the job it waits on finishes, so the first job alone could look green. The board names the runs still going, and so does the slow-CI stop if they still go at the CI timeout. A run waiting for an environment's approval (a deploy) doesn't hold the merge. A run list it can't read is not green for that look; a commit with no runs keeps the no-CI handling (#362).

@@ -12,17 +12,12 @@ def added_lines(wt, since, until="HEAD"):
     they guard nothing. The script, not an agent, protects exactly these lines (#101)."""
     out = {}
     for name in changed_files(wt, since, until):
-        diff = process.try_run(
-            "git",
-            "diff",
-            "-U0",
-            "--no-color",
-            "--no-renames",
-            f"{since}..{until}",
-            "--",
-            name,
-            cwd=wt,
-        ).stdout
+        cmd = ("git", "diff", "-U0", "--no-color", "--no-renames", f"{since}..{until}", "--", name)
+        r = process.try_run(*cmd, cwd=wt)
+        if r.returncode:  # an empty diff would turn the guard off for this file (#368)
+            raise process.failed(cmd, r.stderr.strip())
+        # not process.run: it strips the output, and a last line's trailing spaces are guarded
+        diff = r.stdout
         blocks, block, hunks = [], None, False
         for line in diff.splitlines():
             if line.startswith("@@"):

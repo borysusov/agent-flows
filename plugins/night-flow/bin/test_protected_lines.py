@@ -1,8 +1,10 @@
 """The test guard: the test writer's lines that no later agent may change (#101)."""
 
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from fakes import (
     NEW_TEST,
@@ -62,10 +64,10 @@ class TestGuard(unittest.TestCase):
         (self.wt / ".git" / "info" / "exclude").write_text(".night-flow/\n")
         (self.wt / ".night-flow").mkdir()
         commit(self.wt, {"app.js": "x = 1\n", self.FILE: OLD_TEST}, "base")
-        start = git("rev-parse", "HEAD", cwd=self.wt)
+        self.start = git("rev-parse", "HEAD", cwd=self.wt)
         commit(self.wt, {self.FILE: OLD_TEST + "\n" + NEW_TEST}, "test: acceptance tests for #1")
         self.head = git("rev-parse", "HEAD", cwd=self.wt)
-        self.protected = nf.added_lines(self.wt, start)
+        self.protected = nf.added_lines(self.wt, self.start)
         self.n = fix_night(state=self.wt, results={})
 
     def build(self, text):
@@ -74,6 +76,22 @@ class TestGuard(unittest.TestCase):
 
     def test_it_records_only_the_test_writers_own_lines(self):
         self.assertEqual(self.protected, {self.FILE: [NEW_TEST.splitlines()]})
+
+    def test_a_failed_diff_throws_and_does_not_turn_the_guard_off(self):
+        # #368: an empty result would leave the file unguarded
+        real = nf.process._exec
+
+        def exec_(cmd, *a, **kw):
+            if "-U0" in cmd:
+                return subprocess.CompletedProcess(cmd, 128, "", "fatal: bad object")
+            return real(cmd, *a, **kw)
+
+        with mock.patch.object(nf.process, "_exec", exec_), self.assertRaises(RuntimeError):
+            nf.added_lines(self.wt, self.start)
+
+    def test_a_last_added_lines_trailing_spaces_are_kept(self):
+        commit(self.wt, {self.FILE: OLD_TEST + "\n" + NEW_TEST + "// end  \n"}, "test: more")
+        self.assertEqual(nf.added_lines(self.wt, self.head), {self.FILE: [["// end  "]]})
 
     def test_an_older_test_tightened_in_the_same_file_carries_on_and_is_listed(self):
         tightened = OLD_TEST.replace("500", "200")
