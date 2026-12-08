@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from fakes import commit, git, identity, nf
+from fakes import NEW_TEST_PATHS, commit, git, identity, nf
 
 test_writer = nf.test_writer
 
@@ -43,6 +43,15 @@ class TestWriterVerify(unittest.TestCase):
         commit(self.wt, {"test/sum.test.js": "it('sums')\n", **support}, "test: acceptance")
         answer = {"status": "done", "message": "one test"}
         self.assertIsNone(test_writer.verify(self.record, self.before, answer))
+
+    def test_golden_snapshot_and_django_test_files_are_test_files(self):
+        # #386: Go's testdata/, Django's tests.py, Jest's snapshots
+        for path in NEW_TEST_PATHS:
+            with self.subTest(path=path):
+                git("reset", "-q", "--hard", self.before, cwd=self.wt)
+                commit(self.wt, {"test/sum.test.js": "it('sums')\n", path: "x\n"}, "test")
+                answer = {"status": "done", "message": "one test"}
+                self.assertIsNone(test_writer.verify(self.record, self.before, answer))
 
     def test_done_without_a_commit_is_a_no_change_problem(self):
         problem = test_writer.verify(self.record, self.before, {"status": "done", "message": "ok"})

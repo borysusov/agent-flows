@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.10.18
+
+- Go's `testdata/` files, Django's `tests.py` (at the root or in any folder), and Jest's `__snapshots__/` folders and `*.snap` files count as tests: the test writer may commit them, and a CI fix, review fix or night fix may not change the ones that were there. The README says a repo with tests inside its code files (Rust's `#[cfg(test)]`) needs `night-flow:tests-off` (#386).
+
 ## 0.10.17
 
 - When the implementer answers `test-wrong`, the ticket no longer stops at once: the test writer gets one try, in the `tests` skill's new fix mode, to fix its test (tests only) or answer `test-right` with why, and the build runs again with that answer in `.night-flow/test-answer.md`. A fixed test is guarded anew, so the implementer still can't weaken it. A second `test-wrong` stops the ticket, naming both complaints and the answer. The cost cap counts the two extra runs (#373).

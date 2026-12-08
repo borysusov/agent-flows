@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from fakes import NEW_TEST, OLD_TEST, commit, git, identity, nf
+from fakes import NEW_TEST, NEW_TEST_PATHS, OLD_TEST, commit, git, identity, nf
 
 review_fix = nf.review_fix
 
@@ -45,6 +45,23 @@ class ReviewFixVerify(unittest.TestCase):
                 ".github/workflows/ci.yml",
             ),
         )
+
+    def test_a_changed_golden_snapshot_or_django_test_file_is_tests_changed(self):
+        # #386: the guard reads the same test-path rule as the test writer's verify
+        for path in NEW_TEST_PATHS:
+            with self.subTest(path=path):
+                git("reset", "-q", "--hard", self.start, cwd=self.wt)
+                commit(self.wt, {path: "old\n"}, "base")
+                before = git("rev-parse", "HEAD", cwd=self.wt)
+                commit(self.wt, {path: "new\n"}, "fix")
+                problem = review_fix.verify(self.ticket._replace(start=before), before, DONE)
+                self.assertEqual(
+                    (problem.kind, str(problem)),
+                    (
+                        "tests-changed",
+                        f"the fix agent changed existing tests or CI workflows: {path}",
+                    ),
+                )
 
     def test_a_new_test_file_is_no_problem(self):
         commit(self.wt, {"app.js": "x = 2\n", "test/more.test.js": NEW_TEST}, "fix")

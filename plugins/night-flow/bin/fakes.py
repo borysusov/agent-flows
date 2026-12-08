@@ -207,6 +207,16 @@ OLD_TEST = "it('caps the size', () => {\n  expect(size).toBeLessThan(500)\n})\n"
 NEW_TEST = "it('sums', () => {\n  expect(sum(1, 2)).toBe(3)\n})\n"
 
 
+# one path per pattern #386 added to the test-path rule
+NEW_TEST_PATHS = (
+    "pkg/testdata/golden.txt",
+    "tests.py",
+    "app/tests.py",
+    "src/__snapshots__/page.txt",
+    "ui/button.snap",
+)
+
+
 def night_state(results=None, log=None, runs=None, snapshot=None, fix=None):
     """A night's folder from fake records, written as the night writes them. `log(at)`, if
     given, writes night.log: at("22:00:00") is a NightLog whose lines carry that time."""

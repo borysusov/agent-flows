@@ -43,6 +43,8 @@ class TestFiles(unittest.TestCase):
         for path in (
             "app.js",
             "src/contest.py",
+            "app/mytests.py",
+            "src/snapshot.ts",
             "vite.config.ts",
             "package.json",
             "src/testing.js",
