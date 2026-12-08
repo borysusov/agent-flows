@@ -53,8 +53,8 @@ def night_runs(tries):
 
 def ticket_runs(tries):
     """The most agent runs one ticket takes with maxFixTries `tries`, and what they are: its
-    test writer, build and review, and on a test-wrong the test writer's answer and a second
-    build (#373); with fix tries, one review fix and its re-review, then the FixBudget's CI fix
+    test writer, build and review, and on a test-wrong the test writer's one answer and a
+    second build (#373; after a CI fix's test-wrong, no second build runs: #359); with fix tries, one review fix and its re-review, then the FixBudget's CI fix
     and rebase runs, twice `tries` in all (#295)."""
     runs = [
         "test writer",
@@ -579,7 +579,8 @@ class Flow:
         writer's test is wrong, its work is undone and the test writer answers, once a ticket
         (#359). Return (a reason to stop the ticket, or None when there is a commit to push; the
         test writer's lines `tests` as they stand then)."""
-        wt, start = ticket.worktree, head(ticket.worktree)
+        wt = ticket.worktree
+        start = head(wt)
         log = self.ticket_branch.failed_logs(failed)
         what = f"CI red ({names(failed)})"
         self.say.note(f"#{ticket.number} {what}, fix try {attempt}", kind=StopKind.CI)
