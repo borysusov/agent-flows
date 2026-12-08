@@ -29,10 +29,10 @@ __all__ = ["CiWait", "Gates", "MergeMethods", "Tell", "WaitPr"]
 # hash of the issue's text as the night started (None: nothing to check before the merge)
 WaitPr = collections.namedtuple("WaitPr", "url issue snapshot")
 
-# what a merge goes by: the checks a ruleset, branch protection or the config `required`; with
-# requiredChecks set in the per-repo file, `only` those (else None); `no_ci_wait`, seconds a head
-# commit may show no check at all; `methods`, the night's MergeMethods
-Gates = collections.namedtuple("Gates", "required only no_ci_wait methods")
+# what a merge goes by: `required`, the checks a ruleset, branch protection or requiredChecks
+# name, on top of the Actions checks (#382); `no_ci_wait`, seconds a head commit may show no
+# check at all; `methods`, the night's MergeMethods
+Gates = collections.namedtuple("Gates", "required no_ci_wait methods")
 
 # where the wait says what happens: `note(text, warn=False, kind=None)`, a log line that shows
 # on the board too; `log(text)`, a log line only; `doing(text)`, the board's line for the ticket
@@ -304,12 +304,10 @@ def wait_ended(s, v, now):
 
 
 def gating(s, v, gates):
-    """The checks that gate the merge; the others are kept in s.outside. By default only
-    Actions checks (and required ones) gate; names set in the per-repo file gate whatever they
-    are."""
-    only = gates.only
-    every = [c for c in pr_checks(v.get("statusCheckRollup"), only) if c["link"] not in s.stale]
-    gate = [c for c in every if only is not None or c["actions"] or c["name"] in gates.required]
+    """The checks that gate the merge: every Actions check, and the required ones whatever
+    app runs them (#382); the others are kept in s.outside."""
+    every = [c for c in pr_checks(v.get("statusCheckRollup")) if c["link"] not in s.stale]
+    gate = [c for c in every if c["actions"] or c["name"] in gates.required]
     s.outside = [(c["name"], c["bucket"]) for c in every if c not in gate]
     return gate
 

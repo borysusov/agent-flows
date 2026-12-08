@@ -81,7 +81,7 @@ class Wait(unittest.TestCase):
     """A CI wait on PR 7 of ticket #1 against a fake GitHub (its `pr view` and `pr merge`
     answers) and a fake clock."""
 
-    def wait(self, views, merges=None, required=(), only=None, own=None, **kw):
+    def wait(self, views, merges=None, required=(), own=None, **kw):
         """Run one CI wait: `views` answers each `pr view` in turn, `merges` each `pr merge`
         (None: it went through). Return its result; the GitHub, clock and Told are kept."""
         answers = {"pr view": in_turn(*views), "pr merge": in_turn(*(merges or [None]))}
@@ -90,9 +90,7 @@ class Wait(unittest.TestCase):
         self.clock = kw.pop("clock", FakeClock())
         self.told = Told()
         self.methods = kw.pop("methods", ci_wait.MergeMethods(nf.MERGE_METHODS))
-        gates = ci_wait.Gates(
-            list(required), only, kw.pop("no_ci_wait", nf.NO_CI_WAIT), self.methods
-        )
+        gates = ci_wait.Gates(list(required), kw.pop("no_ci_wait", nf.NO_CI_WAIT), self.methods)
         waiter = ci_wait.CiWait(
             self.github, self.clock, self.told.tell, kw.pop("stopping", lambda: False)
         )
@@ -225,12 +223,6 @@ class MergeAfterGreen(Wait):
         result = self.wait([view("aaa", check("test"))], required=["e2e"])
         self.assertIn("timed out", result.reason)
         self.assertEqual(self.merges(), [])
-
-    def test_required_checks_from_a_file_narrow_the_list(self):
-        both = view("aaa", check("test"), check("flaky", "fail"))
-        result = self.wait([both, both, MERGED], required=["test"], only=["test"])
-        self.assertEqual(result, ci_wait.Merged())
-        self.assertEqual(len(self.merges()), 1)
 
     def test_rebase_not_allowed_merges_with_the_next_method(self):
         methods = ci_wait.MergeMethods(
@@ -383,10 +375,8 @@ class WaitTable(Wait):
 
     def test_an_outside_check_named_in_required_checks_still_gates(self):
         red = view("aaa", check("test"), check("codecov/patch", "fail", CODECOV))
-        self.wait([red, MERGED], required=["codecov/patch"], only=["codecov/patch"])
+        self.wait([red, MERGED], required=["codecov/patch"])
         self.assertEqual(self.told.notes[0][0], f"{PR} CI red (codecov/patch), re-running once")
-        self.wait([red, MERGED], required=["codecov/patch"])  # from a ruleset
-        self.assertEqual(len(self.told.notes), 1)
 
     def test_the_board_says_ci_running_then_green(self):
         pending = view("aaa", check("test", "pending"))

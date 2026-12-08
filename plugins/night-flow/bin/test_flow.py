@@ -21,6 +21,7 @@ from fakes import (
     gaps_of,
     git,
     identity,
+    in_turn,
     issue,
     logged,
     nf,
@@ -1629,6 +1630,51 @@ class TestsChangedKind(unittest.TestCase):
         gaps = gaps_of(stopped_on(reason))
         self.assertEqual(list(gaps), ["An agent changed the acceptance tests"])
         self.assertIn(self.TEST, gaps["An agent changed the acceptance tests"])
+
+
+class RequiredChecksAdd(unittest.TestCase):
+    """#382: `requiredChecks` set in the per-repo file adds to the Actions checks: a red
+    Actions check the list doesn't name still holds the merge."""
+
+    PR = "https://github.com/o/r/pull/13"
+
+    def test_a_red_actions_check_outside_the_list_still_blocks_the_merge(self):
+        circle = {
+            "__typename": "StatusContext",
+            "context": "ci/circleci",
+            "state": "SUCCESS",
+            "targetUrl": "https://circleci.com/gh/o/r/1",
+        }
+
+        def e2e(run):
+            return {
+                "__typename": "CheckRun",
+                "name": "e2e",
+                "status": "COMPLETED",
+                "conclusion": "FAILURE",
+                "detailsUrl": f"https://github.com/o/r/actions/runs/{run}/job/1",
+            }
+
+        def view(run):
+            return {
+                "state": "OPEN",
+                "mergeStateStatus": "BLOCKED",
+                "headRefOid": "abc1234",
+                "statusCheckRollup": [circle, e2e(run)],
+            }
+
+        github = FakeGitHub({"pr view": in_turn(view(5), view(6))})
+        sources = {**dict.fromkeys(nf.DEFAULTS, "default"), "requiredChecks": "per-repo"}
+        n = fix_night(requiredChecks=["ci/circleci"], sources=sources, github=github)
+        t = [0.0]
+        with (
+            mock.patch.object(nf.process, "clock", lambda: t[0]),
+            mock.patch.object(nf.process, "pause", lambda s: t.__setitem__(0, t[0] + s)),
+        ):
+            result = n.flow.wait(nf.Ticket(1, Path("."), "ticket/1-x", self.PR))
+        self.assertIsInstance(result, nf.ci_wait.Red)
+        self.assertEqual([c["name"] for c in result.failed], ["e2e"])
+        self.assertEqual(github.sent("pr merge"), [])
 
 
 class StuckPr(unittest.TestCase):
