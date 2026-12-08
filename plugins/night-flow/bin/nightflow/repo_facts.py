@@ -1,4 +1,5 @@
-"""Repo facts: GitHub's answers about the repo's CI and merges, read into plain values."""
+"""Repo facts: GitHub's answers about the repo's CI and merges, read into plain values, and
+the merge methods the night shares."""
 
 import re
 import threading
@@ -112,6 +113,37 @@ def merge_methods(info):
     return allowed or list(MERGE_METHODS)
 
 
+class MergeMethods:
+    """The merge methods the repo allows, the first one in use: shared by every ticket, with
+    its own lock, so two tickets refused at once drop a method only once."""
+
+    def __init__(self, methods):
+        self.methods, self.lock = list(methods), threading.Lock()
+
+    def __getitem__(self, i):
+        with self.lock:
+            return self.methods[i]
+
+    def __len__(self):
+        with self.lock:
+            return len(self.methods)
+
+    def __eq__(self, other):
+        with self.lock:
+            return self.methods == list(other)
+
+    __hash__ = None  # compared by its methods, so never a dict key
+
+    def refused(self, method):
+        """GitHub refused `method` here: the method to try now, or None if none is left."""
+        with self.lock:
+            if self.methods[0] == method:
+                if len(self.methods) == 1:
+                    return None
+                self.methods.pop(0)
+            return self.methods[0]
+
+
 # a commit status's state -> its bucket; any other state is pending
 STATUS_BUCKETS = {"SUCCESS": "pass", "FAILURE": "fail", "ERROR": "fail"}
 
@@ -156,34 +188,3 @@ def rollup_check(c):
         "link": link or "",
         "actions": actions,
     }
-
-
-class MergeMethods:
-    """The merge methods the repo allows, the first one in use: shared by every ticket, with
-    its own lock, so two tickets refused at once drop a method only once."""
-
-    def __init__(self, methods):
-        self.methods, self.lock = list(methods), threading.Lock()
-
-    def __getitem__(self, i):
-        with self.lock:
-            return self.methods[i]
-
-    def __len__(self):
-        with self.lock:
-            return len(self.methods)
-
-    def __eq__(self, other):
-        with self.lock:
-            return self.methods == list(other)
-
-    __hash__ = None  # compared by its methods, so never a dict key
-
-    def refused(self, method):
-        """GitHub refused `method` here: the method to try now, or None if none is left."""
-        with self.lock:
-            if self.methods[0] == method:
-                if len(self.methods) == 1:
-                    return None
-                self.methods.pop(0)
-            return self.methods[0]
