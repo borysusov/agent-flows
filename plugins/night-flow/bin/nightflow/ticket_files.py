@@ -13,8 +13,9 @@ from .issues import (
     trusted,
 )
 from .kinds import StopKind
-from .protected_lines import edited_tests, protected_md
+from .protected_lines import protected_md
 from .stops import Reason
+from .which_tests import edited_tests
 
 
 class TicketFiles:

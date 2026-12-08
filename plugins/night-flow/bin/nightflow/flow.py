@@ -9,10 +9,11 @@ from . import ci_wait, process, steps, worktrees
 from .agent_step import Ticket, guard_read
 from .core import NO_CI_WAIT, handoff
 from .findings import fixed, located
+from .git_reads import changed_files
 from .issues import all_by_hand, merged_comment, signed
 from .kinds import StopKind
 from .process import Clock, ran_over
-from .protected_lines import added_lines, after_fix, changed_files, merge_protected
+from .protected_lines import added_lines, after_fix, merge_protected
 from .report import findings_md, fix_body, numbered, proved
 from .settings import setup_text, ticket_cfg, ticket_setup, unknown_labels
 from .stale_docs import stale_docs
