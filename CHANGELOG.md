@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.9.11
+
+- `night-flow config` ends with the lockfiles git tracks below the repo's root, one line per folder with its lockfiles and their install (`api: requirements.txt -> python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`), from the same `LOCKFILES` list `setup` uses at the root, so a Python package in a subfolder is found too. Root lockfiles aren't repeated there. The prep skill reads those lines to propose a monorepo `setup` and has no lockfile list of its own (#294).
+
 ## 0.9.10
 
 - `check` and `start` warn when a workflow that counts as CI on a night runs only for some files: every trigger of it that covers the night (`pull_request` into `night/**`, or `push` to `ticket/**`) has a `paths:` or `paths-ignore:` filter. The WARNING names the file and says a ticket that changes none of those files gets no check and stops after its agents have run. It warns, never stops (#293).
