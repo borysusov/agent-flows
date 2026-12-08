@@ -2,6 +2,11 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.10.20
+
+- The test writer writes each acceptance test at the fastest level the agents can run locally, and end-to-end only when nothing else covers that interface; the implementer does the same when it writes the tests itself (#359).
+- When the only red CI checks are the test writer's protected tests, the CI fix may answer `test-wrong`. What it did is undone, and the same one answer as for the implementer's `test-wrong` follows: the test writer fixes or defends its test once, the branch is pushed again, and a later CI fix reads the answer. A second `test-wrong` stops the ticket, naming both and the answer. The night fix has no test writer, so its `test-wrong` still stops it (#359).
+
 ## 0.10.19
 
 - A red check is re-run only once its workflow run has finished; until then the CI wait looks again. A re-run GitHub refuses is logged and counts as red, so the CI fix runs: it stops at most that ticket, never the night (#380).
