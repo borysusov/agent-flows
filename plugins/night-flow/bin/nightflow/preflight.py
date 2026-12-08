@@ -10,7 +10,7 @@ import sys
 
 from . import process
 from .core import QUEUE_LIMIT, STOP_LABEL, TONIGHT
-from .github import ci_workflows
+from .github import ACTIONS, check_apps, ci_workflows, protection_checks, ruleset_checks
 from .settings import ignored_files
 
 MIN_GH = (2, 94, 0)  # the issue fields blockedBy, parent, subIssuesSummary in --json came in 2.94.0
@@ -378,6 +378,27 @@ def stop_lines(repo, base, tag, default, github, run_cmd=None):
     return out
 
 
+def outside_actions(repo, default, cfg, github):
+    """A line for each check `default` requires (its rulesets and branch protection) that no
+    GitHub Actions job ran on its latest commit and that isn't in `requiredChecks` (#298): a
+    night waits only for Actions checks and those, so its PRs would merge without it. A check
+    the latest commit doesn't show, or GitHub that can't be read: no line."""
+    try:
+        required = set(ruleset_checks(repo, default, github))
+        required |= set(protection_checks(repo, default, github))
+        apps = check_apps(repo, default, github) if required else {}
+    except RuntimeError:
+        return []
+    have = list(cfg["requiredChecks"] or [])
+    outside = sorted(c for c in required if c in apps and apps[c] != ACTIONS and c not in have)
+    command = f"night-flow config set requiredChecks '{json.dumps(have + outside)}'"
+    return [
+        f'{default} requires the check "{c}", which GitHub Actions doesn\'t run, so a night PR '
+        f"would merge without waiting for it: add it with `{command}`"
+        for c in outside
+    ]
+
+
 NIGHT_BRANCHES = "night/**"  # the pattern that covers every night branch
 ADD_WORKFLOW = "add a workflow that runs on pull requests (`on: pull_request`)"
 NO_WORKFLOW = f"no CI in this repo (no GitHub Actions workflow): {ADD_WORKFLOW}"
@@ -461,6 +482,7 @@ def run_preflight(of, github, run_cmd=None):
     stop = no_ci_stop(workflows, cfg, why)
     stops += [stop] if stop else []
     warnings = warning_lines(run_cmd) + paths_warnings(files, base)
+    warnings += outside_actions(repo, default, cfg, github)
     warnings += unmerged_nights(default, base, github, run_cmd)
     if methods[0] != "rebase":
         warnings.append(f"rebase merging is off in this repo: night PRs merge with {methods[0]}")

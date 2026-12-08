@@ -1855,6 +1855,8 @@ class FreshRepo(RepoAndHome):
             {"stdout": "[]"},  # no ruleset blocks the night
             {"stdout": "{}"},  # no classic branch protection
             {"stdout": json.dumps(CI)},  # one GitHub Actions workflow
+            {"stdout": "[]"},  # main's rulesets require no check (#298)
+            {"stdout": "{}"},  # nor does main's classic branch protection
             {"stdout": "[]"},  # the queue: no ticket assigned to someone else
             {},  # the stop label
             {},  # tonight's label
