@@ -103,8 +103,8 @@ class NoCi:
 
 @dataclasses.dataclass
 class Watch:
-    """What the wait knows between looks at the PR: not frozen, as a look changes its own copy
-    (copy()) field by field."""
+    """What the wait knows between looks at the PR. Not frozen: a look changes its own copy()
+    field by field."""
 
     url: str  # the PR
     own: list  # the head commits night-flow pushed (None: any head)
