@@ -10,7 +10,7 @@ from pathlib import Path
 
 # Shell/markdown form: the command ends at a backtick or an unescaped newline.
 SHELL = (re.compile(r"gh\s+(?:issue|pr)\s+(?:list|ls)\b"), re.compile(r"`|(?<!\\)\n"))
-# Python form, e.g. gh_json("issue", "list", ...): the call ends at the first ")".
+# Python form, e.g. github.json("issue", "list", ...): the call ends at the first ")".
 # ponytail: a ")" inside a Python arg string ends it early; needs a real parser if that happens.
 PYTHON = (re.compile(r"""["'](?:issue|pr)["']\s*,\s*["'](?:list|ls)["']"""), re.compile(r"\)"))
 LIMIT = re.compile(r"--limit\b|-L\b")

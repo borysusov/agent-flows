@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.9.3
+
+- One GitHub seam, two adapters. `GitHub` runs `gh` itself (`gh`, `json`, `quiet`, with its rate-limit waits and retries); the free functions `gh`, `gh_json` and `gh_quiet` and the `PLAIN` default are gone. Every caller takes a `GitHub`: `cli.command` builds one and passes it to each command, `repo_name` and `state_root` take it, and the preflight's and the repo facts' `github` is required. The tests have one in-memory GitHub, `FakeGitHub` in `fakes.py`, that answers by the start of a call's args and records what was sent (`calls`, `once`, `sent`); no test patches `gh` any more, and the tests that moved to it left `test_night_flow.py` for their module's own file (`test_flow.py`, `test_night.py`, `test_preflight.py`, `test_settings.py`, `test_github.py` and others). No behaviour change (#327).
+
 ## 0.9.2
 
 Agents can't weaken tests: four guards, each in its step's verify (#321).
