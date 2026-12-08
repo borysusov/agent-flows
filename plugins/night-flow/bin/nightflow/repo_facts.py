@@ -1,5 +1,5 @@
-"""Repo facts: GitHub's answers about the repo's CI and merges, read into plain values, and
-the merge methods the night shares."""
+"""Repo facts: GitHub's answers about the repo's CI and merges, read into what the night
+goes by."""
 
 import re
 import threading
