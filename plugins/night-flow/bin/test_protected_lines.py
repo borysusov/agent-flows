@@ -17,6 +17,39 @@ from fakes import (
 )
 
 
+class TestFiles(unittest.TestCase):
+    """The one rule for a file that holds tests, or the support they share (#321)."""
+
+    def test_test_files_and_their_support_files_are_tests(self):
+        for path in (
+            "test/app.test.js",
+            "src/sum.spec.ts",
+            "pkg/test_sum.py",
+            "conftest.py",
+            "pkg/conftest.py",
+            "playwright.config.ts",
+            "web/vitest.config.mts",
+            "jest.config.js",
+            "cypress.config.ts",
+            "cypress/support/commands.js",
+            "fixtures/users.json",
+            "src/__fixtures__/page.html",
+            "src/__mocks__/api.js",
+        ):
+            self.assertTrue(nf.is_test(path), path)
+
+    def test_code_and_other_config_are_not(self):
+        for path in (
+            "app.js",
+            "src/contest.py",
+            "vite.config.ts",
+            "package.json",
+            "src/testing.js",
+            ".github/workflows/ci.yml",
+        ):
+            self.assertFalse(nf.is_test(path), path)
+
+
 class TestGuard(unittest.TestCase):
     """#101: the guard protects exactly the lines the test writer's commit added; every other
     line, in the same file too, the builder may change. A real repo in a temp dir."""

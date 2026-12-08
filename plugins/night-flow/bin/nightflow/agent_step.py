@@ -5,14 +5,15 @@ import collections
 from .agents import with_rules
 from .core import TEST_WRONG, handoff
 from .kinds import Reason
-from .process import run
-from .protected_lines import WORKFLOWS, broken, changed_files, edited_tests
+from .process import run, try_run
+from .protected_lines import WORKFLOWS, broken, changed_files, edited_tests, held
 from .worktrees import head
 
 # what every step runs on: the ticket's `number` ("night" for the night's steps), its
-# `worktree`, its `branch` (None for the night review, which reads the night branch detached)
-# and its `pr` once open (else None)
-Ticket = collections.namedtuple("Ticket", "number worktree branch pr")
+# `worktree`, its `branch` (None for the night review, which reads the night branch detached),
+# its `pr` once open (else None), and its `start`: the ref its own work branched from (the
+# night branch for a ticket, the night start tag for the night's steps), else None
+Ticket = collections.namedtuple("Ticket", "number worktree branch pr start", defaults=(None,))
 
 # what a step's agent is given: `skill`, the night-flow skill it runs; `line`, one more line of
 # instructions after it (or ""); `handoffs`, {handoff name: text} the script writes in the
@@ -80,13 +81,16 @@ def done_means_committed(kind, name):
 def keeps_tests(name, next_verify=None):
     """The verify(ticket, before, answer) of a fix step, which may add tests but not weaken the
     ones it found: a tests-changed problem, naming the step's agent `name`, when its commits
-    since `before` changed or deleted an existing test file or touched a CI workflow; else
-    `next_verify`, if any. A skipped, loosened or deleted test would merge once CI is green."""
+    since `before` changed or deleted a test file that existed where the ticket's own work
+    starts (its `start`; with none, at `before`), or touched a CI workflow; else
+    `next_verify`, if any. A skipped, loosened or deleted test would merge once CI is green;
+    a test the ticket (or the night) added itself it may still fix."""
 
     def verify(ticket, before, answer):
         wt = ticket.worktree
+        base = work_start(ticket, before)
         workflows = [f for f in changed_files(wt, before) if f.startswith(WORKFLOWS)]
-        files = edited_tests(wt, before) + workflows
+        files = [f for f in edited_tests(wt, before) if held(wt, base, f)] + workflows
         if files:
             return Reason(
                 "tests-changed",
@@ -95,6 +99,15 @@ def keeps_tests(name, next_verify=None):
         return next_verify(ticket, before, answer) if next_verify else None
 
     return verify
+
+
+def work_start(ticket, before):
+    """The commit the ticket's own work branched from: where its branch meets its `start`
+    (after a rebase too), else `before` when it has no start or git can't find one."""
+    if not ticket.start:
+        return before
+    r = try_run("git", "merge-base", "HEAD", ticket.start, cwd=ticket.worktree)
+    return r.stdout.strip() if r.returncode == 0 else before
 
 
 def shared_problem(step, answer, changed):

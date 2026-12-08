@@ -21,6 +21,7 @@ class CiFixVerify(unittest.TestCase):
         git("init", "-q", cwd=self.wt)
         commit(self.wt, {"app.js": "x = 1\n", TEST: OLD_TEST}, "base")
         start = git("rev-parse", "HEAD", cwd=self.wt)
+        self.start = start  # where the ticket's (or the night's) own work starts
         commit(self.wt, {TEST: OLD_TEST + "\n" + NEW_TEST}, "test: acceptance tests for #1")
         self.tests = nf.added_lines(self.wt, start)
         self.before = git("rev-parse", "HEAD", cwd=self.wt)
@@ -60,6 +61,27 @@ class CiFixVerify(unittest.TestCase):
     def test_a_new_test_file_is_no_problem(self):
         commit(self.wt, {"app.js": "x = 2\n", "test/more.test.js": NEW_TEST}, "fix: CI")
         self.assertIsNone(ci_fix.verify(self.ticket, self.before, DONE))
+
+    def test_a_test_that_existed_when_the_ticket_started_may_not_be_deleted(self):
+        commit(self.wt, {"test/own.test.js": NEW_TEST}, "build (#1)")
+        before = git("rev-parse", "HEAD", cwd=self.wt)
+        git("rm", "-q", TEST, cwd=self.wt)
+        commit(self.wt, {"test/own.test.js": NEW_TEST + "// more\n"}, "fix: CI")
+        problem = ci_fix.verify(self.ticket._replace(start=self.start), before, DONE)
+        self.assertEqual(
+            (problem.kind, str(problem)),
+            ("tests-changed", f"the fix agent changed existing tests or CI workflows: {TEST}"),
+        )
+
+    def test_a_loosened_shared_fixture_is_tests_changed(self):
+        commit(self.wt, {"fixtures/limits.json": '{"max": 500}\n'}, "an older fixture")
+        before = git("rev-parse", "HEAD", cwd=self.wt)
+        commit(self.wt, {"fixtures/limits.json": '{"max": 5000}\n'}, "fix: CI")
+        problem = ci_fix.verify(self.ticket, before, DONE)
+        self.assertEqual(
+            str(problem),
+            "the fix agent changed existing tests or CI workflows: fixtures/limits.json",
+        )
 
     def test_its_brief_names_the_red_checks_and_hands_over_their_logs(self):
         brief = ci_fix.brief(self.ticket, checks="unit, lint", log="FAIL sums\n")

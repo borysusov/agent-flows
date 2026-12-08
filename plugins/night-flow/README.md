@@ -83,7 +83,7 @@ The rest of the night goes on. A stopped ticket gets a comment (its reason, and 
 - a check still fails after `maxFixTries`;
 - the ticket review's findings survive one fix try;
 - an agent changed or removed a line the test writer wrote. A test moved unchanged to another file is fine. Other lines, in the same test files too, the implementer may change (say the ticket tightens an existing check); the PR and the report list each existing test it changed;
-- a CI fix, review fix or night fix changed or deleted an existing test file, or touched `.github/workflows/` (a new test file is fine);
+- a CI fix, review fix or night fix changed or deleted a test file (or a conftest, test tool config, fixture or mock) that was there before the ticket (for the night fix, the night) began, or touched `.github/workflows/`. Tests the ticket or night added it may fix, and new ones add;
 - the issue was edited after the night started (checked when the ticket starts, and again before its PR merges);
 - its branch has a commit night-flow didn't push (a person's), checked before each push and before the merge;
 - an agent run hit `maxBudgetUsd`;

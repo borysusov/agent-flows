@@ -22,6 +22,7 @@ class NightFixVerify(unittest.TestCase):
         git("init", "-q", cwd=self.wt)
         commit(self.wt, {"app.js": "x = 1\n", TEST: OLD_TEST}, "base")
         start = git("rev-parse", "HEAD", cwd=self.wt)
+        self.start = start  # where the ticket's (or the night's) own work starts
         commit(self.wt, {TEST: OLD_TEST + "\n" + NEW_TEST}, "test: acceptance tests for #1")
         self.tests = nf.added_lines(self.wt, start)
         self.before = git("rev-parse", "HEAD", cwd=self.wt)
@@ -55,6 +56,15 @@ class NightFixVerify(unittest.TestCase):
     def test_a_new_test_file_is_no_problem(self):
         commit(self.wt, {"app.js": "x = 2\n", "test/more.test.js": NEW_TEST}, "fix")
         self.assertIsNone(night_fix.verify(self.ticket, self.before, DONE))
+
+    def test_a_test_a_ticket_added_tonight_may_be_edited(self):
+        # the night's own tests are those after the night start tag
+        git("tag", "night-start-2026-12-05", self.start, cwd=self.wt)
+        commit(self.wt, {"test/sum.test.js": NEW_TEST}, "Sum (#2)")
+        before = git("rev-parse", "HEAD", cwd=self.wt)
+        commit(self.wt, {"test/sum.test.js": NEW_TEST + "// more\n", "app.js": "x = 2\n"}, "fix")
+        ticket = self.ticket._replace(start="night-start-2026-12-05")
+        self.assertIsNone(night_fix.verify(ticket, before, DONE))
 
     def test_its_brief_runs_the_fix_skill_on_the_numbered_findings(self):
         brief = night_fix.brief(
