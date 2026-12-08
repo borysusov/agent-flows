@@ -8,8 +8,8 @@ from . import process
 from .brief import write_brief
 from .core import STATUS_SCHEMA, TEST_WRONG
 from .kinds import StopKind
-from .protected_lines import WORKFLOWS, broken, changed_files, edited_tests, held
-from .stops import Reason
+from .protected_lines import WORKFLOWS, DiffFailed, broken, changed_files, edited_tests, held
+from .stops import Reason, TicketStop
 from .text import cut
 from .worktrees import head
 
@@ -60,7 +60,7 @@ def run_step(ask, step, ticket, *, tests=None, facts=None, known=""):
     prompt = write_brief(step.brief(ticket, **(facts or {})), ticket, known)
     answer = ask(ticket, prompt, step.STEP.run, schema=step.STEP.schema)
     step.STEP.tidy(ticket)
-    return Outcome(answer, checked(step, ticket, before, answer, tests))
+    return Outcome(answer, guard_read(lambda: checked(step, ticket, before, answer, tests)))
 
 
 def checked(step, ticket, before, answer, tests):
@@ -68,6 +68,16 @@ def checked(step, ticket, before, answer, tests):
     then its own verify. A problem (a Reason), or None."""
     changed = broken(ticket.worktree, before, tests or {})
     return common_checks(step.STEP, answer, changed) or step.verify(ticket, before, answer)
+
+
+def guard_read(read):
+    """`read()`: what reads the test guard's git diffs, a step's checks or the flow's reads of
+    the test writer's commits. A git diff that fails stops this ticket only: without it the
+    guard can't tell which lines to protect (#368)."""
+    try:
+        return read()
+    except DiffFailed as e:  # this ticket's git trouble, not the night's
+        raise TicketStop(Reason(StopKind.TEST_GUARD, f"the test guard can't read: {e}")) from e
 
 
 def start_of(wt):

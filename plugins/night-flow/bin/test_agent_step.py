@@ -135,3 +135,19 @@ class SharedVerifies(unittest.TestCase):
         self.assertEqual(
             (problem.kind, str(problem)), ("ci", "the x agent committed; it may only read the code")
         )
+
+    def test_a_git_diff_its_checks_cannot_read_stops_only_the_ticket(self):
+        step = types.SimpleNamespace(
+            STEP=self.STEP,
+            brief=lambda ticket: nf.Brief("ci-fix"),
+            verify=lambda ticket, before, answer: nf.committed_fix(ticket, "f" * 40, self.STEP),
+        )
+
+        def ask(ticket, prompt, kind, schema=None):
+            return {"status": "done", "message": "ok"}
+
+        with self.assertRaises(nf.TicketStop) as stop:
+            nf.run_step(ask, step, self.ticket)
+        reason = nf.stop_of(stop.exception)
+        self.assertEqual(reason.kind, nf.StopKind.TEST_GUARD)
+        self.assertIn("the test guard can't read", reason)
