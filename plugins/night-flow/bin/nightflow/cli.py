@@ -10,7 +10,8 @@
   night-flow config           print the settings a night would run on, each with its source,
                               and the lockfiles below the repo's root
   night-flow config set K V   set one for this repo, in ~/.night-flow/<owner>-<repo>/config.json
-  night-flow cost             what this repo's last 3 finished nights cost; nothing if none
+  night-flow cost             what this repo's last 3 finished nights cost; with none, the most
+                              a ticket can cost with the settings
   night-flow review [night]   review a night's branch again and fix what it finds (default: the latest night)
   night-flow report [night]   print a night's report (default: the latest night)
   night-flow clean [night]    by hand: delete a finished night's files but its report
@@ -29,6 +30,7 @@ from pathlib import Path
 
 from . import nights, process, settings, worktrees
 from .core import CAP, PLUGIN
+from .flow import NIGHT_RUNS, ticket_runs
 from .github import GitHub, merge_methods, ruleset_checks
 from .night import Night, NightStart
 from .night_folder import NightFolder, read_night
@@ -248,6 +250,25 @@ def past_costs(root, last=3):
     return lines
 
 
+def dollars(usd):
+    """$45, or $17.50: cents only when there are some."""
+    return f"${usd:.2f}".replace(".00", "")
+
+
+def cost_cap(cfg):
+    """`night-flow cost` with no finished night: the most a ticket can cost, from the settings
+    (maxBudgetUsd per agent run, times the runs maxFixTries allows), and the night's own runs.
+    Prep multiplies it by the set's size (#295)."""
+    budget = cfg["maxBudgetUsd"]
+    count, runs = ticket_runs(cfg["maxFixTries"])
+    return (
+        f"no finished nights yet: each agent run is capped at {dollars(budget)} (maxBudgetUsd), "
+        f"a ticket takes at most {count} runs ({', '.join(runs)}), so at most "
+        f"{dollars(count * budget)} per ticket, plus {dollars(NIGHT_RUNS * budget)} once for the "
+        "night's review and fix. This is a cap, not an estimate"
+    )
+
+
 def command(argv, github):
     """Run the command `argv` names (see the module docstring); return its exit code."""
     cmd = argv[1] if len(argv) >= 2 else None
@@ -274,8 +295,12 @@ def clean_command(github, args):
 
 
 def cost_command(github, args):
-    """`night-flow cost`: what this repo's last finished nights cost."""
-    for line in past_costs(nights.state_root(github)):
+    """`night-flow cost`: what this repo's last finished nights cost; with none, the cap."""
+    lines = past_costs(nights.state_root(github))
+    if not lines:
+        repo = nights.repo_name(github)
+        lines = [cost_cap(settings.load_config(worktrees.repo_top(), Path.home(), repo)[0])]
+    for line in lines:
         print(line)
     return 0
 
