@@ -2597,7 +2597,7 @@ class PrepSkill(unittest.TestCase):
 
 class PastCosts(unittest.TestCase):
     """#264: `night-flow cost` prints what this repo's last finished nights cost, for prep's
-    cost line; with none, nothing."""
+    cost line; with none, the most a ticket can cost with the settings (#295)."""
 
     def setUp(self):
         self.root = Path(tempfile.mkdtemp()) / "o-app"
@@ -2624,8 +2624,32 @@ class PastCosts(unittest.TestCase):
             self.assertEqual(nf.main(["night-flow", "cost"]), 0)
         return out.getvalue()
 
-    def test_no_past_nights_prints_nothing(self):
-        self.assertEqual(self.cost(), "")
+    def test_no_past_nights_prints_the_cap_from_the_settings(self):
+        cfg = {**nf.DEFAULTS, "maxBudgetUsd": 5, "maxFixTries": 2}
+        with (
+            mock.patch.object(nf.settings, "load_config", lambda *a, **k: (cfg, {})),
+            mock.patch.object(nf.nights, "repo_name", lambda github: "o/app"),
+            mock.patch.object(nf.worktrees, "repo_top", lambda: self.root),
+        ):
+            self.assertEqual(self.cost(), nf.cost_cap(cfg) + "\n")
+
+    def test_the_cap_is_runs_per_ticket_times_the_run_cap(self):
+        line = nf.cost_cap({**nf.DEFAULTS, "maxBudgetUsd": 5, "maxFixTries": 2})
+        # test writer, build, review, review fix, its re-review, 2 x 2 CI fix or rebase runs
+        self.assertIn("each agent run is capped at $5 (maxBudgetUsd)", line)
+        self.assertIn("a ticket takes at most 9 runs", line)
+        self.assertIn("at most $45 per ticket", line)
+        self.assertIn("plus $10 once for the night's review and fix", line)
+        self.assertIn("a cap, not an estimate", line)
+
+    def test_the_cap_follows_max_fix_tries_and_max_budget(self):
+        line = nf.cost_cap({**nf.DEFAULTS, "maxBudgetUsd": 2.5, "maxFixTries": 1})
+        self.assertIn("at most 7 runs", line)
+        self.assertIn("at most $17.50 per ticket", line)
+        self.assertIn("plus $5 once", line)
+        line = nf.cost_cap({**nf.DEFAULTS, "maxBudgetUsd": 3, "maxFixTries": 0})
+        self.assertIn("at most 3 runs (test writer, build, review)", line)  # no fix runs
+        self.assertIn("at most $9 per ticket", line)
 
     def test_each_finished_night_prints_its_cost_and_tickets(self):
         self.night("2026-12-01", [("1", 1.5), ("2", 2.25), ("review", 0.75)], [1, 2])
@@ -2644,9 +2668,10 @@ class PastCosts(unittest.TestCase):
             ["2026-12-03", "2026-12-04", "2026-12-05"],
         )
 
-    def test_prep_gives_that_cost_or_none(self):
+    def test_prep_gives_that_cost_or_the_cap(self):
         text = (HERE.parent / "skills" / "prep" / "SKILL.md").read_text()
         self.assertIn("`night-flow cost`", text)
+        self.assertIn("per-ticket cap times the set's size", text)  # #295: a first night too
 
 
 class Attribution(unittest.TestCase):

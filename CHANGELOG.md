@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.9.13
+
+- `night-flow cost` with no finished nights prints one line instead of nothing: each agent run's cap (`maxBudgetUsd`), the most runs a ticket takes with `maxFixTries` (test writer, build, review, then one review fix and its re-review and twice `maxFixTries` CI fix or rebase runs), the per-ticket ceiling, and the night's review and fix once; it says this is a cap, not an estimate. `flow.ticket_runs` counts the runs beside `FixBudget`. With past nights the output is unchanged. Prep gives a first night the cap times the set's size (#295).
+
 ## 0.9.12
 
 - `night-flow review` on a night with nothing merged prints one line, starts no agent and exits 0, as the night's own end already skips the review then. The morning skill says a report without `## Review` is normal when nothing merged, and runs `night-flow review` only when something merged (#292).

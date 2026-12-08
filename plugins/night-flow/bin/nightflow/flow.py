@@ -25,7 +25,7 @@ from .worktrees import (
     open_worktree,
 )
 
-__all__ = ["FixBudget", "Flow", "FlowParts"]
+__all__ = ["NIGHT_RUNS", "FixBudget", "Flow", "FlowParts", "ticket_runs"]
 
 # the parts a night's flow is given: its lines (`say`), its `view`, its ticket records
 # (`tickets`), `github`, its `folder`, its `stops`, the agent `runner`, the `queue`, the
@@ -34,6 +34,19 @@ FlowParts = collections.namedtuple(
     "FlowParts",
     "say view tickets github folder stops runner queue shipper files cleanup opener end_report",
 )
+
+
+NIGHT_RUNS = 2  # the night's own agent runs, once a night: its review and its fix
+
+
+def ticket_runs(tries):
+    """The most agent runs one ticket takes with maxFixTries `tries`, and what they are: its
+    test writer, build and review; with fix tries, one review fix and its re-review, then the
+    FixBudget's CI fix and rebase runs, twice `tries` in all (#295)."""
+    runs = ["test writer", "build", "review"]
+    if tries:
+        runs += ["review fix", "its re-review", f"{2 * tries} CI fix or rebase runs"]
+    return 5 + 2 * tries if tries else 3, runs
 
 
 class FixBudget:
