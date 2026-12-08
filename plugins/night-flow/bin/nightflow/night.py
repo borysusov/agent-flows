@@ -12,6 +12,7 @@ import traceback
 from pathlib import Path
 
 from .agent_processes import stop_agent
+from .cleanup import Cleanup
 from .core import (
     CAP,
     HEARTBEAT,
@@ -25,12 +26,11 @@ from .core import (
     VIEW_EVERY,
 )
 from .errors import NetworkError, Stopped
+from .flow import Flow
 from .github import GitHub, protection_checks
 from .issues import body_hash, signed
 from .kinds import GAPS, crash
 from .night_agents import AgentRunner
-from .night_build import TicketBuilder
-from .night_end import NightEnd
 from .night_folders import night_running
 from .night_queue import Queue
 from .night_ship import Shipper
@@ -49,6 +49,7 @@ from .report_html import PAGE, write_html
 from .settings import repo_dir, settings_lines, settings_short
 from .shipping import MergeMethods
 from .text import clip, cut
+from .ticket_files import TicketFiles
 from .tickets import Tickets
 from .view import View, board_rows, summary_box
 from .worktrees import exclude_night_folder, repo_top
@@ -56,8 +57,8 @@ from .worktrees import exclude_night_folder, repo_top
 
 class Night:
     """One night: its state (log, notes, records, stops, Ctrl+C, a crash), and the parts that
-    run it, each a plain object: the agent runner, the queue, the shipper, the ticket builder
-    and the night's end."""
+    run it, each a plain object: the agent runner, the queue, the shipper, the ticket files,
+    the cleanup, and the flow that tells the night as a story."""
 
     def __init__(self, repo, date, cfg, sources, methods, continued=None, default="main", cap=CAP):  # noqa: PLR0913
         """A night of `repo` from facts start_night() read: no network here. `continued`: the
@@ -89,9 +90,10 @@ class Night:
         self.stopping = False  # Ctrl+C: no new agent starts
         self.runner = AgentRunner(self)  # each claude -p, its temp folder, usage-limit waits
         self.queue = Queue(self)  # which tickets start, and the machine slots they hold
-        self.shipper = Shipper(self)  # a ticket's branch to merged: push, CI wait, fixes
-        self.builder = TicketBuilder(self)  # one ticket from its worktree to its PR
-        self.end = NightEnd(self)  # the night's review and fix, and its cleanup
+        self.shipper = Shipper(self)  # a ticket's branch on GitHub: push, PR, checks, merge
+        self.files = TicketFiles(self)  # the handoff files of a worktree
+        self.cleanup = Cleanup(self)  # tickets undone, worktrees and labels cleared
+        self.flow = Flow(self)  # the night as a story, and every decision in it
 
     # -- bookkeeping ---------------------------------------------------------
     def log(self, msg, terminal=True, kind=None):
@@ -293,7 +295,7 @@ class Night:
         beat = threading.Thread(target=self.heartbeat, args=(done,), daemon=True)
         beat.start()
         try:
-            return self.queue.run_queue()
+            return self.flow.run()
         except (KeyboardInterrupt, Stopped):
             return self.stopped_by_you()
         except NetworkError as e:  # GitHub out of reach for the night itself, not one ticket
@@ -332,7 +334,7 @@ class Night:
                 reason,
                 f"night-flow stopped the night ({self.base}) while on this ticket:\n\n{reason}",
             )
-        return self.finish(review=False)
+        return self.flow.end(review=False)
 
     def heartbeat(self, done):
         """What each ticket is doing: on a terminal, the live view every VIEW_EVERY seconds;
@@ -393,7 +395,7 @@ class Night:
             self.log("Stopped by you")
             for n in flight:
                 self.tickets.stopped_by_you(n)
-            self.end.clean_stopped()
+            self.cleanup.clean_stopped()
             self.view.print("\n".join(self.stop_lines(flight, agents)))
         finally:
             signal.signal(signal.SIGINT, old)
@@ -431,16 +433,9 @@ class Night:
             return
         self.record(NIGHT, nightBranch=state)
 
-    def finish(self, review=True):
-        """The review if any ticket merged, then the report; return the exit code."""
-        if review and self.tickets.numbers("merged"):
-            self.end.review()
-        self.end.clean_stopped()
-        self.end.clear_worktrees()
-        self.end.clear_labels()
-        self.end.person_commits()
-        self.runner.clear_tmp()
-        self.branch_state()
+    def report(self):
+        """Write the report, print where it is (on a terminal, the night in a box), and
+        return the exit code: 1 after any stop."""
         (self.state / "report.md").write_text(render_report(self.state))
         page = write_html(self.state) or self.state / "report.md"
         paths = f"Page: {page}\nMarkdown: {self.state / 'report.md'}"

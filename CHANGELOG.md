@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.8.11
+
+- One flow module, `flow.py`, tells the night as a story and holds every decision in it: open the night; per ticket open → test writer (unless its tests are off) → build → ticket review and one fix try → push → the CI wait (merge, rebase on conflict, CI fix on red) → close; then the night review → night fix; then cleanup and the report. The old build and end modules (`night_build.py`, `night_end.py`) are gone: the flow took their decisions and `Shipper.ship`, `rebase`, `fix_ci`, `wait` and `look`; the handoff files went to `ticket_files.py` (`TicketFiles`), the end-of-night chores to `cleanup.py` (`Cleanup`). `Shipper` only acts and reports (push, PR, a look at the checks, the merge); `Night.finish` became `Flow.end` and `Night.report`. No behaviour change (#309).
+
 ## 0.8.10
 
 - A network drop while a PR waits on CI (a closed lid, a lost connection) no longer stops its ticket: each look of the CI wait (`gh pr view`, its decision, and its re-run or merge call) is one unit, and one that still fails on the network after its tries is undone, logged and shown as "waiting for GitHub", then looked at again after a poll. Only the CI timeout stops the ticket (`slow-ci`). A merge call that fails on the network is no longer reported as a refused merge: the next look sees whether it went through (#290).
