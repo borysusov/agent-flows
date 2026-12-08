@@ -1,10 +1,10 @@
-"""What a night says: its timed lines in night.log and on the terminal, and its notes on the board."""
+"""What a night says: each line timed into night.log, then shown on the terminal or the board."""
 
 import datetime
 import re
 
 from .kinds import GAPS
-from .night_folder import NightLog
+from .night_log import NightLog
 
 
 class Say:

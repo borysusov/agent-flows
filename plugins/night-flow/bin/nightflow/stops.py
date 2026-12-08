@@ -1,5 +1,5 @@
-"""How a night, a ticket or a command stops early, and the one stop any ending becomes: a
-Reason, its text and its kind."""
+"""A stop: how a night, a ticket or a command ends early, each one a Reason: a text with its
+kind."""
 
 from .core import RATE_LIMITED
 from .kinds import GAPS

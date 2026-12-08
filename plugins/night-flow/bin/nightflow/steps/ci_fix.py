@@ -1,6 +1,7 @@
 """The CI fix step: fix the required checks that stayed red on one branch, after their re-run."""
 
-from ..agent_step import Brief, done_means_committed, keeps_tests, untouched
+from ..agent_step import done_means_committed, keeps_tests, untouched
+from ..brief import Brief
 from ..core import STATUS_SCHEMA, handoff
 
 RUN = "fix"  # names its run: its run file, its board line, its model

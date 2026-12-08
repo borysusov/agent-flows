@@ -188,7 +188,7 @@ class MergeBesideSolo(unittest.TestCase):
                 n.say.log("#2 merged")
                 return
             n.tickets.start(1)
-            pr, _ = n.flow.ship(
+            pr, _ = n.flow.to_merged(
                 nf.Ticket(1, Path("."), "ticket/1-x", None), "t", "b", {}, lambda pr: None
             )
             n.flow.close(1, pr, "")
@@ -390,7 +390,7 @@ class Terminal(unittest.TestCase):
             nf.Night(n).run()
         beats = [x for x in n.lines if x.startswith("#1 build agent running (0 s)")]
         self.assertGreaterEqual(len(beats), 2)
-        self.assertEqual(n.runner.launch.agents, {})
+        self.assertEqual(n.agent_runs.launch.agents, {})
 
     def test_ctrl_c_stops_the_agents_and_says_what_was_in_flight(self):
         n = agent_night()
@@ -400,9 +400,9 @@ class Terminal(unittest.TestCase):
         class CtrlC(threading.Event):
             def wait(self, timeout=None):  # Ctrl+C once the agent runs
                 end = time.time() + 10
-                while not n.runner.launch.agents and time.time() < end:
+                while not n.agent_runs.launch.agents and time.time() < end:
                     time.sleep(0.01)
-                pids.extend(n.runner.launch.agents)
+                pids.extend(n.agent_runs.launch.agents)
                 raise KeyboardInterrupt
 
         n.queue.wake = CtrlC()
@@ -438,16 +438,16 @@ class Terminal(unittest.TestCase):
         # the review runs on the main thread, so Ctrl+C lands inside its claude() call
         n = agent_night(())
         n.tickets.data["1"] = {"status": "merged"}
-        n.flow.night_review = lambda: n.runner.ask(
+        n.flow.night_review = lambda: n.agent_runs.ask(
             nf.Ticket("night", n.wt, None, None), "x", "review"
         )
         pids = []
 
         def ctrl_c():
             end = time.time() + 10
-            while not n.runner.launch.agents and time.time() < end:
+            while not n.agent_runs.launch.agents and time.time() < end:
                 time.sleep(0.01)
-            pids.extend(n.runner.launch.agents)
+            pids.extend(n.agent_runs.launch.agents)
             os.kill(os.getpid(), signal.SIGINT)
 
         threading.Thread(target=ctrl_c, daemon=True).start()
@@ -466,7 +466,7 @@ class Terminal(unittest.TestCase):
         n = agent_night()
         n.stops.ctrl_c = True
         with self.assertRaises(nf.Stopped):
-            n.runner.ask(nf.Ticket(1, n.wt, None, None), "x", "build")
+            n.agent_runs.ask(nf.Ticket(1, n.wt, None, None), "x", "build")
 
 
 class BudgetCap(unittest.TestCase):
@@ -495,7 +495,7 @@ class BudgetCap(unittest.TestCase):
             mock.patch.object(nf.agent_run, "claude_signed_in", lambda *a: False),
             self.assertRaises(nf.NightStop) as e,
         ):
-            n.runner.ask(nf.Ticket(1, n.wt, None, None), "x", "build")
+            n.agent_runs.ask(nf.Ticket(1, n.wt, None, None), "x", "build")
         self.assertEqual(paused, [nf.AGENT_RETRY])  # it ran once more first
         self.assertIn("Not logged in", str(e.exception))
         self.assertEqual(nf.reason_of(e.exception).kind, "agent-error")
@@ -578,18 +578,18 @@ class UsageLimit(unittest.TestCase):
         n = self.night()
         five = int(datetime.datetime(2026, 12, 7, 5, 0).timestamp())
         with mock.patch.object(nf.agent_run, "agent_cmd", agent_printing(limited(five), DONE_OUT)):
-            out = n.runner.ask(nf.Ticket(1, n.wt, None, None), "x", "build")
+            out = n.agent_runs.ask(nf.Ticket(1, n.wt, None, None), "x", "build")
         self.assertEqual(out["status"], "done")
         self.assertIn(
             "#1 build: usage limit, retrying at 05:00; no new ticket starts before", n.lines
         )
         self.assertGreaterEqual(self.clock[0], datetime.datetime(2026, 12, 7, 5, 0))
-        self.assertEqual(n.runner.paused_until, datetime.datetime(2026, 12, 7, 5, 0))
+        self.assertEqual(n.agent_runs.paused_until, datetime.datetime(2026, 12, 7, 5, 0))
 
     def test_a_reset_too_far_away_stops_the_night(self):
         n = self.night()
         later = int(datetime.datetime(2026, 12, 9, 15, 0).timestamp())
-        n.flow.ticket = lambda i: n.runner.ask(nf.Ticket(1, n.wt, None, None), "x", "build")
+        n.flow.ticket = lambda i: n.agent_runs.ask(nf.Ticket(1, n.wt, None, None), "x", "build")
         with mock.patch.object(nf.agent_run, "agent_cmd", agent_printing(limited(later))):
             n.queue.work(issue(1), n.flow.ticket)
         reason = "usage limit, resets at 15:00, more than 5 h away"
@@ -605,7 +605,7 @@ class UsageLimit(unittest.TestCase):
             mock.patch.object(nf.agent_run, "agent_cmd", agent_printing(limited(later))),
             self.assertRaises(nf.NightStop) as e,
         ):
-            n.runner.ask(nf.Ticket(1, n.wt, None, None), "x", "build")
+            n.agent_runs.ask(nf.Ticket(1, n.wt, None, None), "x", "build")
         self.assertEqual(str(e.exception), "usage limit, resets at 15:00, more than 5 h away")
 
     def test_no_new_ticket_starts_while_waiting(self):
@@ -614,7 +614,9 @@ class UsageLimit(unittest.TestCase):
         def build_ticket(i):
             n.started[i["number"]] = time.time()
             if i["number"] == 1:
-                n.runner.paused_until = datetime.datetime.now() + datetime.timedelta(seconds=0.4)
+                n.agent_runs.paused_until = datetime.datetime.now() + datetime.timedelta(
+                    seconds=0.4
+                )
                 time.sleep(0.1)
             n.tickets.data[str(i["number"])] = {"status": "merged"}
 
@@ -639,7 +641,7 @@ class TicketRecordInANight(unittest.TestCase):
         """The exit code of the end of a night with `results`, with no review, cleanup or
         report text."""
         n = fix_night(results=results, view=nf.View(live=False))
-        n.flow.night_review = n.cleanup.clear_worktrees = n.runner.clear_tmp = lambda *a: None
+        n.flow.night_review = n.cleanup.clear_worktrees = n.agent_runs.clear_tmp = lambda *a: None
         n.end_report.branch_state = lambda tickets: None
         with mock.patch.object(nf.end_report, "render_report", lambda state: ""):
             return n.flow.end(review=review)
@@ -677,9 +679,11 @@ class TicketRecordInANight(unittest.TestCase):
     def test_after_ctrl_c_a_late_stop_or_merge_keeps_stopped_by_you(self):
         n = self.night()
         n.tickets.stopped_by_you(1)
-        n.stops.skip(1, nf.Reason("ci", "CI still red"))  # the ticket's thread ends late
+        n.stops.stop_ticket(1, nf.Reason("ci", "CI still red"))  # the ticket's thread ends late
         self.assertEqual(n.github.calls, [])  # no comment, no label
-        n.flow.ship = mock.Mock(return_value=("https://pr/1", None))  # its PR merged as it stopped
+        n.flow.to_merged = mock.Mock(
+            return_value=("https://pr/1", None)
+        )  # its PR merged as it stopped
         self.assertFalse(n.tickets.merged(1))
         saved = json.loads((n.state / "results.json").read_text())["1"]
         self.assertEqual((saved["status"], saved["reason"]), ("stopped", nf.BY_YOU))

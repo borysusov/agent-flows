@@ -1,4 +1,4 @@
-"""A night's stops as they happen: one ticket's, the whole night's, and Ctrl+C's."""
+"""A night's stops as they happen, at every level: a ticket, the whole night, Ctrl+C."""
 
 from .core import STOP_LABEL
 from .issues import signed
@@ -20,7 +20,7 @@ class NightStops:
         """Whether Ctrl+C (or a crash) is stopping the night: a setup command stops too."""
         return self.ctrl_c
 
-    def skip(self, n, reason, comment=None):
+    def stop_ticket(self, n, reason, comment=None):
         """A problem with one ticket: stop that ticket, the rest of the night goes on.
         Tickets it blocks stay blocked, because it stays open. `reason` is a Reason: its kind
         goes to results.json next to the text; plain text files under the catch-all."""
@@ -50,7 +50,7 @@ class NightStops:
         with self.lock:
             self.reasons.append(reason)
         if n:
-            self.skip(
+            self.stop_ticket(
                 n, reason, f"night-flow stopped the night ({self.base}) on this ticket:\n\n{reason}"
             )
         self.tickets.stop_night(reason)

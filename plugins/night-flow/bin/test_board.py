@@ -170,7 +170,7 @@ class Board(unittest.TestCase):
                 }
             )
             n.queue.running[3] = "default"
-            n.runner.launch.agents = {7: nf.Agent(3, "build", 50.0, None)}
+            n.agent_runs.launch.agents = {7: nf.Agent(3, "build", 50.0, None)}
             n.view.queue({4: "waiting for a free slot"})
             with n.view.owner(3):
                 n.view.doing("running setup")

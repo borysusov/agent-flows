@@ -1,7 +1,8 @@
 """The build step: write and commit one ticket's code, on the test writer's tests."""
 
 from .. import process
-from ..agent_step import Brief, done_means_committed, untouched
+from ..agent_step import done_means_committed, untouched
+from ..brief import Brief
 from ..core import STATUS_SCHEMA
 from ..stops import Reason
 

@@ -1,6 +1,7 @@
 """The night review step: find the problems where the night's tickets meet, on the night branch."""
 
-from ..agent_step import Brief, undo_rewrites
+from ..agent_step import undo_rewrites
+from ..brief import Brief
 from ..core import NIGHT_REVIEW_SCHEMA
 from ..stops import Reason
 from ..worktrees import head

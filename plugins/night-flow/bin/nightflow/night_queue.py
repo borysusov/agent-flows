@@ -10,9 +10,9 @@ from .core import ISSUE_POLL, POLL, QUEUE_LIMIT, READY_FIELDS, SOLO, TONIGHT
 from .queue import fits, lane, not_ready, pick, queue_waits, slot
 from .stops import NetworkError, NightStop, Reason, Stopped, TicketStop, stop_of
 
-# what the queue reads besides its parts: the agent `runner` (its usage-limit pause, each
+# what the queue reads besides its parts: its `agent_runs` (their usage-limit pause, each
 # ticket's temp folder), the night's `cap` (tickets at once on the machine) and its `lock`
-QueueOf = collections.namedtuple("QueueOf", "runner cap lock")
+QueueOf = collections.namedtuple("QueueOf", "agent_runs cap lock")
 
 
 class Queue:
@@ -21,7 +21,7 @@ class Queue:
     def __init__(self, say, view, tickets, github, stops, of):
         self.say, self.view, self.tickets, self.github = say, view, tickets, github
         self.stops = stops  # the night's stops: no ticket starts once it has one; Ctrl+C
-        self.runner, self.cap, self.lock = of  # a QueueOf
+        self.agent_runs, self.cap, self.lock = of  # a QueueOf
         self.running = {}  # number -> slot(): its lane, or SOLO
         self.lanes = {}  # number -> lane(): a parked solo ticket still holds its lane
         self.parked = set()  # tickets whose PR waits on CI: their machine slot is free (#115)
@@ -68,9 +68,9 @@ class Queue:
             started, may_start = [], not self.stops.reasons
             if not may_start:
                 self.view.queue({})  # nothing more starts: no ticket is waiting for a slot
-            if may_start and self.runner.paused():
+            if may_start and self.agent_runs.paused():
                 self.view.doing(
-                    f"usage limit: no ticket starts before {self.runner.paused_until:%H:%M}"
+                    f"usage limit: no ticket starts before {self.agent_runs.paused_until:%H:%M}"
                 )
             else:
                 self.view.done()
@@ -78,7 +78,7 @@ class Queue:
             # (a solo ticket), so the night ends only if nothing ran while the queue was read
             with self.lock:
                 idle = not self.running
-            if may_start and not self.runner.paused():
+            if may_start and not self.agent_runs.paused():
                 try:
                     started = self.start_ready(snap, woke, checked, ticket)
                 except NightStop as e:  # GitHub's rate limit resets too late
@@ -87,7 +87,7 @@ class Queue:
                     if idle:
                         raise
                     self.say.log(f"queue read failed, trying again later: {e}", kind="github")
-            if idle and not started and not (may_start and self.runner.paused()):
+            if idle and not started and not (may_start and self.agent_runs.paused()):
                 break
             woke = self.wake.wait(POLL)
 
@@ -172,14 +172,14 @@ class Queue:
         n = issue["number"]
         with self.view.owner(n):
             try:
-                self.runner.open_tmp(n)
+                self.agent_runs.open_tmp(n)
                 ticket(issue)
             except Stopped:
                 pass  # Ctrl+C: stopped_by_you reports it
             except Exception as e:  # any ending is a stop, a surprise too: never silently skipped
                 self.stop(n, e)
             finally:
-                self.runner.close_tmp(n)
+                self.agent_runs.close_tmp(n)
                 with self.lock:
                     self.running.pop(n, None)
                     self.parked.discard(n)
@@ -192,7 +192,7 @@ class Queue:
         if reason is None:
             return
         if isinstance(e, (TicketStop, NetworkError)):
-            self.stops.skip(n, reason)
+            self.stops.stop_ticket(n, reason)
         elif isinstance(e, NightStop):
             self.stops.stop_night(reason, n)
         else:  # a surprise names its ticket

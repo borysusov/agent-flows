@@ -17,7 +17,7 @@ from .core import (
 )
 from .github import pr_checks
 from .issues import body_hash
-from .night_folder import WAITING_FOR_CI
+from .night_log import WAITING_FOR_CI
 from .stops import NetworkError, Reason, Stopped
 from .text import clip, names, pr_number, run_ids, who
 

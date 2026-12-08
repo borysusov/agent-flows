@@ -112,7 +112,7 @@ class PreFlight(unittest.TestCase):
         with self.assertRaises(SystemExit) as e:
             n.flow.run()
         n.opener.open.assert_not_called()  # nothing pushed, no queue read
-        self.assertEqual(n.runner.launch.calls, [])
+        self.assertEqual(n.agent_runs.launch.calls, [])
         return str(e.exception).splitlines()
 
     def test_only_githubs_own_workflows_stops(self):
@@ -446,7 +446,7 @@ class PreFlight(unittest.TestCase):
                 n.flow.run()
             except SystemExit as e:  # a stop: nothing pushed, no ticket started
                 n.opener.open.assert_not_called()
-                self.assertEqual(n.runner.launch.calls, [])
+                self.assertEqual(n.agent_runs.launch.calls, [])
                 return str(e).splitlines() + n.warned, False
             except AssertionError:  # past the preflight: the night opened
                 n.opener.open.assert_called_once()

@@ -28,6 +28,10 @@ _Avoid_: pipeline, workflow
 What takes a ticket's PR from open to merged, or to the reason it can't be: it looks at the PR's checks each poll, re-runs failed ones once, and merges once they pass. Its answer is merged, conflict, red or a stop.
 _Avoid_: shipping, Shipper
 
+**Ticket branch**:
+A ticket's own branch (or the night fix's), and what the script does to it outside an agent run: rebase it onto the night branch, push it, open its PR, read its failed checks' logs, and remove it with its worktree once the CI wait merged it. The flow takes a branch to merged through these and the CI wait.
+_Avoid_: ship, Shipper
+
 **Night folder**:
 A night's own folder under ~/.night-flow/<owner>-<repo>/, named by its id: its records (results.json, snapshot.json, review.md, fix.json), night.log, each agent run's file, its worktrees and temp folders, and the report. Past nights' folders still read.
 _Avoid_: state folder, night dir

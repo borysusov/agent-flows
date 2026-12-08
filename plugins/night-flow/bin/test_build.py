@@ -1,5 +1,5 @@
 """The build step's verify: given a ticket's worktree, the state before and an answer, the
-problem it reports, or none; and its work through the shared runner."""
+problem it reports, or none; and its work through run_step."""
 
 import tempfile
 import unittest
@@ -43,7 +43,7 @@ class BuildVerify(unittest.TestCase):
         self.assertEqual(build.brief(self.ticket), nf.Brief("ticket", "", {}))
 
 
-class BuildThroughTheRunner(unittest.TestCase):
+class BuildThroughRunStep(unittest.TestCase):
     """The shared checks, as they name the build step (moved from the old per-step tests)."""
 
     def setUp(self):

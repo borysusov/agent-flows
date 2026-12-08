@@ -1,14 +1,14 @@
-"""A night's end: whether its branch is on the default branch yet, and its report."""
+"""A night's end report: what the owner reads once the night's cleanup is done."""
 
 import shutil
 
 from . import process
-from .agent_step import follow_up_line, merged_follow_ups
 from .core import NIGHT
-from .night_folder import read_night
+from .follow_ups import follow_up_line, merged_follow_ups
 from .preflight import branch_line, branch_state, night_prs
 from .report import render_report
 from .report_html import write_html
+from .tonight import read_night
 from .view import summary_box
 
 

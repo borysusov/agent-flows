@@ -1,4 +1,4 @@
-"""The live view: what each ticket is doing, the board, and the box a night ends with."""
+"""The board's picture: what each ticket is doing, drawn as rows (board.py says when)."""
 
 import collections
 import contextlib
@@ -10,7 +10,7 @@ import threading
 
 from . import process
 from .core import MODEL_SONNET, NIGHT, SOLO, TESTS_OFF, VIEW_EVERY
-from .night_folder import WAITING_FOR_CI, doing_line
+from .night_log import WAITING_FOR_CI, doing_line
 from .text import pr_number, step_name, usd
 from .tickets import BY_YOU
 
@@ -270,7 +270,7 @@ LINK_TERMINALS = {"iTerm.app", "WezTerm", "vscode", "ghostty", "Hyper", "Tabby",
 ESCAPE = re.compile(r"(\x1b\[[0-9;]*m|\x1b\]8;;[^\x1b]*\x1b\\)")  # a colour, or a link's start/end
 
 
-HISTORY = 4  # what a running ticket finished: the latest shown
+DONE_SHOWN = 4  # what a running ticket finished: the latest shown
 
 
 TAGS = {MODEL_SONNET: "sonnet", TESTS_OFF: "tests-off", SOLO: "solo"}
@@ -497,7 +497,7 @@ def ticket_rows(b, t, now, st, history=True, width=100):
             + (f"  {st(' · '.join(meta), 'dim')}" if meta else "")
         ]
         if history:
-            done = [d for d in t.done if not d[0].startswith("checking the ")][-HISTORY:]
+            done = [d for d in t.done if not d[0].startswith("checking the ")][-DONE_SHOWN:]
             for text, took in done:
                 rows.append(
                     f"    {st('✓', 'green')} {short_name(text):<28} {st(timer(took), 'dim')}"

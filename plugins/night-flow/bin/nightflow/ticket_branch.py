@@ -1,4 +1,4 @@
-"""A ticket's branch: its rebase, its push and PR, and its worktree once merged."""
+"""A ticket's branch: what the script does to it outside an agent run."""
 
 from . import process, worktrees
 from .ci_wait import foreign
@@ -6,10 +6,11 @@ from .issues import signed
 from .text import run_ids
 
 
-class Shipper:
-    """A ticket's branch: its rebase, its push and PR, the logs of its failed checks, and its
-    worktree once merged (the CI wait merges it). Each method does one thing and reports; the
-    flow decides what comes next."""
+class TicketBranch:
+    """A ticket's branch (or the night fix's), as the glossary's ticket branch: each method
+    does one thing to it outside an agent run (a rebase, a push, its PR, its failed checks'
+    logs, its worktree once the CI wait merged it) and reports; the flow decides what comes
+    next."""
 
     def __init__(self, view, github, folder, of):
         self.view, self.github, self.folder = view, github, folder

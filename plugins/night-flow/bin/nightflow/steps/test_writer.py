@@ -1,7 +1,8 @@
 """The test writer step: commit failing acceptance tests for one ticket, before any code."""
 
 from .. import process
-from ..agent_step import Brief, committed, untouched
+from ..agent_step import committed, untouched
+from ..brief import Brief
 from ..core import STATUS_SCHEMA, TEST_WRONG
 from ..protected_lines import changed_files, is_test
 from ..stops import Reason

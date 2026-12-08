@@ -36,7 +36,7 @@ KILLED_OUTPUT_WAIT = 5  # seconds to read what a stopped command wrote, then giv
 
 def run_command(cmd, cwd, env=None, limit=None, stopping=lambda: False):
     """Run the shell command `cmd` (the setup command from the config) in `cwd`
-    with no stdin, so a test runner's watch mode can't wait for input (#223), `env` added to
+    with no stdin, so a test tool's watch mode can't wait for input (#223), `env` added to
     its environment (a None value takes a variable out), for at most `limit` seconds
     (COMMAND_LIMIT). Return (returncode, output); returncode None when it ran over. It runs
     in a process group of its own: when it runs over, or `stopping()` turns true (Ctrl+C),
