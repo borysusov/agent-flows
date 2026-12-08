@@ -39,12 +39,17 @@ KEPT = (REPORT, PAGE, IMAGES, MORNING, MORNING_RISK)
 Run = collections.namedtuple("Run", "name key kind when cost data")
 
 
-def write_json(path, data):
-    """Write `data` as JSON all at once: to a temporary file beside `path`, then renamed over it,
-    so a write cut off half-way leaves the previous file whole."""
+def write_whole(path, text):
+    """Write `text` all at once: to a temporary file beside `path`, then renamed over it, so a
+    write cut off half-way leaves the previous file whole."""
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2))
+    tmp.write_text(text)
     os.replace(tmp, path)
+
+
+def write_json(path, data):
+    """Write `data` as JSON all at once (write_whole)."""
+    write_whole(path, json.dumps(data, indent=2))
 
 
 class NightFolder:
@@ -115,8 +120,9 @@ class NightFolder:
 
     def strict_snapshot(self):
         """The queue as the night started, for the night itself: None when snapshot.json is
-        missing or can't be read (a crash while it was written), which stops the night before
-        any ticket. The report reads read_snapshot() instead, which never fails."""
+        missing or can't be read, which stops the night before any ticket. Kept though
+        write_snapshot() writes whole (#367): a night can still lose the file, or have one an
+        older night-flow cut off. The report reads read_snapshot(), which never fails."""
         with contextlib.suppress(OSError, ValueError):
             snap = json.loads(self.text(SNAPSHOT) or "null")
             return snap if isinstance(snap, dict) and "tickets" in snap else None
@@ -127,10 +133,10 @@ class NightFolder:
         return self.path / SNAPSHOT
 
     def write_snapshot(self, snap):
-        (self.path / SNAPSHOT).write_text(json.dumps(snap))
+        write_whole(self.path / SNAPSHOT, json.dumps(snap))
 
     def write_review(self, text):
-        (self.path / REVIEW).write_text(text)
+        write_whole(self.path / REVIEW, text)
 
     def review_stopped(self, note, error):
         """review.md for a review that stopped, led by `note`; the report reads it as one."""
@@ -141,7 +147,7 @@ class NightFolder:
         return json.loads(text) if text else None
 
     def write_fix(self, fix):
-        (self.path / FIX).write_text(json.dumps(fix, indent=2))
+        write_json(self.path / FIX, fix)
 
     def drop_fix(self):
         if self.has(FIX):
