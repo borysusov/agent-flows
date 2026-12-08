@@ -2591,7 +2591,8 @@ class TicketRecord(unittest.TestCase):
 
 
 class PrepSkill(unittest.TestCase):
-    """#264: prep decides no `cap`, shows no worst case, and gives the plain start command."""
+    """#264: prep decides no `cap`, shows no worst case, and gives the plain start command.
+    #363: fixed ports in the fast tests run alone or share a lane."""
 
     def setUp(self):
         self.text = (HERE.parent / "skills" / "prep" / "SKILL.md").read_text()
