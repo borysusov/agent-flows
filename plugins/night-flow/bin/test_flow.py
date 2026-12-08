@@ -21,11 +21,9 @@ from fakes import (
     gaps_of,
     git,
     identity,
-    in_turn,
     nf,
     night_state,
     patch_all,
-    pr_ticket,
     queue_night,
     stopped_on,
 )
@@ -168,70 +166,6 @@ class ClosingComment(unittest.TestCase):
         self.assertIn("night-flow", close[4])
         self.assertEqual(close[4].splitlines()[-1], nf.ATTRIBUTION)  # signed
         self.assertTrue(close[4].startswith("Merged into night/2026-12-06 by https://pr/1."))
-
-
-class CiWaitOnTheBoard(unittest.TestCase):
-    def test_the_pr_wait_says_ci_running_then_green_and_not_merged(self):
-        n = fix_night(requiredChecks=["test"])
-        n.view.thread.key = 3
-        t, seen = [0.0], []
-        pending = {**GREEN, "status": "IN_PROGRESS", "conclusion": None}
-        polls = iter([[pending], [pending], [GREEN], [GREEN], "MERGED"])
-
-        def view(args):
-            rollup = next(polls)
-            state = "MERGED" if rollup == "MERGED" else "OPEN"
-            return {
-                "state": state,
-                "mergeStateStatus": "BLOCKED",
-                "headRefOid": "abc",
-                "statusCheckRollup": rollup,
-            }
-
-        def pause(seconds):
-            t[0] += seconds
-            seen.extend(n.view.lines([]))
-
-        n.github = FakeGitHub({"pr view": view})
-        with (
-            patch_all("clock", lambda: t[0]),
-            patch_all("pause", pause),
-            patch_all("POLL", 30),
-        ):
-            self.assertEqual(
-                n.flow.wait(pr_ticket("https://github.com/o/r/pull/9")), ("merged", None)
-            )
-        self.assertEqual(
-            seen,
-            [
-                "#3 waiting for CI on PR 9 (30 s)",
-                "#3 waiting for CI on PR 9 (1 min)",
-                "#3 merging PR 9 (30 s)",
-                "#3 merging PR 9 (1 min)",
-            ],
-        )
-
-
-class OnePrPoll(unittest.TestCase):
-    def test_one_call_per_pr_poll(self):
-        n = fix_night(requiredChecks=["test"])
-        green = {
-            "__typename": "CheckRun",
-            "name": "test",
-            "status": "COMPLETED",
-            "conclusion": "SUCCESS",
-        }
-        views = [
-            {"state": "OPEN", "mergeStateStatus": "BLOCKED", "statusCheckRollup": []},
-            {"state": "OPEN", "mergeStateStatus": "BLOCKED", "statusCheckRollup": [green]},
-            {"state": "MERGED", "mergeStateStatus": "UNKNOWN", "statusCheckRollup": [green]},
-        ]
-        n.github = FakeGitHub({"pr view": in_turn(*views)})
-        with patch_all("pause", lambda s: None):
-            self.assertEqual(
-                n.flow.wait(pr_ticket("https://github.com/o/r/pull/7")), ("merged", None)
-            )
-        self.assertEqual(len(n.github.calls), 3)
 
 
 class ReviewBudgetCap(unittest.TestCase):
@@ -661,7 +595,7 @@ class CiTries(unittest.TestCase):
             )
         return n, reason
 
-    RED = ("red", [{"name": "test", "link": "x/runs/5/job/1"}])
+    RED = nf.ci_wait.Red([{"name": "test", "link": "x/runs/5/job/1"}])
 
     def test_red_ci_gets_max_fix_tries_then_stops(self):
         n, reason = self.ship([self.RED] * 3, maxFixTries=2)
@@ -669,7 +603,7 @@ class CiTries(unittest.TestCase):
         self.assertIn("2 fix tries", reason)
 
     def test_a_later_try_can_turn_ci_green(self):
-        n, reason = self.ship([self.RED, self.RED, ("merged", None)], maxFixTries=2)
+        n, reason = self.ship([self.RED, self.RED, nf.ci_wait.Merged()], maxFixTries=2)
         self.assertIsNone(reason)
         self.assertEqual(n.flow.fix_ci.call_count, 2)
 
@@ -1390,17 +1324,6 @@ class Kinds(unittest.TestCase):
         self.assertEqual(list(gaps), ["An agent changed the acceptance tests"])
         self.assertIn(self.TEST, gaps["An agent changed the acceptance tests"])
 
-    def test_a_pr_closed_without_merging_is_closed_by_a_person(self):
-        n = fix_night()
-        n.view, n.sources = mock.Mock(), {}
-        closed = {"state": "CLOSED", "mergeStateStatus": "UNKNOWN", "statusCheckRollup": []}
-        n.github = FakeGitHub({"pr view": closed})
-        result, reason = n.flow.wait(pr_ticket("https://github.com/o/r/pull/7"))
-        self.assertEqual(result, "stop")
-        gaps = gaps_of(stopped_on(n, reason))
-        self.assertEqual(list(gaps), ["PR closed by a person"])
-        self.assertIn("pull/7 was closed without merging", gaps["PR closed by a person"])
-
     def test_a_stop_and_its_log_line_carry_the_kind(self):
         n = fix_night()
         stopped_on(n, nf.Reason("slow-ci", "timed out after 60 min waiting for CI on x"))
@@ -1423,69 +1346,10 @@ class Kinds(unittest.TestCase):
 
 
 class StuckPr(unittest.TestCase):
-    """The checks are green and the script merges, but GitHub refuses (a ruleset asks for a
-    review, say): the ticket stops at once with GitHub's reason, not the night (#106). Only a
-    branch that moved under the merge is tried again, and stops after the stall limit."""
+    """A green PR GitHub won't merge stops its ticket, not the night (#106); the CI wait's
+    own cases are in test_ci_wait."""
 
     PR = "https://github.com/o/r/pull/13"
-    MOVED = "Base branch was modified. Review and try the merge again."
-
-    def wait(self, refuse="Required approving review"):
-        n = fix_night(requiredChecks=["test"])
-        lines, t = [], [0.0]
-        n.log = lambda msg, *a, **k: lines.append(msg)
-        merged = []
-
-        def view(args):
-            state = "MERGED" if merged else "OPEN"
-            return {
-                "state": state,
-                "mergeStateStatus": "BLOCKED",
-                "headRefOid": "abc1234",
-                "statusCheckRollup": [GREEN],
-            }
-
-        def merge(args):
-            if refuse:
-                return RuntimeError(f"gh pr merge failed: {refuse}")
-            merged.append(args)
-            return ""
-
-        n.github = FakeGitHub({"pr view": view, "pr merge": merge})
-        with (
-            patch_all("clock", lambda: t[0]),
-            patch_all("pause", lambda s: t.__setitem__(0, t[0] + s)),
-        ):
-            result = n.flow.wait(pr_ticket(self.PR))
-        return result, lines, n.github, t[0]
-
-    def test_a_green_pr_merges_by_its_head_sha(self):
-        result, lines, github, _ = self.wait(refuse=None)
-        self.assertEqual(result, ("merged", None))
-        merge = ("pr", "merge", self.PR, "--rebase", "--match-head-commit", "abc1234")
-        self.assertEqual(github.once, [merge])  # the one merge, never sent twice
-        self.assertEqual(lines, [])
-
-    def test_a_refused_merge_stops_its_ticket_at_once_with_githubs_reason(self):
-        result, lines, github, end = self.wait()
-        self.assertEqual(
-            result,
-            ("stop", f"{self.PR} not merged: GitHub refused the merge: Required approving review"),
-        )
-        self.assertEqual(len(github.sent("pr merge")), 1)
-        self.assertEqual(lines, [f"{self.PR} merge refused: Required approving review"])
-        self.assertLess(end, 5 * nf.POLL)  # no 12-minute wait
-        self.assertEqual(result[1].kind, "unmerged")
-
-    def test_a_branch_that_keeps_moving_under_the_merge_stops_after_the_stall_limit(self):
-        result, lines, github, end = self.wait(refuse=self.MOVED)
-        self.assertEqual(result[0], "stop")
-        self.assertIn("nothing changed for 12 min", result[1])
-        self.assertIn(f"GitHub said: {self.MOVED}", result[1])
-        self.assertEqual(len(github.sent("pr merge")), nf.MERGE_TRIES)
-        self.assertEqual(lines[0], f"{self.PR} merge refused: {self.MOVED}")
-        self.assertLess(end, nf.CI_TIMEOUT)
-        self.assertTrue(10 * 60 <= nf.STALL_LIMIT <= 15 * 60)
 
     def test_the_stall_reaches_ship_as_a_ticket_reason(self):
         n = fix_night(requiredChecks=["test"])
@@ -1516,20 +1380,6 @@ class StuckPr(unittest.TestCase):
         self.assertEqual(pr, self.PR)
         self.assertEqual(reason, f"{self.PR} not merged: GitHub refused the merge: blocked")
 
-    def test_running_checks_are_not_a_stall(self):
-        # a long CI run keeps CI_TIMEOUT, not the stall limit
-        n = fix_night(requiredChecks=["test"])
-        t = [0.0]
-        running = dict(GREEN, status="IN_PROGRESS", conclusion="")
-        view = {"state": "OPEN", "mergeStateStatus": "BLOCKED", "statusCheckRollup": [running]}
-        n.github = FakeGitHub({"pr view": view})
-        with (
-            patch_all("clock", lambda: t[0]),
-            patch_all("pause", lambda s: t.__setitem__(0, t[0] + s)),
-        ):
-            result = n.flow.wait(pr_ticket(self.PR))
-        self.assertIn("timed out after 60 min", result[1])
-
     def test_a_stuck_pr_stops_its_ticket_not_the_night(self):
         n = TestWriterSwitch.build(
             TestWriterSwitch(), ship=("https://pr/1", "https://pr/1 not merged")
@@ -1540,8 +1390,8 @@ class StuckPr(unittest.TestCase):
 
 class NotMergeable(unittest.TestCase):
     """#196: two tickets finish close together; the second one's merge call runs before GitHub
-    marks its PR as conflicting, and GitHub refuses it as not mergeable. That is a conflict:
-    the ticket rebases within its rebase budget, it doesn't stop as unmerged."""
+    marks its PR as conflicting, and GitHub refuses it as not mergeable. The CI wait calls that
+    a conflict (test_ci_wait): the ticket rebases within its rebase budget."""
 
     PR = "https://github.com/o/r/pull/7"
     REFUSED = (
@@ -1623,25 +1473,6 @@ class NotMergeable(unittest.TestCase):
         n, _, reason, _ = self.ship_with_ci(refusals=1)
         self.assertIsNone(reason)
         self.assertNotIn("unmerged", self.gaps_after(n))
-
-    def test_merge_result_takes_it_as_a_conflict(self):
-        _, action = nf.merge_result(nf.wait_start(0), self.REFUSED, self.PR)
-        self.assertEqual(action, ("done", "conflict", None))
-        _, action = nf.merge_result(nf.wait_start(0), "Required approving review", self.PR)
-        self.assertEqual(action[:2], ("done", "stop"))
-        self.assertEqual(action[2].kind, "unmerged")
-
-    def test_a_long_refusal_keeps_whole_words(self):
-        n = fix_night()
-        n.methods = ["rebase"]
-        words = " ".join(f"word{i}" for i in range(200))
-        n.github = mock.Mock()
-        n.github.gh = mock.Mock(side_effect=RuntimeError(f"gh pr merge failed: {words}"))
-        error = n.shipper.merge(self.PR, "abc")
-        self.assertLessEqual(len(error), 300)
-        self.assertTrue(error.startswith("…word"), error)
-        self.assertTrue(error.endswith("word199"))
-        self.assertTrue(set(error[1:].split()) <= set(words.split()))
 
 
 class DefaultBranch(unittest.TestCase):

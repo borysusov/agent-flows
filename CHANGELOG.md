@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.9.4
+
+- One CI wait module, `ci_wait.py`, takes a ticket's PR from open to merged, or to the reason it can't be. It holds the look loop, the decision table (from `shipping.py`), the re-run, the merge with `MergeMethods` and its method fallback, the issue-edited check and network drops. It gets only what it uses: the PR (`WaitPr`: its URL, issue number and snapshot hash), the gates (`Gates`: the checks, `no_ci_wait` and the merge methods), the night's own heads, GitHub, a clock, a `Tell` of callbacks (note, log, board line, outside checks) and a stopping check, not the whole Night. It returns one typed result: `Merged`, `Conflict`, `Red` (with the failed checks) or `Stop` (with a Reason); the flow calls it once per try and branches on that, with no string or tuple dispatch. Its state is one `Watch` instead of a 12-key dict. `FixBudget` moved into the flow; `Shipper` keeps the git side (rebase, push, PR, failed logs, merged worktree); `shipping.py` is gone. The tests have a fake clock (`FakeClock` in `fakes.py`) that jumps on sleep, and the CI-wait tests moved to `test_ci_wait.py` on the fake GitHub and fake clock. GLOSSARY.md gains **CI wait**. No behaviour change (#328).
+
 ## 0.9.3
 
 - One GitHub seam, two adapters. `GitHub` runs `gh` itself (`gh`, `json`, `quiet`, with its rate-limit waits and retries); the free functions `gh`, `gh_json` and `gh_quiet` and the `PLAIN` default are gone. Every caller takes a `GitHub`: `cli.command` builds one and passes it to each command, `repo_name` and `state_root` take it, and the preflight's and the repo facts' `github` is required. The tests have one in-memory GitHub, `FakeGitHub` in `fakes.py`, that answers by the start of a call's args and records what was sent (`calls`, `once`, `sent`); no test patches `gh` any more, and the tests that moved to it left `test_night_flow.py` for their module's own file (`test_flow.py`, `test_night.py`, `test_preflight.py`, `test_settings.py`, `test_github.py` and others). No behaviour change (#327).

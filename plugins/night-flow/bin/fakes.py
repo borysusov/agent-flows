@@ -1,4 +1,4 @@
-"""What the night-flow tests share: the package, patch_all, a bare Night and fake issues, a real git repo, a fake night folder and a fake GitHub."""
+"""What the night-flow tests share: the package, patch_all, a bare Night and fake issues, a real git repo, a fake night folder, a fake GitHub and a fake clock."""
 
 import importlib.machinery
 import importlib.util
@@ -403,3 +403,18 @@ def in_turn(*answers):
         return left.pop(0) if len(left) > 1 else left[0]
 
     return answer
+
+
+class FakeClock:
+    """The clock a wait runs on, in memory: now() is seconds from `start`, and sleep() jumps
+    it on at once. `slept`: each sleep, in order."""
+
+    def __init__(self, start=0.0):
+        self.at, self.slept = start, []
+
+    def now(self):
+        return self.at
+
+    def sleep(self, seconds):
+        self.slept.append(seconds)
+        self.at += seconds

@@ -76,3 +76,12 @@ class ProtectionChecks(unittest.TestCase):
         github = FakeGitHub({self.PATH: RuntimeError("HTTP 500")})
         with self.assertRaises(RuntimeError):
             nf.protection_checks("o/r", "night/2026-12-06", github)
+
+
+class MergeMethods(unittest.TestCase):
+    def test_merge_methods_from_the_repo(self):
+        self.assertEqual(nf.merge_methods({}), ["rebase", "squash", "merge"])
+        self.assertEqual(
+            nf.merge_methods({"rebaseMergeAllowed": False, "squashMergeAllowed": False}),
+            ["merge"],
+        )

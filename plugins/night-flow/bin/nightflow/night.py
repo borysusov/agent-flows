@@ -13,6 +13,7 @@ import traceback
 from pathlib import Path
 
 from .agent_processes import stop_agent
+from .ci_wait import MergeMethods
 from .cleanup import Cleanup
 from .core import (
     CAP,
@@ -49,7 +50,6 @@ from .queue import lane
 from .report import render_report
 from .report_html import PAGE, write_html
 from .settings import repo_dir, settings_lines, settings_short
-from .shipping import MergeMethods
 from .text import clip, cut
 from .ticket_files import TicketFiles
 from .tickets import Tickets

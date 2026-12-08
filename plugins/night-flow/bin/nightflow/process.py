@@ -154,3 +154,13 @@ def clock():
 def pause(seconds):
     """Sleep; tests replace it so a wait takes no time."""
     time.sleep(seconds)
+
+
+class Clock:
+    """The clock a wait runs on: now() in seconds, sleep(seconds). Tests give a fake one."""
+
+    def now(self):
+        return clock()
+
+    def sleep(self, seconds):
+        pause(seconds)

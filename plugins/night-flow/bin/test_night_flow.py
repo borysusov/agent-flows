@@ -2077,152 +2077,6 @@ def pr_view(sha, *checks, state="OPEN", merge_state="BLOCKED"):
 MERGED = pr_view("x", state="MERGED", merge_state="UNKNOWN")
 
 
-def look(sha="a", *checks, state="OPEN", merge_state="BLOCKED"):
-    """One `gh pr view` answer, as wait_step() gets it."""
-    return {
-        "state": state,
-        "mergeStateStatus": merge_state,
-        "headRefOid": sha,
-        "statusCheckRollup": list(checks),
-    }
-
-
-CODECOV = "https://app.codecov.io/gh/o/r/pull/7"  # an outside app's check links to its own site
-
-
-class WaitTable(unittest.TestCase):
-    """#145: each CI wait rule as a decision on one look, with no subprocess and no clock."""
-
-    PR = "https://github.com/o/r/pull/7"
-
-    def steps(self, *looks, required=(), only=None, no_ci_wait=nf.NO_CI_WAIT, merged=None):
-        """Feed (seconds, look[, took]) in order; a merge action gets GitHub's answer from
-        `merged` (a list of refusals, None: merged). Return the actions."""
-        s, actions = nf.wait_start(0), []
-        refusals = list(merged or [])
-        for item in looks:
-            at, v, took = (*item, 0)[:3]
-            rules = nf.WaitRules(required, only, no_ci_wait)
-            s, action = nf.wait_step(s, v, at, took, self.PR, rules)
-            if action[0] == "merge":
-                s, after = nf.merge_result(s, refusals.pop(0) if refusals else None, self.PR)
-                actions.append(action[0] if after[0] != "done" else after)
-            else:
-                actions.append(action if action[0] == "done" else action[0])
-        return actions
-
-    def test_two_greens_in_a_row_merge(self):
-        green = look("a", check("test"))
-        self.assertEqual(self.steps((0, green), (10, green)), ["poll", "merge"])
-        pending = look("a", check("test", "pending"))
-        self.assertEqual(self.steps((0, green), (10, pending), (20, green)), ["poll"] * 3)
-
-    def test_merge_tries_per_head_commit(self):
-        green = look("a", check("test"))
-        moved = "Head branch was modified. Review and try the merge again."
-        actions = self.steps(*[(i * 10, green) for i in range(6)], merged=[moved] * 5)
-        self.assertEqual(actions, ["poll", "merge", "merge", "merge", "poll", "poll"])
-
-    def test_a_refusal_waiting_wont_help_stops(self):
-        green = look("a", check("test"))
-        actions = self.steps(
-            (0, green), (10, green), merged=["Repository rule violations: review required"]
-        )
-        self.assertEqual(actions[-1][1], "stop")
-        self.assertIn("review required", str(actions[-1][2]))
-
-    def test_a_new_head_resets_the_rerun_and_the_refusal(self):
-        s = nf.wait_start(0)
-        red = look("a", check("test", "fail", RUN2))
-        s, action = nf.wait_step(s, red, 0, 0, self.PR)
-        self.assertEqual(action[0], "rerun")
-        s, _ = nf.merge_result(s, "Head branch was modified", self.PR)
-        s, action = nf.wait_step(s, look("b", check("test", "fail", RUN2 + "x")), 10, 0, self.PR)
-        self.assertEqual(action[0], "rerun")  # its own re-run, not "red" at once
-        self.assertIsNone(s["refused"])
-
-    def test_no_check_at_all_is_no_ci_after_the_wait(self):
-        empty = look("a")
-        self.assertEqual(self.steps((0, empty), (59, empty), no_ci_wait=60), ["poll", "poll"])
-        self.assertEqual(
-            self.steps((0, empty), (60, empty), no_ci_wait=60)[-1], ("done", "no-ci", "a")
-        )
-        # a required check that never showed is not "no CI"
-        self.assertEqual(self.steps((0, empty), (600, empty), required=["test"]), ["poll", "poll"])
-
-    def test_a_green_pr_that_never_merges_stalls_out(self):
-        green = look("a", check("test"), merge_state="BLOCKED")
-        moved = ["Base branch was modified"] * 3
-        looks = [
-            (0, green),
-            (10, green),
-            (20, green),
-            (30, green),
-            (nf.STALL_LIMIT - 1, green),
-        ]
-        self.assertEqual(self.steps(*looks, merged=moved)[-1], "poll")
-        actions = self.steps(*looks, (nf.STALL_LIMIT, green), merged=moved)
-        self.assertEqual(actions[-1][1], "stop")
-        self.assertIn(
-            "nothing changed for 12 min; GitHub said: Base branch was modified", str(actions[-1][2])
-        )
-
-    def test_a_slow_call_restarts_the_stall_window(self):
-        green = look("a", check("test"))
-        moved = ["Base branch was modified"] * 3
-        looks = [
-            (0, green),
-            (10, green),
-            (20, green),
-            (30, green),
-            (nf.STALL_LIMIT, green, nf.SLOW_CALL + 1),
-        ]
-        self.assertEqual(self.steps(*looks, merged=moved)[-1], "poll")
-
-    def test_the_timeout_is_per_wait(self):
-        pending = look("a", check("test", "pending"))
-        actions = self.steps((0, pending), (nf.CI_TIMEOUT, pending))
-        self.assertEqual(actions[-1][1:], ("stop", actions[-1][2]))
-        self.assertEqual(actions[-1][2].kind, "slow-ci")
-        self.assertEqual(nf.wait_start(5000)["deadline"], 5000 + nf.CI_TIMEOUT)
-
-    def test_merged_closed_and_conflict_end_the_wait(self):
-        self.assertEqual(self.steps((0, look(state="MERGED")))[-1][:2], ("done", "merged"))
-        self.assertEqual(self.steps((0, look(state="CLOSED")))[-1][2].kind, "closed")
-        self.assertEqual(self.steps((0, look(merge_state="DIRTY")))[-1][:2], ("done", "conflict"))
-
-    def test_outside_checks_never_hold_or_fail_a_pr(self):
-        # #117: a pending Vercel status and a red Codecov check don't hold a green PR
-        green = look(
-            "a",
-            check("test", link="https://github.com/o/r/actions/runs/1/job/1"),
-            check("codecov/patch", "fail", CODECOV),
-            {
-                "__typename": "StatusContext",
-                "context": "vercel",
-                "state": "PENDING",
-                "targetUrl": "v",
-            },
-        )
-        s = nf.wait_start(0)
-        s, action = nf.wait_step(s, green, 0, 0, self.PR)
-        self.assertEqual(action, ("poll",))  # no re-run, no fix
-        self.assertEqual(s["outside"], [("codecov/patch", "fail"), ("vercel", "pending")])
-        s, action = nf.wait_step(s, green, 10, 0, self.PR)
-        self.assertEqual(action, ("merge", "a"))
-
-    def test_an_outside_check_named_in_required_checks_still_gates(self):
-        red = look("a", check("test"), check("codecov/patch", "fail", CODECOV))
-        _, action = nf.wait_step(
-            nf.wait_start(0), red, 0, 0, self.PR, nf.WaitRules(["codecov/patch"], ["codecov/patch"])
-        )
-        self.assertEqual(action[0], "rerun")
-        _, action = nf.wait_step(
-            nf.wait_start(0), red, 0, 0, self.PR, nf.WaitRules(["codecov/patch"])
-        )  # from a ruleset
-        self.assertEqual(action[0], "rerun")
-
-
 class TicketFixBudget(unittest.TestCase):
     """#145: maxFixTries per problem, and (#204) twice maxFixTries in all for a ticket."""
 
@@ -2260,7 +2114,7 @@ class ShipLimits(unittest.TestCase):
 
     def test_a_conflict_that_stays_dirty_ends_within_the_budget(self):
         n = self.night()
-        n.flow.wait = mock.Mock(return_value=("conflict", None))
+        n.flow.wait = mock.Mock(return_value=nf.ci_wait.Conflict())
         wt = Path(tempfile.mkdtemp())
         with patch_all("run", mock.Mock(return_value="")):
             _, reason = n.flow.ship(
@@ -2276,7 +2130,7 @@ class ShipLimits(unittest.TestCase):
         # #178: with maxFixTries 1, a PR conflict that needs the rebase agent gets its one try
         n = self.night(maxFixTries=1)
         del n.flow.rebase  # the real rebase(): the local git rebase conflicts, the agent fixes it
-        n.flow.wait = mock.Mock(side_effect=[("conflict", None), ("merged", None)])
+        n.flow.wait = mock.Mock(side_effect=[nf.ci_wait.Conflict(), nf.ci_wait.Merged()])
         n.runner.run_step = mock.Mock(return_value=(None, None))
         n.note = lambda *a, **k: None
         n.view.thread = mock.Mock()
@@ -2299,24 +2153,6 @@ class ShipLimits(unittest.TestCase):
         self.assertEqual(n.runner.run_step.call_count, 1)
         self.assertEqual(n.runner.run_step.call_args.args[0], nf.rebase)
         self.assertEqual(n.flow.budget(wt).attempt("rebase"), "1/1")
-
-    def test_two_tickets_refused_at_once_keep_the_right_method(self):
-        methods = nf.MergeMethods(["rebase", "squash", "merge"])
-        both = threading.Barrier(2)
-        got = []
-
-        def refused():
-            both.wait()
-            got.append(methods.refused("rebase"))
-
-        threads = [threading.Thread(target=refused) for _ in range(2)]
-        for x in threads:
-            x.start()
-        for x in threads:
-            x.join()
-        self.assertEqual(got, ["squash", "squash"])
-        self.assertEqual(methods, ["squash", "merge"])
-        self.assertIsNone(nf.MergeMethods(["merge"]).refused("merge"))
 
 
 class MachineWhileCi(unittest.TestCase):
@@ -2393,17 +2229,6 @@ class PersonDuringNight(unittest.TestCase):
         os.chdir(clone)
         return origin, clone
 
-    def test_a_foreign_head_on_the_ticket_branch_never_merges(self):
-        green = look("p", check("test"))
-        s, action = nf.wait_step(nf.wait_start(0), green, 0, 0, self.PR, nf.WaitRules(own=["a"]))
-        self.assertEqual(action[:2], ("done", "stop"))
-        self.assertEqual(action[2].kind, "changed-by-person")
-        self.assertIn("its branch has commit p, which night-flow didn't push", action[2])
-        _, action = nf.wait_step(
-            s, look("a", check("test")), 0, 0, self.PR, nf.WaitRules(own=["a"])
-        )
-        self.assertEqual(action, ("poll",))
-
     def test_a_persons_commit_on_the_ticket_branch_stops_it_before_the_push(self):
         origin, clone = self.repo()
         git("switch", "-qc", "ticket/1-x", cwd=clone)
@@ -2425,27 +2250,6 @@ class PersonDuringNight(unittest.TestCase):
         report = nf.render_report(state)
         self.assertIn(sha[:7], report)
         self.assertIn("A ticket was changed by a person during the night", report)
-
-    def test_an_issue_edited_after_its_ticket_started_stops_it_before_the_merge(self):
-        n = fix_night()
-        n.snap = {"bodies": {"1": nf.body_hash("the ticket")}}
-        n.github = mock.Mock()
-        n.github.json = mock.Mock(return_value={"body": "the ticket, edited"})
-        n.shipper.merge = mock.Mock()
-        n.view = nf.View(live=False)
-        n.sources = {}
-        green = look("a", check("test"))
-        with (
-            patch_all("pause", lambda s: None),
-            patch_all("clock", lambda: 0.0),
-        ):
-            n.github.json.side_effect = [green, green, {"body": "the ticket, edited"}]
-            result, reason = n.flow.wait(pr_ticket(self.PR, 1), own=["a"])
-        n.shipper.merge.assert_not_called()
-        self.assertEqual((result, reason.kind), ("stop", "edited"))
-        self.assertIn("the issue changed while the ticket ran", reason)
-        n.github.json = mock.Mock(return_value={"body": "the ticket"})
-        self.assertIsNone(n.shipper.issue_changed(pr_ticket(self.PR, 1)))
 
     def test_a_persons_commit_on_the_night_branch_is_noted_not_a_stop(self):
         origin, _ = self.repo()
@@ -2589,7 +2393,7 @@ def git_on_path(case, *answers):
 
 
 class NetworkDrops(GhClock):
-    """#237: a short network drop doesn't end the night: gh, git fetch and git push get a few
+    """#237: a short network drop doesn't end the night: git fetch and git push get a few
     tries; one that still fails stops only its ticket, and a night it stops resumes."""
 
     def git_answers(self, *answers):
@@ -2597,18 +2401,6 @@ class NetworkDrops(GhClock):
 
     def git_calls(self):
         return (self.dir / "git-calls").read_text().splitlines()
-
-    def test_gh_failing_twice_with_a_connection_error_then_answering_ships_the_ticket(self):
-        self.answers(
-            {"code": 1, "stderr": REFUSED},
-            {"code": 1, "stderr": REFUSED},
-            pr_view("aaa", check("test", "pass")),
-            pr_view("aaa", check("test", "pass")),
-            {},  # the merge
-            MERGED,
-        )
-        self.assertEqual(self.n.flow.wait(pr_ticket(self.PR)), ("merged", None))
-        self.assertEqual(len(self.merges()), 1)
 
     def test_a_git_push_that_fails_once_on_the_network_still_pushes(self):
         self.git_answers({"code": 128, "stderr": NO_GIT_HOST}, {})
@@ -2635,253 +2427,6 @@ class NetworkDrops(GhClock):
         self.assertIn("git fetch origin night/2026-12-07 failed", r["reason"])
         self.assertIn("Could not resolve host", r["reason"])
         self.assertEqual(len(self.git_calls()), nf.GH_TRIES)
-
-    def ship(self, *answers):
-        """Ship ticket #1 through the fake gh (its PR opens first) and a fake git."""
-        self.git_answers()
-        self.answers({"stdout": self.PR}, *answers)  # gh pr create
-        self.n.flow.rebase = mock.Mock(return_value=None)
-        ticket = nf.Ticket(1, Path("."), "ticket/1-x", None)
-        return self.n.flow.ship(ticket, "t", "b", [], lambda pr: None)
-
-    def test_a_network_drop_during_the_ci_wait_keeps_waiting_and_the_ticket_merges(self):
-        # #290: the poll outlasts its tries twice (a closed lid), then CI shows green
-        down = [DOWN] * (2 * nf.GH_TRIES)
-        green = pr_view("aaa", check("test", "pass"))
-        self.assertEqual(self.ship(*down, green, green, {}, MERGED), (self.PR, None))
-        self.assertEqual(len(self.merges()), 1)
-
-    def test_a_network_drop_on_the_merge_call_looks_again_and_finds_it_merged(self):
-        # the merge may have gone through before the drop: the next look decides
-        green = pr_view("aaa", check("test", "pass"))
-        self.assertEqual(self.ship(green, green, DOWN, MERGED), (self.PR, None))
-        self.assertEqual(len(self.merges()), 1)
-        self.assertFalse(any("merge refused" in line for line in self.logged))
-
-    def test_a_network_drop_on_the_re_run_re_runs_on_the_next_look(self):
-        link = "https://github.com/o/r/actions/runs/5/job/1"
-        red = pr_view("aaa", check("test", "fail", link))
-        green = pr_view("aaa", check("test", "pass", link + "0"))
-        down = [DOWN] * nf.GH_TRIES
-        self.answers(red, *down, red, {}, green, green, {}, MERGED)
-        self.assertEqual(self.n.flow.wait(pr_ticket(self.PR)), ("merged", None))
-        reruns = [c for c in self.calls() if c.startswith("run rerun")]
-        self.assertEqual(len(reruns), nf.GH_TRIES + 1)
-
-    def test_a_network_drop_that_outlasts_the_ci_timeout_stops_as_slow_ci(self):
-        self.answers(*[DOWN] * 100)
-        with patch_all("POLL", 600):
-            result, reason = self.n.flow.wait(pr_ticket(self.PR))
-        self.assertEqual((result, reason.kind), ("stop", "slow-ci"))
-
-
-class MergeAfterGreen(GhClock):
-    """#93: the script merges a night PR itself, only once every check on its head commit has
-    passed, by that commit's SHA."""
-
-    def test_merges_after_two_green_polls_on_the_head_sha(self):
-        self.answers(
-            pr_view("aaa", check("test", "pending"), check("lint", "pass")),
-            pr_view("aaa", check("test", "pass"), check("lint", "pass")),
-            pr_view("aaa", check("test", "pass"), check("lint", "pass")),
-            {},  # the merge
-            MERGED,
-        )
-        self.assertEqual(self.n.flow.wait(pr_ticket(self.PR)), ("merged", None))
-        calls = self.calls()
-        self.assertEqual(calls[3], f"pr merge {self.PR} --rebase --match-head-commit aaa")
-        self.assertEqual(len(self.merges()), 1)
-        self.assertTrue(all(c.startswith("pr view") for c in calls[:3]))
-
-    def test_red_never_merges(self):
-        link = "https://github.com/o/r/actions/runs/5/job/1"
-        self.answers(
-            pr_view("aaa", check("test", "fail", link), check("lint", "pass")),
-            {},  # gh run rerun 5 --failed
-            pr_view("aaa", check("test", "fail", link), check("lint", "pass")),  # not re-run yet
-            pr_view("aaa", check("test", "fail", link + "0"), check("lint", "pass")),
-        )
-        result, failed = self.n.flow.wait(pr_ticket(self.PR))
-        self.assertEqual((result, nf.names(failed)), ("red", "test"))
-        self.assertIn("run rerun 5 --failed", self.calls())
-        self.assertEqual(self.merges(), [])
-
-    def test_a_check_being_re_run_is_not_green_while_it_hasnt_shown_again(self):
-        link = "https://github.com/o/r/actions/runs/5/job/1"
-        self.answers(
-            pr_view("aaa", check("test", "fail", link), check("lint", "pass")),
-            {},  # gh run rerun
-            pr_view("aaa", check("test", "fail", link), check("lint", "pass")),
-            pr_view("aaa", check("test", "fail", link), check("lint", "pass")),
-            pr_view("aaa", check("test", "pass", link + "0"), check("lint", "pass")),
-            pr_view("aaa", check("test", "pass", link + "0"), check("lint", "pass")),
-            {},
-            MERGED,
-        )
-        self.assertEqual(self.n.flow.wait(pr_ticket(self.PR)), ("merged", None))
-        self.assertEqual(self.merges(), [f"pr merge {self.PR} --rebase --match-head-commit aaa"])
-        self.assertEqual(self.calls().index(self.merges()[0]), 6)
-
-    def test_pending_never_merges(self):
-        self.answers(*[pr_view("aaa", check("test", "pending"))] * 7)
-        with patch_all("POLL", 600):
-            result = self.n.flow.wait(pr_ticket(self.PR))
-        self.assertEqual(result[0], "stop")
-        self.assertIn("timed out after 60 min", result[1])
-        self.assertEqual(self.merges(), [])
-
-    def test_one_green_poll_is_not_enough(self):
-        self.answers(
-            pr_view("aaa", check("test", "pass")),
-            pr_view("aaa", check("test", "pending"), check("e2e", "pending")),  # a late check
-            pr_view("aaa", check("test", "pass"), check("e2e", "fail")),  # no run to re-run
-            pr_view("aaa", check("test", "pass"), check("e2e", "fail", RUN2)),
-        )
-        self.assertEqual(self.n.flow.wait(pr_ticket(self.PR))[0], "red")
-        self.assertEqual(self.merges(), [])
-
-    def test_a_new_push_changes_the_sha_and_the_wait_starts_again(self):
-        self.answers(
-            pr_view("aaa", check("test", "pass")),
-            pr_view("bbb"),  # someone pushed: no checks on the new head yet
-            pr_view("bbb", check("test", "pass")),
-            pr_view("bbb", check("test", "pass")),
-            {},
-            MERGED,
-        )
-        self.assertEqual(self.n.flow.wait(pr_ticket(self.PR)), ("merged", None))
-        self.assertEqual(self.merges(), [f"pr merge {self.PR} --rebase --match-head-commit bbb"])
-
-    def test_green_on_the_old_sha_does_not_count_for_the_new_one(self):
-        self.answers(
-            pr_view("aaa", check("test", "pass")),
-            pr_view("bbb", check("test", "pass")),
-            pr_view("ccc", check("test", "pass")),
-            pr_view("ccc", check("test", "pass")),
-            {},
-            MERGED,
-        )
-        self.assertEqual(self.n.flow.wait(pr_ticket(self.PR)), ("merged", None))
-        self.assertEqual(self.merges(), [f"pr merge {self.PR} --rebase --match-head-commit ccc"])
-
-    def test_github_refuses_a_merge_after_a_push_and_the_new_head_waits_again(self):
-        # the SHA moved between the view and the merge: --match-head-commit refuses
-        self.answers(
-            pr_view("aaa", check("test", "pass")),
-            pr_view("aaa", check("test", "pass")),
-            {"code": 1, "stderr": "Head branch was modified. Review and try the merge again."},
-            pr_view("bbb", check("test", "pending")),
-            pr_view("bbb", check("test", "pass")),
-            pr_view("bbb", check("test", "pass")),
-            {},
-            MERGED,
-        )
-        self.assertEqual(self.n.flow.wait(pr_ticket(self.PR)), ("merged", None))
-        self.assertEqual(
-            self.merges(),
-            [
-                f"pr merge {self.PR} --rebase --match-head-commit aaa",
-                f"pr merge {self.PR} --rebase --match-head-commit bbb",
-            ],
-        )
-        self.assertIn("merge refused: Head branch was modified", self.logged[0])
-
-    def test_no_checks_at_all_never_merges_in_the_wait(self):
-        self.answers(*[pr_view("aaa")] * 7)
-        with patch_all("POLL", 60):
-            self.assertEqual(self.n.flow.wait(pr_ticket(self.PR)), ("no-ci", "aaa"))
-        self.assertEqual(self.merges(), [])
-        self.assertGreaterEqual(nf.clock(), nf.NO_CI_WAIT)
-
-    def test_a_required_check_that_never_shows_is_never_green(self):
-        self.n.cfg["requiredChecks"] = ["e2e"]
-        self.n.sources["requiredChecks"] = "ruleset"
-        self.answers(*[pr_view("aaa", check("test", "pass"))] * 7)
-        with patch_all("POLL", 600):
-            result = self.n.flow.wait(pr_ticket(self.PR))
-        self.assertIn("timed out", result[1])
-        self.assertEqual(self.merges(), [])
-
-    def test_required_checks_from_a_file_narrow_the_list(self):
-        self.n.cfg["requiredChecks"] = ["test"]
-        self.n.sources["requiredChecks"] = "per-repo"
-        self.answers(
-            pr_view("aaa", check("test", "pass"), check("flaky", "fail")),
-            pr_view("aaa", check("test", "pass"), check("flaky", "fail")),
-            {},
-            MERGED,
-        )
-        self.assertEqual(self.n.flow.wait(pr_ticket(self.PR)), ("merged", None))
-        self.assertEqual(len(self.merges()), 1)
-
-    def test_rebase_not_allowed_merges_with_the_next_method(self):
-        self.n.methods = nf.merge_methods(
-            {"rebaseMergeAllowed": False, "squashMergeAllowed": True, "mergeCommitAllowed": True}
-        )
-        self.answers(pr_view("aaa", check("t")), pr_view("aaa", check("t")), {}, MERGED)
-        self.assertEqual(self.n.flow.wait(pr_ticket(self.PR)), ("merged", None))
-        self.assertEqual(self.merges(), [f"pr merge {self.PR} --squash --match-head-commit aaa"])
-
-    def test_a_merge_method_github_refuses_falls_back_and_says_so(self):
-        self.answers(
-            pr_view("aaa", check("t")),
-            pr_view("aaa", check("t")),
-            {"code": 1, "stderr": "Merge method rebase merging is not allowed on this repository"},
-            {"code": 1, "stderr": "Merge method squash merging is not allowed on this repository"},
-            {},
-            MERGED,
-        )
-        self.assertEqual(self.n.flow.wait(pr_ticket(self.PR)), ("merged", None))
-        self.assertEqual([m.split()[3] for m in self.merges()], ["--rebase", "--squash", "--merge"])
-        self.assertEqual(self.n.methods, ["merge"])
-        self.assertEqual(
-            self.logged,
-            [
-                "GitHub refused rebase merging here: night PRs merge with squash",
-                "GitHub refused squash merging here: night PRs merge with merge",
-            ],
-        )
-
-    def test_merge_methods_from_the_repo(self):
-        self.assertEqual(nf.merge_methods({}), ["rebase", "squash", "merge"])
-        self.assertEqual(
-            nf.merge_methods({"rebaseMergeAllowed": False, "squashMergeAllowed": False}),
-            ["merge"],
-        )
-
-
-class FlakyRed(GhClock):
-    """#248: a red that the one re-run turned green is no CI gap in the report; a red that
-    stayed red still is."""
-
-    LINK = "https://github.com/o/r/actions/runs/5/job/1"
-
-    def report_after_wait(self, after_rerun, ticket):
-        self.n.state = night_state({"1": {"title": "a", "pr": self.PR, **ticket}})
-        self.n.log = nf.Night.log.__get__(self.n)
-        self.n.view = mock.Mock()
-        self.answers(
-            pr_view("aaa", check("test", "fail", self.LINK), check("lint", "pass")),
-            {},  # gh run rerun 5 --failed
-            *after_rerun,
-        )
-        result = self.n.flow.wait(pr_ticket(self.PR, 1))
-        return result, gaps_of(nf.render_report(self.n.state))
-
-    def test_a_red_the_re_run_turned_green_is_no_gap(self):
-        green = pr_view("aaa", check("test", "pass", self.LINK + "0"), check("lint", "pass"))
-        result, found = self.report_after_wait([green, green, {}, MERGED], {"status": "merged"})
-        self.assertEqual(result, ("merged", None))
-        self.assertNotIn("CI went red on a PR", found)
-        self.assertIn("re-running once", (self.n.state / "night.log").read_text())
-
-    def test_a_red_that_stayed_red_is_still_a_gap(self):
-        red = pr_view("aaa", check("test", "fail", self.LINK + "0"), check("lint", "pass"))
-        reason = f"CI still red after 0 fix tries (test): {self.PR}"
-        stopped = {"status": "stopped", "reason": reason, "kind": "ci"}
-        result, found = self.report_after_wait([red], stopped)
-        self.assertEqual(result[0], "red")
-        self.assertIn(f"- #1: {reason}", found["CI went red on a PR"])
 
 
 class RepoAndHome(GhClock):
@@ -3090,7 +2635,7 @@ class BranchProtection(GhClock):
         self.assertEqual(n.cfg["requiredChecks"], ["e2e", "test"])
         self.assertEqual(n.sources["requiredChecks"], "ruleset, branch protection")
         self.assertEqual(self.logged, ["branch protection on night/2026-12-06 requires: e2e"])
-        self.assertEqual(n.flow.wait(pr_ticket(self.PR)), ("merged", None))
+        self.assertEqual(n.flow.wait(pr_ticket(self.PR)), nf.ci_wait.Merged())
         self.assertEqual(self.calls().index(self.merges()[0]), 6)
 
     def test_a_list_from_a_config_file_stays_the_owners(self):

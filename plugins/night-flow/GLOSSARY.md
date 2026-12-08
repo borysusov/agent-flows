@@ -24,6 +24,10 @@ _Avoid_: track, chain
 The order of steps a night takes, for each ticket and then for the night as a whole, with every decision between them.
 _Avoid_: pipeline, workflow
 
+**CI wait**:
+What takes a ticket's PR from open to merged, or to the reason it can't be: it looks at the PR's checks each poll, re-runs failed ones once, and merges once they pass. Its answer is merged, conflict, red or a stop.
+_Avoid_: shipping, Shipper
+
 ## Steps
 
 **Step**:
