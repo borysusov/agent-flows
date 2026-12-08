@@ -26,11 +26,16 @@ from .worktrees import (
     open_worktree,
 )
 
-__all__ = ["FixBudget", "Flow", "FlowParts", "night_runs", "ticket_runs"]
+__all__ = ["Built", "FixBudget", "Flow", "FlowParts", "night_runs", "ticket_runs"]
 
 # the parts a night's flow is given: its lines (`say`), its `view`, its ticket records
 # (`tickets`), `github`, its `folder`, its `stops`, its `agent_runs`, the `queue`, the
 # `ticket_branch`, the ticket `files`, the `cleanup`, the `opener` (NightOpen) and the `end_report`
+# what a ticket's build leaves: its agent's `answer`, why the ticket is only partly done or ""
+# (`partial`), the test writer's lines as they stand (`tests`) and the commit its last run
+# started from (`start`)
+Built = collections.namedtuple("Built", "answer partial tests start")
+
 FlowParts = collections.namedtuple(
     "FlowParts",
     "say view tickets github folder stops agent_runs queue ticket_branch files cleanup opener end_report",
@@ -171,13 +176,14 @@ class Flow:
             raise NightStop(Reason(problem.kind, f"#{n} {problem}"))
         start = head(wt)
         tests = self.acceptance_tests(ticket, cfg, setup, start)
-        answer, partial, tests, built = self.build(ticket, cfg, tests)
-        files.changed_tests(n, wt, built, tests, start)  # for the ticket review
-        problem, partial = self.review(ticket, tests, partial)
+        built = self.build(ticket, cfg, tests)
+        tests = built.tests
+        files.changed_tests(n, wt, built.start, tests, start)  # for the ticket review
+        problem, partial = self.review(ticket, tests, built.partial)
         if problem:
             raise TicketStop(problem)
-        changed = files.changed_tests(n, wt, built, tests, start)
-        body = files.pr_body(n, wt, answer["message"], changed, partial)
+        changed = files.changed_tests(n, wt, built.start, tests, start)
+        body = files.pr_body(n, wt, built.answer["message"], changed, partial)
         pr, reason = self.to_merged(ticket, f"{issue['title']} (#{n})", body, tests, on_pr)
         if reason:
             raise TicketStop(reason)
@@ -280,31 +286,35 @@ class Flow:
     def build(self, ticket, cfg, tests):
         """The build makes the tests pass, and may not touch the test writer's lines `tests`.
         When it says a test writer's test is wrong, the test writer answers once and the build
-        runs again (#373). Return (its answer, why the ticket is only partly done or "", the
-        test writer's lines as they stand, the commit its last run started from)."""
+        runs again (#373). Return what it leaves: a Built."""
         while True:
-            built = head(ticket.worktree)
+            start = head(ticket.worktree)
             answer, problem = self.agent_runs.run_step(steps.build, ticket, cfg=cfg, tests=tests)
             if problem is None:
                 break
             if problem.kind != StopKind.TEST_WRONG or not tests:  # no test writer's to answer
                 raise TicketStop(problem)
+            # a test-wrong changes nothing: what the build did first is undone
+            process.run("git", "reset", "-q", "--hard", start, cwd=ticket.worktree)
             tests = self.answer_test_wrong(ticket, cfg, tests, problem)
         partial = (answer.get("partial") or "").strip()
         if partial:
             self.tickets.note(ticket.number, partial=partial)
-        return answer, partial, tests, built
+        return Built(answer, partial, tests, start)
 
     def answer_test_wrong(self, ticket, cfg, tests, complaint):
         """An agent says a test writer's test is wrong (`complaint`, a test-wrong Reason): the
         test writer fixes or defends it, once a ticket, and its answer goes to the agents after
-        it. A second complaint stops the ticket, naming both and the answer. Return the test
-        writer's lines `tests` as they stand after its answer, guarded anew."""
+        it. A second complaint stops the ticket, naming both and the answer. The caller undoes
+        what the complaining agent did first. Return the test writer's lines `tests` as they
+        stand after its answer, guarded anew."""
         n, wt = ticket.number, ticket.worktree
-        first = self.test_answers.get(wt)
-        if first:
+        answered = self.test_answers.get(wt)  # the first complaint and its answer, as one text
+        if answered:
             raise TicketStop(
-                Reason(StopKind.TEST_WRONG, f"{complaint}, after the test writer's answer: {first}")
+                Reason(
+                    StopKind.TEST_WRONG, f"{complaint}, after the test writer's answer: {answered}"
+                )
             )
         self.say.note(f"#{n} {cut(str(complaint), 100)}; the test writer answers it once")
         before = head(wt)
@@ -313,10 +323,9 @@ class Flow:
         if problem:
             raise TicketStop(Reason(problem.kind, f"{complaint}; then {problem}"))
         said = "fixed its test" if answer["status"] == "done" else "says its test is right"
-        self.test_answers[wt] = f"{complaint}; the test writer {said}: {answer['message']}"
-        (wt / handoff("test-answer")).write_text(
-            f"{complaint}\n\nThe test writer {said}: {answer['message']}\n"
-        )
+        reply = f"the test writer {said}: {answer['message']}"
+        self.test_answers[wt] = f"{complaint}; {reply}"
+        (wt / handoff("test-answer")).write_text(f"{complaint}\n\n{reply[0].upper()}{reply[1:]}\n")
         files, tests = guard_read(lambda: (changed_files(wt, before), after_fix(wt, before, tests)))
         files = list(dict.fromkeys(self.tickets.get(n).get("tests", []) + files))
         return self.guard(n, wt, files, tests)

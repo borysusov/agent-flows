@@ -10,6 +10,7 @@ from .core import STATUS_SCHEMA, TEST_WRONG
 from .kinds import StopKind
 from .protected_lines import WORKFLOWS, broken, changed_files, edited_tests, held
 from .stops import Reason
+from .text import cut
 from .worktrees import head
 
 # what every step runs on: the ticket's `number` ("night" for the night's steps), its
@@ -117,6 +118,17 @@ def shared_problem(step, answer, changed):
         return Reason(StopKind.TEST_WRONG, f"the {step.name} says a test is wrong: {message}")
     if status not in step.done:
         return Reason(step.stops_as, f"the {step.name} says {status}: {message}")
+    return None
+
+
+def uncommitted(ticket, name):
+    """A no-change Reason, naming the step's agent `name`, when it left a change to a tracked
+    file uncommitted in the ticket's worktree: a fact its verify checks. Else None."""
+    left = process.run("git", "status", "--porcelain", "--untracked-files=no", cwd=ticket.worktree)
+    if left:
+        return Reason(
+            StopKind.NO_CHANGE, f"the {name} left changes it didn't commit: {cut(left, 200)}"
+        )
     return None
 
 

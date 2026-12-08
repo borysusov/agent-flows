@@ -1,13 +1,11 @@
 """The test writer step: commit failing acceptance tests for one ticket, before any code."""
 
-from .. import process
-from ..agent_step import Step, made_commits
+from ..agent_step import Step, made_commits, uncommitted
 from ..brief import Brief
 from ..core import STATUS_SCHEMA, TEST_WRONG
 from ..kinds import StopKind
 from ..protected_lines import changed_files, is_test
 from ..stops import Reason
-from ..text import cut
 
 NO_TESTS = "no-tests"  # the test writer found no criterion a test can check
 
@@ -42,7 +40,7 @@ def verify(ticket, before, answer):
     believed: the script runs no test writer for a ticket whose every criterion is checked by
     hand, so one runs only when a criterion isn't (#321)."""
     wt = ticket.worktree
-    problem = uncommitted(ticket)
+    problem = uncommitted(ticket, STEP.name)
     if problem:
         return problem
     files = changed_files(wt, before)
@@ -55,17 +53,6 @@ def verify(ticket, before, answer):
         return Reason(
             StopKind.TESTS_CHANGED,
             f"the {STEP.name} committed files that aren't tests: {', '.join(others)}",
-        )
-    return None
-
-
-def uncommitted(ticket):
-    """A no-change Reason when the test writer left a change to a tracked file uncommitted in
-    the ticket's worktree, else None."""
-    left = process.run("git", "status", "--porcelain", "--untracked-files=no", cwd=ticket.worktree)
-    if left:
-        return Reason(
-            StopKind.NO_CHANGE, f"the {STEP.name} left changes it didn't commit: {cut(left, 200)}"
         )
     return None
 

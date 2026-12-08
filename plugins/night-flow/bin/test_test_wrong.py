@@ -164,6 +164,24 @@ class TestWrongRetry(unittest.TestCase):
             n.tickets.data["1"]["reason"],
         )
 
+    def test_what_the_build_did_before_its_test_wrong_is_undone(self):
+        # it should change nothing: its commits and edits would blame the test writer
+        def half_then_complains(wt):
+            commit(wt, {"sum.js": "half\n"}, "half (#1)")
+            (wt / FILE).write_text("edited\n")
+            return self.complains(wt)
+
+        n = self.night(
+            {
+                "tests": [self.writes(WRONG), self.writes(RIGHT)],
+                "build": [half_then_complains, self.builds],
+            }
+        )
+        record = n.tickets.data["1"]
+        self.assertNotEqual(record.get("status"), "stopped", record)
+        log = git("log", "--format=%s", cwd=n.folder.worktree(1)).splitlines()
+        self.assertNotIn("half (#1)", log)
+
     def test_a_fix_with_no_commit_stops_the_ticket(self):
         def claims(wt):
             return {"status": "done", "message": "fixed"}

@@ -1,13 +1,12 @@
 """The test answer step: the test writer fixes or defends its tests after an agent says one is
 wrong (#373)."""
 
-from ..agent_step import Step, made_commits
+from ..agent_step import Step, made_commits, uncommitted
 from ..brief import Brief
 from ..core import STATUS_SCHEMA, handoff
 from ..kinds import StopKind
 from ..protected_lines import changed_files, is_test
 from ..stops import Reason
-from . import test_writer
 
 TEST_RIGHT = "test-right"  # the test writer says its test is right, and why
 
@@ -45,7 +44,7 @@ def verify(ticket, before, answer):
     """The facts behind its answer, where HEAD was at `before`: done means it committed a fix
     that changes tests only; TEST_RIGHT that it committed nothing. Either way it leaves no
     change to a tracked file uncommitted."""
-    problem = test_writer.uncommitted(ticket)
+    problem = uncommitted(ticket, STEP.name)
     if problem:
         return problem
     files = changed_files(ticket.worktree, before)
