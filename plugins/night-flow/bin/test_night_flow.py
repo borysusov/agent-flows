@@ -1868,7 +1868,9 @@ class FreshRepo(RepoAndHome):
             {"stdout": self.PR},  # gh pr create
             pr_view("abc", check("test", "pending")),
             pr_view("abc", check("test", "pass")),
+            {},  # no workflow run still going (#362)
             pr_view("abc", check("test", "pass")),
+            {},
             {},  # the merge
             MERGED,
         )
@@ -2003,7 +2005,9 @@ class BranchProtection(GhClock):
             pr_view("aaa", check("test", "pass")),
             pr_view("aaa", check("test", "pass"), check("e2e", "pending")),
             pr_view("aaa", check("test", "pass"), check("e2e", "pass")),
+            {},  # no workflow run still going (#362)
             pr_view("aaa", check("test", "pass"), check("e2e", "pass")),
+            {},
             {},  # the merge
             MERGED,
         )
@@ -2012,7 +2016,7 @@ class BranchProtection(GhClock):
         self.assertEqual(n.of.sources["requiredChecks"], "ruleset, branch protection")
         self.assertEqual(self.logged, ["branch protection on night/2026-12-06 requires: e2e"])
         self.assertEqual(n.flow.wait(pr_ticket(self.PR)), nf.ci_wait.Merged())
-        self.assertEqual(self.calls().index(self.merges()[0]), 6)
+        self.assertEqual(self.calls().index(self.merges()[0]), 8)
 
     def test_a_list_from_a_config_file_stays_the_owners(self):
         n = self.night(requiredChecks=["test"], sources=self.sources("per-repo"))
