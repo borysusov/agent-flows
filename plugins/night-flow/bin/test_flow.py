@@ -1109,7 +1109,7 @@ class FastChecksOnly(unittest.TestCase):
                 nf.Ticket(1, wt, "ticket/1-x", None),
                 [{"name": "e2e", "link": "x/runs/5/job/1"}],
                 {},
-                "1/2",
+                nf.FixBudget(2, 4),
             )
         rebased = iter([1, 0, 0])  # the rebase conflicts, the abort, then HEAD is on the base
 
@@ -1592,7 +1592,10 @@ class TestsChangedKind(unittest.TestCase):
         red = [{"name": "test", "link": "x/runs/5/job/1"}]
         (self.wt / ".night-flow").mkdir(exist_ok=True)  # the CI log goes there
         reason, _ = n.flow.fix_ci(
-            nf.Ticket(1, self.wt, "ticket/1-x", None), red, {self.TEST: [["new"]]}, "1/2"
+            nf.Ticket(1, self.wt, "ticket/1-x", None),
+            red,
+            {self.TEST: [["new"]]},
+            nf.FixBudget(2, 4),
         )
         self.assertTrue(reason.startswith("CI red (test); the fix agent changed"))  # as before
         gaps = gaps_of(stopped_on(reason))
@@ -1615,7 +1618,10 @@ class TestsChangedKind(unittest.TestCase):
         red = [{"name": "test", "link": "x/runs/5/job/1"}]
         (self.wt / ".night-flow").mkdir(exist_ok=True)  # the CI log goes there
         reason, _ = n.flow.fix_ci(
-            nf.Ticket(1, self.wt, "ticket/1-x", None), red, {self.TEST: [["new"]]}, "1/2"
+            nf.Ticket(1, self.wt, "ticket/1-x", None),
+            red,
+            {self.TEST: [["new"]]},
+            nf.FixBudget(2, 4),
         )
         self.assertIn(
             "the fix agent changed existing tests or CI workflows: test/other.test.js", reason

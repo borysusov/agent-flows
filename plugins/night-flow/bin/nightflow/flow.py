@@ -54,8 +54,9 @@ def night_runs(tries):
 def ticket_runs(tries):
     """The most agent runs one ticket takes with maxFixTries `tries`, and what they are: its
     test writer, build and review, and on a test-wrong the test writer's one answer and a
-    second build (#373; after a CI fix's test-wrong, no second build runs: #359); with fix tries, one review fix and its re-review, then the FixBudget's CI fix
-    and rebase runs, twice `tries` in all (#295)."""
+    second build (#373; after a CI fix's test-wrong, no second build runs: #359); with fix
+    tries, one review fix and its re-review, then the FixBudget's CI fix and rebase runs,
+    twice `tries` in all (#295)."""
     runs = [
         "test writer",
         "build",
@@ -96,6 +97,11 @@ class FixBudget:
         self.agents += agent
         return None
 
+    def give_back(self, problem):
+        """Give back the try just taken for `problem`: its agent changed nothing, so the
+        problem is still untried. Its run still counts against the total."""
+        self.used[problem] -= 1
+
     def attempt(self, problem):
         """The try just taken, for the board: "1/2"."""
         return f"{self.used[problem]}/{self.per}"
@@ -116,7 +122,7 @@ class Flow:
         self.of = of  # the night's settings: a NightOf
         self.no_ci_wait = NO_CI_WAIT  # seconds a PR with no check waits before it stops (#262)
         self.budgets = {}  # worktree -> its FixBudget
-        self.cfgs = {}  # worktree -> its ticket's settings, for a test writer's answer after CI
+        self.cfgs = {}  # worktree -> its ticket's settings, for the test writer's answer to CI
         # worktree -> the first test-wrong and the test writer's answer to it: one per ticket
         self.test_answers = {}
 
@@ -296,21 +302,21 @@ class Flow:
                 break
             if problem.kind != StopKind.TEST_WRONG or not tests:  # no test writer's to answer
                 raise TicketStop(problem)
-            # a test-wrong changes nothing: what the build did first is undone
-            process.run("git", "reset", "-q", "--hard", start, cwd=ticket.worktree)
-            tests = self.answer_test_wrong(ticket, cfg, tests, problem)
+            tests = self.answer_test_wrong(ticket, cfg, tests, problem, start)
         partial = (answer.get("partial") or "").strip()
         if partial:
             self.tickets.note(ticket.number, partial=partial)
         return Built(answer, partial, tests, start)
 
-    def answer_test_wrong(self, ticket, cfg, tests, complaint):
-        """An agent says a test writer's test is wrong (`complaint`, a test-wrong Reason): the
-        test writer fixes or defends it, once a ticket, and its answer goes to the agents after
-        it. A second complaint stops the ticket, naming both and the answer. The caller undoes
-        what the complaining agent did first. Return the test writer's lines `tests` as they
-        stand after its answer, guarded anew."""
+    def answer_test_wrong(self, ticket, cfg, tests, complaint, start):
+        """An agent that started at commit `start` says a test writer's test is wrong
+        (`complaint`, a test-wrong Reason): a test-wrong changes nothing, so what the agent did
+        is undone; then the test writer fixes or defends the test, once a ticket, and its answer
+        goes to the agents after it. A second complaint stops the ticket, naming both and the
+        answer. Return the test writer's lines `tests` as they stand after its answer, guarded
+        anew."""
         n, wt = ticket.number, ticket.worktree
+        process.run("git", "reset", "-q", "--hard", start, cwd=wt)
         answered = self.test_answers.get(wt)  # the first complaint and its answer, as one text
         if answered:
             raise TicketStop(
@@ -535,7 +541,7 @@ class Flow:
                 return Reason(
                     StopKind.CI, f"CI still red {why} ({names(result.failed)}): {ticket.pr}"
                 ), tests
-            return self.fix_ci(ticket, result.failed, tests, budget.attempt("ci"))
+            return self.fix_ci(ticket, result.failed, tests, budget)
         # a conflict: each rebase for one is a rebase try, and the next look waits a poll
         self.say.note(
             f"#{ticket.number} PR conflicts with {self.of.base}, rebasing", kind=StopKind.REBASE
@@ -574,12 +580,13 @@ class Flow:
             conflicts = self.ticket_branch.rebase_onto_night(ticket)
         return None
 
-    def fix_ci(self, ticket, failed, tests, attempt):
-        """CI is red (after a re-run, if it had one): one CI fix on `ticket`'s branch. When it says a test
-        writer's test is wrong, its work is undone and the test writer answers, once a ticket
-        (#359). Return (a reason to stop the ticket, or None when there is a commit to push; the
-        test writer's lines `tests` as they stand then)."""
-        wt = ticket.worktree
+    def fix_ci(self, ticket, failed, tests, budget):
+        """CI is red (after a re-run, if it had one): one CI fix on `ticket`'s branch, on the
+        ci try just taken from its `budget`. When it says a test writer's test is wrong, the
+        test writer answers, once a ticket, and the try is given back (#359). Return (a reason
+        to stop the ticket, or None when there is a commit to push; the test writer's lines
+        `tests` as they stand then)."""
+        wt, attempt = ticket.worktree, budget.attempt("ci")
         start = head(wt)
         log = self.ticket_branch.failed_logs(failed)
         what = f"CI red ({names(failed)})"
@@ -593,8 +600,8 @@ class Flow:
             return None, tests
         # the night fix has no test writer of its own to answer
         if problem.kind == StopKind.TEST_WRONG and tests and isinstance(ticket.number, int):
-            process.run("git", "reset", "-q", "--hard", start, cwd=wt)
-            return None, self.answer_test_wrong(ticket, self.cfgs.get(wt), tests, problem)
+            budget.give_back("ci")
+            return None, self.answer_test_wrong(ticket, self.cfgs[wt], tests, problem, start)
         return Reason(problem.kind, f"{what}; {problem}"), tests
 
     def wait(self, ticket, settle=False, own=None):
