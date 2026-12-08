@@ -32,6 +32,23 @@ class ReviewFixVerify(unittest.TestCase):
     def test_no_commit_is_no_problem_either_the_second_review_decides(self):
         self.assertIsNone(review_fix.verify(self.ticket, self.before, DONE))
 
+    def test_a_changed_existing_test_or_workflow_is_tests_changed(self):
+        commit(self.wt, {TEST: OLD_TEST.replace("500", "5000")}, "fix")
+        commit(self.wt, {".github/workflows/ci.yml": "on: push\n"}, "fix")
+        problem = review_fix.verify(self.ticket, self.before, DONE)
+        self.assertEqual(
+            (problem.kind, str(problem)),
+            (
+                "tests-changed",
+                f"the fix agent changed existing tests or CI workflows: {TEST}, "
+                ".github/workflows/ci.yml",
+            ),
+        )
+
+    def test_a_new_test_file_is_no_problem(self):
+        commit(self.wt, {"app.js": "x = 2\n", "test/more.test.js": NEW_TEST}, "fix")
+        self.assertIsNone(review_fix.verify(self.ticket, self.before, DONE))
+
     def test_its_brief_names_the_findings_and_the_pr_body(self):
         brief = review_fix.brief(self.ticket)
         self.assertEqual((brief.skill, brief.handoffs), ("review-fix", {}))

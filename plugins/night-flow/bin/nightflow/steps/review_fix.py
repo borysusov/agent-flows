@@ -1,6 +1,6 @@
 """The review fix step: fix the ticket review's findings on one ticket's branch."""
 
-from ..agent_step import Brief, untouched
+from ..agent_step import Brief, keeps_tests, untouched
 from ..core import STATUS_SCHEMA, handoff
 
 RUN = "fix"  # names its run: its run file, its board line, its model
@@ -25,7 +25,6 @@ def brief(ticket):
     )
 
 
-def verify(ticket, before, answer):
-    """The facts behind the fix agent's answer: none to check. It may commit nothing when it
-    finds no finding right; a second review of the findings decides."""
-    return None
+# the facts behind its answer: its commits change no existing test and no CI workflow. It may
+# commit nothing when it finds no finding right; a second review of the findings decides
+verify = keeps_tests(NAME)

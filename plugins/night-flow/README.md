@@ -79,10 +79,11 @@ The rest of the night goes on. A stopped ticket gets a comment (its reason, and 
 - the agent answers `blocked` or asks a question;
 - an agent answers `test-wrong`: an acceptance test contradicts the ticket. It names both and changes nothing; the report lists it on its own;
 - the test writer leaves changes it didn't commit, or the ticket review commits (a file its test run rewrote, such as a snapshot, is undone instead);
-- the test writer answers `no-tests` (nothing to test) but a criterion isn't marked by hand. When each one says "by hand" or "manual", the implementer builds the ticket without tests and the report says so;
+- the test writer commits a file that isn't a test, or answers `no-tests` (nothing to test) but committed, or a criterion isn't marked by hand. When the ticket marks each one "by hand" or "manual", the script skips the test writer, the implementer builds the ticket without tests and the report says so;
 - a check still fails after `maxFixTries`;
 - the ticket review's findings survive one fix try;
 - an agent changed or removed a line the test writer wrote. A test moved unchanged to another file is fine. Other lines, in the same test files too, the implementer may change (say the ticket tightens an existing check); the PR and the report list each existing test it changed;
+- a CI fix, review fix or night fix changed or deleted an existing test file, or touched `.github/workflows/` (a new test file is fine);
 - the issue was edited after the night started (checked when the ticket starts, and again before its PR merges);
 - its branch has a commit night-flow didn't push (a person's), checked before each push and before the merge;
 - an agent run hit `maxBudgetUsd`;

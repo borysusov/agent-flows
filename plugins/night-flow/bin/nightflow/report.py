@@ -26,7 +26,8 @@ def ticket_notes(v):
     if v.get("status") == "merged" and v.get("partial"):
         notes.append(f"issue still open: {v['partial']}")
     if v.get("noTests"):
-        notes.append("no automated tests: criteria are by hand")
+        skipped = "; the test writer was skipped" if v.get("testWriterSkipped") else ""
+        notes.append(f"no automated tests: criteria are by hand{skipped}")
     if v.get("status") == "stopped":
         notes.append(f"{v['reason']}{next_step(v)}")
     if v.get("outsideChecks"):

@@ -36,6 +36,31 @@ class CiFixVerify(unittest.TestCase):
             (problem.kind, str(problem)), ("ci", "the fix agent said done but made no commits")
         )
 
+    def test_a_skipped_existing_test_is_tests_changed(self):
+        # gap: a fix that skips another test merges once CI is green
+        commit(self.wt, {TEST: OLD_TEST.replace("it(", "it.skip(")}, "fix: CI")
+        problem = ci_fix.verify(self.ticket, self.before, DONE)
+        self.assertEqual(
+            (problem.kind, str(problem)),
+            ("tests-changed", f"the fix agent changed existing tests or CI workflows: {TEST}"),
+        )
+
+    def test_a_deleted_test_and_a_changed_workflow_are_tests_changed(self):
+        commit(self.wt, {".github/workflows/ci.yml": "on: push\n"}, "fix: CI")
+        git("rm", "-q", TEST, cwd=self.wt)
+        git("commit", "-qm", "fix: drop the flaky test", cwd=self.wt)
+        problem = ci_fix.verify(self.ticket, self.before, DONE)
+        self.assertEqual(problem.kind, "tests-changed")
+        self.assertEqual(
+            str(problem),
+            f"the fix agent changed existing tests or CI workflows: {TEST}, "
+            ".github/workflows/ci.yml",
+        )
+
+    def test_a_new_test_file_is_no_problem(self):
+        commit(self.wt, {"app.js": "x = 2\n", "test/more.test.js": NEW_TEST}, "fix: CI")
+        self.assertIsNone(ci_fix.verify(self.ticket, self.before, DONE))
+
     def test_its_brief_names_the_red_checks_and_hands_over_their_logs(self):
         brief = ci_fix.brief(self.ticket, checks="unit, lint", log="FAIL sums\n")
         self.assertEqual(brief.skill, "ci-fix")

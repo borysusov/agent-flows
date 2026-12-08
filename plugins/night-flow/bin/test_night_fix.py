@@ -39,6 +39,23 @@ class NightFixVerify(unittest.TestCase):
             ("question", "the fix agent said done but made no commits"),
         )
 
+    def test_a_changed_existing_test_or_workflow_is_tests_changed(self):
+        commit(self.wt, {TEST: OLD_TEST.replace("500", "5000")}, "fix")
+        commit(self.wt, {".github/workflows/ci.yml": "on: push\n"}, "fix")
+        problem = night_fix.verify(self.ticket, self.before, DONE)
+        self.assertEqual(
+            (problem.kind, str(problem)),
+            (
+                "tests-changed",
+                f"the fix agent changed existing tests or CI workflows: {TEST}, "
+                ".github/workflows/ci.yml",
+            ),
+        )
+
+    def test_a_new_test_file_is_no_problem(self):
+        commit(self.wt, {"app.js": "x = 2\n", "test/more.test.js": NEW_TEST}, "fix")
+        self.assertIsNone(night_fix.verify(self.ticket, self.before, DONE))
+
     def test_its_brief_runs_the_fix_skill_on_the_numbered_findings(self):
         brief = night_fix.brief(
             self.ticket, date="2026-12-05", base="night/2026-12-05", findings=FINDINGS
