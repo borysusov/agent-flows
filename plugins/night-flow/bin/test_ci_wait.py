@@ -375,8 +375,9 @@ class WaitTable(Wait):
 
     def test_an_outside_check_named_in_required_checks_still_gates(self):
         red = view("aaa", check("test"), check("codecov/patch", "fail", CODECOV))
-        self.wait([red, MERGED], required=["codecov/patch"])
-        self.assertEqual(self.told.notes[0][0], f"{PR} CI red (codecov/patch), re-running once")
+        result = self.wait([red, MERGED], required=["codecov/patch"])
+        self.assertIsInstance(result, ci_wait.Red)  # no run to re-run: red at once (#383)
+        self.assertEqual(nf.names(result.failed), "codecov/patch")
 
     def test_the_board_says_ci_running_then_green(self):
         pending = view("aaa", check("test", "pending"))
@@ -493,6 +494,98 @@ class RunsStillGoing(Wait):
         result = self.wait([GREEN, GREEN, MERGED], answers={RUNS: runs()})
         self.assertEqual(result, ci_wait.Merged())
         self.assertEqual(len(self.merges()), 1)
+
+
+def status(name, state="FAILURE", link=""):
+    """A statusCheckRollup entry for a commit status (not an Actions check run)."""
+    return {"__typename": "StatusContext", "context": name, "state": state, "targetUrl": link}
+
+
+class RedWithoutRun(Wait):
+    """#383: a red check with no Actions run to re-run (a commit status, another app's check)
+    is red at once, so the CI fix runs, and never waits out the CI timeout."""
+
+    def test_a_red_commit_status_is_red_at_once(self):
+        result = self.wait(
+            [view("aaa", status("deploy/preview", link="https://ci.example/7"), check("test"))],
+            required=["deploy/preview"],
+        )
+        self.assertIsInstance(result, ci_wait.Red)
+        self.assertEqual(nf.names(result.failed), "deploy/preview")
+        self.assertEqual(self.github.sent("run rerun"), [])
+        self.assertEqual(self.told.notes, [])  # no "re-running once"
+
+    def test_a_red_check_with_no_link_is_red_at_once_and_hides_no_other(self):
+        # a status with no link once hid every other link-less status as re-run
+        result = self.wait(
+            [view("aaa", status("lint"), status("deploy", "PENDING"), check("test"))],
+            required=["lint", "deploy"],
+        )
+        self.assertIsInstance(result, ci_wait.Red)
+        self.assertEqual(nf.names(result.failed), "lint")
+
+    def test_a_red_actions_check_beside_a_red_status_is_not_re_run(self):
+        # the status stays red whatever a re-run does: the CI fix sees both at once
+        result = self.wait(
+            [view("aaa", check("test", "fail", RUN), status("deploy"))], required=["deploy"]
+        )
+        self.assertEqual(nf.names(result.failed), "test, deploy")
+        self.assertEqual(self.github.sent("run rerun"), [])
+
+
+def run(run_id, status):
+    """One workflow run in the run list for the head commit."""
+    return {"id": run_id, "name": f"ci {run_id}", "status": status}
+
+
+class RedWhileRunGoes(Wait):
+    """#380: a red check is re-run only once its workflow run has finished, and a re-run
+    GitHub refuses is red, so at worst that ticket stops, never the night."""
+
+    def test_a_refused_re_run_is_red(self):
+        refusal = RuntimeError("gh run rerun 5 --failed failed: run 5 cannot be rerun")
+        red = view("aaa", check("test", "fail", RUN))
+        result = self.wait([red, MERGED], answers={"run rerun": refusal})
+        self.assertIsInstance(result, ci_wait.Red)
+        self.assertEqual(nf.names(result.failed), "test")
+        self.assertIn("run 5 cannot be rerun", self.told.logs[-1])
+        self.assertEqual(self.told.notes, [])  # no "re-running once"
+
+    def test_a_red_check_is_re_run_once_its_run_has_finished(self):
+        red = view("aaa", check("lint", "fail", RUN), check("test", "pending", RUN))
+        green = view("aaa", check("lint", "pass", RUN + "0"), check("test", "pass", RUN))
+        going = {"workflow_runs": [run(5, "in_progress"), run(6, "completed")]}
+        done = {"workflow_runs": [run(5, "completed"), run(6, "completed")]}
+        result = self.wait([red, red, green, green, MERGED], answers={RUNS: in_turn(going, done)})
+        self.assertEqual(result, ci_wait.Merged())
+        self.assertEqual(self.github.sent("run rerun"), [("run", "rerun", "5", "--failed")])
+        # the re-run waited a look: the run list, then the re-run, on look 2
+        looks = [i for i, c in enumerate(self.github.calls) if c[:2] == ("pr", "view")]
+        self.assertGreater(self.github.calls.index(("run", "rerun", "5", "--failed")), looks[1])
+        self.assertEqual(
+            self.told.board[0], "waiting for CI on PR 7 (lint red, its run still going)"
+        )
+        self.assertEqual(self.told.notes, [(f"{PR} CI red (lint), re-running once", False, None)])
+
+    def test_another_run_still_going_does_not_hold_the_re_run(self):
+        red = view("aaa", check("lint", "fail", RUN))
+        going = {"workflow_runs": [run(5, "completed"), run(6, "in_progress")]}
+        self.wait([red, MERGED], answers={RUNS: going})
+        self.assertEqual(self.github.sent("run rerun"), [("run", "rerun", "5", "--failed")])
+        self.assertEqual(len(self.github.sent("pr view")), 2)  # re-run on the first look
+
+    def test_a_run_list_that_cant_be_read_still_tries_the_re_run(self):
+        unreadable = RuntimeError("gh api failed: HTTP 403: Resource not accessible")
+        red = view("aaa", check("lint", "fail", RUN))
+        self.wait([red, MERGED], answers={RUNS: unreadable})
+        self.assertEqual(self.github.sent("run rerun"), [("run", "rerun", "5", "--failed")])
+        self.assertIn("can't read the workflow runs, re-running", self.told.logs[0])
+
+    def test_a_network_drop_on_the_run_list_re_runs_on_the_next_look(self):
+        red = view("aaa", check("lint", "fail", RUN))
+        self.wait([red, red, MERGED], answers={RUNS: in_turn(DOWN, None)})
+        self.assertIn("waiting for GitHub", self.told.logs[0])
+        self.assertEqual(self.github.sent("run rerun"), [("run", "rerun", "5", "--failed")])
 
 
 class StuckPr(Wait):

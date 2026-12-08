@@ -53,7 +53,7 @@ class Conflict:
 
 @dataclasses.dataclass(frozen=True)
 class Red:
-    """The gating checks still failed after one re-run."""
+    """The gating checks still failed: after one re-run, or with none to re-run or taken."""
 
     failed: list  # those checks
 
@@ -141,6 +141,8 @@ class CiWait:
         )
         now = self.clock.now()
         after, action = decide(watch, v, now, now - asked, gates)
+        if isinstance(action, Rerun) and self.run_going(pr.url, after.sha, action.failed):
+            after, action = decide(watch, v, now, now - asked, gates, running=True)
         held = after.counted_green and self.still_running(pr.url, after.sha)
         if held:  # the run list is asked only of a green look
             after, action = decide(watch, v, now, now - asked, gates, running=True)
@@ -149,8 +151,7 @@ class CiWait:
         if after.outside != watch.outside:  # outside checks: in the report
             self.tell.outside([f"{c} ({b})" for c, b in after.outside])
         if isinstance(action, Rerun):
-            self.rerun(pr.url, action.failed)
-            return after, None
+            return after, None if self.rerun(pr.url, action.failed) else Red(action.failed)
         if isinstance(action, MergeNow):
             return self.merge(after, pr, gates.methods, action.sha)
         if isinstance(action, NoCi):
@@ -171,14 +172,36 @@ class CiWait:
                 f"{url}: can't read the workflow runs, not green yet ({clip(str(e), 120)})"
             )
             return "can't read the workflow runs"
-        return f"still running: {', '.join(going)}" if going else None
+        return f"still running: {', '.join(r['name'] for r in going)}" if going else None
+
+    def run_going(self, url, sha, failed):
+        """Whether a run of the `failed` checks on head commit `sha` hasn't finished: GitHub
+        refuses to re-run it until then (#380). A run list that can't be read is no answer,
+        so the re-run is tried. A NetworkError throws: the look didn't happen."""
+        try:
+            going = runs_going(pr_repo(url), sha, self.github)
+        except NetworkError:
+            raise
+        except (RuntimeError, ValueError) as e:  # gh failed, or its answer isn't JSON
+            self.tell.log(f"{url}: can't read the workflow runs, re-running ({clip(str(e), 120)})")
+            return False
+        return bool({str(r["id"]) for r in going} & set(run_ids(failed)))
 
     def rerun(self, url, failed):
-        """Re-run the `failed` checks' runs once."""
+        """Re-run the `failed` checks' runs once. Return whether GitHub took it: a re-run it
+        refuses is logged and is no re-run, so the checks are red (#380). A NetworkError
+        throws: the look didn't happen."""
         for run_id in run_ids(failed):
-            self.github.gh("run", "rerun", run_id, "--failed")
+            try:
+                self.github.gh("run", "rerun", run_id, "--failed")
+            except NetworkError:
+                raise
+            except RuntimeError as e:
+                self.tell.log(f"{url}: GitHub refused the CI re-run ({clip(str(e), 120)})")
+                return False
         # no gap yet: a red the re-run turns green was a flaky test (#248)
         self.tell.note(f"{url} CI red ({names(failed)}), re-running once")
+        return True
 
     def no_ci(self, pr, no_ci_wait):
         """No check showed on the head commit within `no_ci_wait`, and none is required: night-flow
@@ -262,8 +285,9 @@ class CiWait:
 # -- the decision table: one look, no side effect ------------------------------------
 def decide(watch, v, now, took, gates, running=False):
     """One look at the PR (`v`, `gh pr view` at `now`, which took `took` seconds), decided
-    by `gates`; `running`: a workflow run for the head commit hasn't finished, so the look
-    is not green. Return (the watch after it, the action): a result, Rerun, MergeNow, NoCi,
+    by `gates`; `running`: a workflow run the look depends on hasn't finished: on a green look
+    any run for the head commit, so it is not green; on a red one a failed check's run, so it
+    isn't re-run yet. Return (the watch after it, the action): a result, Rerun, MergeNow, NoCi,
     or None to look again."""
     s = watch.copy()
     s.counted_green = False
@@ -281,7 +305,7 @@ def decide(watch, v, now, took, gates, running=False):
     gate = gating(s, v, gates)
     failed = [c for c in gate if c["bucket"] in ("fail", "cancel")]
     if failed:
-        return s, red(s, failed)
+        return s, red(s, failed, running)
     return s, not_red(s, v, now, gate, gates, running)
 
 
@@ -312,10 +336,16 @@ def gating(s, v, gates):
     return gate
 
 
-def red(s, failed):
-    """Failed checks: re-run them once, and red after that."""
-    if s.rerun:
+def red(s, failed, running=False):
+    """Failed checks: re-run them once their runs have finished (not `running`: #380), and
+    red after that. One with no Actions run to re-run (a commit status, another app's check)
+    is red at once: no re-run would change it (#383)."""
+    if s.rerun or any(not run_ids([c]) for c in failed):
         return Red(failed)
+    if running:
+        s.greens = 0
+        s.doing = f"{WAITING_FOR_CI} {pr_number(s.url)} ({names(failed)} red, its run still going)"
+        return None
     s.rerun = True
     s.stale.update({c["link"]: c["name"] for c in failed})
     s.greens = 0
