@@ -272,8 +272,6 @@ class Shipper:
     def offline(self, pr, error):
         """A GitHub call in the CI wait still failed on the network after its tries: log it,
         show it on the board, and wait a poll before the next look (#290)."""
-        self.night.log(
-            f"{pr}: GitHub out of reach, waiting for CI anyway ({clip(str(error), 120)})"
-        )
+        self.night.log(f"{pr}: GitHub out of reach, waiting for GitHub ({clip(str(error), 120)})")
         self.night.view.doing(f"waiting for GitHub on PR {pr_number(pr)}")
         pause(POLL)
