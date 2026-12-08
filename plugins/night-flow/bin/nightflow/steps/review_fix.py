@@ -22,4 +22,4 @@ def verify(ticket, before, answer):
     """The facts behind its answer: its commits change no existing test and no CI workflow. It
     may commit nothing when it finds no finding right; a second review of the findings
     decides."""
-    return changed_tests(ticket, before, "fix agent")
+    return changed_tests(ticket, before, STEP.name)

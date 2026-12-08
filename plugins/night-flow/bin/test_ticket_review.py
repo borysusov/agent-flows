@@ -25,10 +25,20 @@ class TicketReviewVerify(unittest.TestCase):
         self.assertIsNone(ticket_review.verify(self.ticket, self.before, DONE))
 
     def test_a_review_whose_test_run_rewrites_a_snapshot_passes_and_is_undone(self):
-        (self.wt / "snap.txt").write_text("new\n")
-        ticket_review.STEP.tidy(self.ticket)
-        self.assertIsNone(ticket_review.verify(self.ticket, self.before, DONE))
+        def ask(ticket, prompt, kind, schema=None):
+            (ticket.worktree / "snap.txt").write_text("new\n")
+            return DONE
+
+        self.assertEqual(nf.run_step(ask, ticket_review, self.ticket), nf.Outcome(DONE, None))
         self.assertEqual((self.wt / "snap.txt").read_text(), "old\n")
+
+    def test_only_done_is_done_for_a_review_so_no_tests_stops_it_as_a_review(self):
+        no_tests = {"status": nf.test_writer.NO_TESTS, "message": "nothing to test"}
+        problem = nf.run_step(lambda *a, **k: no_tests, ticket_review, self.ticket).problem
+        self.assertEqual(
+            (problem.kind, str(problem)),
+            ("review", "the ticket review says no-tests: nothing to test"),
+        )
 
     def test_a_review_that_commits_is_a_review_problem(self):
         commit(self.wt, {"app.js": "x = 2\n"}, "review")

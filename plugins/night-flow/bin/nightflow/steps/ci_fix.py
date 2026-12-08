@@ -23,6 +23,7 @@ def brief(ticket, checks, log):
 def verify(ticket, before, answer):
     """The facts behind its answer: done means it committed a fix to push, which changes no
     existing test and no CI workflow."""
-    if not made_commits(ticket, before):
-        return Reason(StopKind.CI, "the fix agent said done but made no commits")
-    return changed_tests(ticket, before, "fix agent")
+    problem = changed_tests(ticket, before, STEP.name)
+    if problem or made_commits(ticket, before):
+        return problem
+    return Reason(STEP.stops_as, f"the {STEP.name} said done but made no commits")

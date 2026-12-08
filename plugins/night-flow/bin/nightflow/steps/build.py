@@ -27,7 +27,7 @@ def verify(ticket, before, answer):
     file. Commits that undo each other leave an empty diff: nothing for the ticket review to
     read, so the ticket stops here, before it (#322)."""
     if not made_commits(ticket, before):
-        return Reason(StopKind.NO_CHANGE, "the implementer said done but made no commits")
+        return Reason(StopKind.NO_CHANGE, f"the {STEP.name} said done but made no commits")
     if process.try_run("git", "diff", "--quiet", before, "HEAD", cwd=ticket.worktree).returncode:
         return None
-    return Reason(StopKind.NO_CHANGE, "the implementer said done but its commits change no file")
+    return Reason(StopKind.NO_CHANGE, f"the {STEP.name} said done but its commits change no file")

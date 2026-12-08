@@ -40,7 +40,7 @@ def verify(ticket, before, answer):
     dropped = [s for s in subjects(wt, f"HEAD..{before}") if s not in now]
     if dropped:
         return Reason(
-            StopKind.REBASE, f"the rebase agent dropped the branch's commits: {'; '.join(dropped)}"
+            STEP.stops_as, f"the {STEP.name} dropped the branch's commits: {'; '.join(dropped)}"
         )
     return None
 

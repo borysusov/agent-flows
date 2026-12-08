@@ -28,14 +28,13 @@ class KindGaps(unittest.TestCase):
         named = set(re.findall(r"StopKind\.(\w+)", source))
         self.assertGreater(len(named), 20)
         self.assertEqual(named - set(nf.StopKind.__members__), set())
-        self.assertEqual(re.findall(r'Reason\(\s*"[\w-]+"', source), [])
-        self.assertEqual(re.findall(r'kind="[\w-]+"', source), [])
 
     def test_a_kind_that_is_no_stop_kind_fails_at_once(self):
         with self.assertRaises(TypeError):
             nf.Reason("ci", "a plain string is no stop kind")
-        with self.assertRaises(AttributeError):
-            nf.StopKind.NO_SUCH_KIND  # noqa: B018
+        say = nf.Say(mock.Mock(), nf.NightFolder(night_state({})), threading.Lock())
+        with self.assertRaises(TypeError):
+            say.log("an event", kind="slow-ci")
 
     def test_a_stop_kind_reads_as_its_plain_name_in_logs_and_json(self):
         folder = nf.NightFolder(night_state({}))

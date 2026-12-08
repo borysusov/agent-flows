@@ -45,18 +45,18 @@ def verify(ticket, before, answer):
     left = process.run("git", "status", "--porcelain", "--untracked-files=no", cwd=wt)
     if left:
         return Reason(
-            StopKind.NO_CHANGE, f"the test writer left changes it didn't commit: {cut(left, 200)}"
+            StopKind.NO_CHANGE, f"the {STEP.name} left changes it didn't commit: {cut(left, 200)}"
         )
     files = changed_files(wt, before)
     if answer["status"] == NO_TESTS:
         return verify_no_tests(ticket, before, answer, files)
     if not made_commits(ticket, before):
-        return Reason(StopKind.NO_CHANGE, "the test writer said done but made no commits")
+        return Reason(StopKind.NO_CHANGE, f"the {STEP.name} said done but made no commits")
     others = [f for f in files if not is_test(f)]
     if others:
         return Reason(
             StopKind.TESTS_CHANGED,
-            f"the test writer committed files that aren't tests: {', '.join(others)}",
+            f"the {STEP.name} committed files that aren't tests: {', '.join(others)}",
         )
     return None
 
@@ -67,10 +67,10 @@ def verify_no_tests(ticket, before, answer, files):
     if made_commits(ticket, before):
         return Reason(
             StopKind.TESTS_CHANGED,
-            f"the test writer said {NO_TESTS} but committed: {', '.join(files) or 'empty commits'}",
+            f"the {STEP.name} said {NO_TESTS} but committed: {', '.join(files) or 'empty commits'}",
         )
     return Reason(
-        StopKind.QUESTION,
-        "test writer says blocked: it found nothing to test, but not every acceptance "
+        STEP.stops_as,
+        f"{STEP.name} says blocked: it found nothing to test, but not every acceptance "
         f"criterion is marked by hand: {answer['message']}",
     )
