@@ -3054,12 +3054,13 @@ class TicketSkillRules(unittest.TestCase):
         # #374: a night run loads the plugin only when the repo's own settings enable it
         self.assertIn("`mattpocock-skills:tdd`", self.ticket)
         self.assertIn("if your skills list has it", self.ticket)
-        for loop_word in ("red", "green", "tracer bullet"):
-            self.assertIn(loop_word, self.ticket)
+        self.assertIn("red → green", self.ticket)
+        self.assertIn("tracer bullet", self.ticket)
 
     def test_the_acceptance_tests_are_the_agreed_seams_so_it_asks_nobody(self):
         # tdd has the user confirm the seams first; at night nobody answers
         self.assertIn("the acceptance tests are the agreed seams", self.ticket)
+        self.assertIn("the loop runs over them one at a time", self.ticket)
 
 
 if __name__ == "__main__":

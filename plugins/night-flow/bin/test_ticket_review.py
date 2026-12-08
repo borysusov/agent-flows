@@ -152,13 +152,16 @@ class Skill(unittest.TestCase):
         self.assertIn("documented rules win", text)
 
     def test_it_keeps_none_of_code_review_s_questions_fetches_or_subagents(self):
+        # #374: nobody answers a night run, and it reads the ticket from its handoff file
         text = self.SKILL.read_text().lower()
         for interactive in ("ask the user", "gh issue", "subagent", "sub-agent", "setup-matt"):
             self.assertNotIn(interactive, text)
 
-    def test_a_smell_is_a_finding_only_when_it_is_plain_in_this_change(self):
-        # findings stop the ticket, so a judgement call goes in `message` only
-        self.assertIn("a possible smell goes in `message`", self.SKILL.read_text())
+    def test_a_smell_alone_goes_in_the_message_not_the_findings(self):
+        # findings stop the ticket, and a smell is a judgement call, not a broken rule
+        text = self.SKILL.read_text()
+        self.assertIn("never a finding on its own", text)
+        self.assertIn("a possible smell goes in `message`", text)
 
 
 class PartialClaim(unittest.TestCase):
