@@ -143,7 +143,7 @@ class TestGuard(unittest.TestCase):
         )
         self.assertIn(f"changed existing tests: {self.FILE}", nf.render_report(state))
 
-    def test_blank_lines_alone_guard_nothing(self):
+    def test_blocks_count_only_whole_and_in_order(self):
         self.assertTrue(nf.intact(["a", "b"], [["a"], ["b"]]))
         self.assertFalse(nf.intact(["b", "a"], [["a"], ["b"]]))  # out of order
         self.assertFalse(nf.intact(["a"], [["a", "b"]]))
