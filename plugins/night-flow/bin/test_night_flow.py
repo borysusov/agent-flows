@@ -1915,6 +1915,11 @@ class FreshRepo(RepoAndHome):
             {"stdout": "[]"},
             {"stdout": "{}"},
             {"stdout": json.dumps(CI)},
+            {"stdout": "[]"},  # main's latest CI: no completed run (#381)
+            {"stdout": "{}"},  # no commit status on main
+            {"stdout": "{}"},  # no other app's check run on main
+            {"stdout": "[]"},  # main's rulesets require no check (#298)
+            {"stdout": "{}"},  # nor does main's classic branch protection
             {"stdout": "[]"},  # the queue
             {},
             {},
