@@ -3,12 +3,26 @@
 import contextlib
 import datetime
 import json
+import typing
 
 from . import process
 from .core import LIMIT_WAITS, RATE_LIMITED, SECONDARY_WAIT
 from .kinds import StopKind
 from .process import failed, retrying
 from .stops import NightStop, Reason
+
+
+class GitHubSeam(typing.Protocol):
+    """What every GitHub adapter has, like a TypeScript interface: GitHub runs `gh`, and the
+    tests' FakeGitHub answers in memory. test_github checks both match it."""
+
+    def gh(self, *args, safe_to_repeat=True): ...
+
+    def json(self, *args): ...
+
+    def rate_limit(self): ...
+
+    def try_gh(self, *args, safe_to_repeat=True): ...
 
 
 class GitHub:
