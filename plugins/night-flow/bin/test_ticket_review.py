@@ -40,7 +40,7 @@ class TicketReviewVerify(unittest.TestCase):
         self.assertEqual(ticket_review.brief(self.ticket), nf.Brief("ticket-review", "", {}))
 
     def test_a_review_that_stops_is_a_review_problem(self):
-        def ask(n, wt, prompt, kind, schema=None, cfg=None):
+        def ask(ticket, prompt, kind, schema=None):
             self.assertEqual((kind, schema), ("ticket-review", nf.REVIEW_SCHEMA))
             return {"status": "blocked", "message": "empty diff"}
 

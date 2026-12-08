@@ -12,6 +12,7 @@ import traceback
 from pathlib import Path
 
 from .agent_processes import stop_agent
+from .agent_run import AgentRunner
 from .agent_step import follow_up_line, merged_follow_ups
 from .ci_wait import MergeMethods
 from .cleanup import Cleanup
@@ -31,7 +32,6 @@ from .flow import Flow
 from .github import GitHub, protection_checks
 from .issues import body_hash, signed
 from .kinds import GAPS
-from .night_agents import AgentRunner
 from .night_folder import NightFolder, NightLog, read_night, read_runs
 from .night_queue import Queue
 from .night_ship import Shipper
@@ -350,7 +350,7 @@ class Night:
         last = clock()
         while not done.wait(VIEW_EVERY if live else HEARTBEAT):
             with self.lock:
-                agents = list(self.runner.agents.values())
+                agents = list(self.runner.launch.agents.values())
             lines = self.view.lines(agents)
             if live:
                 self.view.draw(self.screen())
@@ -364,7 +364,7 @@ class Night:
         """What the live view shows now."""
         with self.lock:
             results = {k: dict(v) for k, v in self.results.items()}
-            running, agents = set(self.queue.running), list(self.runner.agents.values())
+            running, agents = set(self.queue.running), list(self.runner.launch.agents.values())
             stops = list(self.stops)
         settings = settings_short(self.cfg, self.sources)
         head = (self.repo, self.date, self.cap, self.cfg["model"], settings)
@@ -386,7 +386,7 @@ class Night:
         """Start no new agent and stop the running ones; return them and the tickets in flight."""
         with self.lock:
             self.stopping = True
-            agents = list(self.runner.agents.values())
+            agents = list(self.runner.launch.agents.values())
             flight = sorted(self.queue.running)
         for a in agents:
             stop_agent(a.process)

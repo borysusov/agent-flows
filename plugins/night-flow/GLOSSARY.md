@@ -58,6 +58,10 @@ _Avoid_: validate, review (a review is a step)
 What the script puts back in the worktree right after a step's agent, before any check, such as a rebase the agent left unfinished. It decides nothing.
 _Avoid_: cleanup (that is the end of the night's chores)
 
+**Agent run**:
+One `claude -p` for a step's agent, from its command line to its answer: the usage-limit waits, the one retry, the budget and credit checks, and its run file. A launch starts the process and returns what it printed and its exit code; the tests' fake launch scripts the agents' answers instead.
+_Avoid_: claude call, agent call, Runner
+
 **Handoff**:
 The files passed between the script and a step's agent: the brief going in and the answer coming back.
 _Avoid_: context, payload

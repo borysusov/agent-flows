@@ -1,8 +1,8 @@
 """The night-flow modules, lowest first; `bin/night-flow` runs nightflow.cli.main."""
 
 from .agent_processes import *  # noqa: F403
+from .agent_run import *  # noqa: F403
 from .agent_step import *  # noqa: F403
-from .agents import *  # noqa: F403
 from .ci_wait import *  # noqa: F403
 from .cleanup import *  # noqa: F403
 from .cli import *  # noqa: F403
@@ -12,7 +12,6 @@ from .github import *  # noqa: F403
 from .issues import *  # noqa: F403
 from .kinds import *  # noqa: F403
 from .night import *  # noqa: F403
-from .night_agents import *  # noqa: F403
 from .night_folder import *  # noqa: F403
 from .night_queue import *  # noqa: F403
 from .night_ship import *  # noqa: F403

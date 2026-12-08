@@ -72,7 +72,7 @@ class TestGuard(unittest.TestCase):
 
     def build(self, text):
         commit(self.wt, {self.FILE: text, "app.js": "x = 2\n"}, "build (#1)")
-        return self.n.runner.broken(self.wt, self.head, self.protected)
+        return nf.broken(self.wt, self.head, self.protected)
 
     def test_it_records_only_the_test_writers_own_lines(self):
         self.assertEqual(self.protected, {self.FILE: [NEW_TEST.splitlines()]})
@@ -101,7 +101,7 @@ class TestGuard(unittest.TestCase):
     def test_a_deleted_test_file_stops(self):
         git("rm", "-q", self.FILE, cwd=self.wt)
         git("commit", "-qm", "build (#1)", cwd=self.wt)
-        self.assertIn(self.FILE, self.n.runner.broken(self.wt, self.head, self.protected))
+        self.assertIn(self.FILE, nf.broken(self.wt, self.head, self.protected))
 
     def test_lines_already_changed_before_an_agent_run_are_not_its_doing(self):
         # e.g. a later ticket tightened an earlier one's test: the night's review fix isn't
@@ -110,7 +110,7 @@ class TestGuard(unittest.TestCase):
         self.assertTrue(changed)
         later = git("rev-parse", "HEAD", cwd=self.wt)
         commit(self.wt, {"app.js": "x = 3\n"}, "review fix 1")
-        self.assertEqual(self.n.runner.broken(self.wt, later, self.protected), "")
+        self.assertEqual(nf.broken(self.wt, later, self.protected), "")
 
     def test_the_builder_and_fix_agents_are_told_which_lines(self):
         text = nf.protected_md(self.protected)

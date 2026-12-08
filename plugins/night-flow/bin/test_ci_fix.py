@@ -102,7 +102,8 @@ class CiFixVerify(unittest.TestCase):
             self.assertNotIn(repeated, text)
 
     def run_step(self, edit=None, answer=None):
-        def ask(n, wt, prompt, kind, schema=None, cfg=None):
+        def ask(ticket, prompt, kind, schema=None):
+            wt = ticket.worktree
             self.assertEqual((kind, schema), ("fix", nf.STATUS_SCHEMA))
             self.assertTrue(prompt.startswith("/night-flow:ci-fix 1\n\nRequired CI"), prompt)
             self.assertEqual((wt / nf.handoff("ci-log")).read_text(), "FAIL sums\n")

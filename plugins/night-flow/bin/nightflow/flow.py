@@ -253,8 +253,8 @@ class Flow:
             f"{cut(findings[0], 100)}"
         )
         what = "ticket review findings"
-        self.night.view.thread.trying = what  # the board shows "fix agent running (<what>)"
-        _, reason = self.night.runner.run_step(steps.review_fix, ticket, tests=tests)
+        # the board shows "fix agent running (<what>)"
+        _, reason = self.night.runner.run_step(steps.review_fix, ticket, tests=tests, trying=what)
         if reason:
             return Reason(reason.kind, f"{what}; {reason}. The review found: {numbered(findings)}")
         still = self.reviewed(ticket)
@@ -395,9 +395,11 @@ class Flow:
             self.night.note(
                 f"#{ticket.number} rebase conflict, rebase agent try {attempt}", kind="rebase"
             )
-            self.night.view.thread.trying = f"{attempt}: conflict with {self.night.base}"
+            trying = f"{attempt}: conflict with {self.night.base}"
             facts = {"onto": onto}
-            _, problem = self.night.runner.run_step(steps.rebase, ticket, tests=tests, facts=facts)
+            _, problem = self.night.runner.run_step(
+                steps.rebase, ticket, tests=tests, facts=facts, trying=trying
+            )
             if problem:
                 return Reason(problem.kind, f"rebase conflict; {problem}")
             if self.night.shipper.on_night_branch(ticket):
@@ -409,9 +411,11 @@ class Flow:
         log = self.night.shipper.failed_logs(failed)
         what = f"CI red ({names(failed)})"
         self.night.note(f"#{ticket.number} {what}, fix try {attempt}", kind="ci")
-        self.night.view.thread.trying = f"{attempt}: {what}"  # the board: "fix agent running (...)"
+        trying = f"{attempt}: {what}"  # the board: "fix agent running (...)"
         facts = {"checks": names(failed), "log": log}
-        _, problem = self.night.runner.run_step(steps.ci_fix, ticket, tests=tests, facts=facts)
+        _, problem = self.night.runner.run_step(
+            steps.ci_fix, ticket, tests=tests, facts=facts, trying=trying
+        )
         return Reason(problem.kind, f"{what}; {problem}") if problem else None
 
     def wait(self, ticket, settle=False, own=None):

@@ -20,10 +20,10 @@ class SharedRunner(unittest.TestCase):
         self.asked = []
 
     def run_step(self, edit=None, answer=None, **kw):
-        def ask(n, wt, prompt, kind, schema=None, cfg=None):
-            self.asked.append((prompt, kind, schema, cfg))
+        def ask(ticket, prompt, kind, schema=None):
+            self.asked.append((prompt, kind, schema))
             if edit:
-                edit(wt)
+                edit(ticket.worktree)
             return answer or {"status": "done", "message": "ok"}
 
         return nf.run_step(ask, nf.test_writer, self.ticket, **kw)
@@ -31,11 +31,11 @@ class SharedRunner(unittest.TestCase):
     def test_the_agent_gets_its_skill_the_shared_rules_and_its_answer_schema(self):
         self.run_step(
             lambda wt: commit(wt, {"t.test.js": "it()\n"}, "test"),
-            shared=nf.Shared(known="- e2e\n"),
+            known="- e2e\n",
         )
-        ((prompt, kind, schema, cfg),) = self.asked
+        ((prompt, kind, schema),) = self.asked
         self.assertEqual(prompt, f"/night-flow:tests 1\n\n{nf.NIGHT_RULES}\n\n- e2e")
-        self.assertEqual((kind, schema, cfg), ("tests", nf.test_writer.SCHEMA, None))
+        self.assertEqual((kind, schema), ("tests", nf.test_writer.SCHEMA))
 
     def test_its_handoff_files_are_written_before_its_agent_runs_with_its_task(self):
         step = types.SimpleNamespace(
@@ -49,8 +49,10 @@ class SharedRunner(unittest.TestCase):
         )
         seen = []
 
-        def ask(n, wt, prompt, kind, schema=None):
-            seen.append(((wt / nf.handoff("diff")).read_text(), prompt.split("\n\n")[:2]))
+        def ask(ticket, prompt, kind, schema=None):
+            seen.append(
+                ((ticket.worktree / nf.handoff("diff")).read_text(), prompt.split("\n\n")[:2])
+            )
             return {"status": "done", "message": "ok"}
 
         self.assertIsNone(nf.run_step(ask, step, self.ticket._replace(number=2)).problem)
@@ -82,8 +84,11 @@ class SharedRunner(unittest.TestCase):
         self.assertEqual(problem.kind, "test-wrong")
 
     def test_changed_acceptance_tests_stop_it_first(self):
-        guard = nf.Shared(guard=lambda wt, since, tests: "test/a.test.js")
-        problem = self.run_step(shared=guard).problem
+        commit(self.wt, {"test/a.test.js": "it('sums')\n"}, "test: acceptance tests")
+        tests = nf.added_lines(self.wt, "HEAD~1")
+        problem = self.run_step(
+            lambda wt: commit(wt, {"test/a.test.js": "it('adds')\n"}, "build"), tests=tests
+        ).problem
         self.assertEqual(problem.kind, "tests-changed")
         self.assertIn("the test writer changed the acceptance tests: test/a.test.js", str(problem))
 
