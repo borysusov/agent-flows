@@ -207,8 +207,8 @@ OLD_TEST = "it('caps the size', () => {\n  expect(size).toBeLessThan(500)\n})\n"
 NEW_TEST = "it('sums', () => {\n  expect(sum(1, 2)).toBe(3)\n})\n"
 
 
-# one path per pattern #386 added to the test-path rule
-NEW_TEST_PATHS = (
+# Go golden files, Django tests and Jest snapshots: one path per pattern #386 added
+GO_DJANGO_JEST_TEST_PATHS = (
     "pkg/testdata/golden.txt",
     "tests.py",
     "app/tests.py",
