@@ -196,6 +196,13 @@ class Records(unittest.TestCase):
             folder.write_review("A longer review, cut off before its end.")
         self.assertEqual(folder.text(nf.REVIEW), "The review read the code.")
 
+    def test_known_failures_cut_off_half_way_leave_the_previous_ones_readable(self):
+        folder = nf.NightFolder(night_state({}))
+        folder.write_known_failures("lint fails", ["lint"])
+        with cut_off():
+            folder.write_known_failures("lint and unit fail", ["lint", "unit"])
+        self.assertEqual(folder.known_failures(), "lint fails")
+
     def test_the_status_file_is_replaced_whole(self):
         path = Path(tempfile.mkdtemp()) / "results.json"
         nf.write_json(path, {"1": {}})
