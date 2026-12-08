@@ -9,7 +9,7 @@ import sys
 
 from .agents import claude_signed_in
 from .core import QUEUE_LIMIT, STOP_LABEL, TONIGHT
-from .github import PLAIN, ci_workflows
+from .github import ci_workflows
 from .process import try_run
 from .settings import ignored_files
 
@@ -18,7 +18,7 @@ ALREADY_FAILING = "already-failing.md"  # in the night's folder; each worktree g
 PASSED = ("success", "skipped", "neutral")  # a check's conclusion that is no failure
 
 
-def known_failures(default, github=PLAIN):
+def known_failures(default, github):
     """The checks that failed in the default branch's latest completed CI run (#254), as the
     lines every night agent gets, or "" when it passed. That run is every workflow run on the
     latest commit with a completed run; only a run that didn't pass is opened for its jobs."""
@@ -101,7 +101,7 @@ def rule_blocks(rule):
     return BLOCKING.get(kind)
 
 
-def ruleset_stops(repo, base, tag, default, github=PLAIN):
+def ruleset_stops(repo, base, tag, default, github):
     """Lines for each ruleset that would block the night's merges into `base` or its tag
     `tag`, unless the user may always bypass it. One call per ruleset that targets either."""
     out = []
@@ -131,7 +131,7 @@ PROTECTION_RULES = (
 )
 
 
-def protection_stops(repo, base, github=PLAIN):
+def protection_stops(repo, base, github):
     """Lines for classic branch protection (Settings → Branches) whose pattern matches `base`
     and that asks for a review or limits who may push. A user who can't read the rules: none."""
     owner, name = repo.split("/")
@@ -322,7 +322,7 @@ def token_line(environ=os.environ):
     )
 
 
-def stop_lines(repo, base, tag, default, github=PLAIN, run_cmd=None):
+def stop_lines(repo, base, tag, default, github, run_cmd=None):
     """Why a night of `repo` can't work, one line each, before any agent runs: claude signed
     out, gh too old or signed out (then nothing on GitHub is asked), a rule that blocks the
     night's merges into `base` or its tag `tag`."""
@@ -413,7 +413,7 @@ Preflight = collections.namedtuple("Preflight", "stops warnings workflows machin
 PreflightOf = collections.namedtuple("PreflightOf", "repo day default cfg methods top home")
 
 
-def run_preflight(of, github=PLAIN, run_cmd=None):
+def run_preflight(of, github, run_cmd=None):
     """The one check before a night (#112, #205) of `of` (a PreflightOf): `night-flow check`
     prints it, and `night-flow start` prints it and exits on any stop. Return Preflight: the
     stops and the warnings, one line each, the repo's CI workflow count, and `check`'s lines
@@ -518,7 +518,7 @@ def laptop_problem(platform, run_cmd):
     return LAPTOP
 
 
-def night_prs(default, github=PLAIN):
+def night_prs(default, github):
     """The PRs from night branches into `default`: {branch: [{state, url}]}, one gh call."""
     prs = github.json(
         "pr",

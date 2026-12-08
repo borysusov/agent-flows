@@ -28,7 +28,7 @@ from pathlib import Path
 
 from .core import CAP, PLUGIN
 from .errors import Stopped
-from .github import PLAIN, gh_json, merge_methods, ruleset_checks
+from .github import GitHub, merge_methods, ruleset_checks
 from .night import Night, NightStart
 from .night_folders import (
     clean_night,
@@ -62,13 +62,13 @@ REPO_FIELDS = (
 )
 
 
-def start_night(date=None, cap=None, resume=False):
+def start_night(github, date=None, cap=None, resume=False):
     """Read what a night needs from git and GitHub, then build it: the Night itself reads
     nothing from the network. `date`: that night (`review`). Else a fresh night with its own
     id, or with `resume` the latest night that was cut off, after midnight too."""
     top = repo_top()
     os.chdir(top)
-    info = gh_json("repo", "view", "--json", REPO_FIELDS)
+    info = github.json("repo", "view", "--json", REPO_FIELDS)
     repo = info["nameWithOwner"]
     root = repo_dir(Path.home(), repo)
     cut = None if date else unfinished_night(root)
@@ -89,7 +89,9 @@ def start_night(date=None, cap=None, resume=False):
                 f"it. Starting a new night, {date}.",
                 flush=True,
             )
-    cfg, sources = load_config(top, Path.home(), repo, ruleset_checks(repo, f"night/{date}"))
+    cfg, sources = load_config(
+        top, Path.home(), repo, ruleset_checks(repo, f"night/{date}", github)
+    )
     methods, default = merge_methods(info), default_branch(info)
     return Night(repo, date, cfg, sources, methods, NightStart(continued, default, cap or CAP))
 
@@ -169,7 +171,7 @@ def keep_awake(platform=sys.platform, popen=subprocess.Popen):
 
 def main(argv):
     try:
-        return command(argv)
+        return command(argv, GitHub())
     except (KeyboardInterrupt, Stopped):  # outside a night's handler: before it starts, a report
         print("\nStopped by you.")
         return 130
@@ -189,12 +191,12 @@ def start_args(args):
     )
 
 
-def config(args):
+def config(github, args):
     """`night-flow config`: print the settings and where each comes from. `night-flow config
     set KEY VALUE`: write one to this repo's file under ~/.night-flow."""
     top, home = repo_top(), Path.home()
     try:
-        repo = repo_name()
+        repo = repo_name(github)
     except RuntimeError as e:
         sys.exit(f"night-flow: can't read the GitHub repo: {e}")
     if args[:1] == ["set"]:
@@ -205,24 +207,24 @@ def config(args):
     if args:
         sys.exit("night-flow: usage: night-flow config [set KEY VALUE]")
     base = f"night/{datetime.date.today().isoformat()}"
-    cfg, sources = load_config(top, home, repo, ruleset_checks(repo, base))
+    cfg, sources = load_config(top, home, repo, ruleset_checks(repo, base, github))
     print("\n".join(settings_lines(cfg, sources, repo)))
     for line in ignored_files(top, home, repo):
         print(f"WARNING: {line}")
     return 0
 
 
-def check():
+def check(github):
     """`night-flow check`: the stops and warnings `night-flow start` would give, without
     starting a night. Prep runs it. Exit 1 if the night would stop (#112)."""
     top = repo_top()
-    info = gh_json("repo", "view", "--json", REPO_FIELDS)
+    info = github.json("repo", "view", "--json", REPO_FIELDS)
     repo, default = info["nameWithOwner"], default_branch(info)
     day = datetime.date.today().isoformat()
     base = f"night/{day}"
-    cfg, _ = load_config(top, Path.home(), repo, ruleset_checks(repo, base))
+    cfg, _ = load_config(top, Path.home(), repo, ruleset_checks(repo, base, github))
     of = PreflightOf(repo, day, default, cfg, merge_methods(info), top, Path.home())
-    found = run_preflight(of, PLAIN, run)
+    found = run_preflight(of, github, run)
     stops, warnings = found.stops, found.warnings
     for line in found.machine:
         print(line)
@@ -247,7 +249,7 @@ def past_costs(root, last=3):
     return lines
 
 
-def command(argv):
+def command(argv, github):
     """Run the command `argv` names (see the module docstring); return its exit code."""
     cmd = argv[1] if len(argv) >= 2 else None
     if cmd == "setup":
@@ -256,32 +258,32 @@ def command(argv):
         print(__doc__)
         return 2
     need_repo(cmd)
-    return IN_A_REPO[cmd](argv[2:])
+    return IN_A_REPO[cmd](github, argv[2:])
 
 
-def start_command(args):
+def start_command(github, args):
     """`night-flow start`: run tonight's queue as a night."""
     cap, resume = start_args(args)
     keep_awake()
-    return start_night(cap=cap, resume=resume).run()
+    return start_night(github, cap=cap, resume=resume).run()
 
 
-def clean_command(args):
+def clean_command(github, args):
     """`night-flow clean`: delete a finished night's files but its report."""
-    print(clean_night(state_root() / latest_night(args[0] if args else None)))
+    print(clean_night(state_root(github) / latest_night(github, args[0] if args else None)))
     return 0
 
 
-def cost_command(args):
+def cost_command(github, args):
     """`night-flow cost`: what this repo's last finished nights cost."""
-    for line in past_costs(state_root()):
+    for line in past_costs(state_root(github)):
         print(line)
     return 0
 
 
-def review_command(args):
+def review_command(github, args):
     """`night-flow review`: review a night's branch again and fix what it finds."""
-    night = start_night(latest_night(args[0] if args else None))
+    night = start_night(github, latest_night(github, args[0] if args else None))
     try:
         night.protection()
         night.flow.night_review()
@@ -292,9 +294,9 @@ def review_command(args):
     return 0
 
 
-def report_command(args):
+def report_command(github, args):
     """`night-flow report`: print a night's report."""
-    state = state_root() / latest_night(args[0] if args else None)
+    state = state_root(github) / latest_night(github, args[0] if args else None)
     unfinished = unfinished_line(state)
     if unfinished:
         print(unfinished)
@@ -312,6 +314,6 @@ IN_A_REPO = {
     "report": report_command,
     "config": config,
     "clean": clean_command,
-    "check": lambda args: check(),
+    "check": lambda github, args: check(github),
     "cost": cost_command,
 }

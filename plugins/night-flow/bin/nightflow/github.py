@@ -12,10 +12,10 @@ from .process import failed, now, pause, retrying, try_run
 
 
 class GitHub:
-    """How gh runs for one caller: a rate-limit wait or a retry is one line to `log`, a wait is
-    bounded by `too_late` (why it would end the night, or None) and shown by `waiting` (a
-    context manager). A night has its own, with its log, deadline and live view; outside a
-    night, PLAIN prints."""
+    """GitHub through `gh`, for one caller: a rate-limit wait or a retry is one line to `log`, a
+    wait is bounded by `too_late` (why it would end the night, or None) and shown by `waiting`
+    (a context manager). A night has its own, with its log, deadline and live view; outside a
+    night, GitHub() prints. Tests use the in-memory one in fakes.py."""
 
     def __init__(self, log=None, too_late=None, waiting=None):
         self.log = log or (lambda msg: print(msg, flush=True))
@@ -23,19 +23,53 @@ class GitHub:
         self.waiting = waiting or (lambda text: contextlib.nullcontext())
 
     def gh(self, *args, retry=True):
-        return gh(*args, retry=retry, github=self)
+        """Run gh; return its output. A rate limit is waited out with one log line, for any
+        command: GitHub refused it, so nothing happened. A network error or a GitHub 5xx gets
+        GH_TRIES tries, only with `retry`: a comment or a new PR that may have gone through is
+        not sent twice. Throws like run() otherwise (a NetworkError when the network is why), or
+        NightStop if the limit resets too late."""
+        waits = 0
+        what = " ".join(map(str, ("gh", *args[:2])))
+
+        def attempt():
+            return try_run("gh", *args)
+
+        while True:
+            r = retrying(attempt, what, self.log) if retry else attempt()
+            if not r.returncode:
+                return r.stdout.strip()
+            err = (r.stderr or r.stdout).strip()
+            if not (RATE_LIMITED.search(err) and waits < LIMIT_WAITS):
+                raise failed(("gh", *args), err)
+            waits += 1
+            self._wait_out(err)
+
+    def _wait_out(self, err):
+        """Wait until the rate limit named in `err` resets, or stop the night if that's too late."""
+        at = github_reset(err)
+        seconds = SECONDARY_WAIT if at is None else max((at - now()).total_seconds(), 0) + 5
+        until = now() + datetime.timedelta(seconds=seconds)
+        late = self.too_late(until)
+        if late:
+            raise NightStop(Reason("github", f"GitHub rate limit, resets at {until:%H:%M}{late}"))
+        wait = f"GitHub rate limit, retrying at {until:%H:%M}"
+        self.log(wait)
+        with self.waiting(wait):
+            pause(seconds)
 
     def json(self, *args):
-        return gh_json(*args, github=self)
+        return json.loads(self.gh(*args) or "null")
 
     def quiet(self, *args, retry=True):
-        return gh_quiet(*args, retry=retry, github=self)
+        """gh() that never throws, for a comment or a label on the way out: its output, or ""."""
+        try:
+            return self.gh(*args, retry=retry)
+        except RuntimeError as e:
+            self.log(str(e))
+            return ""
 
 
-PLAIN = GitHub()  # gh outside a night: a wait is printed, never too late
-
-
-def ci_workflows(repo, github=PLAIN):
+def ci_workflows(repo, github):
     """How many of the repo's workflows are files under .github/workflows/. The API also lists
     GitHub's own (Dependabot updates, Pages, Copilot review), which never run a PR's checks, so
     they don't count as CI (#180)."""
@@ -45,7 +79,7 @@ def ci_workflows(repo, github=PLAIN):
     )
 
 
-def ruleset_checks(repo, base, github=PLAIN):
+def ruleset_checks(repo, base, github):
     """The checks the repo's rulesets require on branch `base`. GitHub refuses a merge without
     them, so a night waits for them even before they show on a PR."""
     rules = github.json("api", f"repos/{repo}/rules/branches/{base}") or []
@@ -59,7 +93,7 @@ def ruleset_checks(repo, base, github=PLAIN):
     )
 
 
-def protection_checks(repo, branch, github=PLAIN):
+def protection_checks(repo, branch, github):
     """The checks classic branch protection (Settings → Branches) requires on `branch`, which
     must exist. GitHub answers 404 when no rule protects it, 403 to a user who can't read the
     rules: none known then, and a merge GitHub refuses stops its ticket at once (#106)."""
@@ -99,54 +133,6 @@ def github_reset(err):
     key = "graphql" if "graphql" in err.lower() else "core"
     reset = spent.get(key) or max(spent.values(), default=None)
     return datetime.datetime.fromtimestamp(reset) if reset else None
-
-
-def gh(*args, retry=True, github=PLAIN):
-    """Run gh; return its output. A rate limit is waited out with one log line, for any command:
-    GitHub refused it, so nothing happened. A network error or a GitHub 5xx gets GH_TRIES tries,
-    only with `retry`: a comment or a new PR that may have gone through is not sent twice.
-    Throws like run() otherwise (a NetworkError when the network is why), or NightStop if the
-    limit resets too late."""
-    waits = 0
-    what = " ".join(map(str, ("gh", *args[:2])))
-
-    def attempt():
-        return try_run("gh", *args)
-
-    while True:
-        r = retrying(attempt, what, github.log) if retry else attempt()
-        if not r.returncode:
-            return r.stdout.strip()
-        err = (r.stderr or r.stdout).strip()
-        if RATE_LIMITED.search(err) and waits < LIMIT_WAITS:
-            waits += 1
-            at = github_reset(err)
-            seconds = SECONDARY_WAIT if at is None else max((at - now()).total_seconds(), 0) + 5
-            until = now() + datetime.timedelta(seconds=seconds)
-            late = github.too_late(until)
-            if late:
-                raise NightStop(
-                    Reason("github", f"GitHub rate limit, resets at {until:%H:%M}{late}")
-                )
-            wait = f"GitHub rate limit, retrying at {until:%H:%M}"
-            github.log(wait)
-            with github.waiting(wait):
-                pause(seconds)
-            continue
-        raise failed(("gh", *args), err)
-
-
-def gh_json(*args, github=PLAIN):
-    return json.loads(gh(*args, github=github) or "null")
-
-
-def gh_quiet(*args, retry=True, github=PLAIN):
-    """gh() that never throws, for a comment or a label on the way out: its output, or ""."""
-    try:
-        return gh(*args, retry=retry, github=github)
-    except RuntimeError as e:
-        github.log(str(e))
-        return ""
 
 
 def pr_checks(rollup, only=None):

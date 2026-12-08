@@ -10,19 +10,18 @@ from pathlib import Path
 
 from .agent_processes import alive
 from .core import IMAGES, NIGHT
-from .github import gh_json
 from .process import try_run
 from .settings import repo_dir
 from .worktrees import close_worktree
 
 
-def repo_name():
+def repo_name(github):
     """owner/name of the GitHub repo the command runs in."""
-    return gh_json("repo", "view", "--json", "nameWithOwner")["nameWithOwner"]
+    return github.json("repo", "view", "--json", "nameWithOwner")["nameWithOwner"]
 
 
-def state_root():
-    return repo_dir(Path.home(), repo_name())
+def state_root(github):
+    return repo_dir(Path.home(), repo_name(github))
 
 
 # a night's id and folder: its date, then -2, -3 ... for a later night that day; the repo's
@@ -157,8 +156,8 @@ def drop_old_nights(root):
     return gone
 
 
-def latest_night(date=None):
-    root = state_root()
+def latest_night(github, date=None):
+    root = state_root(github)
     found = nights(root)
     date = date or (found[-1] if found else None)
     if not date or not (root / date).exists():

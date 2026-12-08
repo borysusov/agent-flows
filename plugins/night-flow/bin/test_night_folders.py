@@ -68,13 +68,12 @@ class StartCleansOldNights(unittest.TestCase):
 
     def start(self, home, running=()):
         github = FakeGitHub(
-            {"nameWithOwner": {"nameWithOwner": "o/app", "defaultBranchRef": {"name": "main"}}}
+            {"repo view": {"nameWithOwner": "o/app", "defaultBranchRef": {"name": "main"}}}
         )
         out = io.StringIO()
         with (
             patch_all("need_repo"),
             patch_all("keep_awake"),
-            patch_all("gh_json", lambda *a, github=None, g=github: g.json(*a)),
             patch_all("repo_top", lambda: home),
             patch_all("ruleset_checks", lambda *a: []),
             patch_all(
@@ -86,7 +85,7 @@ class StartCleansOldNights(unittest.TestCase):
             contextlib.redirect_stdout(out),
         ):
             night.return_value.run.return_value = 0
-            self.assertEqual(nf.main(["night-flow", "start"]), 0)
+            self.assertEqual(nf.command(["night-flow", "start"], github), 0)
         return out.getvalue()
 
     def test_seven_reviewed_nights_leave_the_five_most_recent(self):
@@ -116,7 +115,7 @@ class StartCleansOldNights(unittest.TestCase):
         out = io.StringIO()
         with (
             patch_all("need_repo"),
-            patch_all("state_root", lambda: root),
+            patch_all("state_root", lambda github: root),
             patch_all("try_run", mock.Mock()),
             contextlib.redirect_stdout(out),
         ):
