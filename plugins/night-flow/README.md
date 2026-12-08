@@ -92,7 +92,7 @@ All script, from the night's files and log; Claude writes none of it. `night-flo
 
 ## The night branch
 
-A ticket's issue closes when its PR merges into `night/<id>`, but its code reaches the default branch only when you merge the night branch. Until then the report's first line and the end box say `night/<id> isn't on <default> yet`, with its PR once one is open; `/night-flow:morning` offers to open it, and helps with a rebase when the default branch moved and the PR conflicts. Nothing merges it for you.
+A ticket's issue closes when its PR merges into `night/<id>`, and its branch is deleted on GitHub, so a partial or reopened ticket can run again. Its code reaches the default branch only when you merge the night branch. Until then the report's first line and the end box say `night/<id> isn't on <default> yet`, with its PR once one is open; `/night-flow:morning` offers to open it, and helps with a rebase when the default branch moved and the PR conflicts. Nothing merges it for you.
 
 ## When a ticket stops
 

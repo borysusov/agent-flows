@@ -2281,6 +2281,8 @@ class Resume(RepoAndHome):
         )
         self.assertIn("git push origin --delete ticket/3-c", git)
         self.assertIn("git branch -D ticket/2-b", git)
+        # #385: #5 merged, so its branch goes from GitHub too, or reopened it never runs again
+        self.assertIn("git push origin --delete ticket/5-e", git)
         saved = json.loads(n.folder.results.read_text())
         self.assertEqual(set(saved), {"_night", "1", "4", "5"})  # #2 and #3 are queued again
         self.assertEqual(saved["5"]["status"], "merged")
