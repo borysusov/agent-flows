@@ -178,10 +178,14 @@ class Records(unittest.TestCase):
         folder.review_stopped("A note\n\n", "the cap")
         self.assertEqual(nf.read_night(folder.path).review, "A note\n\nReview stopped: the cap")
         self.assertEqual(folder.known_failures(), "")
-        folder.write_known_failures("- lint\n")
-        self.assertEqual(folder.known_failures(), "- lint\n")
-        folder.write_known_failures("")
+        self.assertIsNone(folder.known_failing())  # not recorded yet
+        # the names are data next to the prose, so its wording may change (#322)
+        folder.write_known_failures("Lint is red: lint (failure)\n", ["lint"])
+        self.assertEqual(folder.known_failures(), "Lint is red: lint (failure)\n")
+        self.assertEqual(folder.known_failing(), {"lint"})
+        folder.write_known_failures("", [])
         self.assertEqual(folder.known_failures(), "")
+        self.assertEqual(folder.known_failing(), set())  # recorded: nothing fails
         folder.add_follow_ups([{"title": "a"}])
         folder.add_follow_ups([])
         folder.add_follow_ups([{"title": "b"}])

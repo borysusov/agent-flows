@@ -18,6 +18,7 @@ REVIEW = "review.md"  # the night review's text
 FIX = "fix.json"  # the night fix: its findings, status and PR
 FOLLOW_UPS = "follow-ups.json"  # what agents found outside their ticket
 ALREADY_FAILING = "already-failing.md"  # failures on the default branch; each worktree gets a copy
+KNOWN_FAILING = "already-failing.json"  # their check names, recorded once when the night opens
 REPORT = "report.md"
 PAGE = "report.html"
 MORNING = "morning.md"  # the morning's own notes, which /night-flow:morning writes
@@ -105,9 +106,10 @@ class NightFolder:
 
     # -- record files
     def read_snapshot(self):
+        """The queue as the night started, for the report: never fails, a missing one is empty."""
         return json.loads(self.text(SNAPSHOT) or '{"tickets": []}')
 
-    def queue(self):
+    def strict_snapshot(self):
         """The queue as the night started, for the night itself: None when snapshot.json is
         missing or can't be read (a crash while it was written), which stops the night before
         any ticket. The report reads read_snapshot() instead, which never fails."""
@@ -148,20 +150,19 @@ class NightFolder:
 
     def known_failing(self):
         """The names of the checks already failing on the default branch before the night, as
-        its known failures list them, one "- <name>: <conclusion>" line each (#322)."""
-        return {
-            line[2:].rsplit(": ", 1)[0]
-            for line in self.known_failures().splitlines()
-            if line.startswith("- ") and ": " in line
-        }
+        recorded when it first opened, or None before that (#322)."""
+        text = self.text(KNOWN_FAILING)
+        return None if text is None else set(json.loads(text))
 
-    def write_known_failures(self, text):
-        """Record what already fails; nothing failing leaves no file."""
+    def write_known_failures(self, text, names):
+        """Record what already fails: `text` for the agents (nothing failing leaves no file),
+        and the checks' `names` for the script, always."""
         p = self.path / ALREADY_FAILING
         if text:
             p.write_text(text)
         elif p.exists():
             p.unlink()
+        write_json(self.path / KNOWN_FAILING, sorted(names))
 
     def follow_ups(self):
         """Every follow-up the night's agents noted, and those they resolved, in order."""

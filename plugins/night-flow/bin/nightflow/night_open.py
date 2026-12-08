@@ -8,7 +8,7 @@ from . import process, worktrees
 from .core import QUEUE_FIELDS, QUEUE_LIMIT, TONIGHT
 from .github import protection_checks
 from .issues import body_hash
-from .preflight import LAPTOP, PreflightOf, known_failures, run_preflight
+from .preflight import LAPTOP, PreflightOf, failures_text, known_failures, run_preflight
 from .queue import lane
 from .worktrees import exclude_night_folder
 
@@ -57,7 +57,8 @@ class NightOpen:
         the queue as the night started, read once per night. Return it (also `snap`)."""
         base, date = self.of.base, self.of.date
         process.run("git", "fetch", "origin", "--tags")
-        if process.run("git", "ls-remote", "--heads", "origin", base):
+        reused = bool(process.run("git", "ls-remote", "--heads", "origin", base))
+        if reused:
             self.say.log(f"reusing {base}", not self.view.live)
             self.start_tag()  # the tags were just fetched
         else:
@@ -74,13 +75,15 @@ class NightOpen:
             )
         process.run("git", "fetch", "origin", "--tags")
         exclude_night_folder()
-        if not self.folder.started():
+        # a night that started (its branch, its records) had its queue: one read now is another
+        if not self.folder.started() and not reused and not self.folder.results.exists():
             self.folder.write_snapshot(self.queue_snapshot())
-        self.snap = self.folder.queue()
+        self.snap = self.folder.strict_snapshot()
         if self.snap is None:
             sys.exit(
-                f"STOP: the night's queue ({self.folder.snapshot_path()}) can't be read, so "
-                "this night can't go on: `night-flow start` starts a new one"
+                f"STOP: the night's queue ({self.folder.snapshot_path()}) is missing or can't "
+                f"be read, so the night of {date} can't go on: `night-flow start` starts a new "
+                "night, with its own id and branch, from the queue as GitHub has it now"
             )
         return self.snap
 
@@ -122,14 +125,19 @@ class NightOpen:
         }
 
     def known_failures(self):
-        """What already fails on the default branch, from its last CI run (no tests run
-        here, #262), into the night's folder: each agent's prompt and worktree get it (#254).
-        GitHub not answering lists nothing."""
+        """What already fails on the default branch, from its latest CI (no tests run here,
+        #262), into the night's folder: each agent's prompt and worktree get it (#254), and the
+        CI wait reads the names (#322). Recorded once, when the night first opens: on a resumed
+        night, a check that went red since is no failure from before it. GitHub not answering
+        lists nothing and records nothing, so a resumed night asks again."""
+        if self.folder.known_failing() is not None:
+            return
         try:
-            text = known_failures(self.of.default, self.github)
+            failed = known_failures(self.of.repo, self.of.default, self.github)
         except RuntimeError as e:
             self.say.log(f"the last CI run on {self.of.default} is unknown: {e}", kind="github")
-            text = ""
-        self.folder.write_known_failures(text)
+            return
+        text = failures_text(self.of.default, failed)
+        self.folder.write_known_failures(text, [name for name, _ in failed])
         if text:
             self.say.log(text.strip(), not self.view.live)

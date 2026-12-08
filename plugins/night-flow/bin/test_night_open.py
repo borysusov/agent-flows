@@ -67,10 +67,12 @@ def git_with(tag=True, branch=True):
 class OpenTheNight(unittest.TestCase):
     """What open() checks before any ticket (#322)."""
 
-    def open(self, run, snapshot=None):
+    def open(self, run, snapshot=None, results=None):
         o = opener(FakeGitHub({"issue list": []}))
         if snapshot is not None:
             (o.folder.path / "snapshot.json").write_text(snapshot)
+        if results is not None:
+            o.folder.results.write_text(results)
         with (
             mock.patch.object(nf.process, "run", run),
             mock.patch.object(nf.night_open, "exclude_night_folder"),
@@ -88,7 +90,7 @@ class OpenTheNight(unittest.TestCase):
         )
 
     def test_a_reused_night_branch_with_its_tag_opens(self):
-        o, snap = self.open(git_with())
+        o, snap = self.open(git_with(), snapshot='{"tickets": []}')
         self.assertEqual(snap["tickets"], [])
         self.assertIn("reusing night/2026-12-06", o.lines)
 
@@ -97,22 +99,41 @@ class OpenTheNight(unittest.TestCase):
         self.open(run)
         self.assertNotIn("--verify", [c[2] for c in run.calls if len(c) > 2])
 
+    def test_a_started_night_whose_snapshot_is_gone_stops_instead_of_reading_a_new_queue(self):
+        # its night branch, or its results, say it started: tonight's queue is lost, not new
+        started = {"reused branch": (git_with(), None), "results": (git_with(branch=False), "{}")}
+        for case, (run, results) in started.items():
+            with self.assertRaises(SystemExit) as e:
+                self.open(run, results=results)
+            self.assertIn("snapshot.json) is missing", str(e.exception.code), case)
+            self.assertIn("`night-flow start` starts a new night", str(e.exception.code), case)
+
     def test_a_queue_snapshot_that_cant_be_read_stops_before_any_ticket(self):
         # e.g. a crash while it was written: an empty queue would end the night with nothing
         for text in ("", "{not json"):
             with self.assertRaises(SystemExit) as e:
                 self.open(git_with(), snapshot=text)
             self.assertIn("STOP: the night's queue (", str(e.exception.code), text)
-            self.assertIn("snapshot.json) can't be read", str(e.exception.code), text)
+            self.assertIn("snapshot.json) is missing or can't be read", str(e.exception.code), text)
 
 
 class KnownFailures(unittest.TestCase):
     """#254: what already fails on the default branch, for every agent."""
 
+    def test_a_resumed_night_keeps_what_failed_when_it_first_opened(self):
+        # a check that went red on main after the night began is no failure "before the night"
+        runs = [{"databaseId": 1, "headSha": "abc1234", "conclusion": "failure"}]
+        o = opener(FakeGitHub({"run list": runs, "run view": {"jobs": [{"name": "e2e"}]}}))
+        o.folder.write_known_failures("", [])  # the first open: nothing failed
+        o.known_failures()
+        self.assertEqual(o.folder.known_failing(), set())
+        self.assertEqual(o.github.calls, [])
+
     def test_github_not_answering_lists_nothing(self):
         o = opener(FakeGitHub({"run list": RuntimeError("gh run list failed: HTTP 502")}))
         o.known_failures()
         self.assertEqual(o.folder.known_failures(), "")
+        self.assertIsNone(o.folder.known_failing())  # a resumed night asks again
         self.assertEqual(
             o.lines, ["the last CI run on main is unknown: gh run list failed: HTTP 502"]
         )
