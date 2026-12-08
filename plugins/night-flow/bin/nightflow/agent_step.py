@@ -186,9 +186,12 @@ def follow_up_key(title):
 
 def merged_follow_ups(found):
     """The open follow-ups from every agent, the same title once: [{title, why, tickets}], in
-    the order first found. One a later run named in `resolved` is left out (#249)."""
+    the order first found. One a later run named in `resolved` is left out (#249), once that
+    run's PR merged (#320)."""
     merged = {}
     for f in found:
+        if "pending" in f:  # its PR hasn't merged (#320)
+            continue
         if "resolved" in f:
             merged.pop(follow_up_key(f["resolved"]), None)
             continue
@@ -227,9 +230,10 @@ def give_follow_ups(folder, lock, wt):
 
 def keep_follow_ups(folder, lock, n, step, answer):
     """The follow-ups an agent run for `step` (its run name) on ticket `n` noted, and those it
-    resolved, kept in the night's folder for the report (#118). The field stays "role", as
-    older nights' follow-ups.json have it."""
-    found = [{"ticket": n, "role": step, "resolved": t} for t in resolved(answer)]
+    resolved, kept in the night's folder for the report (#118). A resolved one is "pending"
+    until the ticket's PR merges (#320). The field stays "role", as older nights'
+    follow-ups.json have it."""
+    found = [{"ticket": n, "role": step, "pending": t} for t in resolved(answer)]
     found += [{"ticket": n, "role": step, **f} for f in follow_ups(answer)]
     with lock:
         folder.add_follow_ups(found)

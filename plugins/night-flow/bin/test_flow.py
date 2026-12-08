@@ -40,14 +40,16 @@ def build(
     files=(),
     state=None,
     empty=(),
+    verdict=None,
     **cfg,
 ):
     """build_ticket(#1) with fake agents and git: each ticket review answers the next of
     `reviews` (its findings), every other agent run is `claude` (else a plain done);
     `dirty` is what `git status` shows once a review ran; `files` (name: text) are in the
-    worktree, over a ticket file with one criterion a test can check; `empty` the kinds of
+    worktree, over a ticket file with one criterion a test can check and ten-line sum.js and a.js; `empty` the kinds of
     agent run that commit nothing (every other commits one test file); `state` is the night's
-    folder (else a new one)."""
+    folder (else a new one); `verdict` the ticket review's answer on a partial claim, if any.
+    Each review's partial.md, as it saw it, goes to n.partial_seen."""
     # its github's calls: every gh call the ticket made
     n = fix_night(state=state or Path(tempfile.mkdtemp()), results={}, github=FakeGitHub(), **cfg)
     n.state = n.folder.path
@@ -55,12 +57,14 @@ def build(
 
     def write_ticket(num, wt, snap):
         (wt / ".night-flow").mkdir(parents=True)
-        for name, text in {nf.handoff("ticket"): TESTABLE_TICKET, **dict(files)}.items():
+        base = {nf.handoff("ticket"): TESTABLE_TICKET, "sum.js": TEN_LINES, "a.js": TEN_LINES}
+        for name, text in {**base, **dict(files)}.items():
             (wt / name).write_text(text)
 
     n.files.write_ticket = write_ticket
     answers = iter(reviews)
     n.findings_seen = []  # review-findings.md, as each fix agent saw it
+    n.partial_seen = []
 
     def agent(num, wt, prompt, kind, schema=None):
         n.last_run = kind
@@ -71,7 +75,10 @@ def build(
                 return claude(num, wt, prompt, kind, schema=schema)
             return {"status": "done", "message": "ok"}
         n.reviewed_once = True
-        return {"status": "done", "message": "# Review", "findings": list(next(answers))}
+        claim = wt / nf.handoff("partial")
+        n.partial_seen.append(claim.read_text() if claim.exists() else None)
+        out = {"status": "done", "message": "# Review", "findings": list(next(answers))}
+        return {**out, "partial": verdict} if verdict else out
 
     fake_agents(n, answering(agent))
     n.runner.run_step = mock.Mock(wraps=n.runner.run_step)
@@ -106,6 +113,8 @@ def build_git(n, dirty, empty):
 
     return fake_run
 
+
+TEN_LINES = "".join(f"line {i}\n" for i in range(1, 11))  # a file the review's findings point at
 
 TESTABLE_TICKET = "# #1 Sum\n\n## Acceptance criteria\n\n- [ ] `sum(1, 2)` returns 3\n"
 
@@ -393,6 +402,8 @@ class ReviewFix(unittest.TestCase):
         n.prompts = []  # each agent's whole prompt
 
         def agent(num, wt, prompt, *a, **k):
+            for name in ("api.js", "list.js"):  # where the review's findings point
+                (wt / name).write_text(TEN_LINES)
             n.happened.append(("agent", bare(prompt), wt))
             n.prompts.append(prompt)
             failed = wt / nf.handoff(
@@ -453,6 +464,11 @@ class ReviewFix(unittest.TestCase):
         )
         self.assertIn("`proof`, the `file:line` you read that shows it handled", text)
         self.assertIn("the script reports the item as an open finding", text)
+
+    def test_a_finding_that_points_at_no_real_line_gets_no_fix(self):
+        nowhere = "api.js:99 PATCH mutates before validating (#3)"
+        n = self.review([*self.FINDINGS, nowhere])
+        n.flow.fix_review.assert_called_once_with(n.wt, list(self.FINDINGS), None)
 
     def test_findings_start_one_fix_agent(self):
         n = self.review(list(self.FINDINGS))
@@ -741,20 +757,99 @@ class TestWriterSwitch(unittest.TestCase):
         self.assertNotIn("Test writer:", nf.render_report(n.folder.path))
 
 
+LINT = {"role": "build", "title": "Add a lint step", "why": "none yet"}  # an open follow-up
+
+
+class ResolvedFollowUps(unittest.TestCase):
+    """#320: a follow-up a ticket's run says it resolved stays open until that ticket's PR
+    merged."""
+
+    def run_ticket(self, ship):
+        state = Path(tempfile.mkdtemp())
+        nf.NightFolder(state).add_follow_ups([{**LINT, "ticket": 2}])
+
+        def agent(num, wt, prompt, kind, **kw):
+            out = {"status": "done", "message": "ok"}
+            return {**out, "resolved": ["add a lint step"]} if kind == "build" else out
+
+        return build(claude=agent, ship=ship, state=state)
+
+    def open_titles(self, n):
+        return [f["title"] for f in nf.merged_follow_ups(n.folder.follow_ups())]
+
+    def test_one_its_merged_ticket_resolved_is_no_longer_open(self):
+        self.assertEqual(self.open_titles(self.run_ticket(("https://pr/1", None))), [])
+
+    def test_one_the_merged_night_fix_resolved_is_no_longer_open(self):
+        n = ReviewFix().night()
+        pending = {"ticket": "night", "role": "fix", "pending": "Add a lint step"}
+        n.folder.add_follow_ups([{**LINT, "ticket": 3}, pending])
+        ReviewFix().fix(n)
+        self.assertEqual(self.open_titles(n), [])
+
+    def test_one_a_ticket_merged_while_the_night_was_cut_off_resolved_is_no_longer_open(self):
+        github = mock.Mock()
+        github.json.return_value = {"state": "MERGED"}
+        n = fix_night(state=Path(tempfile.mkdtemp()), results={}, github=github)
+        pending = {"ticket": 1, "role": "build", "pending": "Add a lint step"}
+        n.folder.add_follow_ups([{**LINT, "ticket": 2}, pending])
+        n.tickets.start(1, title="a", branch="ticket/1")
+        n.tickets.note(1, pr="https://pr/1")
+        n.cleanup.retry_cut_off()
+        self.assertEqual(self.open_titles(n), [])
+
+    def test_one_a_stopped_ticket_resolved_stays_open(self):
+        stopped = ("https://pr/1", nf.Reason("ci", "CI still red"))
+        n = self.run_ticket(stopped)
+        self.assertEqual(n.tickets.data["1"]["status"], "stopped")
+        self.assertEqual(self.open_titles(n), ["Add a lint step"])
+
+
 class PartialTicket(unittest.TestCase):
     """#251: the build agent marks a ticket partial; its PR closes nothing, its issue stays
     open after the merge, and the report says why."""
 
     WHY = "only the parser; the CLI part is left"
 
-    def partial(self, pr_md=None):
+    def partial(self, pr_md=None, verdict=None):
         def agent(num, wt, prompt, kind, **kw):
             if kind == "build" and pr_md:
                 (wt / nf.handoff("pr")).write_text(pr_md)
             out = {"status": "done", "message": "Adds the parser."}
             return {**out, "partial": self.WHY} if kind == "build" else out
 
-        return build(claude=agent)
+        return build(claude=agent, verdict=verdict)
+
+    def test_the_ticket_review_reads_the_partial_claim(self):
+        n = self.partial(verdict="confirmed")
+        self.assertIn(self.WHY, n.partial_seen[0])
+        self.assertEqual(n.tickets.data["1"]["partial"], self.WHY)
+        self.assertEqual(n.github.sent("issue close"), [])
+
+    def test_a_partial_claim_the_review_rejects_closes_the_issue(self):
+        n = self.partial(verdict="rejected")
+        body = n.flow.ship.call_args.args[2]
+        self.assertTrue(body.startswith("Closes #1\n\n"), body)
+        self.assertEqual(len(n.github.sent("issue close 1")), 1)
+        self.assertEqual(n.tickets.data["1"]["partial"], "")
+        self.assertIn(
+            f"#1 ticket review: the change does the whole ticket, not partial ({self.WHY})", n.lines
+        )
+
+    def test_a_ticket_with_no_partial_claim_gives_the_review_none(self):
+        n = build()
+        self.assertEqual(n.partial_seen, [None])
+
+    def test_the_ticket_review_s_schema_offers_partial(self):
+        self.assertEqual(
+            nf.REVIEW_SCHEMA["properties"]["partial"]["enum"], ["confirmed", "rejected"]
+        )
+        self.assertNotIn("partial", nf.REVIEW_SCHEMA["required"])
+
+    def test_the_ticket_review_skill_names_the_partial_claim(self):
+        text = (HERE.parent / "skills" / "ticket-review" / "SKILL.md").read_text()
+        self.assertIn(nf.handoff("partial"), text)
+        self.assertIn("`partial`: `confirmed`", text)
 
     def test_a_partial_ticket_s_pr_closes_nothing_and_its_issue_stays_open(self):
         n = self.partial()
@@ -1153,6 +1248,26 @@ class TicketReview(unittest.TestCase):
         self.assertEqual(n.tickets.data["1"]["reviewAfterFix"], [])
         self.assertEqual(n.tickets.data["1"]["status"], "merged")
 
+    def test_a_finding_that_points_at_no_real_line_is_dropped_from_the_fix_and_logged(self):
+        nowhere = "sum.js:42 spec: an off-by-one"
+        gone = "gone.js:1 standards: a long line"
+        n = build(reviews=([self.F1, nowhere, gone], []))
+        self.assertIn(f"1. {self.F1}\n", n.findings_seen[-1])
+        self.assertNotIn("sum.js:42", n.findings_seen[-1])
+        self.assertNotIn("gone.js", n.findings_seen[-1])
+        self.assertIn(
+            f"#1 ticket review finding dropped, sum.js:42 is no line here: {nowhere}", n.lines
+        )
+        self.assertIn(
+            f"#1 ticket review finding dropped, gone.js:1 is no line here: {gone}", n.lines
+        )
+        self.assertEqual(n.tickets.data["1"]["status"], "merged")
+
+    def test_only_findings_that_point_nowhere_ship_with_no_fix(self):
+        n = build(reviews=(["sum.js:42 spec: an off-by-one"],))
+        self.assertNotIn(self.FIX, [r[1] for r in agent_runs(n)])
+        self.assertEqual(n.tickets.data["1"]["status"], "merged")
+
     def test_findings_that_still_stand_stop_the_ticket_with_them_as_the_reason(self):
         n = build(reviews=([self.F1, self.F2], [self.F2]))
         n.flow.ship.assert_not_called()
@@ -1173,13 +1288,17 @@ class TicketReview(unittest.TestCase):
         """ticket_review where the fix agent commits nothing (it thinks a finding is wrong)."""
         wt = Path(tempfile.mkdtemp())
         (wt / ".night-flow").mkdir()
+        (wt / "sum.js").write_text(TEN_LINES)  # where F1 points
         n = fix_night(state=wt, results={})
-        n.flow.reviewed = mock.Mock(side_effect=[[self.F1], second_look])
+        n.flow.reviewed = mock.Mock(
+            side_effect=[{"findings": [self.F1]}, {"findings": second_look}]
+        )
         fake_agents(n, {"status": fix_status, "message": "1 is wrong"})
         with mock.patch.object(
             nf.process, "run", lambda *c, cwd=None: "0" if "rev-list" in c else ""
         ):
-            return n, n.flow.review(nf.Ticket(1, wt, "ticket/1-x", None), {"t.js": [["x"]]})
+            ticket = nf.Ticket(1, wt, "ticket/1-x", None)
+            return n, n.flow.review(ticket, {"t.js": [["x"]]})[0]
 
     def test_a_fix_agent_may_decline_a_wrong_finding_and_the_second_look_decides(self):
         n, reason = self.review_with_no_fix_commit(second_look=[])
@@ -1225,7 +1344,7 @@ class TicketReview(unittest.TestCase):
             return " M package-lock.json" if c[1] == "status" else "a"
 
         with mock.patch.object(nf.process, "run", dirty):
-            self.assertEqual(n.flow.reviewed(nf.Ticket(1, wt, "ticket/1-x", None)), [])
+            self.assertEqual(n.flow.reviewed(nf.Ticket(1, wt, "ticket/1-x", None))["findings"], [])
 
     def test_a_blocked_review_stops_the_ticket(self):
         n = fix_night()

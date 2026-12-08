@@ -44,6 +44,8 @@ class Cleanup:
                 else:
                     self.github.quiet("issue", "close", k, "--comment", comment, retry=False)
                 self.tickets.merged(n, cut_off=True)
+                with self.tickets.lock:  # the follow-ups its runs resolved count now (#320)
+                    self.folder.resolve_follow_ups(n)
                 self.say.log(f"#{n} merged while the night was cut off")
                 continue
             self.tickets.forget(n)

@@ -3,6 +3,7 @@
 from .. import process
 from ..agent_step import Brief
 from ..core import STATUS_SCHEMA
+from ..stops import Reason
 
 RUN = "rebase"  # names its run: its run file, its board line, its model
 NAME = "rebase agent"  # how a problem names it
@@ -34,6 +35,17 @@ def tidy(ticket):
 
 
 def verify(ticket, before, answer):
-    """The facts behind the rebase agent's answer: none to check here. Whether the branch now
-    sits on the night branch decides another try, in the ship code."""
+    """The facts behind the rebase agent's answer: every commit of the branch at `before` is
+    still on it, by subject (#320). Whether the branch now sits on the night branch decides
+    another try, in the ship code."""
+    wt = ticket.worktree
+    now = set(subjects(wt, f"{before}..HEAD"))
+    dropped = [s for s in subjects(wt, f"HEAD..{before}") if s not in now]
+    if dropped:
+        return Reason("rebase", f"the {NAME} dropped the branch's commits: {'; '.join(dropped)}")
     return None
+
+
+def subjects(wt, commits):
+    """The subjects of the `commits` (a git range) in `wt`, oldest first."""
+    return process.run("git", "log", "--reverse", "--format=%s", commits, cwd=wt).splitlines()

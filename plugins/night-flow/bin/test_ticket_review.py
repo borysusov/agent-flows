@@ -50,5 +50,44 @@ class TicketReviewVerify(unittest.TestCase):
         )
 
 
+class LocatedFindings(unittest.TestCase):
+    """A finding's `file:line` must be a real line in the worktree before a fix reads it."""
+
+    def setUp(self):
+        self.wt = Path(tempfile.mkdtemp())
+        (self.wt / "src").mkdir()
+        (self.wt / "src" / "sum.js").write_text("a\nb\nc\n")
+
+    def test_real_lines_and_no_lines_are_kept_the_rest_dropped_with_their_pointer(self):
+        findings = [
+            "src/sum.js:3 spec: an empty list throws",
+            "`src/sum.js:2-3` standards: a magic number",
+            "no line named: the README is stale",
+            "see https://example.com:8080/x, the docs",
+            "src/sum.js:4 spec: past its end",
+            "src/sum.js:0 spec: before its start",
+            "src/gone.js:1 spec: no such file",
+            "src/sum.js:1 and src/gone.js:2 together",
+        ]
+        kept, dropped = ticket_review.located(self.wt, findings)
+        self.assertEqual(kept, findings[:4])
+        self.assertEqual(
+            [p for p, _ in dropped],
+            ["src/sum.js:4", "src/sum.js:0", "src/gone.js:1", "src/gone.js:2"],
+        )
+        self.assertEqual([f for _, f in dropped], findings[4:])
+
+
+class PartialClaim(unittest.TestCase):
+    """The build's partial claim, as the script keeps it after the ticket review answers it."""
+
+    def test_rejected_drops_it_confirmed_or_no_answer_keeps_it(self):
+        why = "only the parser"
+        self.assertEqual(ticket_review.partial(why, {"partial": "rejected"}), "")
+        self.assertEqual(ticket_review.partial(why, {"partial": "confirmed"}), why)
+        self.assertEqual(ticket_review.partial(why, {}), why)
+        self.assertEqual(ticket_review.partial("", {"partial": "confirmed"}), "")
+
+
 if __name__ == "__main__":
     unittest.main()

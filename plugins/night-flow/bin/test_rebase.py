@@ -30,9 +30,17 @@ class RebaseVerify(unittest.TestCase):
         commit(self.wt, {"app.js": "x = 2\n"}, "mine")
         self.before = git("rev-parse", "HEAD", cwd=self.wt)
 
-    def test_its_answer_has_nothing_more_to_check(self):
-        # whether the branch now sits on the night branch decides another try, in the ship
+    def test_a_rebase_that_keeps_every_commit_is_no_problem(self):
+        git("rebase", "-q", "-X", "theirs", "other", cwd=self.wt)
         self.assertIsNone(rebase.verify(self.ticket, self.before, DONE))
+
+    def test_a_rebase_that_drops_a_ticket_commit_stops_naming_it(self):
+        git("rebase", "-q", "-X", "ours", "other", cwd=self.wt)  # "mine" resolves to nothing
+        problem = rebase.verify(self.ticket, self.before, DONE)
+        self.assertEqual(
+            (problem.kind, str(problem)),
+            ("rebase", "the rebase agent dropped the branch's commits: mine"),
+        )
 
     def test_its_brief_names_the_rebase_the_script_started_and_its_conflicts(self):
         ticket = nf.Ticket(4, self.wt, "ticket/4-x", None)

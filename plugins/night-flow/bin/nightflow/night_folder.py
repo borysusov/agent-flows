@@ -148,6 +148,16 @@ class NightFolder:
         if found:
             write_json(self.path / FOLLOW_UPS, self.follow_ups() + found)
 
+    def resolve_follow_ups(self, ticket):
+        """`ticket`'s PR merged (a number, or "night" for the night fix): the follow-ups its
+        runs said they resolved count as resolved now (#320)."""
+        found = self.follow_ups()
+        mine = [f for f in found if f.get("ticket") == ticket and "pending" in f]
+        for f in mine:
+            f["resolved"] = f.pop("pending")
+        if mine:
+            write_json(self.path / FOLLOW_UPS, found)
+
     # -- night.log
     def append(self, at, msg, kind=None):
         """A timed line in night.log: HH:MM:SS, its kind tag, if any, as "[ci]", and `msg`."""
