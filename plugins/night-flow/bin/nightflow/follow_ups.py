@@ -59,7 +59,7 @@ def give_follow_ups(folder, lock, wt):
     worktree `wt`, for the agent to name those its change addressed (#249)."""
     md = wt / handoff("follow-ups")
     with lock:
-        open_ = merged_follow_ups(folder.follow_ups())
+        open_ = merged_follow_ups(folder.read_follow_ups())
     if open_:
         md.parent.mkdir(parents=True, exist_ok=True)
         md.write_text("".join(f"- {follow_up_line(f)}\n" for f in open_))

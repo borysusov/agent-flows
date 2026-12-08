@@ -170,16 +170,16 @@ class KnownFailures(unittest.TestCase):
         # a check that went red on main after the night began is no failure "before the night"
         runs = [{"databaseId": 1, "headSha": "abc1234", "conclusion": "failure"}]
         o = opener(FakeGitHub({"run list": runs, "run view": {"jobs": [{"name": "e2e"}]}}))
-        o.folder.write_known_failures("", [])  # the first open: nothing failed
+        o.folder.write_failing("", [])  # the first open: nothing failed
         o.known_failures()
-        self.assertEqual(o.folder.known_failing(), set())
+        self.assertEqual(o.folder.read_failing_checks(), set())
         self.assertEqual(o.github.calls, [])
 
     def test_github_not_answering_lists_nothing(self):
         o = opener(FakeGitHub({"run list": RuntimeError("gh run list failed: HTTP 502")}))
         o.known_failures()
-        self.assertEqual(o.folder.known_failures(), "")
-        self.assertIsNone(o.folder.known_failing())  # a resumed night asks again
+        self.assertEqual(o.folder.read_failing_note(), "")
+        self.assertIsNone(o.folder.read_failing_checks())  # a resumed night asks again
         self.assertEqual(
             o.lines, ["the last CI run on main is unknown: gh run list failed: HTTP 502"]
         )

@@ -5,12 +5,14 @@ import re
 from . import agent_processes
 from .core import QUEUE_LIMIT
 from .kinds import GAPS, StopKind
-from .night_folder import REVIEW_NOT_DONE
 from .night_log import is_stop, stop_line
 from .text import cut, elapsed
 from .tickets import BY_YOU
 
 MAX_EVIDENCE = 10  # lines per gap; the rest are counted
+
+# review.md of a review that didn't finish: review_stopped()'s, or a review that read only
+REVIEW_NOT_DONE = re.compile(r"(The review read the code .*?\n\n)?Review \w+: ", re.S)
 
 
 def far_above(values, floor):

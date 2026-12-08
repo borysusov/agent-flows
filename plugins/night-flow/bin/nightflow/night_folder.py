@@ -4,7 +4,7 @@ import collections
 import contextlib
 import json
 import os
-import re
+import tempfile
 from pathlib import Path
 
 from .text import usd
@@ -16,8 +16,8 @@ SNAPSHOT = "snapshot.json"  # the queue as the night started
 REVIEW = "review.md"  # the night review's text
 FIX = "fix.json"  # the night fix: its findings, status and PR
 FOLLOW_UPS = "follow-ups.json"  # what agents found outside their ticket
-ALREADY_FAILING = "already-failing.md"  # failures on the default branch; each worktree gets a copy
-KNOWN_FAILING = "already-failing.json"  # their check names, recorded once when the night opens
+FAILING_NOTE = "already-failing.md"  # failures on the default branch; each worktree gets a copy
+FAILING_CHECKS = "already-failing.json"  # their check names, recorded once when the night opens
 REPORT = "report.md"
 PAGE = "report.html"
 MORNING = "morning.md"  # the morning's own notes, which /night-flow:morning writes
@@ -40,11 +40,20 @@ Run = collections.namedtuple("Run", "name key kind when cost data")
 
 
 def write_whole(path, text):
-    """Write `text` all at once: to a temporary file beside `path`, then renamed over it, so a
-    write cut off half-way leaves the previous file whole."""
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text)
-    os.replace(tmp, path)
+    """Write `text` all at once: to a temporary file of its own beside `path`, on disk, then
+    renamed over it, so a write cut off half-way, or a crash of the machine, leaves the
+    previous file whole, and two writers never share a temporary file."""
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
 
 
 def write_json(path, data):
@@ -54,11 +63,13 @@ def write_json(path, data):
 
 class NightFolder:
     """One night's folder, ~/.night-flow/<owner>-<repo>/<night id>: where each of its files
-    is, and its record files read and written whole."""
+    is, and its record files read and written whole. A fixed file's path is a property; a
+    method gives the path of one that needs a key (a ticket, a run)."""
 
     def __init__(self, path):
         self.path = Path(path)
 
+    # -- the paths
     @property
     def worktrees(self):
         return self.path / WORKTREES
@@ -67,9 +78,13 @@ class NightFolder:
         """A ticket's worktree (or the night review's, key "review")."""
         return self.worktrees / str(key)
 
-    def tmp(self, key=None):
-        """The temp folders, or one ticket's (or the review's, key "night")."""
-        return self.path / TMP if key is None else self.path / TMP / str(key)
+    @property
+    def tmps(self):
+        return self.path / TMP
+
+    def tmp(self, key):
+        """A ticket's temp folder (or the review's, key "night")."""
+        return self.tmps / str(key)
 
     @property
     def runs(self):
@@ -78,8 +93,13 @@ class NightFolder:
     def run_file(self, n, kind, stamp):
         return self.runs / f"{n}-{kind}-{stamp}.json"
 
-    def images(self, n=None):
-        return self.path / IMAGES if n is None else self.path / IMAGES / str(n)
+    @property
+    def images(self):
+        return self.path / IMAGES
+
+    def images_of(self, n):
+        """Ticket `n`'s evidence files."""
+        return self.images / str(n)
 
     @property
     def results(self):
@@ -97,9 +117,34 @@ class NightFolder:
     def page(self):
         return self.path / PAGE
 
+    @property
+    def snapshot(self):
+        """Where the queue as the night started is kept."""
+        return self.path / SNAPSHOT
+
+    @property
+    def review(self):
+        return self.path / REVIEW
+
+    @property
+    def fix(self):
+        return self.path / FIX
+
+    @property
+    def follow_ups(self):
+        return self.path / FOLLOW_UPS
+
+    @property
+    def failing_note(self):
+        return self.path / FAILING_NOTE
+
+    @property
+    def failing_checks(self):
+        return self.path / FAILING_CHECKS
+
     def started(self):
         """Whether it got its queue (a snapshot)."""
-        return self.snapshot_path().exists()
+        return self.snapshot.exists()
 
     def finished(self):
         """Whether it wrote its end report."""
@@ -127,15 +172,11 @@ class NightFolder:
             return snap if isinstance(snap, dict) and "tickets" in snap else None
         return None
 
-    def snapshot_path(self):
-        """Where the queue as the night started is kept."""
-        return self.path / SNAPSHOT
-
     def write_snapshot(self, snap):
-        write_whole(self.snapshot_path(), json.dumps(snap))
+        write_whole(self.snapshot, json.dumps(snap))
 
     def write_review(self, text):
-        write_whole(self.path / REVIEW, text)
+        write_whole(self.review, text)
 
     def review_stopped(self, note, error):
         """review.md for a review that stopped, led by `note`; the report reads it as one."""
@@ -146,58 +187,56 @@ class NightFolder:
         return json.loads(text) if text else None
 
     def write_fix(self, fix):
-        write_json(self.path / FIX, fix)
+        write_json(self.fix, fix)
 
     def drop_fix(self):
-        if self.has(FIX):
-            (self.path / FIX).unlink()
+        self.fix.unlink(missing_ok=True)
 
-    def known_failures(self):
-        """The checks already failing on the default branch before the night, or ""."""
-        p = self.path / ALREADY_FAILING
-        return p.read_text() if p.is_file() else ""
+    def read_failing_note(self):
+        """The note for the agents on the checks already failing on the default branch before
+        the night, or ""."""
+        return self.text(FAILING_NOTE) or ""
 
-    def known_failing(self):
+    def read_failing_checks(self):
         """The names of the checks already failing on the default branch before the night, as
         recorded when it first opened, or None before that (#322)."""
-        text = self.text(KNOWN_FAILING)
+        text = self.text(FAILING_CHECKS)
         return None if text is None else set(json.loads(text))
 
-    def write_known_failures(self, text, names):
-        """Record what already fails: `text` for the agents (nothing failing leaves no file),
-        and the checks' `names` for the script, always."""
-        p = self.path / ALREADY_FAILING
-        if text:
-            write_whole(p, text)
-        elif p.exists():
-            p.unlink()
-        write_json(self.path / KNOWN_FAILING, sorted(names))
+    def write_failing(self, note, names):
+        """Record what already fails: the `note` for the agents (nothing failing leaves no
+        file), and the checks' `names` for the script, always."""
+        if note:
+            write_whole(self.failing_note, note)
+        else:
+            self.failing_note.unlink(missing_ok=True)
+        write_json(self.failing_checks, sorted(names))
 
-    def follow_ups(self):
+    def read_follow_ups(self):
         """Every follow-up the night's agents noted, and those they resolved, in order."""
         return json.loads(self.text(FOLLOW_UPS) or "[]")
 
     def add_follow_ups(self, found):
         if found:
-            write_json(self.path / FOLLOW_UPS, self.follow_ups() + found)
+            write_json(self.follow_ups, self.read_follow_ups() + found)
 
     def resolve_follow_ups(self, ticket):
         """`ticket`'s PR merged (a number, or "night" for the night fix): the follow-ups its
         runs said they resolved count as resolved now (#320)."""
-        found = self.follow_ups()
+        found = self.read_follow_ups()
         mine = [f for f in found if f.get("ticket") == ticket and "pending" in f]
         for f in mine:
             f["resolved"] = f.pop("pending")
         if mine:
-            write_json(self.path / FOLLOW_UPS, found)
+            write_json(self.follow_ups, found)
 
     def drop_pending(self, ticket):
         """`ticket`'s run was undone (cut off, to run again): the follow-ups it said it resolved
         go with it, so a later merge of its re-run doesn't count them (#320)."""
-        found = self.follow_ups()
+        found = self.read_follow_ups()
         kept = [f for f in found if not (f.get("ticket") == ticket and "pending" in f)]
         if len(kept) != len(found):
-            write_json(self.path / FOLLOW_UPS, kept)
+            write_json(self.follow_ups, kept)
 
     # -- the agent runs' files
     def read_runs(self):
@@ -211,15 +250,13 @@ class NightFolder:
                 data = None
             data = data if isinstance(data, dict) else {}
             cost = usd(data.get("total_cost_usd"))
-            parts = f.stem.split("-")  # <ticket>-<kind>-<HHMMSS>, a kind may hold a dash
-            key, kind = parts[0], "-".join(parts[1:-1]) if len(parts) > 2 else ([*parts, ""][1])
+            # <ticket>-<kind>-<HHMMSS>, a kind may hold a dash; a file without its time is
+            # <ticket>-<kind>
+            key, _, rest = f.stem.partition("-")
+            kind = rest.rpartition("-")[0] or rest
             out.append(Run(f.name, key, kind, f.stat().st_mtime, cost, data))
         return sorted(out, key=lambda r: r.when)
 
     def run_names(self):
         """The run files' names, sorted."""
         return sorted(r.name for r in self.runs.glob("*.json"))
-
-
-# review.md of a review that didn't finish: review_stopped()'s, or a review that read only
-REVIEW_NOT_DONE = re.compile(r"(The review read the code .*?\n\n)?Review \w+: ", re.S)

@@ -283,29 +283,29 @@ def review_section(t):
     return out
 
 
-def morning(folder_path, name, title):
+def morning(folder, name, title):
     """A file the morning wrote, as a section: its notes go first, its risk split last."""
-    text = NightFolder(folder_path).text(name)
+    text = folder.text(name)
     return [f"<h2>{title}</h2>", md_html(text)] if text is not None else []
 
 
-def images(folder_path, k):
+def images(folder, k):
     """The names of ticket `k`'s images in the night folder."""
-    found = NightFolder(folder_path).images(k)
+    found = folder.images_of(k)
     return sorted(p.name for p in found.iterdir()) if found.is_dir() else []
 
 
 def render_html(folder_path):
     """report.html for the night in `folder_path`, as a string."""
-    t = read_night(folder_path)
+    t, folder = read_night(folder_path), NightFolder(folder_path)
     repo, steps = repo_url(t), timeline(t.log)
     page = header(t, folder_path.name, repo)
-    page += morning(folder_path, MORNING, "Morning")
+    page += morning(folder, MORNING, "Morning")
     page.append("<h2>Tickets</h2>")
     for status in ("stopped", "merged", "running"):
         for k, v in sorted(t.results.items(), key=lambda kv: int(kv[0])):
             if v.get("status") == status:
-                page += card(t, k, v, steps.get(k, []), images(folder_path, k))
+                page += card(t, k, v, steps.get(k, []), images(folder, k))
     reasons = t.night.get("notReady", {})
     titles = t.snap.get("titles") or {}
     for n in t.snap["tickets"]:
@@ -324,9 +324,9 @@ def render_html(folder_path):
         page += [f"<li>{inline(follow_up_line(f))}</li>" for f in follow]
         page.append("</ul>")
     page += [md_html("\n".join(gap_lines(gaps(t))), shift=0)]
-    page += morning(folder_path, MORNING_RISK, "Morning: risk")
-    raw = [n for n in RAW if NightFolder(folder_path).has(n)]
-    runs = NightFolder(folder_path).run_names()
+    page += morning(folder, MORNING_RISK, "Morning: risk")
+    raw = [n for n in RAW if folder.has(n)]
+    runs = folder.run_names()
     page += ["<h2>Raw files</h2>", "<ul>"]
     page += [f"<li>{link(n)}</li>" for n in raw] + [f"<li>{link('runs/' + n)}</li>" for n in runs]
     page += ["</ul>", '<p class="mute">Built by night-flow from the night\'s files.</p>']

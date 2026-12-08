@@ -120,7 +120,8 @@ def clean_night(folder_path):
     why = kept_because(folder_path)
     if why:
         sys.exit(f"night-flow: {folder_path}: {why}, so nothing is removed")
-    wts = NightFolder(folder_path).worktrees
+    folder = NightFolder(folder_path)
+    wts = folder.worktrees
     if wts.is_dir():
         for wt in sorted(wts.iterdir()):
             worktrees.close_worktree(wt, wts)
@@ -128,7 +129,7 @@ def clean_night(folder_path):
     for f in folder_path.iterdir():
         if f.name not in KEPT:
             shutil.rmtree(f) if f.is_dir() else f.unlink()
-    kept = ", ".join(k for k in KEPT if NightFolder(folder_path).has(k))
+    kept = ", ".join(k for k in KEPT if folder.has(k))
     return f"removed the night's files from {folder_path}; kept {kept}"
 
 
