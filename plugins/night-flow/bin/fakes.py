@@ -216,7 +216,7 @@ def night_state(results=None, log=None, runs=None, snapshot=None, fix=None):
     nf.write_json(folder.results, results or {})
     folder.log.write_text("")
     if log:
-        log(lambda time: nf.NightLog(lambda msg, kind=None: folder.append(time, msg, kind)))
+        log(lambda time: nf.NightLog(lambda msg, kind=None: nf.append(folder.log, time, msg, kind)))
     tickets = sorted(int(k) for k in results or {} if k != "_night")
     folder.write_snapshot(snapshot or {"tickets": tickets})
     for i, (name, data) in enumerate((runs or {}).items()):

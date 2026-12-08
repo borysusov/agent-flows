@@ -1,15 +1,16 @@
 """A night's end report: what the owner reads once the night's cleanup is done."""
 
+import collections
 import shutil
 
 from . import process
 from .core import NIGHT
 from .follow_ups import follow_up_line, merged_follow_ups
+from .night_files import read_night
 from .preflight import branch_line, branch_state, night_prs
 from .report import render_report
 from .report_html import write_html
-from .tonight import read_night
-from .view import summary_box
+from .view import fit, timer, visible
 
 
 class EndReport:
@@ -60,3 +61,44 @@ class EndReport:
             self.view.print("\n" + "\n".join(box))
         self.view.print(f"{paths}\nNext: `/night-flow:morning`")
         return 1 if stops.reasons or tickets.any_stop() else 0
+
+
+FOLLOW_SHOWN = 5  # follow-ups in the end box; the report lists them all
+
+
+def summary_box(b, report, st, width, branch=None, follow=()):
+    """The end of the night in a box: merged and stopped, time and cost, each merged PR's URL,
+    each stop with its reason (cut to one line here; in full in the report), whether the night
+    branch is on the default branch yet (`branch`), the follow-ups agents found (`follow`, a
+    few, the rest counted), the report."""
+    counts = collections.Counter(t.state for t in b.tickets)
+    left = b.total - counts["merged"] - counts["stopped"]
+    done = sorted((t for t in b.tickets if t.state in ("merged", "stopped")), key=lambda t: t.n)
+    lines = [
+        f"{st('✓', 'green', 'bold')} {counts['merged']} merged   "
+        f"{st('✗', 'red', 'bold')} {counts['stopped']} stopped   {left} not done",
+        f"{timer(b.took)} · ${b.cost:.2f}",
+        *(f"{st('✓', 'green')} #{t.n} {t.pr or t.title}" for t in done if t.state == "merged"),
+        *(
+            f"{st('✗', 'red')} #{t.n} {' '.join((t.reason or 'stopped').split())}"
+            for t in done
+            if t.state == "stopped"
+        ),
+        *(st(f"night stopped: {s}", "red") for s in b.stops),
+        *([st(branch, "yellow" if "isn't" in branch else "green")] if branch else []),
+        *(f"→ follow-up: {x}" for x in follow[:FOLLOW_SHOWN]),
+        *(
+            [f"→ and {len(follow) - FOLLOW_SHOWN} more follow-ups in the report"]
+            if len(follow) > FOLLOW_SHOWN
+            else []
+        ),
+        f"report: {report}",
+    ]
+    title = f" night {b.date} "
+    inner = min(max(len(title) + 2, *(len(visible(x)) for x in lines)), max(width - 4, 20))
+    lines = [fit(x, inner) for x in lines]
+    return [
+        st("╭─" + title + "─" * (inner + 1 - len(title)) + "╮", "dim"),
+        *(st("│ ", "dim") + x + " " * (inner - len(visible(x))) + st(" │", "dim") for x in lines),
+        st("╰" + "─" * (inner + 2) + "╯", "dim"),
+    ]

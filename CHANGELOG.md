@@ -7,8 +7,11 @@ night-flow versions. Numbers in brackets are issues in this repo.
 Structure only: same log lines, board lines, stop texts, files on disk and exit codes.
 
 - The code uses the glossary's words: the agent runs are `AgentRuns` (was `AgentRunner`), a ticket's branch is `TicketBranch` in `ticket_branch.py` (was `Shipper` in `night_ship.py`), and the flow's `to_merged()` (was `ship()`) takes a branch to merged. GLOSSARY.md adds **Ticket branch**. The consistency check's known hits are gone, so it enforces these words from now on (#351).
-- Each module has one job: follow-ups move to `follow_ups.py` and a step's brief with the rules every agent shares to `brief.py` (both out of `agent_step.py`); night.log's writers and readers move to `night_log.py`, and the night read back for the report to `tonight.py` (both out of `night_folder.py`).
-- Smaller cleanups: `NightStops.stop_ticket()` (was `skip()`), the board asks `AgentRuns.running()`, `Flow` takes its parts by name, the night folder's readers take a `folder`, and `HISTORY` has one meaning (`view.DONE_SHOWN`, `stale_docs.CHANGELOG`).
+- Each module has one job:
+  - Follow-ups move to `follow_ups.py`, and a step's brief, with the rules every agent shares, to `brief.py` (both out of `agent_step.py`).
+  - night.log's writing and reading move to `night_log.py`, which takes the log's path. The report's timings (`spans`, `timeline`) move to `timeline.py`, and the night read back for the report to `night_files.py` (`NightFiles`, a new glossary word). Reading the runs folder is `NightFolder.read_runs()` and `run_names()`.
+  - board.py builds the live board from the night's state and `View.now()`. view.py draws it, and the end box moves to `end_report.py`.
+- Smaller cleanups: `NightStops.stop_ticket()` (was `skip()`), the board asks `AgentRuns.running()`, and `Flow` takes its parts by name. A night folder's path is `folder_path` and a NightFolder is `folder`, with no more `state` (`nights.nights_folder()`, was `state_root()`). `HISTORY` has one meaning (`view.DONE_SHOWN`, `stale_docs.CHANGELOG`).
 
 ## 0.9.19
 

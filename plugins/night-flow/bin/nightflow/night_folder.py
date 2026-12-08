@@ -1,14 +1,16 @@
 """A night's folder on disk: where each of its files is, its record files read and written whole."""
 
+import collections
 import contextlib
 import json
 import os
 import re
 from pathlib import Path
 
-from .night_log import LOG, timed_line
+from .text import usd
 
 # -- the paths ---------------------------------------------------------------------------
+LOG = "night.log"  # night_log.py writes and reads it
 RESULTS = "results.json"  # each ticket's record, and the night's own (Tickets)
 SNAPSHOT = "snapshot.json"  # the queue as the night started
 REVIEW = "review.md"  # the night review's text
@@ -30,6 +32,11 @@ RAW = (LOG, RESULTS, SNAPSHOT, REVIEW, FIX, FOLLOW_UPS)
 # what a cleaned night keeps: the report, its page and the images it links, and the morning's
 # notes and risk split
 KEPT = (REPORT, PAGE, IMAGES, MORNING, MORNING_RISK)
+
+
+# one agent run's file: its file `name`, ticket `key`, step `kind`, mtime `when`, `cost` and
+# what claude -p printed (`data`)
+Run = collections.namedtuple("Run", "name key kind when cost data")
 
 
 def write_json(path, data):
@@ -187,16 +194,26 @@ class NightFolder:
         if len(kept) != len(found):
             write_json(self.path / FOLLOW_UPS, kept)
 
-    # -- night.log
-    def append(self, at, msg, kind=None):
-        """A timed line in night.log (see timed_line())."""
-        with open(self.log, "a") as f:
-            f.write(timed_line(at, msg, kind))
+    # -- the agent runs' files
+    def read_runs(self):
+        """The night's agent runs from runs/<ticket>-<kind>-<HHMMSS>.json, oldest first; `data`
+        is {} for a file that isn't a JSON object (claude -p's stderr)."""
+        out = []
+        for f in self.runs.glob("*.json"):
+            try:
+                data = json.loads(f.read_text())
+            except ValueError:
+                data = None
+            data = data if isinstance(data, dict) else {}
+            cost = usd(data.get("total_cost_usd"))
+            parts = f.stem.split("-")  # <ticket>-<kind>-<HHMMSS>, a kind may hold a dash
+            key, kind = parts[0], "-".join(parts[1:-1]) if len(parts) > 2 else ([*parts, ""][1])
+            out.append(Run(f.name, key, kind, f.stat().st_mtime, cost, data))
+        return sorted(out, key=lambda r: r.when)
 
-    def append_raw(self, text):
-        """Untimed text in night.log (a traceback): read as part of the line before it."""
-        with open(self.log, "a") as f:
-            f.write(text)
+    def run_names(self):
+        """The run files' names, sorted."""
+        return sorted(r.name for r in self.runs.glob("*.json"))
 
 
 # review.md of a review that didn't finish: review_stopped()'s, or a review that read only

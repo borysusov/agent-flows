@@ -1,12 +1,15 @@
-"""The board's heartbeat: when the board is redrawn and written to night.log (view.py draws it)."""
+"""The live board: built from the night's state, redrawn on a clock."""
 
 import collections
+import re
 import shutil
 
 from . import process
-from .core import HEARTBEAT, VIEW_EVERY
+from .core import HEARTBEAT, NIGHT, VIEW_EVERY
 from .settings import settings_short
-from .view import board_rows
+from .text import step_name
+from .view import Board as BoardView
+from .view import BoardTicket, Doing, board_rows
 
 # what the board reads: the night's `lock`, its ticket records (`tickets`), its `queue` (the
 # tickets in flight), its `agent_runs` (the agents running), its `stops`, and `opener` (the
@@ -39,15 +42,35 @@ class Board:
         self.view.close()
 
     def board(self):
-        """What the live view shows now."""
+        """What the live board shows now: a view.Board, from the night's state and the view's."""
         p, of = self.parts, self.of
         with p.lock:
             results = {k: dict(v) for k, v in p.tickets.data.items()}
             running, agents = set(p.queue.running), p.agent_runs.running()
             stops = list(p.stops.reasons)
-        settings = settings_short(of.cfg, of.sources)
-        head = (of.repo, of.date, of.cap, of.cfg["model"], settings)
-        return self.view.board(head, p.opener.snap, results, running, agents, stops)
+        now = self.view.now()
+        current = dict(now.current)
+        for a in sorted(agents, key=lambda a: a.start):
+            current[a.ticket] = Doing(f"{step_name(a.ticket, a.kind)} agent running", a.start)
+        now = now._replace(current=current)
+        snap = p.opener.snap or {}
+        tickets = tuple(
+            board_ticket(n, snap, results, running, now) for n in snap.get("tickets", [])
+        )
+        return BoardView(
+            of.repo,
+            of.date,
+            of.cap,
+            of.cfg["model"],
+            took=process.clock() - now.since,
+            cost=sum(now.costs.values()),
+            total=len(tickets),
+            tickets=tickets,
+            others=tuple((k, current[k]) for k in ("night", "queue") if k in current),
+            stops=tuple(stops),
+            settings=settings_short(of.cfg, of.sources),
+            warnings=now.warnings,
+        )
 
     def screen(self):
         """The live view's rows for this terminal: at most two thirds of its height, so a
@@ -60,3 +83,56 @@ class Board:
             size.columns - 1,
             max(size.lines * 2 // 3, 5),
         )
+
+
+def ticket_state(n, status, running, now):
+    """Ticket `n`'s state on the board: merged or stopped (its `status` in results.json),
+    running, waiting (ready, not started), unfinished (an earlier start of this night lost it)
+    or queued. `now` is the view's ViewNow."""
+    if status in ("merged", "stopped"):
+        return status
+    if n in running or n in now.current:
+        return "running"
+    if n in now.waits:
+        return "waiting"
+    if status == "running":
+        return "unfinished"
+    return "queued"
+
+
+def board_ticket(n, snap, results, running, now):
+    """Ticket `n`'s BoardTicket, from the night's `snap`, its `results`, the tickets `running`
+    and `now`, the view's ViewNow."""
+    r = results.get(str(n), {})
+    state = ticket_state(n, r.get("status"), running, now)
+    not_ready = results.get(NIGHT, {}).get("notReady", {}).get(str(n))
+    return BoardTicket(
+        n,
+        r.get("title") or snap.get("titles", {}).get(str(n), ""),
+        state,
+        tags=tuple(now.tags.get(n, ())),
+        doing=now.current.get(n),
+        done=tuple(now.history.get(n, ())),
+        wait=now.waits.get(n),
+        reason=r.get("reason"),
+        pr=r.get("pr"),
+        started=now.started.get(n),
+        took=now.took.get(n),
+        cost=now.costs.get(n),
+        notes=now.notes.get(n, ()),
+        why=wont_run(not_ready, results) if state == "queued" else None,
+    )
+
+
+def wont_run(why, results):
+    """A queued ticket's reason it can't start (results.json's notReady), as the board says it:
+    "won't run tonight: #12 stopped" for a blocker that stopped tonight. None: it may still."""
+    if not why:
+        return None
+    blockers = re.findall(r"#(\d+)", why) if why.startswith("blocked by") else []
+    stopped = [f"#{b}" for b in blockers if results.get(b, {}).get("status") == "stopped"]
+    if stopped:
+        return f"won't run tonight: {', '.join(stopped)} stopped"
+    if blockers:
+        return why  # a blocker still running or queued: it may run later tonight
+    return f"won't run tonight: {why}"

@@ -121,8 +121,10 @@ class Recorded(unittest.TestCase):
         self.assertEqual((saved["status"], saved["kind"]), ("stopped", "slow-ci"))
         line = (state / "night.log").read_text()
         self.assertRegex(line, r"^\d\d:\d\d:\d\d \[slow-ci\] TICKET STOPPED: #1 timed out")
-        self.assertEqual(nf.read_log(state)[0].kind, "slow-ci")
-        self.assertTrue(nf.read_log(state)[0].msg.startswith("TICKET STOPPED: #1 timed out"))
+        self.assertEqual(nf.read_log(nf.NightFolder(state).log)[0].kind, "slow-ci")
+        self.assertTrue(
+            nf.read_log(nf.NightFolder(state).log)[0].msg.startswith("TICKET STOPPED: #1 timed out")
+        )
 
     def test_a_night_stop_keeps_its_text_and_gains_a_kind(self):
         state = night_state({})

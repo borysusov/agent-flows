@@ -19,6 +19,7 @@ from .end_report import EndReport
 from .flow import Flow, FlowParts
 from .github import GitHub
 from .night_folder import NightFolder
+from .night_log import append_raw
 from .night_open import NightOpen
 from .night_queue import Queue, QueueOf
 from .night_stops import NightStops
@@ -30,7 +31,6 @@ from .text import clip
 from .ticket_branch import TicketBranch
 from .ticket_files import TicketFiles
 from .tickets import Tickets
-from .tonight import read_runs
 from .view import View
 
 # how a start of a night goes: `continued`, the date of the cut-off night it continues, if
@@ -129,7 +129,7 @@ class Night:
         folder = NightFolder(repo_dir(Path.home(), repo) / date)
         folder.runs.mkdir(parents=True, exist_ok=True)
         view = View()  # what each ticket is doing now, and the terminal
-        for r in read_runs(folder.path):  # an earlier start of this night's runs
+        for r in folder.read_runs():  # an earlier start of this night's runs
             view.spend(int(r.key) if r.key.isdigit() else r.key, r.cost)
         tickets = Tickets.read(folder.results, threading.Lock())
         pid = nights.night_running(tickets.data)
@@ -192,7 +192,9 @@ class Night:
         terminal; the agents stop, the tickets in flight stop with the label, the report says why."""
         _, flight = self.halt()
         with self.lock:
-            self.folder.append_raw("".join(traceback.format_exception(type(e), e, e.__traceback__)))
+            append_raw(
+                self.folder.log, "".join(traceback.format_exception(type(e), e, e.__traceback__))
+            )
         # no full path: the reason also goes into comments on the issues
         reason = crash(f"unexpected error: {clip(str(e))} (traceback in night.log)")
         stops = self.parts.stops

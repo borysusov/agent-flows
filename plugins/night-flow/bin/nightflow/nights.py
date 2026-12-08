@@ -19,7 +19,7 @@ def repo_name(github):
     return github.json("repo", "view", "--json", "nameWithOwner")["nameWithOwner"]
 
 
-def state_root(github):
+def nights_folder(github):
     return repo_dir(Path.home(), repo_name(github))
 
 
@@ -60,10 +60,10 @@ def unfinished_night(root):
     return found[-1] if night.started() and not night.finished() else None
 
 
-def results_of(state):
+def results_of(folder_path):
     """A night's results.json through Tickets; an unreadable one is none."""
     with contextlib.suppress(OSError, ValueError):
-        return Tickets.read(NightFolder(state).results).data
+        return Tickets.read(NightFolder(folder_path).results).data
     return {}
 
 
@@ -76,37 +76,37 @@ def night_running(results):
     return pid if "night-flow" in r.stdout else None  # not a reused pid
 
 
-def unfinished_line(state):
+def unfinished_line(folder_path):
     """`night-flow report`'s first line for a night with no end report (#225): it still runs,
     or it was cut off and `--resume` continues it. None for a finished night."""
-    if NightFolder(state).finished():
+    if NightFolder(folder_path).finished():
         return None
-    pid = night_running(results_of(state))
+    pid = night_running(results_of(folder_path))
     if pid:
         return (
-            f"night-flow: the night of {state.name} is still running (pid {pid}); this report "
+            f"night-flow: the night of {folder_path.name} is still running (pid {pid}); this report "
             "is partial: wait for it to end."
         )
-    if unfinished_night(state.parent) != state.name:
+    if unfinished_night(folder_path.parent) != folder_path.name:
         return (
-            f"night-flow: the night of {state.name} was cut off before its end and can't be "
+            f"night-flow: the night of {folder_path.name} was cut off before its end and can't be "
             "continued: `night-flow start --resume` continues only the latest night, once it "
             "got its queue."
         )
     return (
-        f"night-flow: the night of {state.name} was cut off before its end; "
+        f"night-flow: the night of {folder_path.name} was cut off before its end; "
         "`night-flow start --resume` continues it."
     )
 
 
-def kept_because(state, reviewed=False):
+def kept_because(folder_path, reviewed=False):
     """Why a night's folder must stay as it is, or None: it has no report yet (still running,
     or cut off and resumable), or a night-flow runs it now (a review). With `reviewed`, also
     when its morning hasn't run (no morning.md)."""
-    folder = NightFolder(state)
+    folder = NightFolder(folder_path)
     if not folder.finished():
         return "it has no report yet; it isn't finished"
-    pid = night_running(results_of(state))
+    pid = night_running(results_of(folder_path))
     if pid:
         return f"a night-flow runs it now (pid {pid})"
     if reviewed and not folder.has(MORNING):
@@ -114,22 +114,22 @@ def kept_because(state, reviewed=False):
     return None
 
 
-def clean_night(state):
+def clean_night(folder_path):
     """After the morning: a night's folder keeps only its report (and the morning's risk split).
     Its worktrees go through git first (inside its own wt/ only); a stopped ticket's local branch stays."""
-    why = kept_because(state)
+    why = kept_because(folder_path)
     if why:
-        sys.exit(f"night-flow: {state}: {why}, so nothing is removed")
-    folder = NightFolder(state).worktrees
-    if folder.is_dir():
-        for wt in sorted(folder.iterdir()):
-            worktrees.close_worktree(wt, folder)
+        sys.exit(f"night-flow: {folder_path}: {why}, so nothing is removed")
+    wts = NightFolder(folder_path).worktrees
+    if wts.is_dir():
+        for wt in sorted(wts.iterdir()):
+            worktrees.close_worktree(wt, wts)
         process.try_run("git", "worktree", "prune")
-    for f in state.iterdir():
+    for f in folder_path.iterdir():
         if f.name not in KEPT:
             shutil.rmtree(f) if f.is_dir() else f.unlink()
-    kept = ", ".join(k for k in KEPT if NightFolder(state).has(k))
-    return f"removed the night's files from {state}; kept {kept}"
+    kept = ", ".join(k for k in KEPT if NightFolder(folder_path).has(k))
+    return f"removed the night's files from {folder_path}; kept {kept}"
 
 
 KEEP_NIGHTS = 5  # the nights `start` keeps, to compare or replay
@@ -140,17 +140,17 @@ def drop_old_nights(root):
     `night-flow clean` would clean and whose morning has run (#207); return their ids."""
     gone = []
     for name in night_names(root)[:-KEEP_NIGHTS]:
-        state = root / name
-        if kept_because(state, reviewed=True):
+        folder_path = root / name
+        if kept_because(folder_path, reviewed=True):
             continue
-        clean_night(state)  # its worktrees go through git
-        shutil.rmtree(state)
+        clean_night(folder_path)  # its worktrees go through git
+        shutil.rmtree(folder_path)
         gone.append(name)
     return gone
 
 
 def latest_night(github, date=None):
-    root = state_root(github)
+    root = nights_folder(github)
     found = night_names(root)
     date = date or (found[-1] if found else None)
     if not date or not (root / date).exists():

@@ -181,7 +181,7 @@ SHARED = {
     "process": "run try_run now pause clock run_command",
     "worktrees": "repo_top need_repo close_worktree",
     "agent_processes": "alive",
-    "nights": "night_running state_root repo_name",
+    "nights": "night_running nights_folder repo_name",
     "settings": "load_config",
 }
 
@@ -208,7 +208,9 @@ class ReviewNames(unittest.TestCase):
 
     def test_run_files(self):
         state = night_state(runs={"3-ticket-review-010203.json": {"total_cost_usd": 1.0}})
-        self.assertEqual([(r.key, r.kind) for r in nf.read_runs(state)], [("3", "ticket-review")])
+        self.assertEqual(
+            [(r.key, r.kind) for r in nf.NightFolder(state).read_runs()], [("3", "ticket-review")]
+        )
         self.assertEqual(nf.step_name(3, "ticket-review"), "ticket review")
         self.assertEqual(nf.step_name("night", "night-review"), "night review")
 
@@ -2634,7 +2636,7 @@ class PastCosts(unittest.TestCase):
         out = io.StringIO()
         with (
             mock.patch.object(nf.worktrees, "need_repo"),
-            mock.patch.object(nf.nights, "state_root", lambda github: self.root),
+            mock.patch.object(nf.nights, "nights_folder", lambda github: self.root),
             contextlib.redirect_stdout(out),
         ):
             self.assertEqual(nf.main(["night-flow", "cost"]), 0)

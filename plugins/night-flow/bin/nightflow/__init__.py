@@ -16,6 +16,7 @@ from .github import *  # noqa: F403
 from .issues import *  # noqa: F403
 from .kinds import *  # noqa: F403
 from .night import *  # noqa: F403
+from .night_files import *  # noqa: F403
 from .night_folder import *  # noqa: F403
 from .night_log import *  # noqa: F403
 from .night_open import *  # noqa: F403
@@ -45,6 +46,6 @@ from .text import *  # noqa: F403
 from .ticket_branch import *  # noqa: F403
 from .ticket_files import *  # noqa: F403
 from .tickets import *  # noqa: F403
-from .tonight import *  # noqa: F403
+from .timeline import *  # noqa: F403
 from .view import *  # noqa: F403
 from .worktrees import *  # noqa: F403

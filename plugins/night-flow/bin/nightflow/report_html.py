@@ -7,12 +7,13 @@ import re
 from urllib.parse import quote
 
 from .follow_ups import follow_up_line, merged_follow_ups
+from .night_files import read_night
 from .night_folder import IMAGES, MORNING, MORNING_RISK, RAW, NightFolder
-from .night_log import labels_of, timeline
+from .night_log import labels_of
 from .report import fix_state, ticket_notes
 from .report_gaps import gap_lines, gaps
 from .text import elapsed
-from .tonight import read_night, run_names
+from .timeline import timeline
 
 CSS = """
 :root{--bg:#fff;--fg:#1d1f23;--mute:#6a7079;--line:#dde1e6;--card:#f6f8fa;--ok:#1a7f37;
@@ -280,29 +281,29 @@ def review_section(t):
     return out
 
 
-def morning(state, name, title):
+def morning(folder_path, name, title):
     """A file the morning wrote, as a section: its notes go first, its risk split last."""
-    text = NightFolder(state).text(name)
+    text = NightFolder(folder_path).text(name)
     return [f"<h2>{title}</h2>", md_html(text)] if text is not None else []
 
 
-def images(state, k):
+def images(folder_path, k):
     """The names of ticket `k`'s images in the night folder."""
-    folder = NightFolder(state).images(k)
-    return sorted(p.name for p in folder.iterdir()) if folder.is_dir() else []
+    found = NightFolder(folder_path).images(k)
+    return sorted(p.name for p in found.iterdir()) if found.is_dir() else []
 
 
-def render_html(state):
-    """report.html for the night in `state`, as a string."""
-    t = read_night(state)
+def render_html(folder_path):
+    """report.html for the night in `folder_path`, as a string."""
+    t = read_night(folder_path)
     repo, steps = repo_url(t), timeline(t.log)
-    page = header(t, state.name, repo)
-    page += morning(state, MORNING, "Morning")
+    page = header(t, folder_path.name, repo)
+    page += morning(folder_path, MORNING, "Morning")
     page.append("<h2>Tickets</h2>")
     for status in ("stopped", "merged", "running"):
         for k, v in sorted(t.results.items(), key=lambda kv: int(kv[0])):
             if v.get("status") == status:
-                page += card(t, k, v, steps.get(k, []), images(state, k))
+                page += card(t, k, v, steps.get(k, []), images(folder_path, k))
     reasons = t.night.get("notReady", {})
     titles = t.snap.get("titles") or {}
     for n in t.snap["tickets"]:
@@ -321,27 +322,27 @@ def render_html(state):
         page += [f"<li>{inline(follow_up_line(f))}</li>" for f in follow]
         page.append("</ul>")
     page += [md_html("\n".join(gap_lines(gaps(t))), shift=0)]
-    page += morning(state, MORNING_RISK, "Morning: risk")
-    raw = [n for n in RAW if NightFolder(state).has(n)]
-    runs = run_names(state)
+    page += morning(folder_path, MORNING_RISK, "Morning: risk")
+    raw = [n for n in RAW if NightFolder(folder_path).has(n)]
+    runs = NightFolder(folder_path).run_names()
     page += ["<h2>Raw files</h2>", "<ul>"]
     page += [f"<li>{link(n)}</li>" for n in raw] + [f"<li>{link('runs/' + n)}</li>" for n in runs]
     page += ["</ul>", '<p class="mute">Built by night-flow from the night\'s files.</p>']
     return (
         '<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
-        f"<title>night-flow {esc(state.name)}</title><style>{CSS}</style></head><body>\n"
+        f"<title>night-flow {esc(folder_path.name)}</title><style>{CSS}</style></head><body>\n"
         + "\n".join(page)
         + "\n</body></html>\n"
     )
 
 
-def write_html(state):
+def write_html(folder_path):
     """Write report.html beside report.md; return its path. A night whose data files are gone
     (cleaned) keeps the page it has: None."""
-    folder = NightFolder(state)
+    folder = NightFolder(folder_path)
     if not folder.results.exists():
         return None
     path = folder.page
-    path.write_text(render_html(state))
+    path.write_text(render_html(folder_path))
     return path

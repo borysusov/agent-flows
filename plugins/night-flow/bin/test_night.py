@@ -204,9 +204,9 @@ class MergeBesideSolo(unittest.TestCase):
         ):
             n.flow.run()
         self.assertEqual(beside_solo, {"logged": True, "closed": True})
-        order = [line.msg for line in nf.read_log(n.folder.path) if line.msg.endswith(" merged")]
+        order = [line.msg for line in nf.read_log(n.folder.log) if line.msg.endswith(" merged")]
         self.assertEqual(order, ["#1 merged", "#2 merged"])
-        took = nf.spans(nf.read_log(n.folder.path))
+        took = nf.spans(nf.read_log(n.folder.log))
         self.assertLessEqual(took["1"], took["2"])
 
 
