@@ -73,10 +73,19 @@ TEST_PATH = re.compile(
 )
 
 
+WORKFLOWS = ".github/workflows/"  # the repo's CI, which no fix step may change
+
+
 def is_test(path):
     """A file that holds tests, by its path: the one test-path rule, for the report, the test
     writer's verify and the fix steps' (#101, #321)."""
     return bool(TEST_PATH.search(path))
+
+
+def changed_files(wt, since, until="HEAD"):
+    """The files the commits `since..until` added, changed or deleted, a rename as both."""
+    names = run("git", "diff", "--name-only", "--no-renames", f"{since}..{until}", cwd=wt)
+    return [f for f in names.splitlines() if f]
 
 
 def edited_tests(wt, since, until="HEAD", tests=()):

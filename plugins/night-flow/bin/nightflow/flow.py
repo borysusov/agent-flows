@@ -12,7 +12,7 @@ from .errors import NetworkError, NightStop, Stopped, TicketStop
 from .issues import all_by_hand, merged_comment
 from .kinds import Reason, reason_of
 from .process import clock, pause, ran_over, run, run_command
-from .protected_lines import added_lines, merge_protected
+from .protected_lines import added_lines, changed_files, merge_protected
 from .report import findings_md, fix_body, numbered, proved
 from .settings import setup_text, ticket_cfg, ticket_setup, unknown_labels
 from .shipping import FixBudget, WaitRules, merge_result, timed_out, wait_start, wait_step
@@ -176,34 +176,30 @@ class Flow:
             self.night.log(
                 f"#{ticket.number} test writer skipped: every acceptance criterion is by hand"
             )
-            return self.by_hand(ticket, skipped=True)
+            return self.by_hand(ticket)
         return self.test_writer(ticket, cfg, start)
 
     def test_writer(self, ticket, cfg, start):
         """The test writer commits failing acceptance tests from the ticket alone, before any
         code (HEAD at `start`). Return its own lines, which no later agent may change (#101)."""
         n, wt = ticket.number, ticket.worktree
-        answer, problem = self.night.runner.run_step(steps.test_writer, ticket, cfg=cfg)
-        go_on(problem)
-        if answer["status"] == steps.test_writer.NO_TESTS:
-            # nothing a test can check, and the ticket marks every criterion by hand (its
-            # verify checked): the build still runs, as with tests off
-            return self.by_hand(ticket)
-        files = run("git", "diff", "--name-only", f"{start}..HEAD", cwd=wt).splitlines()
+        _, problem = self.night.runner.run_step(steps.test_writer, ticket, cfg=cfg)
+        go_on(problem)  # a no-tests answer is one: its verify never believes it
+        files = changed_files(wt, start)
         tests = added_lines(wt, start)
         self.night.record(n, tests=files, protected=tests)
         self.night.files.protected_tests(wt, tests)
         return tests
 
-    def by_hand(self, ticket, skipped=False):
-        """Every acceptance criterion is by hand: no tests to guard, and the build still runs,
-        as with tests off. `skipped`: the script saw it and ran no test writer."""
+    def by_hand(self, ticket):
+        """Every acceptance criterion is by hand, and the script ran no test writer: no tests
+        to guard, and the build still runs, as with tests off."""
         n = ticket.number
         self.night.note(f"#{n} no automated tests: criteria are by hand")
-        self.night.record(n, noTests=True, **({"testWriterSkipped": True} if skipped else {}))
+        self.night.record(n, noTests=True)
         (ticket.worktree / handoff("no-test-writer")).write_text(
-            "The test writer found no criterion a test can check: every acceptance "
-            "criterion is by hand. Write no acceptance tests.\n"
+            "No test writer ran: every acceptance criterion is by hand, so no test can check "
+            "it. Write no acceptance tests.\n"
         )
         return {}
 

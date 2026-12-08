@@ -6,7 +6,7 @@ from .agents import with_rules
 from .core import TEST_WRONG, handoff
 from .kinds import Reason
 from .process import run
-from .protected_lines import broken, edited_tests
+from .protected_lines import WORKFLOWS, broken, changed_files, edited_tests
 from .worktrees import head
 
 # what every step runs on: the ticket's `number` ("night" for the night's steps), its
@@ -27,8 +27,6 @@ Shared = collections.namedtuple("Shared", "guard known", defaults=(broken, ""))
 # what a step's run gives back: its agent's `answer`, and the `problem` its work shows (a
 # Reason), or None
 Outcome = collections.namedtuple("Outcome", "answer problem")
-
-WORKFLOWS = ".github/workflows/"  # the repo's CI, which no fix step may change
 
 
 def run_step(ask, step, ticket, *, tests=None, facts=None, shared=None):
@@ -79,23 +77,22 @@ def done_means_committed(kind, name):
     return verify
 
 
-def keeps_tests(name, then=None):
+def keeps_tests(name, next_verify=None):
     """The verify(ticket, before, answer) of a fix step, which may add tests but not weaken the
     ones it found: a tests-changed problem, naming the step's agent `name`, when its commits
     since `before` changed or deleted an existing test file or touched a CI workflow; else
-    `then`'s verify, if any. A skipped, loosened or deleted test would merge once CI is green."""
+    `next_verify`, if any. A skipped, loosened or deleted test would merge once CI is green."""
 
     def verify(ticket, before, answer):
         wt = ticket.worktree
-        changed = run("git", "diff", "--name-only", "--no-renames", f"{before}..HEAD", cwd=wt)
-        workflows = [f for f in changed.splitlines() if f.startswith(WORKFLOWS)]
+        workflows = [f for f in changed_files(wt, before) if f.startswith(WORKFLOWS)]
         files = edited_tests(wt, before) + workflows
         if files:
             return Reason(
                 "tests-changed",
                 f"the {name} changed existing tests or CI workflows: {', '.join(files)}",
             )
-        return then(ticket, before, answer) if then else None
+        return next_verify(ticket, before, answer) if next_verify else None
 
     return verify
 

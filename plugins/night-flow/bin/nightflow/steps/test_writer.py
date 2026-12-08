@@ -1,11 +1,10 @@
 """The test writer step: commit failing acceptance tests for one ticket, before any code."""
 
 from ..agent_step import Brief, committed, untouched
-from ..core import STATUS_SCHEMA, TEST_WRONG, handoff
-from ..issues import all_by_hand
+from ..core import STATUS_SCHEMA, TEST_WRONG
 from ..kinds import Reason
 from ..process import run
-from ..protected_lines import is_test
+from ..protected_lines import changed_files, is_test
 from ..text import cut
 
 RUN = "tests"  # names its run: its run file, its board line, its model
@@ -36,16 +35,16 @@ def brief(ticket):
 def verify(ticket, before, answer):
     """The facts behind the test writer's answer, in the ticket's worktree, where HEAD was
     at `before`: a problem (a Reason), or None. Either way it leaves no change to a tracked
-    file uncommitted; done means it committed tests, and only tests (#321); no tests is
-    believed only with no commit, for a ticket whose every criterion is checked by hand."""
+    file uncommitted; done means it committed tests, and only tests (#321). No tests is never
+    believed: the script runs no test writer for a ticket whose every criterion is checked by
+    hand, so one runs only when a criterion isn't (#321)."""
     wt = ticket.worktree
     left = run("git", "status", "--porcelain", "--untracked-files=no", cwd=wt)
     if left:
         return Reason("no-change", f"the {NAME} left changes it didn't commit: {cut(left, 200)}")
-    files = run("git", "diff", "--name-only", "--no-renames", f"{before}..HEAD", cwd=wt)
-    files = files.splitlines()
+    files = changed_files(wt, before)
     if answer["status"] == NO_TESTS:
-        return no_tests(ticket, before, answer, files)
+        return verify_no_tests(wt, before, answer, files)
     if not committed(wt, before):
         return Reason("no-change", f"the {NAME} said done but made no commits")
     others = [f for f in files if not is_test(f)]
@@ -56,16 +55,14 @@ def verify(ticket, before, answer):
     return None
 
 
-def no_tests(ticket, before, answer, files):
-    """The facts behind a no-tests answer: no commit (else the build would get unguarded
-    tests), and a ticket whose every criterion is checked by hand. A problem, or None."""
-    if committed(ticket.worktree, before):
+def verify_no_tests(wt, before, answer, files):
+    """The facts behind a no-tests answer, always a problem: commits the build would get
+    unguarded, else a ticket with a criterion that isn't marked by hand."""
+    if committed(wt, before):
         return Reason(
             "tests-changed",
             f"the {NAME} said {NO_TESTS} but committed: {', '.join(files) or 'empty commits'}",
         )
-    if all_by_hand((ticket.worktree / handoff("ticket")).read_text()):
-        return None
     return Reason(
         "question",
         f"{NAME} says blocked: it found nothing to test, but not every acceptance "

@@ -127,7 +127,8 @@ GAPS = {  # kind -> Gap, in the order the report lists them
         "An agent changed the acceptance tests",
         "Compare the test file on the branch with the test writer's commit. Either the guard was "
         "wrong (the change kept what the test checks) or a test was weakened: decide which "
-        "before blaming the guard or the agent.",
+        "before blaming the guard or the agent. A fix step's stop names an existing test or "
+        "workflow it changed; a test writer's, a file that isn't a test or a no-tests commit.",
         "night-flow: agents change the acceptance tests",
     ),
     "test-wrong": Gap(
