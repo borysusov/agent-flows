@@ -66,7 +66,7 @@ class TicketBranch:
             title,
             "--body",
             signed(body),
-            retry=False,
+            safe_to_repeat=False,
         )
 
     def merged(self, ticket):
@@ -77,6 +77,6 @@ class TicketBranch:
     def failed_logs(self, failed):
         """The logs of the `failed` checks' runs, the end of each."""
         return "\n".join(
-            self.github.quiet("run", "view", run_id, "--log-failed")[-20000:]
+            self.github.try_gh("run", "view", run_id, "--log-failed")[-20000:]
             for run_id in run_ids(failed)
         )

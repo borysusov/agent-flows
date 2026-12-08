@@ -394,16 +394,16 @@ class FakeGitHub:
     answer of the longest key its arguments start with ("pr view 7" before "pr view"), else
     `default`. An answer is what `json` returns, and `gh` its text; an exception is raised; a
     function is called with the args and answers in turn (see in_turn). `calls`: the args of
-    every call, in order; `once`: of those sent without retry (a merge, a comment)."""
+    every call, in order; `once`: of those not safe to repeat (a merge, a comment)."""
 
     def __init__(self, answers=(), default=None):
         self.answers, self.default = dict(answers), default
         self.calls, self.once = [], []
 
-    def gh(self, *args, retry=True):
+    def gh(self, *args, safe_to_repeat=True):
         line = " ".join(map(str, args))
         self.calls.append(args)
-        if not retry:
+        if not safe_to_repeat:
             self.once.append(args)
         keys = [k for k in self.answers if line.startswith(k)]
         answer = self.answers[max(keys, key=len)] if keys else self.default
@@ -421,9 +421,9 @@ class FakeGitHub:
     def rate_limit(self):
         return self.json("api", "rate_limit")
 
-    def quiet(self, *args, retry=True):
+    def try_gh(self, *args, safe_to_repeat=True):
         try:
-            return self.gh(*args, retry=retry)
+            return self.gh(*args, safe_to_repeat=safe_to_repeat)
         except RuntimeError:
             return ""
 

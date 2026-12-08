@@ -666,7 +666,7 @@ class TicketRecordInANight(unittest.TestCase):
             mock.patch.object(nf.process, "try_run", mock.Mock()),
         ):
             n.cleanup.retry_cut_off()
-        github.quiet.assert_any_call("issue", "edit", "7", "--remove-assignee", "@me")
+        github.try_gh.assert_any_call("issue", "edit", "7", "--remove-assignee", "@me")
         self.assertNotIn("7", json.loads((n.state / "results.json").read_text()))
 
     def night(self, results=None, github=None):

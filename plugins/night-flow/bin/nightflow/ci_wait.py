@@ -15,10 +15,10 @@ from .core import (
     STALL_LIMIT,
     UNMERGEABLE,
 )
-from .github import pr_checks
 from .issues import body_hash
 from .kinds import StopKind
 from .night_log import WAITING_FOR_CI
+from .repo_facts import pr_checks
 from .stops import NetworkError, Reason, Stopped
 from .text import clip, names, pr_number, run_ids, who
 
@@ -213,7 +213,13 @@ class CiWait:
         while True:
             try:
                 self.github.gh(
-                    "pr", "merge", url, f"--{method}", "--match-head-commit", sha, retry=False
+                    "pr",
+                    "merge",
+                    url,
+                    f"--{method}",
+                    "--match-head-commit",
+                    sha,
+                    safe_to_repeat=False,
                 )
                 return None
             except NetworkError:  # it may have gone through: the next look tells

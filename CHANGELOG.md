@@ -2,6 +2,12 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.10.3
+
+Structure only: same log lines, stop texts and waits.
+
+- `github.py` holds only the `GitHub` transport; the repo facts (`ci_workflows`, `ruleset_checks`, `protection_checks`, `check_apps`, `merge_methods`, `pr_checks`) move to `repo_facts.py`. `GitHub.gh`'s `retry=` is now `safe_to_repeat=`, and `quiet()` is `try_gh()`, in `GitHub` and `FakeGitHub`. `pr_checks`' state and conclusion buckets and the merge-method fields are named constants, and `github.py`'s docstrings are shorter (#357).
+
 ## 0.10.2
 
 Structure only: same log lines, board lines, stop texts, files on disk and exit codes (#352).

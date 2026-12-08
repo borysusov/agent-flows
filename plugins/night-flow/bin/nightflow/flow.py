@@ -372,10 +372,10 @@ class Flow:
         self.resolve_follow_ups(n)
         comment = signed(merged_comment(self.of.base, pr, partial))
         if partial:  # its issue stays open, with why (#251)
-            self.github.gh("issue", "comment", str(n), "--body", comment, retry=False)
+            self.github.gh("issue", "comment", str(n), "--body", comment, safe_to_repeat=False)
             self.say.log(f"#{n} merged; partial, so its issue stays open")
             return
-        self.github.gh("issue", "close", str(n), "--comment", comment, retry=False)
+        self.github.gh("issue", "close", str(n), "--comment", comment, safe_to_repeat=False)
         self.say.events.merged(n)
 
     def resolve_follow_ups(self, n):
