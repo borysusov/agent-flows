@@ -65,7 +65,7 @@ class ReadBack(unittest.TestCase):
             at("22:12:00").stopped(2, nf.Reason("ci", "CI still red\nafter 2 tries"))
             at("22:13:00").night_stopped(nf.Reason("usage", "usage limit"))
 
-        return nf.read_log(night_state({}, log=log))
+        return nf.read_log(nf.NightFolder(night_state({}, log=log)).log)
 
     def test_each_line_reads_as_its_event(self):
         events = [nf.event(line.msg) for line in self.night()]
@@ -100,7 +100,9 @@ class ReadBack(unittest.TestCase):
             at("22:10:00").started(2, "b", "default")
             at("22:15:00").merged(2)
 
-        self.assertEqual(nf.spans(nf.read_log(night_state({}, log=log))), {"2": 300})
+        self.assertEqual(
+            nf.spans(nf.read_log(nf.NightFolder(night_state({}, log=log)).log)), {"2": 300}
+        )
 
 
 class PastNights(unittest.TestCase):
@@ -140,7 +142,7 @@ class PastNights(unittest.TestCase):
         (state / "night.log").write_text(
             "23:59:00 [github] gh failed (connection reset\nby peer)\n00:01:00 #1 merged\n"
         )
-        log = nf.read_log(state)
+        log = nf.read_log(nf.NightFolder(state).log)
         self.assertEqual([(x.at, x.kind) for x in log], [(86340, "github"), (86460, None)])
         self.assertEqual(log[0].msg, "gh failed (connection reset\nby peer)")
 
@@ -195,9 +197,9 @@ class Records(unittest.TestCase):
         folder = nf.NightFolder(night_state({}))
         folder.run_file(3, "ticket-review", "010203").write_text('{"total_cost_usd": 1.0}')
         folder.run_file("night", "review", "010204").write_text("not json")
-        runs = nf.read_runs(folder.path)
+        runs = folder.read_runs()
         self.assertEqual(
             [(r.key, r.kind, r.cost) for r in runs],
             [("3", "ticket-review", 1.0), ("night", "review", 0)],
         )
-        self.assertEqual(nf.run_names(folder.path), [r.name for r in runs])
+        self.assertEqual(folder.run_names(), [r.name for r in runs])

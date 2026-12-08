@@ -125,7 +125,7 @@ class StartCleansOldNights(unittest.TestCase):
         out = io.StringIO()
         with (
             mock.patch.object(nf.worktrees, "need_repo"),
-            mock.patch.object(nf.nights, "state_root", lambda github: root),
+            mock.patch.object(nf.nights, "nights_folder", lambda github: root),
             mock.patch.object(nf.process, "try_run", mock.Mock()),
             contextlib.redirect_stdout(out),
         ):
@@ -146,7 +146,7 @@ class ReviewCommand(unittest.TestCase):
         out = io.StringIO()
         with (
             mock.patch.object(nf.worktrees, "need_repo"),
-            mock.patch.object(nf.nights, "state_root", lambda github: root),
+            mock.patch.object(nf.nights, "nights_folder", lambda github: root),
             mock.patch.object(nf.cli, "start_night", mock.Mock(return_value=night)) as start,
             mock.patch.object(nf.cli, "render_report", lambda path: "# report"),
             mock.patch.object(nf.cli, "write_html", lambda path: None),

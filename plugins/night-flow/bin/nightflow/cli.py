@@ -33,6 +33,7 @@ from .core import CAP, PLUGIN
 from .flow import night_runs, ticket_runs
 from .github import GitHub, merge_methods, ruleset_checks
 from .night import Night, NightStart
+from .night_files import read_night
 from .night_folder import NightFolder
 from .nights import (
     clean_night,
@@ -56,7 +57,6 @@ from .settings import (
 )
 from .stops import Stopped
 from .tickets import Tickets
-from .tonight import read_night
 
 # what a night reads of its repo, in one `gh repo view`: its name and the merge methods it allows
 REPO_FIELDS = (
@@ -298,13 +298,15 @@ def start_command(github, args):
 
 def clean_command(github, args):
     """`night-flow clean`: delete a finished night's files but its report."""
-    print(clean_night(nights.state_root(github) / latest_night(github, args[0] if args else None)))
+    print(
+        clean_night(nights.nights_folder(github) / latest_night(github, args[0] if args else None))
+    )
     return 0
 
 
 def cost_command(github, args):
     """`night-flow cost`: what this repo's last finished nights cost; with none, the cap."""
-    lines = past_costs(nights.state_root(github))
+    lines = past_costs(nights.nights_folder(github))
     if not lines:
         repo = nights.repo_name(github)
         lines = [cost_cap(settings.load_config(worktrees.repo_top(), Path.home(), repo)[0])]
@@ -318,7 +320,7 @@ def review_command(github, args):
     with nothing merged has nothing to review: no agent runs, as at the night's end (#292). A
     cleaned night has no record of what merged, so it is reviewed as before."""
     date = latest_night(github, args[0] if args else None)
-    folder = NightFolder(nights.state_root(github) / date)
+    folder = NightFolder(nights.nights_folder(github) / date)
     if folder.results.exists() and not Tickets.read(folder.results).numbers("merged"):
         print("night-flow: nothing merged that night, nothing to review")
         return 0
@@ -335,12 +337,12 @@ def review_command(github, args):
 
 def report_command(github, args):
     """`night-flow report`: print a night's report."""
-    state = nights.state_root(github) / latest_night(github, args[0] if args else None)
-    unfinished = unfinished_line(state)
+    folder_path = nights.nights_folder(github) / latest_night(github, args[0] if args else None)
+    unfinished = unfinished_line(folder_path)
     if unfinished:
         print(unfinished)
-    print(render_report(state))
-    page = write_html(state)
+    print(render_report(folder_path))
+    page = write_html(folder_path)
     if page:
         print(f"\nPage: {page}")
     return 0

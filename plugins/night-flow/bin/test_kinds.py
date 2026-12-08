@@ -30,7 +30,7 @@ class KindGaps(unittest.TestCase):
         self.assertEqual(nf.Reason("no-such-kind", "x").kind, "stop")
         folder = nf.NightFolder(night_state({}))
         nf.Say(mock.Mock(), folder, threading.Lock()).log("an event", kind="no-such-kind")
-        self.assertIsNone(nf.read_log(folder.path)[-1].kind)
+        self.assertIsNone(nf.read_log(folder.log)[-1].kind)
 
     def test_a_test_guard_stop_blames_neither_side(self):
         check = nf.GAPS["tests-changed"].check

@@ -1,4 +1,4 @@
-"""The board's picture: what each ticket is doing, drawn as rows (board.py says when)."""
+"""The terminal view: what each ticket is doing, drawn on the terminal as the board's rows."""
 
 import collections
 import contextlib
@@ -9,7 +9,7 @@ import sys
 import threading
 
 from . import process
-from .core import MODEL_SONNET, NIGHT, SOLO, TESTS_OFF, VIEW_EVERY
+from .core import MODEL_SONNET, SOLO, TESTS_OFF, VIEW_EVERY
 from .night_log import WAITING_FOR_CI, doing_line
 from .text import pr_number, step_name, usd
 from .tickets import BY_YOU
@@ -33,6 +33,12 @@ def view_lines(agents, current, waits, now):
         doing[a.ticket] = Doing(f"{step_name(a.ticket, a.kind)} agent running", a.start)
     keys = sorted(doing, key=lambda k: (0, k, "") if isinstance(k, int) else (1, 0, k))
     return [doing_line(k, doing[k].text, now - doing[k].since) for k in keys]
+
+
+# what the view knows at one moment (View.now()): each field a copy of View's own
+ViewNow = collections.namedtuple(
+    "ViewNow", "current waits history tags started took costs notes warnings since"
+)
 
 
 class View:
@@ -142,68 +148,21 @@ class View:
         with self.lock:
             return view_lines(agents, self.current, self.waits, process.clock())
 
-    def board(self, head, snap, results, running, agents, stops):
-        """The live view's state: head is (repo, date, cap, model, settings), settings the ones
-        that aren't defaults, as settings_short() gives them; snap the night's snapshot (or None
-        before it is read); results, running and agents as the Night holds them."""
-        *head, settings = head
+    def now(self):
+        """A copy of what the view knows now, for the board (board.py builds it)."""
         with self.lock:
-            current, waits = dict(self.current), dict(self.waits)
-            history = {k: list(v) for k, v in self.history.items()}
-            tags, started, took = dict(self.tags), dict(self.started), dict(self.took)
-            costs = dict(self.costs)
-            notes = {k: tuple(v) for k, v in self.notes.items()}
-            warnings = tuple(self.warnings)
-        for a in sorted(agents, key=lambda a: a.start):
-            current[a.ticket] = Doing(f"{step_name(a.ticket, a.kind)} agent running", a.start)
-        snap = snap or {}
-        night = results.get(NIGHT, {})
-        tickets = []
-        for n in snap.get("tickets", []):
-            r = results.get(str(n), {})
-            status = r.get("status")
-            if status in ("merged", "stopped"):
-                state = status
-            elif n in running or n in current:
-                state = "running"
-            elif n in waits:
-                state = "waiting"
-            elif status == "running":
-                state = "unfinished"  # an earlier start of this night lost it
-            else:
-                state = "queued"
-            tickets.append(
-                BoardTicket(
-                    n,
-                    r.get("title") or snap.get("titles", {}).get(str(n), ""),
-                    state,
-                    tags=tuple(tags.get(n, ())),
-                    doing=current.get(n),
-                    done=tuple(history.get(n, ())),
-                    wait=waits.get(n),
-                    reason=r.get("reason"),
-                    pr=r.get("pr"),
-                    started=started.get(n),
-                    took=took.get(n),
-                    cost=costs.get(n),
-                    notes=notes.get(n, ()),
-                    why=wont_run(night.get("notReady", {}).get(str(n)), results)
-                    if state == "queued"
-                    else None,
-                )
+            return ViewNow(
+                current=dict(self.current),
+                waits=dict(self.waits),
+                history={k: list(v) for k, v in self.history.items()},
+                tags=dict(self.tags),
+                started=dict(self.started),
+                took=dict(self.took),
+                costs=dict(self.costs),
+                notes={k: tuple(v) for k, v in self.notes.items()},
+                warnings=tuple(self.warnings),
+                since=self.since,
             )
-        others = tuple((k, current[k]) for k in ("night", "queue") if k in current)
-        return Board(
-            *head,
-            took=process.clock() - self.since,
-            cost=sum(costs.values()),
-            total=len(tickets),
-            tickets=tuple(tickets),
-            others=others,
-            stops=tuple(stops),
-            settings=settings,
-            warnings=warnings,
-        )
 
     def print(self, text):
         """A line (or lines) above the live view. Before the board shows they go to the
@@ -310,20 +269,6 @@ NOTES = 2  # a ticket's latest notes the board shows
 
 
 REASON_LINES = 3  # a stop reason's lines on the board; the full reason is in report.md
-
-
-def wont_run(why, results):
-    """A queued ticket's reason it can't start (results.json's notReady), as the board says it:
-    "won't run tonight: #12 stopped" for a blocker that stopped tonight. None: it may still."""
-    if not why:
-        return None
-    blockers = re.findall(r"#(\d+)", why) if why.startswith("blocked by") else []
-    stopped = [f"#{b}" for b in blockers if results.get(b, {}).get("status") == "stopped"]
-    if stopped:
-        return f"won't run tonight: {', '.join(stopped)} stopped"
-    if blockers:
-        return why  # a blocker still running or queued: it may run later tonight
-    return f"won't run tonight: {why}"
 
 
 def wrap(text, width, lines=REASON_LINES, more=" … (full reason in report.md)"):
@@ -570,44 +515,3 @@ def board_rows(b, now, st, width, height=None):
     if height and len(out) > height:
         out = [*out[: height - 1], st(f"… and {len(out) - height + 1} more rows", "dim")]
     return [fit(r, width) for r in out]
-
-
-FOLLOW_SHOWN = 5  # follow-ups in the end box; the report lists them all
-
-
-def summary_box(b, report, st, width, branch=None, follow=()):
-    """The end of the night in a box: merged and stopped, time and cost, each merged PR's URL,
-    each stop with its reason (cut to one line here; in full in the report), whether the night
-    branch is on the default branch yet (`branch`), the follow-ups agents found (`follow`, a
-    few, the rest counted), the report."""
-    counts = collections.Counter(t.state for t in b.tickets)
-    left = b.total - counts["merged"] - counts["stopped"]
-    done = sorted((t for t in b.tickets if t.state in ("merged", "stopped")), key=lambda t: t.n)
-    lines = [
-        f"{st('✓', 'green', 'bold')} {counts['merged']} merged   "
-        f"{st('✗', 'red', 'bold')} {counts['stopped']} stopped   {left} not done",
-        f"{timer(b.took)} · ${b.cost:.2f}",
-        *(f"{st('✓', 'green')} #{t.n} {t.pr or t.title}" for t in done if t.state == "merged"),
-        *(
-            f"{st('✗', 'red')} #{t.n} {' '.join((t.reason or 'stopped').split())}"
-            for t in done
-            if t.state == "stopped"
-        ),
-        *(st(f"night stopped: {s}", "red") for s in b.stops),
-        *([st(branch, "yellow" if "isn't" in branch else "green")] if branch else []),
-        *(f"→ follow-up: {x}" for x in follow[:FOLLOW_SHOWN]),
-        *(
-            [f"→ and {len(follow) - FOLLOW_SHOWN} more follow-ups in the report"]
-            if len(follow) > FOLLOW_SHOWN
-            else []
-        ),
-        f"report: {report}",
-    ]
-    title = f" night {b.date} "
-    inner = min(max(len(title) + 2, *(len(visible(x)) for x in lines)), max(width - 4, 20))
-    lines = [fit(x, inner) for x in lines]
-    return [
-        st("╭─" + title + "─" * (inner + 1 - len(title)) + "╮", "dim"),
-        *(st("│ ", "dim") + x + " " * (inner - len(visible(x))) + st(" │", "dim") for x in lines),
-        st("╰" + "─" * (inner + 2) + "╯", "dim"),
-    ]

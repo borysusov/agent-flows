@@ -36,6 +36,10 @@ _Avoid_: ship, Shipper
 A night's own folder under ~/.night-flow/<owner>-<repo>/, named by its id: its records (results.json, snapshot.json, review.md, fix.json), night.log, each agent run's file, its worktrees and temp folders, and the report. Past nights' folders still read.
 _Avoid_: state folder, night dir
 
+**Night files**:
+A night read back whole from its night folder, as the report reads it: its records, queue snapshot, agent runs, night.log, review and fix. "Tonight" stays the word for tonight's queue (tonight.md), not for these.
+_Avoid_: night state, night data
+
 ## Steps
 
 **Step**:

@@ -148,7 +148,7 @@ class AgentRuns:
 
     def __init__(self, say, view, folder, tickets, of, launch=None):
         self.say, self.view, self.folder, self.tickets = say, view, folder, tickets
-        self.of = of  # a AgentRunsOf: the night's settings, lock, Ctrl+C check and run mark
+        self.of = of  # an AgentRunsOf: the night's settings, lock, Ctrl+C check and run mark
         self.launch = launch or ClaudeLaunch(say, folder, of)
         self.paused_until = None  # a usage limit's reset: no new ticket starts before it
 
@@ -353,7 +353,7 @@ class ClaudeLaunch:
 
     def __init__(self, say, folder, of):
         self.say, self.folder = say, folder
-        self.of = of  # a AgentRunsOf: the night's lock, Ctrl+C check and run mark
+        self.of = of  # an AgentRunsOf: the night's lock, Ctrl+C check and run mark
         self.agents = {}  # pid -> Agent of each running claude -p
 
     def __call__(self, cmd, wt):

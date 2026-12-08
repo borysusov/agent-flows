@@ -4,7 +4,7 @@ import datetime
 import re
 
 from .kinds import GAPS
-from .night_log import NightLog
+from .night_log import NightLog, append
 
 
 class Say:
@@ -25,7 +25,7 @@ class Say:
         if kind not in GAPS:  # a typo (a test checks every kind): untagged, sorted by its words
             kind = None
         with self.lock:
-            self.folder.append(at, msg, kind)
+            append(self.folder.log, at, msg, kind)
 
     def note(self, line, warn=False, kind=None):
         """A log line that also shows on the board under this thread's ticket (#103), without

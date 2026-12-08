@@ -3,12 +3,12 @@
 import re
 
 from .follow_ups import follow_up_line, merged_follow_ups
+from .night_files import read_night
 from .preflight import branch_line
 from .report_gaps import gap_lines, gaps
 from .settings import setup_text
 from .text import cut, elapsed
 from .tickets import BY_YOU
-from .tonight import read_night
 
 
 def next_step(entry):
@@ -35,13 +35,13 @@ def ticket_notes(v):
     return notes
 
 
-def render_report(state):
-    """report.md for the night in `state`, as a string."""
-    t = read_night(state)
+def render_report(folder_path):
+    """report.md for the night in `folder_path`, as a string."""
+    t = read_night(folder_path)
     costs = {}
     for r in sorted(t.runs, key=lambda r: r.name):
         costs.setdefault(r.key, []).append((r.kind, r.cost))
-    date = state.name
+    date = folder_path.name
     lines = [f"# night-flow report {date}", ""]
     if t.night.get("nightBranch"):
         lines += [branch_line(t.night["nightBranch"]), ""]
