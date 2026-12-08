@@ -97,6 +97,13 @@ GAPS = {  # kind -> Gap, in the order the report lists them
         "them; wrong ones mean the review needs tuning.",
         "night-flow: ticket review findings the fix doesn't clear",
     ),
+    "claim": Gap(
+        "The script found an agent's claim untrue",
+        "Read the claim in the agent's run file against the worktree: a review finding whose "
+        "`file:line` is no line there, or a partial build the review found whole. A wrong "
+        "pointer means the review needs tuning; a wrong check means the script does.",
+        "night-flow: agent claims the script has to correct",
+    ),
     "tests-changed": Gap(
         "An agent changed the acceptance tests",
         "Compare the test file on the branch with the test writer's commit. Either the guard was "

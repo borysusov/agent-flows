@@ -134,6 +134,15 @@ class Recorded(unittest.TestCase):
         )
 
 
+    def test_a_plain_text_stop_files_under_stop_instead_of_raising(self):
+        state = night_state({"1": {"title": "a", "status": "running"}})
+        night_stops(state).skip(1, "no PR")
+        night_stops(state).stop_night("claude -p is gone")
+        saved = json.loads((state / "results.json").read_text())
+        self.assertEqual((saved["1"]["reason"], saved["1"]["kind"]), ("no PR", "stop"))
+        self.assertEqual(saved["_night"]["kinds"], {"claude -p is gone": "stop"})
+
+
 class NeverDieSilently(unittest.TestCase):
     def test_an_error_in_the_queue_loop_leaves_a_log_a_report_and_stop_labels(self):
         n = queue_night([1, 2])

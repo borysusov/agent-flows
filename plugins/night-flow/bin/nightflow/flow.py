@@ -295,7 +295,8 @@ class Flow:
         if partial and not kept:
             self.tickets.note(n, partial="")
             self.say.log(
-                f"#{n} ticket review: the change does the whole ticket, not partial ({partial})"
+                f"#{n} ticket review: the change does the whole ticket, not partial ({partial})",
+                kind="claim",
             )
         return kept
 
@@ -338,7 +339,7 @@ class Flow:
         Each other one is logged, led by `who_` (#320)."""
         kept, dropped = steps.ticket_review.located(wt, findings)
         for pointer, f in dropped:
-            self.say.log(f"{who_} finding dropped, {pointer} is no line here: {f}")
+            self.say.log(f"{who_} finding dropped, {pointer} is no line here: {f}", kind="claim")
         return kept
 
     def reviewed(self, ticket):
@@ -553,16 +554,25 @@ class Flow:
                 if findings:
                     self.fix_review(wt, findings, setup_error)
             except (TicketStop, NightStop) as e:  # the cap, or a usage limit that resets too late
-                reason = stop_of(e)
-                if isinstance(e, NightStop):
-                    self.stops.stop_night(reason)
-                self.folder.review_stopped(note, reason)
-                self.say.log(f"review stopped: {reason}", kind="review-run")
+                self.review_stop(e, note)
             except RuntimeError as e:  # a failed review must not lose the night's report
                 self.say.log(f"review failed: {e}", kind="review-run")
             finally:
                 worktrees.close_worktree(wt, self.folder.worktrees)
                 self.runner.close_tmp("night")
+
+    def review_stop(self, e, note):
+        """The night's review stopped on `e`: its review.md, led by `note`, says why. While
+        Ctrl+C stops the night, `e` is its echo: the owner's stop, no gap."""
+        reason = stop_of(e, self.stops.stopping())
+        if reason is None:
+            self.folder.review_stopped(note, BY_YOU)
+            self.say.log(f"review {BY_YOU}")
+            return
+        if isinstance(e, NightStop):
+            self.stops.stop_night(reason)
+        self.folder.review_stopped(note, reason)
+        self.say.log(f"review stopped: {reason}", kind="review-run")
 
     def open_night_worktree(self):
         """The night review's worktree: the night branch, detached. Return it."""
@@ -612,7 +622,11 @@ class Flow:
         try:
             reason = setup_error or self.fix_findings(wt, findings, save)
         except Exception as e:  # a failed fix must not lose the night's report
-            reason = stop_of(e)  # e.g. the fix agent hit maxBudgetUsd: only the fix stops
+            # e.g. the fix agent hit maxBudgetUsd: only the fix stops; with Ctrl+C, its echo
+            reason = stop_of(e, self.stops.stopping())
+            if reason is None:
+                save(status="stopped", reason=BY_YOU)
+                return
             if isinstance(e, NightStop):
                 self.stops.stop_night(reason)
         if reason:
