@@ -2,7 +2,7 @@
 
 Install and the nightly flow are in the [root README](../../README.md). This page lists every setting, label, command and stop rule.
 
-Two words run through this page. **Script** is the plain Python command: deterministic, so the same input gives the same result every time. **Claude** is one fresh `claude -p` run for one step: the test writer, the implementer, the ticket review and its fix, a rebase on conflict, a CI fix, and the night review and its fix. The script decides everything else: what runs, when, whether a result counts, and when to merge or stop.
+Two words run through this page. **Script** is the plain Python command: deterministic, so the same input gives the same result every time. **Claude** is one fresh `claude -p` run for one step: the test writer (and its one answer to a test-wrong), the implementer, the ticket review and its fix, a rebase on conflict, a CI fix, and the night review and its fix. The script decides everything else: what runs, when, whether a result counts, and when to merge or stop.
 
 ## Setup
 
@@ -21,7 +21,7 @@ The script merges each night PR itself. It waits for every check that runs on th
 
 - **CI on GitHub is required.** A night starts only when a GitHub Actions workflow runs on its PRs: one whose `pull_request` trigger covers PRs into `night/**`, or whose `push` trigger covers `ticket/**` branches. Without one, `night-flow check` and `start` stop with one line. It names each workflow whose `pull_request` branch filter (`branches:` or `branches-ignore:`) leaves out `night/**` and the one-line edit to it, or else says to add a workflow that runs on pull requests. With one, they name the workflows that count.
 - **CI decides, not this machine.** night-flow runs no tests on this machine to decide a merge: a PR merges when its checks pass.
-- **A red check** is re-run once (a flaky test turns green), once its workflow run has finished, then gets up to `maxFixTries` Claude CI fix runs. A red commit status or another app's check has no run to re-run, so its fix runs start at once.
+- **A red check** is re-run one time (a flaky test turns green), after its workflow run has finished, then gets up to `maxFixTries` Claude CI fix runs. A red commit status or another app's check has no run to re-run, so its fix runs start at once.
 - **A slot is one of the tickets that run at once** (3 by default). While a PR waits on CI, its ticket gives up its slot, so the next ticket's agents run meanwhile. The waiting ticket's fix or rebase run waits for a free slot (a `night-flow:solo` ticket waits for the machine to itself).
 - **No check at all for 5 minutes** (say the workflow's `paths` filter skips the PR): the PR never merges and its ticket stops. Nothing merges untested.
 
