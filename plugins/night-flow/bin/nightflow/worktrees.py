@@ -39,8 +39,10 @@ def worktree_env(wt, environ=None):
 
 
 def _folder_venv_bins(wt):
-    """The bin folder of each VENV one folder down in the worktree `wt`, such as api/.venv/bin."""
-    return [str(b) for b in sorted(Path(wt).glob(f"*/{VENV}/bin")) if b.is_dir()]
+    """The bin folder of each VENV one folder down in the worktree `wt`, such as api/.venv/bin,
+    once its setup made its python; not in a dot-folder such as .night-flow/."""
+    found = sorted(Path(wt).glob(f"*/{VENV}/bin/python"))
+    return [str(py.parent) for py in found if not py.parents[2].name.startswith(".")]
 
 
 def setup_env(wt):
@@ -71,7 +73,7 @@ def exclude_night_folder():
     exclude = Path(process.run("git", "rev-parse", "--git-path", "info/exclude"))
     exclude.parent.mkdir(parents=True, exist_ok=True)
     have = exclude.read_text() if exclude.exists() else ""
-    # venvs in any folder (#116, #361)
+    # a Python worktree's venvs in any folder and its bytecode, too (#116, #361)
     for folder in (".night-flow/", f"{VENV}/", "__pycache__/"):
         if folder not in have.splitlines():
             with open(exclude, "a") as f:
