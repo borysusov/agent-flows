@@ -567,6 +567,21 @@ class ReviewFix(unittest.TestCase):
         self.assertIn(why, (n.state / "review.md").read_text())
         self.assertIn((f"review stopped: {why}", "review-run"), lines)
 
+    def test_a_review_agent_that_stops_is_logged_as_a_gap_of_its_kind(self):
+        issue = {"number": 3, "title": "t3", "body": "", "comments": [], "parent": None}
+        n = self.night(FakeGitHub({"issue view": issue}))
+        lines = []
+        n.say.log = lambda msg, *a, **k: lines.append((msg, k.get("kind")))
+        n.agent_runs.launch.answers = [{"status": "blocked", "message": "no diff"}]
+        with (
+            mock.patch.object(nf.process, "run", fake_git),
+            mock.patch.object(nf.process, "try_run", mock.Mock()),
+        ):
+            n.flow.night_review()
+        why = "the night review says blocked: no diff"
+        self.assertEqual((n.state / "review.md").read_text(), f"Review stopped: {why}")
+        self.assertIn((f"review stopped: {why}", "review-run"), lines)
+
     def test_ctrl_c_during_the_review_records_it_as_stopped_by_you(self):
         # the agent's stop is Ctrl+C's echo, not the review's own stop
         issue = {"number": 3, "title": "t3", "body": "", "comments": [], "parent": None}

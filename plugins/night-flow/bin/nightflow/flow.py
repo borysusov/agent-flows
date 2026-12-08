@@ -6,13 +6,13 @@ import os
 import re
 
 from . import ci_wait, process, steps, worktrees
-from .agent_step import Ticket
+from .agent_step import Ticket, guard_read
 from .core import NO_CI_WAIT, handoff
 from .findings import fixed, located
 from .issues import all_by_hand, merged_comment, signed
 from .kinds import StopKind
 from .process import Clock, ran_over
-from .protected_lines import DiffFailed, added_lines, after_fix, changed_files, merge_protected
+from .protected_lines import added_lines, after_fix, changed_files, merge_protected
 from .report import findings_md, fix_body, numbered, proved
 from .settings import setup_text, ticket_cfg, ticket_setup, unknown_labels
 from .stale_docs import stale_docs
@@ -67,15 +67,6 @@ def ticket_runs(tries):
     if tries:
         runs += ["review fix", "its re-review", f"{2 * tries} CI fix or rebase runs"]
     return 7 + 2 * tries if tries else 5, runs
-
-
-def guard_read(read):
-    """`read()`: the test guard's reads of the test writer's commits. A git diff that fails
-    stops this ticket only: without it the guard can't tell which lines to protect (#368)."""
-    try:
-        return read()
-    except DiffFailed as e:  # this ticket's git trouble, not the night's
-        raise TicketStop(Reason(StopKind.TEST_GUARD, f"the test guard can't read: {e}")) from e
 
 
 class FixBudget:
@@ -713,6 +704,7 @@ class Flow:
             self.folder.write_review(note + answer["message"] + covered)
         else:
             self.folder.review_stopped(note, problem)
+            self.say.log(f"review stopped: {problem}", kind=StopKind.REVIEW_RUN)
         self.folder.drop_fix()  # a re-run's findings replace the last ones
         return findings
 
