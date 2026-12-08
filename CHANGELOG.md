@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.9.14
+
+- Prep always gives the start command with its full path, `~/.local/bin/night-flow start`, on every OS: on Linux a terminal opened before `night-flow setup` may not find the short command even when a new login shell's PATH has `~/.local/bin`, so `check` passing isn't enough. `night-flow setup` ends with that full command and says the short `night-flow start` works in a new terminal. The check itself is unchanged (#296).
+
 ## 0.9.13
 
 - `night-flow cost` with no finished nights prints one line instead of nothing: each agent run's cap (`maxBudgetUsd`), the most runs a ticket takes with `maxFixTries` (test writer, build, review, then one review fix and its re-review and twice `maxFixTries` CI fix or rebase runs), the per-ticket ceiling, and the night's review and fix once; it says this is a cap, not an estimate. `flow.ticket_runs` counts the runs beside `FixBudget`. With past nights the output is unchanged. Prep gives a first night the cap times the set's size (#295).

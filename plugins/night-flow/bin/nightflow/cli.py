@@ -152,12 +152,18 @@ def setup(plugin, home, path):
         f"VERSIONED = {versioned}\nVERSION = {VERSION!r}\n{LAUNCHER}"
     )
     dest.chmod(0o755)
-    print(f"Installed {dest}. Start a night with `night-flow start` from the root of the repo.")
+    print(f"Installed {dest}.")
     if str(dest.parent) not in path.split(os.pathsep):
         print(
             "~/.local/bin is not on your PATH. Add this line to your shell's startup file "
             '(~/.zshrc on a Mac), then open a new terminal:\n  export PATH="$HOME/.local/bin:$PATH"'
         )
+    # a terminal opened before setup may not find the short command, even on Linux where a new
+    # login shell's PATH has ~/.local/bin (#296)
+    print(
+        "Start a night with `~/.local/bin/night-flow start` from the root of the repo; "
+        "the short `night-flow start` works in a new terminal."
+    )
     return 0
 
 
