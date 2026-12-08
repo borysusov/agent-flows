@@ -8,9 +8,10 @@ from .core import NIGHT, OLD_STOP_LABEL, STOP_LABEL
 from .issues import merged_comment
 from .process import try_run
 from .settings import made_by_night, night_labels
-from .shipping import GITHUB_COMMITTER
 from .tickets import BY_YOU
 from .worktrees import close_worktree
+
+GITHUB_COMMITTER = "noreply@github.com"  # the committer of every merge GitHub makes
 
 
 def full_subject(commit):

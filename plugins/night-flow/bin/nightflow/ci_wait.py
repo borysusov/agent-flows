@@ -1,0 +1,378 @@
+"""The CI wait: takes a ticket's PR from open to merged, or to the reason it can't be."""
+
+import collections
+import dataclasses
+import threading
+
+from .core import (
+    CI_TIMEOUT,
+    GREEN_POLLS,
+    MERGE_TRIES,
+    METHOD_REFUSED,
+    MOVED,
+    POLL,
+    SLOW_CALL,
+    STALL_LIMIT,
+    UNMERGEABLE,
+)
+from .errors import NetworkError, Stopped
+from .github import pr_checks
+from .issues import body_hash
+from .kinds import Reason
+from .text import clip, names, pr_number, run_ids, who
+
+__all__ = ["CiWait", "Gates", "MergeMethods", "Tell", "WaitPr"]
+
+# -- what it is given ---------------------------------------------------------------
+# the PR: its `url`; `issue`, the ticket's number ("night" for the night's fix); `snapshot`, the
+# hash of the issue's text as the night started (None: nothing to check before the merge)
+WaitPr = collections.namedtuple("WaitPr", "url issue snapshot")
+
+# what a merge goes by: the checks a ruleset, branch protection or the config `required`; with
+# requiredChecks set in the per-repo file, `only` those (else None); `no_ci_wait`, seconds a head
+# commit may show no check at all; `methods`, the night's MergeMethods
+Gates = collections.namedtuple("Gates", "required only no_ci_wait methods")
+
+# where the wait says what happens: `note(text, warn=False, kind=None)`, a log line that shows
+# on the board too; `log(text)`, a log line only; `doing(text)`, the board's line for the ticket
+# now; `outside(checks)`, the checks outside the gate, for the report
+Tell = collections.namedtuple("Tell", "note log doing outside")
+
+
+# -- what it returns: one of these ---------------------------------------------------
+@dataclasses.dataclass(frozen=True)
+class Merged:
+    """The PR merged."""
+
+
+@dataclasses.dataclass(frozen=True)
+class Conflict:
+    """The PR conflicts with the night branch."""
+
+
+@dataclasses.dataclass(frozen=True)
+class Red:
+    """The gating checks still failed after one re-run."""
+
+    failed: list  # those checks
+
+
+@dataclasses.dataclass(frozen=True)
+class Stop:
+    """The ticket stops, with `reason` (a Reason)."""
+
+    reason: str
+
+
+# -- what one look decides besides a result (none: look again after a poll) -------------
+Rerun = collections.namedtuple("Rerun", "failed")
+MergeNow = collections.namedtuple("MergeNow", "sha")
+NoCi = collections.namedtuple("NoCi", "sha")
+
+
+@dataclasses.dataclass
+class Watch:
+    """What the wait knows between looks at the PR."""
+
+    url: str  # the PR
+    own: list  # the head commits night-flow pushed (None: any head)
+    deadline: float  # the CI timeout, per wait
+    seen: float  # when this head commit was first seen
+    since: float  # when the PR last changed
+    sha: str = None  # the head commit the rest is about
+    rerun: bool = False  # its failed checks were re-run once
+    stale: dict = dataclasses.field(default_factory=dict)  # re-run links -> names: don't count
+    greens: int = 0  # looks in a row it was green
+    merges: int = 0  # merge calls on this head commit
+    refused: str = None  # GitHub's last reason for refusing a merge
+    last: tuple = None  # what the PR looked like, to see a stall
+    outside: list = dataclasses.field(default_factory=list)  # outside checks: shown, not gating
+    doing: str = ""  # what the board shows
+
+    def copy(self):
+        """A copy a look changes: a look that fails on the network leaves this one as it was."""
+        return dataclasses.replace(self, stale=dict(self.stale))
+
+
+class CiWait:
+    """Takes a ticket's PR from open to merged, or to the reason it can't be: one look at the
+    PR per poll, its failed checks re-run once, and the merge once its gating checks are green
+    on GREEN_POLLS looks in a row. Given GitHub, a clock (now(), sleep()), a Tell and a
+    `stopping()` check (Ctrl+C)."""
+
+    def __init__(self, github, clock, tell, stopping):
+        self.github, self.clock, self.tell, self.stopping = github, clock, tell, stopping
+
+    def run(self, pr, gates, own=None, settle=False):
+        """Wait for the checks on the head commit of `pr` (a WaitPr) by `gates` (Gates), and
+        merge it once they pass. `own`: the head commits night-flow pushed (None: any head);
+        another head is a person's, and the PR never merges. `settle`: a poll first (after a
+        rebase for a conflict, GitHub may still say dirty). Return Merged, Conflict, Red or
+        Stop. Raises Stopped on Ctrl+C."""
+        now = self.clock.now()
+        watch = Watch(pr.url, own, deadline=now + CI_TIMEOUT, seen=now, since=now)
+        if settle:
+            self.clock.sleep(POLL)
+        while True:
+            if self.stopping():  # Ctrl+C or a crash: this ticket is already marked stopped
+                raise Stopped
+            if self.clock.now() >= watch.deadline:  # no look once the wait is over
+                return timed_out(pr.url)
+            try:  # a closed lid or a drop: look again, until CI_TIMEOUT (#290)
+                watch, result = self.look(watch, pr, gates)
+            except NetworkError as e:  # the look didn't happen: the watch stays as it was
+                self.offline(pr.url, e)
+                continue
+            if result is not None:
+                return result
+            outside = ", ".join(f"{c} {b}" for c, b in watch.outside)
+            self.tell.doing(watch.doing + (f" (not gating: {outside})" if outside else ""))
+            self.clock.sleep(POLL)
+
+    def look(self, watch, pr, gates):
+        """One look: what GitHub says, the table's decision, and its re-run or merge. Return
+        (the watch after it, a result or None). A NetworkError on any call throws."""
+        asked = self.clock.now()
+        v = self.github.json(
+            "pr", "view", pr.url, "--json", "state,mergeStateStatus,headRefOid,statusCheckRollup"
+        )
+        now = self.clock.now()
+        after, action = decide(watch, v, now, now - asked, gates)
+        if after.outside != watch.outside:  # outside checks: in the report
+            self.tell.outside([f"{c} ({b})" for c, b in after.outside])
+        if isinstance(action, Rerun):
+            self.rerun(pr.url, action.failed)
+            return after, None
+        if isinstance(action, MergeNow):
+            return self.merge(after, pr, gates.methods, action.sha)
+        if isinstance(action, NoCi):
+            return after, self.no_ci(pr, gates.no_ci_wait)
+        return after, action
+
+    def rerun(self, url, failed):
+        """Re-run the `failed` checks' runs once."""
+        for run_id in run_ids(failed):
+            self.github.gh("run", "rerun", run_id, "--failed")
+        # no gap yet: a red the re-run turns green was a flaky test (#248)
+        self.tell.note(f"{url} CI red ({names(failed)}), re-running once")
+
+    def no_ci(self, pr, no_ci_wait):
+        """No check showed on the head commit within `no_ci_wait`, and none is required: night-flow
+        merges only what CI checked (#262)."""
+        self.tell.note(f"{who(pr.issue)} no CI checks ran on {pr.url}", warn=True, kind="no-ci")
+        return Stop(
+            Reason(
+                "no-ci",
+                f"no CI checks ran on {pr.url} within {no_ci_wait // 60} minutes: night-flow "
+                "merges only what CI checked; check that the repo's CI runs on pull requests "
+                "into night/**",
+            )
+        )
+
+    def offline(self, url, error):
+        """A GitHub call still failed on the network after its tries: log it, show it on the
+        board, and wait a poll before the next look (#290)."""
+        self.tell.log(f"{url}: GitHub out of reach, waiting for GitHub ({clip(str(error), 120)})")
+        self.tell.doing(f"waiting for GitHub on PR {pr_number(url)}")
+        self.clock.sleep(POLL)
+
+    def merge(self, watch, pr, methods, sha):
+        """The checks passed: merge, unless the ticket's issue changed meanwhile (a stop).
+        Return (watch, a result or None) as GitHub's answer decides."""
+        edited = self.issue_changed(pr)
+        if edited is not None:
+            return watch, Stop(edited)
+        refused = self.merge_call(pr.url, methods, sha)
+        if refused:
+            # one that calls the PR not mergeable is a conflict, which the rebase that follows
+            # logs and handles: no gap of its own (#227)
+            kind = None if UNMERGEABLE.search(refused) else "unmerged"
+            self.tell.note(f"{pr.url} merge refused: {refused}", warn=True, kind=kind)
+        return after_merge(watch, refused)
+
+    def issue_changed(self, pr):
+        """Before the merge: a stop if the ticket's issue text changed after the night's
+        snapshot (the ticket was built from the old text), else None (#146)."""
+        if not isinstance(pr.issue, int) or not pr.snapshot:
+            return None
+        body = self.github.json("issue", "view", str(pr.issue), "--json", "body")["body"]
+        if body_hash(body) == pr.snapshot:
+            return None
+        return Reason("edited", f"{pr.url} not merged: the issue changed while the ticket ran")
+
+    def merge_call(self, url, methods, sha):
+        """Merge the PR, only if its head is still `sha`, by the first method the repo allows
+        (rebase, then squash, then a merge commit). Return None, or GitHub's reason it refused.
+        A NetworkError throws: the merge may have gone through, so it is no refusal."""
+        method = methods[0]
+        while True:
+            try:
+                self.github.gh(
+                    "pr", "merge", url, f"--{method}", "--match-head-commit", sha, retry=False
+                )
+                return None
+            except NetworkError:  # it may have gone through: the next look tells
+                raise
+            except RuntimeError as e:
+                error = str(e).split(" failed: ", 1)[-1]
+            now_ = methods.refused(method) if METHOD_REFUSED.search(error) else None
+            if now_ is None:
+                return clip(error)
+            if now_ != method:
+                self.tell.log(f"GitHub refused {method} merging here: night PRs merge with {now_}")
+            method = now_
+
+
+# -- the decision table: one look, no side effect ------------------------------------
+def decide(watch, v, now, took, gates):
+    """One look at the PR (`v`, `gh pr view` at `now`, which took `took` seconds), decided
+    by `gates`. Return (the watch after it, the action): a result, Rerun, MergeNow, NoCi, or
+    None to look again."""
+    s = watch.copy()
+    if took > SLOW_CALL:  # a rate-limit wait: the PR wasn't watched meanwhile
+        s.last = None
+    ended = wait_ended(s, v, now)
+    if ended is not None:
+        return s, ended
+    head = v.get("headRefOid")
+    if head != s.sha:  # a new head commit: its checks start from nothing
+        s = dataclasses.replace(
+            s, sha=head, seen=now, greens=0, merges=0, rerun=False, refused=None
+        )
+    gate = gating(s, v, gates)
+    failed = [c for c in gate if c["bucket"] in ("fail", "cancel")]
+    if failed:
+        return s, red(s, failed)
+    return s, not_red(s, v, now, gate, gates)
+
+
+def wait_ended(s, v, now):
+    """The result that ends the wait whatever the checks say, or None: the PR merged, closed,
+    conflicts, the wait timed out, or a person pushed its head."""
+    url = s.url
+    if v["state"] == "MERGED":
+        return Merged()
+    if v["state"] == "CLOSED":
+        return Stop(Reason("closed", f"{url} was closed without merging"))
+    if v["mergeStateStatus"] == "DIRTY":
+        return Conflict()
+    if now >= s.deadline:
+        return timed_out(url)
+    head = v.get("headRefOid")
+    if s.own is not None and head and head not in s.own:
+        return Stop(foreign(url, head))
+    return None
+
+
+def gating(s, v, gates):
+    """The checks that gate the merge; the others are kept in s.outside. By default only
+    Actions checks (and required ones) gate; names set in the per-repo file gate whatever they
+    are."""
+    only = gates.only
+    every = [c for c in pr_checks(v.get("statusCheckRollup"), only) if c["link"] not in s.stale]
+    gate = [c for c in every if only is not None or c["actions"] or c["name"] in gates.required]
+    s.outside = [(c["name"], c["bucket"]) for c in every if c not in gate]
+    return gate
+
+
+def red(s, failed):
+    """Failed checks: re-run them once, and red after that."""
+    if s.rerun:
+        return Red(failed)
+    s.rerun = True
+    s.stale.update({c["link"]: c["name"] for c in failed})
+    s.greens = 0
+    s.doing = f"re-running CI on PR {pr_number(s.url)}"
+    return Rerun(failed)
+
+
+def not_red(s, v, now, gate, gates):
+    """No failed check: merge once green on GREEN_POLLS looks in a row; no check at all for
+    no_ci_wait is no CI; green with nothing changing for STALL_LIMIT stops; else poll."""
+    # a required or re-run check that hasn't shown yet is not green
+    missing = (set(gates.required) | set(s.stale.values())) - {c["name"] for c in gate}
+    green = bool(gate) and not missing and all(c["bucket"] == "pass" for c in gate)
+    s.greens = s.greens + 1 if green else 0
+    look = (s.sha, v["mergeStateStatus"], sorted(tuple(c.values()) for c in gate))
+    if look != s.last:
+        s.last, s.since = look, now
+    what = "merging PR" if green else "waiting for CI on PR"
+    s.doing = f"{what} {pr_number(s.url)}"
+    if s.greens >= GREEN_POLLS and s.merges < MERGE_TRIES:
+        s.merges += 1
+        return MergeNow(s.sha)
+    if not gate and not missing and now - s.seen >= gates.no_ci_wait:
+        return NoCi(s.sha)
+    if green and now - s.since >= STALL_LIMIT:
+        return Stop(stalled(s.url, v["mergeStateStatus"], s.refused))
+    return None
+
+
+def after_merge(watch, refused):
+    """After a merge call: GitHub's refusal, if any, decides. A head or base that moved under
+    it waits for the next look; a PR GitHub calls not mergeable conflicts, so it rebases
+    (#196); any other rule GitHub enforces stops (waiting won't help)."""
+    s = watch.copy()
+    s.refused = refused or watch.refused
+    if refused and UNMERGEABLE.search(refused):
+        return s, Conflict()
+    if refused and not MOVED.search(refused):
+        why = f"{s.url} not merged: GitHub refused the merge: {refused}"
+        return s, Stop(Reason("unmerged", why))
+    return s, None
+
+
+def stalled(url, merge_state, refused):
+    """A stop for a green PR that didn't merge and didn't change for STALL_LIMIT."""
+    return Reason(
+        "unmerged",
+        f"{url} not merged: checks green, merge state {merge_state}, "
+        f"nothing changed for {STALL_LIMIT // 60} min"
+        + (f"; GitHub said: {refused}" if refused else ""),
+    )
+
+
+def foreign(url, sha):
+    """A stop for a commit on a ticket's branch that night-flow didn't make (#146)."""
+    return Reason(
+        "changed-by-person",
+        f"{url} not merged: its branch has commit {sha[:7]}, which night-flow didn't push",
+    )
+
+
+def timed_out(url):
+    """The CI wait's stop once its CI_TIMEOUT is up."""
+    return Stop(
+        Reason("slow-ci", f"timed out after {CI_TIMEOUT // 60} min waiting for CI on {url}")
+    )
+
+
+class MergeMethods:
+    """The merge methods the repo allows, the first one in use: shared by every ticket, with
+    its own lock, so two tickets refused at once drop a method only once."""
+
+    def __init__(self, methods):
+        self.methods, self.lock = list(methods), threading.Lock()
+
+    def __getitem__(self, i):
+        with self.lock:
+            return self.methods[i]
+
+    def __len__(self):
+        with self.lock:
+            return len(self.methods)
+
+    def __eq__(self, other):
+        with self.lock:
+            return self.methods == list(other)
+
+    __hash__ = None  # compared by its methods, so never a dict key
+
+    def refused(self, method):
+        """GitHub refused `method` here: the method to try now, or None if none is left."""
+        with self.lock:
+            if self.methods[0] == method:
+                if len(self.methods) == 1:
+                    return None
+                self.methods.pop(0)
+            return self.methods[0]

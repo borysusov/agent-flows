@@ -197,7 +197,7 @@ class MergeBesideSolo(unittest.TestCase):
 
         n.flow.ticket, n.log = build_ticket, log
         n.flow.rebase = mock.Mock(return_value=None)
-        n.flow.wait = lambda *a, **k: (solo_builds.wait(3), ("merged", None))[1]
+        n.flow.wait = lambda *a, **k: (solo_builds.wait(3), nf.ci_wait.Merged())[1]
         with (
             patch_all("POLL", 0.01),
             patch_all("run", lambda *c, cwd=None: "abc"),

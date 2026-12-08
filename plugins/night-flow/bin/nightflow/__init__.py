@@ -3,6 +3,7 @@
 from .agent_processes import *  # noqa: F403
 from .agent_step import *  # noqa: F403
 from .agents import *  # noqa: F403
+from .ci_wait import *  # noqa: F403
 from .cleanup import *  # noqa: F403
 from .cli import *  # noqa: F403
 from .core import *  # noqa: F403
@@ -25,7 +26,6 @@ from .report import *  # noqa: F403
 from .report_gaps import *  # noqa: F403
 from .report_html import *  # noqa: F403
 from .settings import *  # noqa: F403
-from .shipping import *  # noqa: F403
 from .stale_docs import *  # noqa: F403
 from .steps import build as build  # each step is a module: nf.build.verify
 from .steps import ci_fix as ci_fix

@@ -1,21 +1,21 @@
 """The flow: the night as a story, and every decision between its steps."""
 
+import collections
 import datetime
 import json
 import os
 import re
 
-from . import steps
+from . import ci_wait, steps
 from .agent_step import Ticket
-from .core import NIGHT, POLL, handoff
-from .errors import NetworkError, NightStop, Stopped, TicketStop
+from .core import NIGHT, handoff
+from .errors import NightStop, TicketStop
 from .issues import all_by_hand, merged_comment
 from .kinds import Reason, reason_of
-from .process import clock, pause, ran_over, run, run_command
+from .process import Clock, ran_over, run, run_command
 from .protected_lines import added_lines, changed_files, merge_protected
 from .report import findings_md, fix_body, numbered, proved
 from .settings import setup_text, ticket_cfg, ticket_setup, unknown_labels
-from .shipping import FixBudget, WaitRules, merge_result, timed_out, wait_start, wait_step
 from .stale_docs import stale_docs
 from .text import cut, names, who
 from .tickets import BY_YOU
@@ -29,7 +29,7 @@ from .worktrees import (
     repo_top,
 )
 
-__all__ = ["Flow"]  # Stop and go_on are this module's own
+__all__ = ["FixBudget", "Flow"]  # Stop and go_on are this module's own
 
 
 class Stop(Exception):
@@ -45,6 +45,31 @@ def go_on(problem, night=False):
     """Go on with the ticket, or, with a `problem` (a Reason), stop it there."""
     if problem:
         raise Stop(problem, night)
+
+
+class FixBudget:
+    """One ticket's fix tries: `per` for each problem (ci, review, rebase: maxFixTries), and
+    `total` fix-agent runs in all (twice maxFixTries). A clean rebase for a conflict counts against
+    the rebase tries, not the total: no agent ran."""
+
+    def __init__(self, per, total):
+        self.per, self.total = per, total
+        self.used = collections.Counter()
+        self.agents = 0
+
+    def take(self, problem, agent=True):
+        """Use one try for `problem`. Return None, or why not: the limit it hit, for a reason."""
+        if self.used[problem] >= self.per:
+            return f"after {self.per} {'tries' if problem == 'rebase' else 'fix tries'}"
+        if agent and self.agents >= self.total:
+            return f"after the ticket's {self.total} fix runs (twice maxFixTries)"
+        self.used[problem] += 1
+        self.agents += agent
+        return None
+
+    def attempt(self, problem):
+        """The try just taken, for the board: "1/2"."""
+        return f"{self.used[problem]}/{self.per}"
 
 
 class Flow:
@@ -288,10 +313,9 @@ class Flow:
     # -- shipping a branch: push, the CI wait, fixes -------------------------------
     def ship(self, ticket, title, body, tests, on_pr):
         """Take `ticket`'s branch (a Ticket with no PR yet) to merged: rebase it, push it, open
-        its PR into the night branch, and wait for its checks; the wait merges it once they
-        pass. Up to maxFixTries CI fix runs while red, a rebase on conflict; a PR that gets no
-        check at all stops: night-flow merges only what CI checked (#262). Return (pr, None)
-        once merged, else (pr, reason)."""
+        its PR into the night branch, and the CI wait, which merges it once its checks pass.
+        Up to maxFixTries CI fix runs while red, a rebase on conflict. Return (pr, None) once
+        merged, else (pr, reason)."""
         budget, own, conflict = self.budget(ticket.worktree), [], False
         while True:
             reason = self.rebase_for(ticket, tests, budget, conflict)
@@ -299,14 +323,14 @@ class Flow:
             if reason:
                 return ticket.pr, reason
             ticket = self.push(ticket, title, body, own, on_pr)
-            result, detail = self.ci_wait(ticket, conflict, own)
-            if result == "merged":
+            result = self.ci_wait(ticket, conflict, own)
+            if isinstance(result, ci_wait.Merged):
                 self.night.shipper.merged(ticket)
                 return ticket.pr, None
-            reason = self.after_wait(ticket, result, detail, tests, budget)
+            reason = self.after_wait(ticket, result, tests, budget)
             if reason:
                 return ticket.pr, reason
-            conflict = result == "conflict"
+            conflict = isinstance(result, ci_wait.Conflict)
 
     def budget(self, wt):
         """The worktree's FixBudget: maxFixTries per problem, twice that in all."""
@@ -345,32 +369,25 @@ class Flow:
         """The CI wait, with the ticket's machine slot free meanwhile; a fix or a rebase after
         it takes the slot back first."""
         with self.night.queue.parked_while(ticket.number):
-            result, detail = self.wait(ticket, settle, own or None)
-        if result in ("red", "conflict"):  # a fix or a rebase runs on the machine
+            result = self.wait(ticket, settle, own or None)
+        if isinstance(result, (ci_wait.Red, ci_wait.Conflict)):  # a fix or a rebase runs here
             self.night.queue.take_slot(ticket.number)
-        return result, detail
+        return result
 
-    def after_wait(self, ticket, result, detail, tests, budget):
+    def after_wait(self, ticket, result, tests, budget):
         """What a CI wait that didn't merge leads to: a stop (its reason), or None to push and
         wait again (after a CI fix, or for a rebase on conflict)."""
-        n, pr = ticket.number, ticket.pr
-        if result == "no-ci":
-            minutes = self.night.no_ci_wait // 60
-            self.night.note(f"{who(n)} no CI checks ran on {pr}", warn=True, kind="no-ci")
-            return Reason(
-                "no-ci",
-                f"no CI checks ran on {pr} within {minutes} minutes: night-flow merges only "
-                "what CI checked; check that the repo's CI runs on pull requests into night/**",
-            )
-        if result == "stop":
-            return detail
-        if result == "red":
+        if isinstance(result, ci_wait.Stop):
+            return result.reason
+        if isinstance(result, ci_wait.Red):
             why = budget.take("ci")
             if why:
-                return Reason("ci", f"CI still red {why} ({names(detail)}): {pr}")
-            return self.fix_ci(ticket, detail, tests, budget.attempt("ci"))
+                return Reason("ci", f"CI still red {why} ({names(result.failed)}): {ticket.pr}")
+            return self.fix_ci(ticket, result.failed, tests, budget.attempt("ci"))
         # a conflict: each rebase for one is a rebase try, and the next look waits a poll
-        self.night.note(f"#{n} PR conflicts with {self.night.base}, rebasing", kind="rebase")
+        self.night.note(
+            f"#{ticket.number} PR conflicts with {self.night.base}, rebasing", kind="rebase"
+        )
         return None
 
     def rebase(self, ticket, tests):
@@ -411,59 +428,23 @@ class Flow:
         return Reason(problem.kind, f"{what}; {problem}") if problem else None
 
     def wait(self, ticket, settle=False, own=None):
-        """Wait for the checks on the head commit of `ticket`'s PR, one look per poll, and
-        merge it once they pass. The checks: every GitHub Actions check, each check a ruleset or branch
-        protection requires, and with requiredChecks set in the per-repo file only those (#117).
-        Only a head commit seen green on GREEN_POLLS polls in a row merges, by its SHA, so a
-        push in between waits again. `settle`: a poll first (after a rebase for a conflict,
-        GitHub may still say dirty). Returns (result, detail): ("merged", None), ("conflict",
-        None), ("red", failed checks after one re-run), ("no-ci", head SHA) when no check showed
-        on the head commit within no_ci_wait and none is required, or ("stop", reason)."""
-        pr, state = ticket.pr, wait_start(clock())
-        if settle:
-            pause(POLL)
-        while True:
-            if self.night.stopping:  # Ctrl+C or a crash: this ticket is already marked stopped
-                raise Stopped
-            if clock() >= state["deadline"]:  # no look once the wait is over
-                return timed_out(pr)[1:]
-            try:  # a closed lid or a drop: look again, until CI_TIMEOUT (#290)
-                state, action = self.look(state, ticket, own)
-            except NetworkError as e:  # the look didn't happen: its state stays as it was
-                self.night.shipper.offline(pr, e)
-                continue
-            if action[0] == "done":
-                return action[1], action[2]
-            self.night.shipper.waiting(state)
-            pause(POLL)
+        """The CI wait on `ticket`'s PR (ci_wait.CiWait): its result. `settle`: a poll first;
+        `own`: the head commits night-flow pushed."""
+        n, night = ticket.number, self.night
+        snapshot = (night.snap or {}).get("bodies", {}).get(str(n))
+        pr = ci_wait.WaitPr(ticket.pr, n, snapshot)
+        required = night.cfg["requiredChecks"] or []
+        # names set in the per-repo file narrow the list; from GitHub's rules they only add to it
+        only = required if night.sources.get("requiredChecks") == "per-repo" else None
+        gates = ci_wait.Gates(required, only, night.no_ci_wait, night.methods)
 
-    def look(self, state, ticket, own):
-        """One look of the CI wait: what GitHub says, wait_step()'s decision, and its re-run
-        or merge. Return (state, action); a NetworkError on any call throws, and the wait
-        keeps the state it had."""
-        shown, pr = state["outside"], ticket.pr
-        v, took = self.night.shipper.look(pr)
-        required, only = self.night.shipper.gates()
-        rules = WaitRules(required, only, self.night.no_ci_wait, own)
-        state, action = wait_step(state, v, clock(), took, pr, rules)
-        if state["outside"] != shown:  # outside checks: in the report
-            self.night.shipper.outside(ticket, state["outside"])
-        if action[0] == "rerun":
-            self.night.shipper.rerun(pr, action[1])
-        elif action[0] == "merge":
-            return self.merge(state, ticket, action[1])
-        return state, action
+        def outside(checks):  # the checks outside the gate, for the report
+            if isinstance(n, int):
+                night.record(n, outsideChecks=checks)
 
-    def merge(self, state, ticket, sha):
-        """The checks passed: merge, unless the ticket's issue changed meanwhile (a stop).
-        Return (state, action) as merge_result() decides from GitHub's answer."""
-        edited = self.night.shipper.issue_changed(ticket)
-        if edited:
-            return state, ("done", "stop", edited)
-        refused = self.night.shipper.merge(ticket.pr, sha)
-        if refused:
-            self.night.shipper.merge_refused(ticket.pr, refused)
-        return merge_result(state, refused, ticket.pr)
+        tell = ci_wait.Tell(night.note, night.log, night.view.doing, outside)
+        waiter = ci_wait.CiWait(night.github, Clock(), tell, lambda: night.stopping)
+        return waiter.run(pr, gates, own, settle)
 
     # -- the night's review and its fix ----------------------------------------------
     def night_review(self):
