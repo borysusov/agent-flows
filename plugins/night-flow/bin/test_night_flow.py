@@ -487,6 +487,15 @@ class Launcher(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("~/.local/bin is not on your PATH", out)
 
+    def test_its_last_line_says_the_short_command_needs_a_new_terminal(self):
+        # #296: a terminal opened before setup may not find `night-flow`, even with ~/.local/bin
+        # on a new login shell's PATH
+        for path in (str(self.bin), "/usr/bin:/bin"):
+            out = self.setup(self.add(f"0.{len(path)}.0"), path)[1]
+            last = out.splitlines()[-1]
+            self.assertIn("~/.local/bin/night-flow start", last)
+            self.assertIn("new terminal", last)
+
     def test_a_plugin_outside_the_cache_runs_itself(self):
         plugin = self.root / "checkout" / "plugins" / "night-flow"
         (plugin / "bin").mkdir(parents=True)
@@ -2591,8 +2600,13 @@ class PrepSkill(unittest.TestCase):
             self.assertFalse(gone in self.text, gone)
         self.assertEqual(re.findall(r"\bports?\b", self.text), [])
 
-    def test_prep_starts_the_night_with_the_plain_command(self):
-        self.assertIn("at the repo root: `night-flow start`. It needs nothing else.", self.text)
+    def test_prep_starts_the_night_with_the_full_path(self):
+        # #296: the full path, whatever `check` said: a terminal opened before setup may not
+        # find the short command
+        self.assertIn(
+            "at the repo root: `~/.local/bin/night-flow start`. It needs nothing else.", self.text
+        )
+        self.assertNotIn("give the start command in step 10 with its full path", self.text)
 
 
 class PastCosts(unittest.TestCase):
