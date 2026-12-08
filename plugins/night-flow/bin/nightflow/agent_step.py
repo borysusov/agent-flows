@@ -68,7 +68,7 @@ def run_step(ask, step, ticket, *, tests=None, facts=None, known=""):
     failing on the default branch, for the agent's prompt. A budget hit, a usage limit, Ctrl+C
     or a crash still raises from `ask`."""
     wt = ticket.worktree
-    before = head(wt)
+    before = start_of(wt)
     brief = step.brief(ticket, **(facts or {}))
     for name, text in brief.handoffs.items():
         (wt / handoff(name)).write_text(text)
@@ -78,6 +78,13 @@ def run_step(ask, step, ticket, *, tests=None, facts=None, known=""):
     step.tidy(ticket)
     problem = shared_problem(step, answer, broken(wt, before, tests or {}))
     return Outcome(answer, problem or step.verify(ticket, before, answer))
+
+
+def start_of(wt):
+    """The commit a step's agent starts from, which its checks compare with: HEAD, or in a
+    rebase the script started and left to the agent, the branch's head before it (#322)."""
+    orig = wt / process.run("git", "rev-parse", "--git-path", "rebase-merge/orig-head", cwd=wt)
+    return orig.read_text().strip() if orig.is_file() else head(wt)
 
 
 def untouched(ticket):

@@ -32,6 +32,13 @@ class BuildVerify(unittest.TestCase):
         self.assertEqual(problem.kind, "no-change")
         self.assertEqual(str(problem), "the implementer said done but made no commits")
 
+    def test_commits_that_change_nothing_are_a_no_change_problem(self):
+        commit(self.wt, {"app.js": "x = 2\n"}, "build (#1)")
+        commit(self.wt, {"app.js": "x = 1\n"}, "revert it")
+        problem = build.verify(self.ticket, self.before, {"status": "done", "message": "ok"})
+        self.assertEqual(problem.kind, "no-change")
+        self.assertEqual(str(problem), "the implementer said done but its commits change no file")
+
     def test_its_brief_runs_the_ticket_skill(self):
         self.assertEqual(build.brief(self.ticket), nf.Brief("ticket", "", {}))
 

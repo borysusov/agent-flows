@@ -511,6 +511,27 @@ class ReviewFix(unittest.TestCase):
     def test_no_findings_no_fix_agent(self):
         self.review([]).flow.fix_review.assert_not_called()
 
+    def test_a_missing_night_start_tag_stops_the_review_before_its_agent(self):
+        issue = {"number": 3, "title": "t3", "body": "", "comments": [], "parent": None}
+        n = self.night(FakeGitHub({"issue view": issue}))
+        lines = []
+        n.say.log = lambda msg, *a, **k: lines.append((msg, k.get("kind")))
+
+        def no_tag(*cmd, cwd=None):
+            if "night-start-2026-12-05^{commit}" in cmd:
+                raise RuntimeError("git rev-parse failed: unknown revision")
+            return fake_git(*cmd, cwd=cwd)
+
+        with (
+            mock.patch.object(nf.process, "run", no_tag),
+            mock.patch.object(nf.process, "try_run", mock.Mock()),
+        ):
+            n.flow.night_review()
+        self.assertEqual(n.runner.launch.calls, [])
+        why = "tag night-start-2026-12-05 is missing: the review has no start to diff from"
+        self.assertIn(why, (n.state / "review.md").read_text())
+        self.assertIn((f"review stopped: {why}", "review-run"), lines)
+
     def test_nothing_protected_is_nothing_broken(self):
         with mock.patch.object(nf.process, "try_run", mock.Mock()) as try_run:
             self.assertEqual(nf.broken(Path("."), "abc", {}), "")
@@ -591,15 +612,23 @@ class TestWriterExtends(unittest.TestCase):
 
 
 class CiTries(unittest.TestCase):
-    def ship(self, results, **cfg):
-        # its wt/ in a new folder: "." below is not in it, so nothing goes
-        github = FakeGitHub({"pr create": "https://pr/1"})
+    def ship(self, results, night_checks=(), night_head="https://pr/1", **cfg):
+        # its wt/ in a new folder: "." below is not in it, so nothing goes; `night_checks`: the
+        # check runs on the night branch's latest commit (an exception: GitHub's error)
+        runs = night_checks
+        if not isinstance(night_checks, BaseException):
+            runs = {"check_runs": list(night_checks)}
+        github = FakeGitHub({"pr create": "https://pr/1", "api repos/o/r/commits/": runs})
         n = fix_night(state=Path(tempfile.mkdtemp()), github=github, **cfg)
         n.flow.rebase = mock.Mock(return_value=None)
         n.flow.wait = mock.Mock(side_effect=results)
         n.flow.fix_ci = mock.Mock(return_value=None)
+
+        def run(*c, cwd=None):
+            return night_head if "ls-remote" in c else "https://pr/1"
+
         with (
-            mock.patch.object(nf.process, "run", lambda *c, cwd=None: "https://pr/1"),
+            mock.patch.object(nf.process, "run", run),
             mock.patch.object(nf.process, "try_run", mock.Mock()),
         ):
             _, reason = n.flow.ship(
@@ -622,6 +651,29 @@ class CiTries(unittest.TestCase):
         n, reason = self.ship([self.RED, self.RED, nf.ci_wait.Merged()], maxFixTries=2)
         self.assertIsNone(reason)
         self.assertEqual(n.flow.fix_ci.call_count, 2)
+
+    def test_a_check_red_on_the_night_branch_too_starts_no_fix_and_stops(self):
+        night = [{"name": "test", "status": "completed", "conclusion": "failure"}]
+        n, reason = self.ship([self.RED] * 3, night_checks=night, maxFixTries=2)
+        n.flow.fix_ci.assert_not_called()
+        self.assertEqual(reason.kind, "ci")
+        self.assertIn("test is red on night/2026-12-06 too", str(reason))
+        self.assertIn("not this ticket's", str(reason))
+
+    def test_a_check_green_on_the_night_branch_gets_its_fix(self):
+        night = [
+            {"name": "test", "status": "completed", "conclusion": "success"},
+            {"name": "lint", "status": "completed", "conclusion": "failure"},
+        ]
+        n, reason = self.ship([self.RED, nf.ci_wait.Merged()], night_checks=night)
+        self.assertIsNone(reason)
+        self.assertEqual(n.flow.fix_ci.call_count, 1)
+
+    def test_no_night_branch_on_github_or_no_answer_still_gets_the_fix(self):
+        for unknown in ({"night_head": ""}, {"night_checks": RuntimeError("HTTP 502")}):
+            n, reason = self.ship([self.RED, nf.ci_wait.Merged()], **unknown)
+            self.assertIsNone(reason, unknown)
+            self.assertEqual(n.flow.fix_ci.call_count, 1, unknown)
 
     def test_max_fix_tries_must_be_a_whole_number(self):
         for bad in (-1, "2", 1.5, None, True):
@@ -1155,6 +1207,8 @@ class TicketReview(unittest.TestCase):
         (wt / ".night-flow").mkdir()
 
         def fake_run(*c, cwd=None):
+            if "--git-path" in c:  # no rebase in progress
+                return "no-rebase"
             return next(heads) if c[1] == "rev-parse" else ""
 
         with mock.patch.object(nf.process, "run", fake_run), self.assertRaises(nf.TicketStop) as e:
@@ -1195,6 +1249,7 @@ class RebaseTries(unittest.TestCase):
 
     def setUp(self):
         identity(self)  # every git call here commits, the fake agent's and the script's too
+        self.prompts = []  # each rebase agent's prompt
         root = Path(tempfile.mkdtemp())
         self.origin, self.wt = root / "origin", root / "wt"
         self.origin.mkdir()
@@ -1218,12 +1273,7 @@ class RebaseTries(unittest.TestCase):
         """A fake rebase agent: rebases, resolves app.js, maybe edits the test, maybe finishes."""
 
         def claude(n, wt, prompt, kind, schema=None):
-            subprocess.run(
-                ["git", "rebase", "origin/night/2026-12-06"],
-                check=False,
-                cwd=wt,
-                capture_output=True,
-            )
+            self.prompts.append(prompt)  # the script started the rebase: the agent resolves it
             (wt / "app.js").write_text("x = 2\n")
             if test_edit:
                 (wt / self.TEST).write_text(test_edit((wt / self.TEST).read_text()))
@@ -1246,6 +1296,16 @@ class RebaseTries(unittest.TestCase):
         self.assertEqual(
             (self.wt / self.TEST).read_text(), TEST_LINES.replace("t1\n", "T1\n") + "new\n"
         )
+
+    def test_the_script_starts_the_rebase_and_the_brief_lists_its_conflicts(self):
+        self.assertIsNone(self.rebase(self.agent()))
+        self.assertIn("conflicts in: app.js", self.prompts[0])
+
+    def test_a_rebase_out_of_tries_is_aborted(self):
+        reason = self.rebase(self.agent(finish=False), maxFixTries=1)
+        self.assertIn("1 tries", reason)
+        self.assertFalse((self.wt / ".git" / "rebase-merge").exists())
+        self.assertEqual(git("log", "-1", "--format=%s", cwd=self.wt), "build (#1)")
 
     def test_a_changed_acceptance_test_stops_at_once_and_is_named(self):
         claude = self.agent(test_edit=lambda t: t.replace("new\n", "weaker\n"))

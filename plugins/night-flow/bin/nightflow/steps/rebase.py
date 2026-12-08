@@ -13,10 +13,13 @@ SCHEMA = STATUS_SCHEMA  # its answer: a status and a message
 DONE = ("done",)  # the statuses that say its job is done; any other is the agent stopping
 
 
-def brief(ticket, onto):
-    """The rebase agent on `ticket` (one ticket's, or the night review's fix) runs its skill
-    to rebase the ticket's branch onto `onto`."""
-    line = f"Rebase this branch ({ticket.branch}) onto {onto}."
+def brief(ticket, onto, conflicts):
+    """The rebase agent on `ticket` (one ticket's, or the night review's fix) runs its skill on
+    the rebase onto `onto` the script started, which stopped on the `conflicts` (file names)."""
+    line = (
+        f"night-flow started rebasing this branch ({ticket.branch}) onto {onto}; it stopped "
+        f"on conflicts in: {', '.join(conflicts) or 'files git did not list'}."
+    )
     return Brief(skill="rebase", line=line, handoffs={})
 
 

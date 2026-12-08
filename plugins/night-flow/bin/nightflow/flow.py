@@ -394,6 +394,13 @@ class Flow:
         if isinstance(result, ci_wait.Stop):
             return result.reason
         if isinstance(result, ci_wait.Red):
+            also = self.shipper.red_on_night(result.failed)
+            if also:  # a fix on the ticket's branch can't turn them green
+                return Reason(
+                    "ci",
+                    f"{', '.join(also)} {'is' if len(also) == 1 else 'are'} red on "
+                    f"{self.of.base} too, so not this ticket's; no fix agent runs for {ticket.pr}",
+                )
             why = budget.take("ci")
             if why:
                 return Reason("ci", f"CI still red {why} ({names(result.failed)}): {ticket.pr}")
@@ -405,14 +412,15 @@ class Flow:
     def rebase(self, ticket, tests):
         """Rebase `ticket`'s branch onto the night branch. On a conflict, rebase agents run from
         the ticket's fix budget (maxFixTries rebase tries, twice maxFixTries in all), each checked
-        like a fix agent: a changed line of the test writer's stops at once. Return a reason to
-        stop the ticket, or None once the branch sits on the night branch."""
-        if self.shipper.rebase_onto_night(ticket):
-            return None
+        like a fix agent: a changed line of the test writer's stops at once. The script starts
+        each rebase and hands its agent the conflicted files (#322). Return a reason to stop the
+        ticket, or None once the branch sits on the night branch."""
+        conflicts = self.shipper.rebase_onto_night(ticket)
         budget, onto = self.budget(ticket.worktree), f"origin/{self.of.base}"
-        while True:
+        while conflicts is not None:
             why = budget.take("rebase")
             if why:
+                self.shipper.abort_rebase(ticket)
                 return Reason(
                     "rebase", f"could not rebase {ticket.branch} onto {self.of.base} {why}"
                 )
@@ -421,7 +429,7 @@ class Flow:
                 f"#{ticket.number} rebase conflict, rebase agent try {attempt}", kind="rebase"
             )
             trying = f"{attempt}: conflict with {self.of.base}"
-            facts = {"onto": onto}
+            facts = {"onto": onto, "conflicts": conflicts}
             _, problem = self.runner.run_step(
                 steps.rebase, ticket, tests=tests, facts=facts, trying=trying
             )
@@ -429,6 +437,8 @@ class Flow:
                 return Reason(problem.kind, f"rebase conflict; {problem}")
             if self.shipper.on_night_branch(ticket):
                 return None
+            conflicts = self.shipper.rebase_onto_night(ticket)
+        return None
 
     def fix_ci(self, ticket, failed, tests, attempt):
         """CI is red after a re-run: one CI fix on `ticket`'s branch. Return a reason to stop
@@ -481,6 +491,7 @@ class Flow:
                 note = f"The review read the code without running the tests: {setup_error}\n\n"
             self.say.events.reviewing(self.of.base, len(merged))
             try:
+                self.night_start(wt)
                 findings = self.review_night(wt, note)
                 if findings:
                     self.fix_review(wt, findings, setup_error)
@@ -503,6 +514,17 @@ class Flow:
         wt = self.folder.worktree("review")
         open_worktree(wt, self.folder.worktrees, "--detach", f"origin/{self.of.base}")
         return wt
+
+    def night_start(self, wt):
+        """The night start tag, where the review first needs it: the start of the diff it reads.
+        Missing, the review stops before its agent (#322)."""
+        tag = f"night-start-{self.of.date}"
+        try:
+            process.run("git", "rev-parse", "--verify", f"{tag}^{{commit}}", cwd=wt)
+        except RuntimeError:
+            raise TicketStop(
+                Reason("review-run", f"tag {tag} is missing: the review has no start to diff from")
+            ) from None
 
     def review_night(self, wt, note):
         """The night review on the night branch, detached in `wt`: its review.md written,

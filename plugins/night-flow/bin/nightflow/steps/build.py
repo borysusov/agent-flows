@@ -1,7 +1,9 @@
 """The build step: write and commit one ticket's code, on the test writer's tests."""
 
+from .. import process
 from ..agent_step import Brief, done_means_committed, untouched
 from ..core import STATUS_SCHEMA
+from ..stops import Reason
 
 RUN = "build"  # names its run: its run file, its board line, its model
 NAME = "implementer"  # how a problem names it
@@ -24,5 +26,16 @@ def brief(ticket):
     return Brief(skill="ticket", line="", handoffs={})
 
 
-# the facts behind its answer: done means it committed code
-verify = done_means_committed("no-change", NAME)
+committed = done_means_committed("no-change", NAME)
+
+
+def verify(ticket, before, answer):
+    """The facts behind its answer: done means it committed code, and its commits change a
+    file. Commits that undo each other leave an empty diff: nothing for the ticket review to
+    read, so the ticket stops here, before it (#322)."""
+    problem = committed(ticket, before, answer)
+    if problem:
+        return problem
+    if process.try_run("git", "diff", "--quiet", before, "HEAD", cwd=ticket.worktree).returncode:
+        return None
+    return Reason("no-change", f"the {NAME} said done but its commits change no file")

@@ -34,11 +34,14 @@ class RebaseVerify(unittest.TestCase):
         # whether the branch now sits on the night branch decides another try, in the ship
         self.assertIsNone(rebase.verify(self.ticket, self.before, DONE))
 
-    def test_its_brief_names_the_branch_and_what_it_goes_onto(self):
-        brief = rebase.brief(nf.Ticket(4, self.wt, "ticket/4-x", None), onto="origin/night/x")
-        self.assertEqual(
-            brief, nf.Brief("rebase", "Rebase this branch (ticket/4-x) onto origin/night/x.", {})
+    def test_its_brief_names_the_rebase_the_script_started_and_its_conflicts(self):
+        ticket = nf.Ticket(4, self.wt, "ticket/4-x", None)
+        brief = rebase.brief(ticket, onto="origin/night/x", conflicts=["app.js", "b.js"])
+        line = (
+            "night-flow started rebasing this branch (ticket/4-x) onto origin/night/x; it "
+            "stopped on conflicts in: app.js, b.js."
         )
+        self.assertEqual(brief, nf.Brief("rebase", line, {}))
 
     def test_its_skill_runs_fast_checks_only_and_leaves_the_shared_rules_to_others(self):
         text = (Path(__file__).parent.parent / "skills" / "rebase" / "SKILL.md").read_text()
@@ -52,12 +55,12 @@ class RebaseVerify(unittest.TestCase):
         def ask(ticket, prompt, kind, schema=None):
             wt = ticket.worktree
             self.assertEqual((kind, schema), ("rebase", nf.STATUS_SCHEMA))
-            self.assertTrue(prompt.startswith("/night-flow:rebase 1\n\nRebase this"), prompt)
+            self.assertTrue(prompt.startswith("/night-flow:rebase 1\n\nnight-flow started"), prompt)
             if edit:
                 edit(wt)
             return answer or DONE
 
-        facts = {"onto": "other"}
+        facts = {"onto": "other", "conflicts": ["app.js"]}
         return nf.run_step(ask, rebase, self.ticket, tests=self.tests, facts=facts)
 
     def conflict(self, wt):
@@ -84,6 +87,40 @@ class RebaseVerify(unittest.TestCase):
         ).problem
         self.assertEqual(problem.kind, "tests-changed")
         self.assertIn(f"the rebase agent changed the acceptance tests: {TEST}", str(problem))
+
+
+class RebaseTheScriptStarted(unittest.TestCase):
+    """The script started the rebase, and it stopped on the test writer's own commit: the
+    guard still reads the test writer's lines from the branch as it was."""
+
+    def setUp(self):
+        identity(self)
+        self.wt = Path(tempfile.mkdtemp())
+        self.ticket = nf.Ticket(1, self.wt, "ticket/1-x", None)
+        git("init", "-q", "-b", "night", cwd=self.wt)
+        commit(self.wt, {TEST: OLD_TEST}, "base")
+        git("switch", "-qc", "ticket/1-x", cwd=self.wt)
+        commit(self.wt, {TEST: OLD_TEST + "\n" + NEW_TEST}, "test: acceptance tests for #1")
+        self.tests = nf.added_lines(self.wt, "night")
+        self.before = git("rev-parse", "HEAD", cwd=self.wt)
+        git("switch", "-q", "night", cwd=self.wt)
+        commit(self.wt, {TEST: OLD_TEST + "\nit('other')\n"}, "sibling")
+        git("switch", "-q", "ticket/1-x", cwd=self.wt)
+        subprocess.run(["git", "rebase", "night"], cwd=self.wt, capture_output=True, check=False)
+
+    def test_a_resolution_that_drops_a_test_writer_line_stops(self):
+        def ask(ticket, prompt, kind, schema=None):
+            wt = ticket.worktree
+            (wt / TEST).write_text(OLD_TEST + "\nit('other')\n")  # kept only the night's side
+            git("add", "-A", cwd=wt)
+            subprocess.run(
+                ["git", "rebase", "--continue"], cwd=wt, capture_output=True, check=False
+            )
+            return DONE
+
+        facts = {"onto": "night", "conflicts": [TEST]}
+        problem = nf.run_step(ask, rebase, self.ticket, tests=self.tests, facts=facts).problem
+        self.assertEqual(problem.kind, "tests-changed")
 
 
 if __name__ == "__main__":
