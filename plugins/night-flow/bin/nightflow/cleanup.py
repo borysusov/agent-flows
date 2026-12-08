@@ -6,6 +6,7 @@ import datetime
 from . import process, worktrees
 from .core import OLD_STOP_LABEL, STOP_LABEL
 from .issues import merged_comment, signed
+from .kinds import StopKind
 from .settings import made_by_night, night_labels
 from .tickets import BY_YOU
 
@@ -119,7 +120,7 @@ class Cleanup:
             self.tickets.note_night(personCommits=found)
             self.say.log(
                 f"the night branch got {len(found)} commit(s) from a person",
-                kind="changed-by-person",
+                kind=StopKind.CHANGED_BY_PERSON,
             )
 
     def clean_stopped(self):

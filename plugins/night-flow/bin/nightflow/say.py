@@ -3,7 +3,6 @@
 import datetime
 import re
 
-from .kinds import GAPS
 from .night_log import NightLog, append
 
 
@@ -18,12 +17,10 @@ class Say:
 
     def log(self, msg, terminal=True, kind=None):
         """A timed line to night.log, and to the terminal unless the live view shows it. A
-        notable event's `kind` (a GAPS key) goes in night.log after the time, as "[ci]"."""
+        notable event's `kind` (a StopKind) goes in night.log after the time, as "[ci]"."""
         at = f"{datetime.datetime.now():%H:%M:%S}"
         if terminal:
             self.view.print(f"{at} {msg}")
-        if kind not in GAPS:  # a typo (a test checks every kind): untagged, sorted by its words
-            kind = None
         with self.lock:
             append(self.folder.log, at, msg, kind)
 

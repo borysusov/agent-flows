@@ -6,12 +6,13 @@ from .. import process
 from ..agent_step import undo_rewrites
 from ..brief import Brief
 from ..core import REVIEW_SCHEMA
+from ..kinds import StopKind
 from ..stops import Reason
 from ..worktrees import head
 
 RUN = "ticket-review"  # names its run: its run file, its board line, its model
 NAME = "ticket review"  # how a problem names it
-KIND = "review"  # the kind of a stop when its agent says it can't finish
+KIND = StopKind.REVIEW  # the kind of a stop when its agent says it can't finish
 
 SCHEMA = REVIEW_SCHEMA  # its answer: a status, a message and its findings
 
@@ -31,7 +32,7 @@ def verify(ticket, before, answer):
     `before`: a problem (a Reason), or None. A review only reads the code, so a commit is a
     problem (what its test run rewrote, its tidy undid)."""
     if head(ticket.worktree) != before:
-        return Reason("review", f"the {NAME} committed; it may only read the code")
+        return Reason(StopKind.REVIEW, f"the {NAME} committed; it may only read the code")
     return None
 
 

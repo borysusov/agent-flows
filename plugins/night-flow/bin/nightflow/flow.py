@@ -9,6 +9,7 @@ from . import ci_wait, process, steps, worktrees
 from .agent_step import Ticket
 from .core import NO_CI_WAIT, handoff
 from .issues import all_by_hand, merged_comment, signed
+from .kinds import StopKind
 from .process import Clock, ran_over
 from .protected_lines import added_lines, changed_files, merge_protected
 from .report import findings_md, fix_body, numbered, proved
@@ -185,7 +186,9 @@ class Flow:
         unknown = unknown_labels(issue["labels"])
         if unknown:
             self.say.note(
-                f"#{n} ignoring unknown label(s): {', '.join(unknown)}", warn=True, kind="config"
+                f"#{n} ignoring unknown label(s): {', '.join(unknown)}",
+                warn=True,
+                kind=StopKind.CONFIG,
             )
         with self.view.lock:
             self.view.tags[n] = [TAGS[x] for x in issue["labels"] if x in TAGS]
@@ -204,10 +207,10 @@ class Flow:
             setup, wt, self.agent_runs.env(wt, setup=True), stopping=self.stops.stopping
         )
         if code is None:  # it may hang on this ticket only: the night goes on (#223)
-            raise TicketStop(Reason("setup", f"setup `{setup}` {ran_over()}"))
+            raise TicketStop(Reason(StopKind.SETUP, f"setup `{setup}` {ran_over()}"))
         if not code:
             return None
-        return Reason("setup", f"setup failed: {output[-1000:]}")
+        return Reason(StopKind.SETUP, f"setup failed: {output[-1000:]}")
 
     def acceptance_tests(self, ticket, cfg, setup, start):
         """The ticket's acceptance tests, before any code (HEAD at `start`): the test writer's,
@@ -284,7 +287,7 @@ class Flow:
         findings = self.located(wt, found, f"#{n} ticket review")  # the fix's input only
         if self.of.cfg["maxFixTries"] == 0:
             return Reason(
-                "review",
+                StopKind.REVIEW,
                 f"the ticket review found (no fix tries with maxFixTries 0): {numbered(found)}",
             ), partial
         return self.fix_findings_once(ticket, tests, found, findings), partial
@@ -296,7 +299,7 @@ class Flow:
             self.tickets.note(n, partial="")
             self.say.log(
                 f"#{n} ticket review: the change does the whole ticket, not partial ({partial})",
-                kind="claim",
+                kind=StopKind.CLAIM,
             )
         return kept
 
@@ -308,7 +311,7 @@ class Flow:
         n, wt = ticket.number, ticket.worktree
         if not findings:  # nothing a fix could find: they stand as the review said them
             return Reason(
-                "review",
+                StopKind.REVIEW,
                 f"the ticket review found (none points at a real line, so no fix ran): "
                 f"{numbered(found)}",
             )
@@ -329,7 +332,7 @@ class Flow:
         self.tickets.note(n, reviewAfterFix=still)
         if still:
             return Reason(
-                "review",
+                StopKind.REVIEW,
                 f"the ticket review's findings still stand after a fix try: {numbered(still)}",
             )
         return None
@@ -339,7 +342,9 @@ class Flow:
         Each other one is logged, led by `who_` (#320)."""
         kept, dropped = steps.ticket_review.located(wt, findings)
         for pointer, f in dropped:
-            self.say.log(f"{who_} finding dropped, {pointer} is no line here: {f}", kind="claim")
+            self.say.log(
+                f"{who_} finding dropped, {pointer} is no line here: {f}", kind=StopKind.CLAIM
+            )
         return kept
 
     def reviewed(self, ticket):
@@ -418,7 +423,7 @@ class Flow:
             return reason
         why = budget.take("rebase", agent=False)
         if why:
-            return Reason("rebase", f"{ticket.pr} still conflicts with {self.of.base} {why}")
+            return Reason(StopKind.REBASE, f"{ticket.pr} still conflicts with {self.of.base} {why}")
         return None
 
     def push(self, ticket, title, body, own, on_pr):
@@ -454,17 +459,21 @@ class Flow:
             if before:  # red before the night: a fix on the ticket's branch can't turn them green
                 were = "was" if len(before) == 1 else "were"
                 return Reason(
-                    "ci",
+                    StopKind.CI,
                     f"{', '.join(before)} {were} already failing on {self.of.default} before the "
                     f"night, so {'it is' if len(before) == 1 else 'they are'} not this "
                     f"ticket's; no fix agent runs for {ticket.pr}",
                 )
             why = budget.take("ci")
             if why:
-                return Reason("ci", f"CI still red {why} ({names(result.failed)}): {ticket.pr}")
+                return Reason(
+                    StopKind.CI, f"CI still red {why} ({names(result.failed)}): {ticket.pr}"
+                )
             return self.fix_ci(ticket, result.failed, tests, budget.attempt("ci"))
         # a conflict: each rebase for one is a rebase try, and the next look waits a poll
-        self.say.note(f"#{ticket.number} PR conflicts with {self.of.base}, rebasing", kind="rebase")
+        self.say.note(
+            f"#{ticket.number} PR conflicts with {self.of.base}, rebasing", kind=StopKind.REBASE
+        )
         return None
 
     def rebase(self, ticket, tests):
@@ -480,11 +489,12 @@ class Flow:
             if why:
                 self.ticket_branch.abort_rebase(ticket)
                 return Reason(
-                    "rebase", f"could not rebase {ticket.branch} onto {self.of.base} {why}"
+                    StopKind.REBASE, f"could not rebase {ticket.branch} onto {self.of.base} {why}"
                 )
             attempt = budget.attempt("rebase")
             self.say.note(
-                f"#{ticket.number} rebase conflict, rebase agent try {attempt}", kind="rebase"
+                f"#{ticket.number} rebase conflict, rebase agent try {attempt}",
+                kind=StopKind.REBASE,
             )
             trying = f"{attempt}: conflict with {self.of.base}"
             facts = {"onto": onto, "conflicts": conflicts}
@@ -503,7 +513,7 @@ class Flow:
         the ticket, or None when there is a fix commit to push."""
         log = self.ticket_branch.failed_logs(failed)
         what = f"CI red ({names(failed)})"
-        self.say.note(f"#{ticket.number} {what}, fix try {attempt}", kind="ci")
+        self.say.note(f"#{ticket.number} {what}, fix try {attempt}", kind=StopKind.CI)
         trying = f"{attempt}: {what}"  # the board: "fix agent running (...)"
         facts = {"checks": names(failed), "log": log}
         _, problem = self.agent_runs.run_step(
@@ -544,7 +554,9 @@ class Flow:
             setup_error = self.run_setup(wt)
             note = ""
             if setup_error:
-                self.say.log(f"review: {setup_error}; reviewing by reading only", kind="review-run")
+                self.say.log(
+                    f"review: {setup_error}; reviewing by reading only", kind=StopKind.REVIEW_RUN
+                )
                 (wt / handoff("setup-failed")).write_text(setup_error + "\n")
                 note = f"The review read the code without running the tests: {setup_error}\n\n"
             self.say.events.reviewing(self.of.base, len(merged))
@@ -556,7 +568,7 @@ class Flow:
             except (TicketStop, NightStop) as e:  # the cap, or a usage limit that resets too late
                 self.review_stop(e, note)
             except RuntimeError as e:  # a failed review must not lose the night's report
-                self.say.log(f"review failed: {e}", kind="review-run")
+                self.say.log(f"review failed: {e}", kind=StopKind.REVIEW_RUN)
             finally:
                 worktrees.close_worktree(wt, self.folder.worktrees)
                 self.agent_runs.close_tmp("night")
@@ -568,14 +580,14 @@ class Flow:
         if reason == BY_YOU:  # untagged, as the night's own "Stopped by you": a kind is a gap
             self.say.log(f"review {BY_YOU}")
         else:
-            self.say.log(f"review stopped: {reason}", kind="review-run")
+            self.say.log(f"review stopped: {reason}", kind=StopKind.REVIEW_RUN)
 
     def night_stop_of(self, e):
         """The Reason the night's review or its fix stops on `e`; a NightStop stops the night
         too. While Ctrl+C stops the night, `e` is its echo: the owner's stop, BY_YOU."""
         reason = stop_of(e, self.stops.stopping())
         if reason is None:
-            return Reason("stop", BY_YOU)
+            return Reason(StopKind.STOP, BY_YOU)
         if isinstance(e, NightStop):
             self.stops.stop_night(reason)
         return reason
@@ -596,7 +608,10 @@ class Flow:
             process.run("git", "rev-parse", "--verify", f"{tag}^{{commit}}", cwd=wt)
         except RuntimeError:
             raise TicketStop(
-                Reason("review-run", f"tag {tag} is missing: the review has no start to diff from")
+                Reason(
+                    StopKind.REVIEW_RUN,
+                    f"tag {tag} is missing: the review has no start to diff from",
+                )
             ) from None
 
     def review_night(self, wt, note):

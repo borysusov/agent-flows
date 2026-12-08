@@ -7,6 +7,7 @@ import re
 
 from . import process
 from .core import LIMIT_WAITS, MERGE_METHODS, RATE_LIMITED, SECONDARY_WAIT
+from .kinds import StopKind
 from .process import failed, retrying
 from .stops import NightStop, Reason
 
@@ -50,7 +51,9 @@ class GitHub:
         until = process.now() + datetime.timedelta(seconds=seconds)
         late = self.too_late(until)
         if late:
-            raise NightStop(Reason("github", f"GitHub rate limit, resets at {until:%H:%M}{late}"))
+            raise NightStop(
+                Reason(StopKind.GITHUB, f"GitHub rate limit, resets at {until:%H:%M}{late}")
+            )
         wait = f"GitHub rate limit, retrying at {until:%H:%M}"
         self.log(wait)
         with self.waiting(wait):

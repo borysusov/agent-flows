@@ -18,6 +18,7 @@ from .core import CAP, NightOf
 from .end_report import EndReport
 from .flow import Flow, FlowParts
 from .github import GitHub
+from .kinds import StopKind
 from .night_folder import NightFolder
 from .night_log import append_raw
 from .night_open import NightOpen
@@ -56,7 +57,7 @@ def build_parts(of, folder, view, tickets, github=None, launch=None):
     lock = tickets.lock
     say = Say(view, folder, lock)  # night.log and the terminal
     github = github or GitHub(
-        log=lambda msg: say.log(msg, kind="github"), too_late=too_late, waiting=view.waiting
+        log=lambda msg: say.log(msg, kind=StopKind.GITHUB), too_late=too_late, waiting=view.waiting
     )
     stops = NightStops(say, tickets, github, of.base, lock)
     # each claude -p, its temp folder, usage-limit waits
@@ -180,7 +181,7 @@ class Night:
         `running`, so `night-flow start --resume` continues it and runs them again."""
         self.halt()
         self.view.close()
-        self.parts.say.log(f"NIGHT CUT OFF: network error: {e}", kind="github")
+        self.parts.say.log(f"NIGHT CUT OFF: network error: {e}", kind=StopKind.GITHUB)
         self.view.print(
             "Next: `night-flow start --resume` continues this night once GitHub answers; "
             "`night-flow report` shows the night so far."

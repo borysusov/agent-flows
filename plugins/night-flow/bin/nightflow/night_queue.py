@@ -7,6 +7,7 @@ import threading
 
 from . import process
 from .core import ISSUE_POLL, POLL, QUEUE_LIMIT, READY_FIELDS, SOLO, TONIGHT
+from .kinds import StopKind
 from .queue import fits, lane, not_ready, pick, queue_waits, slot
 from .stops import NetworkError, NightStop, Reason, Stopped, TicketStop, stop_of
 
@@ -86,7 +87,9 @@ class Queue:
                 except NetworkError as e:  # #237: with nothing running the night is cut off
                     if idle:
                         raise
-                    self.say.log(f"queue read failed, trying again later: {e}", kind="github")
+                    self.say.log(
+                        f"queue read failed, trying again later: {e}", kind=StopKind.GITHUB
+                    )
             if idle and not started and not (may_start and self.agent_runs.paused()):
                 break
             woke = self.wake.wait(POLL)
@@ -125,7 +128,7 @@ class Queue:
             if ours:
                 self.stops.stop_night(
                     Reason(
-                        "new-issues",
+                        StopKind.NEW_ISSUES,
                         f"new issue(s) with the night's label {TONIGHT}, review them "
                         "first: " + ", ".join(f"#{i['number']}" for i in ours),
                     )

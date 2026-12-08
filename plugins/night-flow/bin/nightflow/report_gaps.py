@@ -4,7 +4,7 @@ import re
 
 from . import agent_processes
 from .core import QUEUE_LIMIT
-from .kinds import GAPS
+from .kinds import GAPS, StopKind
 from .night_folder import REVIEW_NOT_DONE
 from .night_log import is_stop, stop_line
 from .text import cut, elapsed
@@ -53,7 +53,7 @@ def stop_gaps(t):
     kinds = t.night.get("kinds", {})
     for reason in stops:
         at = logged(stop_line(t.log, night=reason))
-        yield kinds.get(reason, "stop"), f"night: {cut(reason)}{where(at)}"
+        yield kinds.get(reason, StopKind.STOP), f"night: {cut(reason)}{where(at)}"
     dead = not agent_processes.alive(t.night.get("pid"))
     for k, v in sorted(t.results.items(), key=lambda kv: int(kv[0])):
         reason = v.get("reason", "")
@@ -61,17 +61,23 @@ def stop_gaps(t):
             runs = [r.name for r in t.runs if r.key == k]
             last = f"runs/{runs[-1]}" if runs else None
             at = logged(stop_line(t.log, ticket=k))
-            kind = v.get("kind") or "stop"
+            kind = v.get("kind") or StopKind.STOP
             yield kind, f"#{k}: {cut(reason)}{where(at, last, v.get('pr'))}"
         if v.get("status") == "running" and dead:
             end = t.log and f"night.log ends at {t.log[-1].time}: {cut(t.log[-1].msg, 80)}"
-            yield "unfinished", f"#{k}: still `running` in results.json{where(end)}"
+            yield StopKind.UNFINISHED, f"#{k}: still `running` in results.json{where(end)}"
     review = t.review and REVIEW_NOT_DONE.match(t.review)
     # "Review blocked: …", "Review stopped: …", after the setup note if any; Ctrl+C is no gap
     if review and not t.review.endswith(BY_YOU):
-        yield "review-run", f"night: {cut(t.review[len(review.group(1) or '') :])} (review.md)"
+        yield (
+            StopKind.REVIEW_RUN,
+            f"night: {cut(t.review[len(review.group(1) or '') :])} (review.md)",
+        )
     if t.fix and t.fix.get("status") == "stopped" and t.fix.get("reason") != BY_YOU:
-        yield "review-run", f"night: review fix stopped: {cut(t.fix.get('reason', ''))} (fix.json)"
+        yield (
+            StopKind.REVIEW_RUN,
+            f"night: review fix stopped: {cut(t.fix.get('reason', ''))} (fix.json)",
+        )
 
 
 def log_gaps(t):
@@ -92,7 +98,7 @@ def log_gaps(t):
         tools = sorted({str(d.get("tool_name", "?")) for d in denials if isinstance(d, dict)})
         if tools:
             owner = f"#{r.key}" if r.key.isdigit() else r.key
-            yield "denied", f"{owner}: {', '.join(tools)} (runs/{r.name})"
+            yield StopKind.DENIED, f"{owner}: {', '.join(tools)} (runs/{r.name})"
 
 
 def queue_gaps(t):
@@ -107,12 +113,12 @@ def queue_gaps(t):
         if str(n) in t.results or ((why or "").startswith("blocked by") and blockers <= tonight):
             continue
         if why:
-            yield "not-started", f"#{n}: {why} (results.json _night.notReady)"
+            yield StopKind.NOT_STARTED, f"#{n}: {why} (results.json _night.notReady)"
         elif not early:
-            yield "not-started", f"#{n}: never read as ready, and no reason recorded"
+            yield StopKind.NOT_STARTED, f"#{n}: never read as ready, and no reason recorded"
     if len(t.snap["tickets"]) >= QUEUE_LIMIT:
         yield (
-            "not-started",
+            StopKind.NOT_STARTED,
             (
                 f"snapshot.json: {len(t.snap['tickets'])} tickets, the most it reads: more may "
                 "carry the label"
@@ -128,11 +134,14 @@ def outlier_gaps(t):
             cost[r.key] = cost.get(r.key, 0) + r.cost
     high, median = far_above(cost, 1.0)
     for k in high:
-        yield "outlier", f"#{k}: ${cost[k]:.2f}, the night's median ${median:.2f} (runs/{k}-*.json)"
+        yield (
+            StopKind.OUTLIER,
+            f"#{k}: ${cost[k]:.2f}, the night's median ${median:.2f} (runs/{k}-*.json)",
+        )
     high, median = far_above(t.took, 15 * 60)
     for k in high:
         took = elapsed(t.took[k])
-        yield "outlier", f"#{k}: {took}, the night's median {elapsed(median)} (night.log)"
+        yield StopKind.OUTLIER, f"#{k}: {took}, the night's median {elapsed(median)} (night.log)"
 
 
 def gap_lines(found):

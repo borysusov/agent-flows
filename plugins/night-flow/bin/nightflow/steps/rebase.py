@@ -3,11 +3,12 @@
 from .. import process
 from ..brief import Brief
 from ..core import STATUS_SCHEMA
+from ..kinds import StopKind
 from ..stops import Reason
 
 RUN = "rebase"  # names its run: its run file, its board line, its model
 NAME = "rebase agent"  # how a problem names it
-KIND = "rebase"  # the kind of a stop when its agent says it can't finish
+KIND = StopKind.REBASE  # the kind of a stop when its agent says it can't finish
 
 SCHEMA = STATUS_SCHEMA  # its answer: a status and a message
 
@@ -42,7 +43,9 @@ def verify(ticket, before, answer):
     now = set(subjects(wt, f"{before}..HEAD"))
     dropped = [s for s in subjects(wt, f"HEAD..{before}") if s not in now]
     if dropped:
-        return Reason("rebase", f"the {NAME} dropped the branch's commits: {'; '.join(dropped)}")
+        return Reason(
+            StopKind.REBASE, f"the {NAME} dropped the branch's commits: {'; '.join(dropped)}"
+        )
     return None
 
 

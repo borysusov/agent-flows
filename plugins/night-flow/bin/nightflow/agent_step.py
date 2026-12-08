@@ -5,6 +5,7 @@ import collections
 from . import process
 from .brief import write_brief
 from .core import TEST_WRONG
+from .kinds import StopKind
 from .protected_lines import WORKFLOWS, broken, changed_files, edited_tests, held
 from .stops import Reason
 from .worktrees import head
@@ -85,7 +86,7 @@ def keeps_tests(name, next_verify=None):
         files = [f for f in edited_tests(wt, before) if held(wt, base, f)] + workflows
         if files:
             return Reason(
-                "tests-changed",
+                StopKind.TESTS_CHANGED,
                 f"the {name} changed existing tests or CI workflows: {', '.join(files)}",
             )
         return next_verify(ticket, before, answer) if next_verify else None
@@ -109,9 +110,11 @@ def shared_problem(step, answer, changed):
     no check: the agent's command line and the guard hook refuse it first."""
     status, message = answer.get("status"), answer.get("message", "")
     if changed:
-        return Reason("tests-changed", f"the {step.NAME} changed the acceptance tests: {changed}")
+        return Reason(
+            StopKind.TESTS_CHANGED, f"the {step.NAME} changed the acceptance tests: {changed}"
+        )
     if status == TEST_WRONG:
-        return Reason("test-wrong", f"the {step.NAME} says a test is wrong: {message}")
+        return Reason(StopKind.TEST_WRONG, f"the {step.NAME} says a test is wrong: {message}")
     if status not in step.DONE:
         return Reason(step.KIND, f"the {step.NAME} says {status}: {message}")
     return None

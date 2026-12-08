@@ -3,12 +3,13 @@
 from ..agent_step import undo_rewrites
 from ..brief import Brief
 from ..core import NIGHT_REVIEW_SCHEMA
+from ..kinds import StopKind
 from ..stops import Reason
 from ..worktrees import head
 
 RUN = "night-review"  # names its run: its run file, its board line, its model
 NAME = "night review"  # how a problem names it
-KIND = "review"  # the kind of a stop when its agent says it can't finish, or commits
+KIND = StopKind.REVIEW  # the kind of a stop when its agent says it can't finish, or commits
 
 SCHEMA = NIGHT_REVIEW_SCHEMA  # its answer: a status, a message, its findings and what it covered
 

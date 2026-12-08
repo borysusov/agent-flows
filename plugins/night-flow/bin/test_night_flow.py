@@ -1146,7 +1146,7 @@ class Gaps(unittest.TestCase):
                 at("22:03:00").note("#1 CI red (test), fix try 1/2", "ci"),
                 at("22:04:00").note("#1 PR conflicts with night/2026-12-06, rebasing", "rebase"),
                 at("22:04:01").note("#1 rebase conflict, rebase agent try 1/2", "rebase"),
-                at("22:05:00").stopped(2, nf.Reason("question", question)),
+                at("22:05:00").stopped(2, nf.Reason(nf.StopKind.QUESTION, question)),
                 at("22:06:00").note(
                     f"{self.PR}5 merge refused: Required status check is expected", "unmerged"
                 ),
@@ -1156,7 +1156,7 @@ class Gaps(unittest.TestCase):
                     "#3 build: usage limit, retrying at 05:00; no new ticket starts before",
                     "usage",
                 ),
-                at("22:20:00").stopped(3, nf.Reason("unmerged", self.PR + "7 not merged")),
+                at("22:20:00").stopped(3, nf.Reason(nf.StopKind.UNMERGED, self.PR + "7 not merged")),
             ),
             runs={
                 "2-build-220500.json": {
@@ -1213,7 +1213,7 @@ class Gaps(unittest.TestCase):
                 "1": {"title": "a", "status": "stopped", "reason": "stopped by you"},
                 "2": {"title": "b", "status": "stopped", "reason": reason},
             },
-            log=lambda at: at("22:00:00").night_stopped(nf.Reason("crash", reason)),
+            log=lambda at: at("22:00:00").night_stopped(nf.Reason(nf.StopKind.CRASH, reason)),
         )
         found = gaps_of(nf.render_report(state))
         self.assertEqual(list(found), ["An unexpected error stopped the night"])
@@ -1313,7 +1313,7 @@ class Gaps(unittest.TestCase):
                 at("22:02:00").note(
                     "gh pr view 9 failed (connection reset\nby peer), trying again in 5 s", "github"
                 ),
-                at("22:03:00").night_stopped(nf.Reason("github", reason)),
+                at("22:03:00").night_stopped(nf.Reason(nf.StopKind.GITHUB, reason)),
             ),
             runs={"3-build-220000.json": {"total_cost_usd": None}},
         )
@@ -2512,7 +2512,7 @@ class TicketRecord(unittest.TestCase):
     """#143: each ticket's status, its transitions and results.json, in memory or on disk."""
 
     def test_transitions(self):
-        reason = nf.Reason("ci", "CI still red")
+        reason = nf.Reason(nf.StopKind.CI, "CI still red")
         # (entry before, transition, its arguments, happened, status after, reason after)
         table = [
             (None, "start", (), True, "running", None),
@@ -2558,7 +2558,7 @@ class TicketRecord(unittest.TestCase):
             t.note(1, status="merged")
         t.note(1, pr="x")
         t.note_night(pid=1)
-        t.stop_night(nf.Reason("new-issues", "new issues"))
+        t.stop_night(nf.Reason(nf.StopKind.NEW_ISSUES, "new issues"))
         self.assertEqual(t.items(), [("1", {"pr": "x"})])
         self.assertEqual(t.night["kinds"], {"new issues": "new-issues"})
         self.assertTrue(t.any_stop())
@@ -2709,7 +2709,7 @@ class Attribution(unittest.TestCase):
         github = mock.Mock()
         stops = night_stops(night_state(), github)
         stops.tickets.start(1, title="a")
-        stops.stop_ticket(1, nf.Reason("ci", "CI red"))
+        stops.stop_ticket(1, nf.Reason(nf.StopKind.CI, "CI red"))
         body = github.quiet.call_args_list[0][0][4]
         self.assertTrue(body.startswith("night-flow stopped on this ticket"))
         self.assert_signed(body)
@@ -2893,7 +2893,7 @@ class ReportPage(unittest.TestCase):
         at("22:20:05").started(4, "Phone layout", "lane:ui")
         at("22:20:06").run_started(4, "tests")
         at("22:21:00").run_cost(4, "tests", 0.10)
-        at("22:21:00").stopped(4, nf.Reason("stop", "test writer says blocked"))
+        at("22:21:00").stopped(4, nf.Reason(nf.StopKind.STOP, "test writer says blocked"))
         at("22:30:00").reviewing("night/2026-12-06", 1)
         at("22:30:01").run_started("night", "review")
         at("22:32:01").run_cost("night", "review", 0.50)

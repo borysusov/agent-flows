@@ -25,6 +25,7 @@ from .core import (
     USAGE_WAITS,
 )
 from .follow_ups import give_follow_ups, keep_follow_ups
+from .kinds import StopKind
 from .preflight import claude_signed_in
 from .process import too_late
 from .stops import NightStop, Reason, Stopped, TicketStop
@@ -184,7 +185,7 @@ class AgentRuns:
             if NO_CREDIT.search(run_text(data)):  # no second try: credit won't come back
                 raise NightStop(
                     Reason(
-                        "agent-error",
+                        StopKind.AGENT_ERROR,
                         "claude -p is out of credit: add credit to the API key's organization "
                         f"(Billing in the Claude Console), then start again ({cut(run_text(data).strip(), 200)})",
                     )
@@ -196,7 +197,7 @@ class AgentRuns:
             waits += 1
             self.wait_for_usage(label, usage_reset(data, process.now()))
         raise NightStop(
-            Reason("usage", f"usage limit: {label} still refused after {USAGE_WAITS} waits")
+            Reason(StopKind.USAGE, f"usage limit: {label} still refused after {USAGE_WAITS} waits")
         )
 
     def run(self, cmd, wt, trying):
@@ -234,7 +235,7 @@ class AgentRuns:
         if hit_budget(data):
             raise TicketStop(
                 Reason(
-                    "budget",
+                    StopKind.BUDGET,
                     f"{kind} agent run hit maxBudgetUsd (${self.of.cfg['maxBudgetUsd']})",
                 )
             )
@@ -247,34 +248,34 @@ class AgentRuns:
         if not before:
             self.say.log(
                 f"#{n} {kind} run failed, running it again in {AGENT_RETRY}s: {cut(error, 200)}",
-                kind="agent-error",
+                kind=StopKind.AGENT_ERROR,
             )
             process.pause(AGENT_RETRY)
             return
         if not claude_signed_in():
             raise NightStop(
                 Reason(
-                    "agent-error",
+                    StopKind.AGENT_ERROR,
                     "claude -p is not signed in. Run `claude auth login`, or for unattended "
                     f"nights `claude setup-token` and export CLAUDE_CODE_OAUTH_TOKEN ({error})",
                 )
             )
-        raise TicketStop(Reason("agent-error", f"{kind} agent run failed twice: {error}"))
+        raise TicketStop(Reason(StopKind.AGENT_ERROR, f"{kind} agent run failed twice: {error}"))
 
     def wait_for_usage(self, label, at):
         """A run hit the subscription's usage limit: wait for the reset (no new ticket starts
         meanwhile), or raise NightStop if it comes too late or its time is unknown."""
         if at is None:
-            raise NightStop(Reason("usage", "usage limit, reset time unknown"))
+            raise NightStop(Reason(StopKind.USAGE, "usage limit, reset time unknown"))
         late = too_late(at)
         if late:
-            raise NightStop(Reason("usage", f"usage limit, resets at {at:%H:%M}{late}"))
+            raise NightStop(Reason(StopKind.USAGE, f"usage limit, resets at {at:%H:%M}{late}"))
         with self.of.lock:
             self.paused_until = max(self.paused_until or at, at)
         self.say.note(
             f"{label}: usage limit, retrying at {at:%H:%M}; no new ticket starts before",
             warn=True,
-            kind="usage",
+            kind=StopKind.USAGE,
         )
         with self.view.waiting(f"usage limit, retrying at {at:%H:%M}"):
             while process.now() < at + USAGE_MARGIN:
