@@ -1,5 +1,8 @@
 """The night-flow modules, lowest first; `bin/night-flow` runs nightflow.cli.main."""
 
+from .agent_command import *  # noqa: F403
+from .agent_launch import *  # noqa: F403
+from .agent_output import *  # noqa: F403
 from .agent_processes import *  # noqa: F403
 from .agent_run import *  # noqa: F403
 from .agent_step import *  # noqa: F403
