@@ -801,6 +801,20 @@ class ResolvedFollowUps(unittest.TestCase):
         n.cleanup.retry_cut_off()
         self.assertEqual(self.open_titles(n), [])
 
+    def test_one_an_undone_cut_off_run_resolved_stays_open_after_a_later_merge(self):
+        # the run that said it resolved it is undone: its claim goes with it
+        github = mock.Mock()
+        github.json.return_value = {"state": "OPEN"}
+        n = fix_night(state=Path(tempfile.mkdtemp()), results={}, github=github)
+        pending = {"ticket": 1, "role": "build", "pending": "Add a lint step"}
+        n.folder.add_follow_ups([{**LINT, "ticket": 2}, pending])
+        n.tickets.start(1, title="a", branch="ticket/1")
+        n.tickets.note(1, pr="https://pr/1")
+        with mock.patch.object(nf.process, "try_run"):
+            n.cleanup.retry_cut_off()
+        n.folder.resolve_follow_ups(1)  # its re-run merges, resolving nothing
+        self.assertEqual(self.open_titles(n), ["Add a lint step"])
+
     def test_one_a_stopped_ticket_resolved_stays_open(self):
         stopped = ("https://pr/1", nf.Reason("ci", "CI still red"))
         n = self.run_ticket(stopped)

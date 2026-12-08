@@ -1,5 +1,6 @@
 """The settings a night runs on: the files they come from, their checks, and what each ticket's labels change."""
 
+import fnmatch
 import json
 import re
 import sys
@@ -109,8 +110,9 @@ def lockfiles_below(top):
     for pattern, cmd in LOCKFILES:
         r = process.try_run("git", "ls-files", "-z", "--", f"*/{pattern}", cwd=top)
         for path in sorted(r.stdout.split("\0") if not r.returncode else []):
-            if path:
-                folder, name = path.rsplit("/", 1)
+            folder, _, name = path.rpartition("/")
+            # git's `*` also crosses folders: `api/requirements/dev.txt` is no requirements*.txt
+            if fnmatch.fnmatchcase(name, pattern):
                 found.setdefault((folder, pattern, cmd), []).append(name)
     return [
         (folder, ", ".join(names), install(pattern, cmd, Path(top) / folder, names))

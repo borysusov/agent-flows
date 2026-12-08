@@ -337,6 +337,13 @@ class LockfilesBelowTheRoot(unittest.TestCase):
         (self.top / "c" / "yarn.lock").write_text("")  # not tracked: not a lockfile of the repo
         self.assertEqual(nf.lockfiles_below(self.top), [("a/b", "uv.lock", "uv sync")])
 
+    def test_only_a_file_named_like_the_pattern_matches_not_one_in_a_folder_named_so(self):
+        # `requirements/dev.txt` is no requirements*.txt: its folder's name matched the glob
+        self.track("api/requirements/dev.txt", "web/requirements-dev.txt")
+        self.assertEqual(
+            [x[:2] for x in nf.lockfiles_below(self.top)], [("web", "requirements-dev.txt")]
+        )
+
     def test_none_outside_a_git_repo(self):
         self.assertEqual(nf.lockfiles_below(Path(tempfile.mkdtemp())), [])
 

@@ -49,6 +49,8 @@ class Cleanup:
                 self.say.log(f"#{n} merged while the night was cut off")
                 continue
             self.tickets.forget(n)
+            with self.tickets.lock:  # what the undone run resolved goes with it (#320)
+                self.folder.drop_pending(n)
             self.say.warn(f"#{n} was cut off: running it again from the start")
 
     def undo(self, k, r):
