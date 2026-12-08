@@ -447,6 +447,35 @@ class RunsStillGoing(Wait):
         self.assertEqual(len(self.merges()), 1)  # not on look 2: look 1 didn't count
         self.assertIn("can't read the workflow runs", self.told.logs[0])
 
+    def test_a_run_list_that_isnt_json_is_not_green(self):
+        result = self.wait(
+            [GREEN, GREEN, GREEN, MERGED],
+            answers={RUNS: in_turn("<html>", runs("completed"))},
+        )
+        self.assertEqual(result, ci_wait.Merged())
+        self.assertEqual(len(self.merges()), 1)
+        self.assertIn("can't read the workflow runs", self.told.logs[0])
+
+    def test_a_bug_reading_the_run_list_raises(self):
+        with self.assertRaises(TypeError):
+            self.wait([GREEN, MERGED], answers={RUNS: TypeError("a bug")})
+
+    def test_a_run_waiting_for_approval_does_not_hold_the_merge(self):
+        # a deploy held for an environment's approval may wait for days: not CI
+        result = self.wait([GREEN, GREEN, MERGED], answers={RUNS: runs("completed", "waiting")})
+        self.assertEqual(result, ci_wait.Merged())
+        self.assertEqual(len(self.merges()), 1)
+
+    def test_a_timeout_while_runs_still_go_names_them(self):
+        result = self.wait([GREEN], answers={RUNS: runs("in_progress", "queued")})
+        self.assertEqual(result.reason.kind, "slow-ci")
+        self.assertIn(
+            f"timed out after 60 min waiting for CI on {PR} (still running: ci in_progress, "
+            "ci queued)",
+            result.reason,
+        )
+        self.assertEqual(self.merges(), [])
+
     def test_a_network_drop_on_the_run_list_is_a_look_that_didnt_happen(self):
         result = self.wait(
             [GREEN, GREEN, GREEN, MERGED],
@@ -458,10 +487,10 @@ class RunsStillGoing(Wait):
     def test_the_board_names_the_runs_still_going(self):
         self.wait(
             [GREEN, GREEN, GREEN, MERGED],
-            answers={RUNS: in_turn(runs("completed", "queued", "waiting"), runs("completed"))},
+            answers={RUNS: in_turn(runs("completed", "queued", "pending"), runs("completed"))},
         )
         self.assertEqual(
-            self.told.board[0], "waiting for CI on PR 7 (still running: ci queued, ci waiting)"
+            self.told.board[0], "waiting for CI on PR 7 (still running: ci queued, ci pending)"
         )
         self.assertEqual(self.told.board[1], "merging PR 7")
 

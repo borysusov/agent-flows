@@ -85,6 +85,7 @@ class Watch:
     stale: dict = dataclasses.field(default_factory=dict)  # re-run links -> names: don't count
     greens: int = 0  # looks in a row it was green
     counted_green: bool = False  # this look counted green (each look sets it anew)
+    held: str = None  # what held the last look back from green: runs still going (#362)
     merges: int = 0  # merge calls on this head commit
     refused: str = None  # GitHub's last reason for refusing a merge
     last: tuple = None  # what the PR looked like, to see a stall
@@ -119,7 +120,7 @@ class CiWait:
             if self.stopping():  # Ctrl+C or a crash: this ticket is already marked stopped
                 raise Stopped
             if self.clock.now() >= watch.deadline:  # no look once the wait is over
-                return timed_out(pr.url)
+                return timed_out(pr.url, watch.held)
             try:  # a closed lid or a drop: look again, until CI_TIMEOUT (#290)
                 watch, result = self.look(watch, pr, gates)
             except NetworkError as e:  # the look didn't happen: the watch stays as it was
@@ -144,6 +145,7 @@ class CiWait:
         if held:  # the run list is asked only of a green look
             after, action = decide(watch, v, now, now - asked, gates, running=True)
             after.doing += f" ({held})"
+            after.held = held
         if after.outside != watch.outside:  # outside checks: in the report
             self.tell.outside([f"{c} ({b})" for c, b in after.outside])
         if isinstance(action, Rerun):
@@ -164,7 +166,7 @@ class CiWait:
             going = runs_going(pr_repo(url), sha, self.github)
         except NetworkError:
             raise
-        except (RuntimeError, ValueError, LookupError, TypeError, AttributeError) as e:
+        except (RuntimeError, ValueError) as e:  # gh failed, or its answer isn't JSON
             self.tell.log(
                 f"{url}: can't read the workflow runs, not green yet ({clip(str(e), 120)})"
             )
@@ -270,6 +272,7 @@ def decide(watch, v, now, took, gates, running=False):
     ended = wait_ended(s, v, now)
     if ended is not None:
         return s, ended
+    s.held = None
     head = v.get("headRefOid")
     if head != s.sha:  # a new head commit: its checks start from nothing
         s = dataclasses.replace(
@@ -293,7 +296,7 @@ def wait_ended(s, v, now):
     if v["mergeStateStatus"] == "DIRTY":
         return Conflict()
     if now >= s.deadline:
-        return timed_out(url)
+        return timed_out(url, s.held)
     head = v.get("headRefOid")
     if s.own is not None and head and head not in s.own:
         return Stop(foreign(url, head))
@@ -379,11 +382,11 @@ def foreign(url, sha):
     )
 
 
-def timed_out(url):
-    """The CI wait's stop once its CI_TIMEOUT is up."""
-    return Stop(
-        Reason(StopKind.SLOW_CI, f"timed out after {CI_TIMEOUT // 60} min waiting for CI on {url}")
-    )
+def timed_out(url, held=None):
+    """The CI wait's stop once its CI_TIMEOUT is up; `held`: what held its last look back from
+    green (runs still going), if anything."""
+    why = f"timed out after {CI_TIMEOUT // 60} min waiting for CI on {url}"
+    return Stop(Reason(StopKind.SLOW_CI, why + (f" ({held})" if held else "")))
 
 
 class MergeMethods:

@@ -15,8 +15,10 @@ __all__ = [
     "runs_going",
 ]
 
-# a workflow run's status while it hasn't finished (GitHub's `status`; done is "completed")
-RUN_GOING = frozenset({"queued", "in_progress", "waiting", "pending", "requested"})
+# a workflow run's status while CI on it hasn't finished (GitHub's `status`; done is
+# "completed"). Not "waiting": a run held for an environment's approval (a deploy) may wait
+# for days, and isn't CI.
+RUN_GOING = frozenset({"queued", "in_progress", "pending", "requested"})
 
 
 def ci_workflows(repo, github):
