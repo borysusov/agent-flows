@@ -37,7 +37,7 @@ class NightFixVerify(unittest.TestCase):
         problem = night_fix.verify(self.ticket, self.before, DONE)
         self.assertEqual(
             (problem.kind, str(problem)),
-            ("question", "the fix agent said done but made no commits"),
+            ("question", "the night fix agent said done but made no commits"),
         )
 
     def test_a_head_moved_back_over_existing_tests_is_tests_changed_not_no_commits(self):
@@ -45,7 +45,10 @@ class NightFixVerify(unittest.TestCase):
         problem = night_fix.verify(self.ticket._replace(start=self.start), self.before, DONE)
         self.assertEqual(
             (problem.kind, str(problem)),
-            ("tests-changed", f"the fix agent changed existing tests or CI workflows: {TEST}"),
+            (
+                "tests-changed",
+                f"the night fix agent changed existing tests or CI workflows: {TEST}",
+            ),
         )
 
     def test_a_changed_existing_test_or_workflow_is_tests_changed(self):
@@ -56,7 +59,7 @@ class NightFixVerify(unittest.TestCase):
             (problem.kind, str(problem)),
             (
                 "tests-changed",
-                f"the fix agent changed existing tests or CI workflows: {TEST}, "
+                f"the night fix agent changed existing tests or CI workflows: {TEST}, "
                 ".github/workflows/ci.yml",
             ),
         )
@@ -85,7 +88,7 @@ class NightFixVerify(unittest.TestCase):
     def run_step(self, edit=None, answer=None):
         def ask(ticket, prompt, kind, schema=None):
             n, wt = ticket.number, ticket.worktree
-            self.assertEqual((n, kind, schema), ("night", "fix", nf.FIX_SCHEMA))
+            self.assertEqual((n, kind, schema), ("night", "night-fix", nf.FIX_SCHEMA))
             self.assertEqual(prompt.split("\n\n")[0], "/night-flow:fix 2026-12-05")
             self.assertIn(FINDINGS[0], (wt / nf.handoff("findings")).read_text())
             if edit:
@@ -99,7 +102,7 @@ class NightFixVerify(unittest.TestCase):
         problem = self.run_step(answer={"status": "blocked", "message": "tests don't run"}).problem
         self.assertEqual(
             (problem.kind, str(problem)),
-            ("question", "the fix agent says blocked: tests don't run"),
+            ("question", "the night fix agent says blocked: tests don't run"),
         )
 
     def test_a_deleted_test_writer_line_stops_naming_the_file(self):
@@ -108,7 +111,7 @@ class NightFixVerify(unittest.TestCase):
             lambda wt: commit(wt, {TEST: OLD_TEST + "\n" + drop}, "review fix 1")
         ).problem
         self.assertEqual(problem.kind, "tests-changed")
-        self.assertIn(f"the fix agent changed the acceptance tests: {TEST}", str(problem))
+        self.assertIn(f"the night fix agent changed the acceptance tests: {TEST}", str(problem))
 
 
 if __name__ == "__main__":

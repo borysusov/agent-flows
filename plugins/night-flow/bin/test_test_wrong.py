@@ -260,7 +260,7 @@ class CiTestWrong(OneTicket):
             {
                 "tests": [self.writes(WRONG), self.writes(RIGHT)],
                 "build": [self.builds],
-                "fix": [self.ci_complains],
+                "ci-fix": [self.ci_complains],
             },
             ci=self.ci(RED, nf.ci_wait.Merged()),
             maxFixTries=1,
@@ -268,7 +268,7 @@ class CiTestWrong(OneTicket):
         record = n.tickets.data["1"]
         self.assertEqual(record["status"], "merged", record)
         self.assertEqual(
-            [s[0] for s in self.seen], ["tests", "build", "ticket-review", "fix", "tests"]
+            [s[0] for s in self.seen], ["tests", "build", "ticket-review", "ci-fix", "tests"]
         )
         self.assertIn(COMPLAINT, self.seen[4][1])  # the test writer reads the CI fix's words
         # CI first ran the wrong test, then the fixed one, with nothing of the CI fix's
@@ -282,7 +282,7 @@ class CiTestWrong(OneTicket):
             {
                 "tests": [self.writes(WRONG), self.defends],
                 "build": [self.builds],
-                "fix": [self.ci_complains, lambda wt: again],
+                "ci-fix": [self.ci_complains, lambda wt: again],
             },
             ci=self.ci(RED, RED),
             maxFixTries=1,
@@ -291,8 +291,8 @@ class CiTestWrong(OneTicket):
         self.assertEqual((record["status"], record["kind"]), ("stopped", "test-wrong"))
         self.assertEqual(
             record["reason"],
-            "the fix agent says a test is wrong: still 4 against 3, after the test writer's "
-            f"answer: the fix agent says a test is wrong: {COMPLAINT}; the test writer says "
+            "the CI fix agent says a test is wrong: still 4 against 3, after the test writer's "
+            f"answer: the CI fix agent says a test is wrong: {COMPLAINT}; the test writer says "
             "its test is right: criterion 2 says 4",
         )
         # the second CI fix read the test writer's answer
@@ -306,7 +306,7 @@ class CiTestWrong(OneTicket):
         reason, tests = n.flow.fix_ci(night, RED.failed, {FILE: [["x"]]}, nf.FixBudget(1, 2))
         self.assertEqual(reason.kind, "test-wrong")
         self.assertEqual(
-            str(reason), f"CI red (e2e); the fix agent says a test is wrong: {COMPLAINT}"
+            str(reason), f"CI red (e2e); the CI fix agent says a test is wrong: {COMPLAINT}"
         )
         self.assertEqual(tests, {FILE: [["x"]]})
 

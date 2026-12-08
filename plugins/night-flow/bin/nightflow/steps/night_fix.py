@@ -7,7 +7,7 @@ from ..kinds import StopKind
 from ..report import findings_md
 
 # its answer: a status, a message, and the findings it fixed and left
-STEP = Step(run="fix", name="fix agent", stops_as=StopKind.QUESTION, schema=FIX_SCHEMA)
+STEP = Step(run="night-fix", name="night fix agent", stops_as=StopKind.QUESTION, schema=FIX_SCHEMA)
 
 
 def brief(ticket, date, base, findings):

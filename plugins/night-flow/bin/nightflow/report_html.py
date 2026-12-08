@@ -35,7 +35,8 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--li
 padding:3px 6px;text-align:left;vertical-align:top}.tl{position:relative;height:16px;
 background:var(--card);border-radius:3px}.tl span{position:absolute;top:2px;height:12px;
 min-width:2px;border-radius:2px;background:var(--run)}.tl .s-CI,.tl .s-wait{background:
-var(--wait)}.tl .s-fix,.tl .s-rebase{background:var(--fix)}.tl .s-review{background:var(--rev)}
+var(--wait)}.tl .s-fix,.tl .s-ci-fix,.tl .s-review-fix,.tl .s-night-fix,.tl .s-rebase{background:
+var(--fix)}.tl .s-review{background:var(--rev)}
 .row{display:grid;grid-template-columns:5.5em 1fr;gap:6px;align-items:center;margin:3px 0}
 """
 
