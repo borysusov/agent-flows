@@ -296,6 +296,63 @@ class LaptopConfig(unittest.TestCase):
         self.assertIn('setup           "npm ci"  (package-lock.json)', out)
 
 
+class OtherLockfilesAtTheRoot(unittest.TestCase):
+    """#360: `setup` comes from the first lockfile at the root; `night-flow config` also names the
+    others there, each with its install, so prep can propose a `setup` that chains them."""
+
+    def setUp(self):
+        self.top = Path(tempfile.mkdtemp())
+        git("init", "-q", cwd=self.top)
+
+    def track(self, *names):
+        for name in names:
+            (self.top / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.top / name).write_text("{}")
+        git("add", "-A", cwd=self.top)
+
+    def config(self):
+        github = FakeGitHub({"repo view": {"nameWithOwner": "o/app"}})
+        out = io.StringIO()
+        with (
+            mock.patch.object(nf.worktrees, "need_repo"),
+            mock.patch.object(nf.worktrees, "repo_top", lambda: self.top),
+            mock.patch.object(nf.Path, "home", lambda: Path(tempfile.mkdtemp())),
+            contextlib.redirect_stdout(out),
+        ):
+            self.assertEqual(nf.command(["night-flow", "config"], github), 0)
+        return out.getvalue().splitlines()
+
+    def test_node_and_python_at_the_root_both_named(self):
+        self.track("package-lock.json", "pyproject.toml")
+        out = self.config()
+        self.assertIn('  setup           "npm ci"  (package-lock.json)', out)
+        self.assertEqual(
+            out[-2:],
+            [
+                nf.ROOT_HEADER,
+                "  pyproject.toml -> python3 -m venv .venv && .venv/bin/pip install -e .",
+            ],
+        )
+
+    def test_one_lockfile_at_the_root_adds_no_lines(self):
+        self.track("package-lock.json")
+        out = self.config()
+        self.assertTrue(out[-1].startswith("  "), out[-1])
+        self.assertNotIn(nf.ROOT_HEADER, out)
+
+    def test_below_the_root_still_listed_and_root_ones_not_among_them(self):
+        self.track("package-lock.json", "uv.lock", "web/yarn.lock")
+        self.assertEqual(
+            self.config()[-4:],
+            [
+                nf.ROOT_HEADER,
+                "  uv.lock -> uv sync",
+                nf.BELOW_HEADER,
+                "  web: yarn.lock -> yarn install --frozen-lockfile",
+            ],
+        )
+
+
 class LockfilesBelowTheRoot(unittest.TestCase):
     """#294: `night-flow config` names the lockfiles git tracks below the repo's root, each with
     its folder and install, from the one LOCKFILES list, so prep can propose a monorepo setup."""
