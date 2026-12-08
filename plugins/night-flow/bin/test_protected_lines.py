@@ -123,6 +123,13 @@ class TestGuard(unittest.TestCase):
             nf.after_fix(self.wt, self.head, self.protected), {self.FILE: [fixed.splitlines()]}
         )
 
+    def test_a_test_writer_fix_that_drops_one_block_keeps_the_others_guarded(self):
+        both = {self.FILE: [OLD_TEST.splitlines(), NEW_TEST.splitlines()]}
+        commit(self.wt, {self.FILE: NEW_TEST}, "test: fix acceptance tests for #1")
+        self.assertEqual(
+            nf.after_fix(self.wt, self.head, both), {self.FILE: [NEW_TEST.splitlines()]}
+        )
+
     def test_a_test_writer_fix_leaves_files_it_did_not_touch_as_they_were(self):
         commit(self.wt, {"test/b.test.js": "it('b')\n"}, "test: fix acceptance tests for #1")
         self.assertEqual(

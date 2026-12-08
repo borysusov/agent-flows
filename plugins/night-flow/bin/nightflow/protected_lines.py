@@ -1,5 +1,5 @@
 """The test guard: which files hold tests, and which of them, or of the test writer's lines,
-an agent changed since a commit."""
+an agent changed since a commit; and where those lines stand after the test writer fixed them."""
 
 import difflib
 import re
@@ -80,7 +80,8 @@ def after_fix(wt, before, protected):
     out = {name: [list(b) for b in blocks] for name, blocks in protected.items()}
     for name in changed_files(wt, before):
         old, new = lines_at(wt, before, name), lines_at(wt, "HEAD", name)
-        guarded = set(found_at(old, [list(b) for b in protected.get(name, [])]) or [])
+        # each block on its own: one the fix removed leaves the others guarded
+        guarded = {i for b in protected.get(name, []) for i in found_at(old, [list(b)]) or []}
         marked = set()
         for op, i1, _, j1, j2 in difflib.SequenceMatcher(None, old, new, False).get_opcodes():
             if op == "equal":
