@@ -28,14 +28,14 @@ from .worktrees import (
 
 __all__ = ["Built", "FixBudget", "Flow", "FlowParts", "night_runs", "ticket_runs"]
 
-# the parts a night's flow is given: its lines (`say`), its `view`, its ticket records
-# (`tickets`), `github`, its `folder`, its `stops`, its `agent_runs`, the `queue`, the
-# `ticket_branch`, the ticket `files`, the `cleanup`, the `opener` (NightOpen) and the `end_report`
 # what a ticket's build leaves: its agent's `answer`, why the ticket is only partly done or ""
 # (`partial`), the test writer's lines as they stand (`tests`) and the commit its last run
 # started from (`start`)
 Built = collections.namedtuple("Built", "answer partial tests start")
 
+# the parts a night's flow is given: its lines (`say`), its `view`, its ticket records
+# (`tickets`), `github`, its `folder`, its `stops`, its `agent_runs`, the `queue`, the
+# `ticket_branch`, the ticket `files`, the `cleanup`, the `opener` (NightOpen) and the `end_report`
 FlowParts = collections.namedtuple(
     "FlowParts",
     "say view tickets github folder stops agent_runs queue ticket_branch files cleanup opener end_report",
@@ -399,13 +399,13 @@ class Flow:
             )
         return None
 
-    def located(self, wt, findings, who_):
+    def located(self, wt, findings, lead):
         """The `findings` whose every `file:line` is a real line in `wt`: only those go to a fix.
-        Each other one is logged, led by `who_` (#320)."""
+        Each other one is logged, led by `lead` (#320)."""
         kept, dropped = steps.ticket_review.located(wt, findings)
         for pointer, f in dropped:
             self.say.log(
-                f"{who_} finding dropped, {pointer} is no line here: {f}", kind=StopKind.CLAIM
+                f"{lead} finding dropped, {pointer} is no line here: {f}", kind=StopKind.CLAIM
             )
         return kept
 
@@ -728,7 +728,7 @@ class Flow:
         branch = f"review-fix/{self.of.date}-{datetime.datetime.now():%H%M%S}"
         # the night review's tidy already undid what its test run rewrote
         process.run("git", "switch", "-C", branch, cwd=wt)
-        tests = merge_protected(*(v.get("protected") for k, v in self.tickets.items()))
+        tests = merge_protected(*(v.get("protected") for _, v in self.tickets.items()))
         before = head(wt)
         self.say.events.fixing(len(findings), branch)
         if tests:
