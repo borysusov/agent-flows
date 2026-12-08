@@ -1,4 +1,4 @@
-"""The report's timeline: how long each ticket and each of its agent runs and waits took, from night.log."""
+"""The report's timeline: the time each ticket spent in each piece of its night, from night.log."""
 
 import collections
 import re

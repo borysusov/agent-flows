@@ -133,9 +133,8 @@ def read_log(log):
     """night.log's timed lines, from the path `log`. A line without a time (a traceback, or a
     message with gh's or a command's output in it) belongs to the timed line before it. Past
     midnight the seconds go on growing."""
-    p = log
     out, day, last = [], 0, None
-    for text in p.read_text(errors="replace").splitlines() if p.exists() else []:
+    for text in log.read_text(errors="replace").splitlines() if log.exists() else []:
         m = LOG_LINE.fullmatch(text)
         if not m:
             if out:
