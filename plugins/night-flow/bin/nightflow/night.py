@@ -12,7 +12,6 @@ from . import nights
 from .agent_processes import stop_agent
 from .agent_run import AgentRuns, AgentRunsOf, mark_of
 from .board import Board, BoardOf
-from .ci_wait import MergeMethods
 from .cleanup import Cleanup
 from .core import CAP, NightOf
 from .end_report import EndReport
@@ -25,6 +24,7 @@ from .night_open import NightOpen
 from .night_queue import Queue, QueueOf
 from .night_stops import NightStops
 from .process import too_late
+from .repo_facts import MergeMethods
 from .say import Say
 from .settings import repo_dir, settings_lines
 from .stops import NetworkError, Stopped, crash

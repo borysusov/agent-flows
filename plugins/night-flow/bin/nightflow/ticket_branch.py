@@ -1,8 +1,9 @@
 """A ticket's branch: what the script does to it outside an agent run."""
 
 from . import process, worktrees
-from .ci_wait import foreign
 from .issues import signed
+from .kinds import StopKind
+from .stops import Reason
 from .text import run_ids
 
 
@@ -83,3 +84,11 @@ class TicketBranch:
             self.github.try_gh("run", "view", run_id, "--log-failed")[-20000:]
             for run_id in run_ids(failed)
         )
+
+
+def foreign(url, sha):
+    """A stop for a commit on a ticket's branch that night-flow didn't make (#146)."""
+    return Reason(
+        StopKind.CHANGED_BY_PERSON,
+        f"{url} not merged: its branch has commit {sha[:7]}, which night-flow didn't push",
+    )

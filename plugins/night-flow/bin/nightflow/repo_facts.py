@@ -1,11 +1,13 @@
 """Repo facts: GitHub's answers about the repo's CI and merges, read into plain values."""
 
 import re
+import threading
 
 from .core import MERGE_METHODS
 
 __all__ = [
     "ACTIONS",
+    "MergeMethods",
     "check_apps",
     "ci_workflow_files",
     "merge_methods",
@@ -154,3 +156,34 @@ def rollup_check(c):
         "link": link or "",
         "actions": actions,
     }
+
+
+class MergeMethods:
+    """The merge methods the repo allows, the first one in use: shared by every ticket, with
+    its own lock, so two tickets refused at once drop a method only once."""
+
+    def __init__(self, methods):
+        self.methods, self.lock = list(methods), threading.Lock()
+
+    def __getitem__(self, i):
+        with self.lock:
+            return self.methods[i]
+
+    def __len__(self):
+        with self.lock:
+            return len(self.methods)
+
+    def __eq__(self, other):
+        with self.lock:
+            return self.methods == list(other)
+
+    __hash__ = None  # compared by its methods, so never a dict key
+
+    def refused(self, method):
+        """GitHub refused `method` here: the method to try now, or None if none is left."""
+        with self.lock:
+            if self.methods[0] == method:
+                if len(self.methods) == 1:
+                    return None
+                self.methods.pop(0)
+            return self.methods[0]
