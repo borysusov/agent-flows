@@ -182,6 +182,22 @@ class TestWrongRetry(unittest.TestCase):
         log = git("log", "--format=%s", cwd=n.folder.worktree(1)).splitlines()
         self.assertNotIn("half (#1)", log)
 
+    def test_a_failed_diff_after_the_answer_stops_the_ticket_as_test_guard(self):
+        # #368: the guard can't read the fix, so it can't tell which lines to protect
+        def fails(*a, **k):
+            raise nf.DiffFailed("git diff failed: fatal: bad object")
+
+        with mock.patch.object(nf.flow, "after_fix", fails):
+            n = self.night(
+                {
+                    "tests": [self.writes(WRONG), self.writes(RIGHT)],
+                    "build": [self.complains, self.builds],
+                }
+            )
+        record = n.tickets.data["1"]
+        self.assertEqual((record["status"], record["kind"]), ("stopped", "test-guard"))
+        self.assertIn("fatal: bad object", record["reason"])
+
     def test_a_fix_with_no_commit_stops_the_ticket(self):
         def claims(wt):
             return {"status": "done", "message": "fixed"}
