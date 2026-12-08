@@ -2,6 +2,18 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.10.0
+
+Sums up 0.9.0–0.9.20; each line's details are in its own entry below.
+
+- `check` and `start` warn before a night about what would let it go wrong: a `pull_request` branch filter that leaves out night PRs, with the one-line edit (0.9.1); a CI workflow that runs only for some paths (0.9.10); and a required check GitHub Actions doesn't run, with a `night-flow config set requiredChecks` command that keeps every required check (0.9.15, 0.9.19).
+- Agents can't weaken tests: the test writer commits only test files, a ticket whose criteria are all by hand skips it, a `no-tests` answer is never believed, and the CI fix, review fix and night fix may not change tests that were there before (0.9.2).
+- The script decides before an agent runs: no CI fix for a check that was already red on the default branch before the night (Actions jobs and commit statuses), no ticket review for a build that changes no file, no night review without its `night-start-<date>` tag, and the script starts each rebase itself (0.9.16, 0.9.19).
+- The script checks what agents claim: a resolved follow-up stays pending until its PR merges, a rebase must keep every commit, a review finding must point at a real `file:line` to reach a fix, and a `partial` build goes to the review to confirm (0.9.17, 0.9.19).
+- Prep's cost line is a cap on a first night with no past nights: each run's budget times the most runs a ticket can take, the night's review and fix included (0.9.13, 0.9.19). It always gives the start command's full path (0.9.14) and finds lockfiles in subfolders for a monorepo's setup (0.9.11).
+- Stops and reports: a night with nothing merged skips its review in one line (0.9.12); a missing queue snapshot or start tag stops the night before any ticket, with a STOP line saying what to do (0.9.19); Ctrl+C during the night's review or fix is recorded as stopped by you (0.9.19); dropped findings and rejected claims each get a line in the report's gaps (0.9.19).
+- Under the hood, the script was restructured to read like a story and to use the glossary's words, with one change to what a night does: the ticket review now undoes what its test run rewrote after every run, not only a clean one (0.9.0, 0.9.3–0.9.9, 0.9.20).
+
 ## 0.9.20
 
 Structure only: same log lines, board lines, stop texts, files on disk and exit codes.
