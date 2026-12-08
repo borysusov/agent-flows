@@ -2,6 +2,8 @@
 
 import ast
 import datetime
+import re
+import subprocess
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -124,6 +126,29 @@ class RateLimitWait(unittest.TestCase):
         self.assertEqual(self.wait("rate limit", "not json"), nf.SECONDARY_WAIT)
 
 
+class RateLimitRead(unittest.TestCase):
+    """The real GitHub reads `gh api rate_limit` once: no retry, no rate-limit wait of its own."""
+
+    def test_a_rate_limited_rate_limit_read_waits_a_minute_once(self):
+        for err in ("API rate limit exceeded", "You have exceeded a secondary rate limit"):
+            with self.subTest(err):
+                wait, sent = self.wait_when_rate_limit_answers(err)
+                self.assertEqual(wait, nf.SECONDARY_WAIT)
+                self.assertEqual(sent, [("gh", "api", "rate_limit")])
+
+    def wait_when_rate_limit_answers(self, err):
+        """The wait for a spent limit when `gh api rate_limit` fails with `err`, and what ran."""
+        sent = []
+
+        def try_run(*cmd, **k):
+            sent.append(cmd)
+            return subprocess.CompletedProcess(cmd, 1, "", err)
+
+        with mock.patch.object(nf.process, "try_run", try_run):
+            wait = nf.limit_wait("API rate limit exceeded", nf.GitHub(log=sent.append))
+        return wait, sent
+
+
 class OneSeam(unittest.TestCase):
     """GitHub in github.py is the only code that runs gh, so tests can fake every call."""
 
@@ -135,22 +160,49 @@ class OneSeam(unittest.TestCase):
         self.assertEqual(found, [], "run gh through GitHub (github.py), not directly")
 
     def test_the_check_finds_gh_run_directly(self):
-        source = "run('gh', 'auth')\nsubprocess.run(['gh', 'pr'])\nPopen(('gh', 'api'))\n"
-        self.assertEqual(gh_runs(source), [1, 2, 3])
-        self.assertEqual(gh_runs("if cmd[0] == 'gh':\n    say('gh is old')\n"), [])
+        source = (
+            "run('gh', 'auth')\n"
+            "subprocess.run(['gh', 'pr'])\n"
+            "Popen(('gh', 'api'))\n"
+            "try_run('gh api rate_limit')\n"
+            "run(*('gh', 'pr'))\n"
+            "subprocess.run(args=['gh', 'pr'])\n"
+            "try_run('gh')\n"
+        )
+        self.assertEqual(gh_runs(source), [1, 2, 3, 4, 5, 6, 7])
+        self.assertEqual(
+            gh_runs("if cmd[0] == 'gh':\n    say('ghost')\nre.search('gh version', text)\n"), []
+        )
+
+
+# the calls that run a shell line: a string starting with "gh " passed to one runs gh
+SHELL_RUNNERS = {"run", "try_run", "run_command", "Popen", "check_output", "call", "system"}
 
 
 def gh_runs(source):
-    """The lines of `source` with a call whose command is gh: its first argument is "gh", or a
-    list or tuple starting with "gh"."""
+    """The lines of `source` with a call whose command is gh: its first argument, or its
+    `args` keyword, is "gh" or a list or tuple (starred or not) starting with "gh", or a shell
+    line starting with "gh " given to a SHELL_RUNNERS call."""
 
-    def is_gh(arg):
+    def name(call):
+        f = call.func
+        return f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", "")
+
+    def is_gh(arg, shell):
+        if isinstance(arg, ast.Starred):
+            arg = arg.value
         if isinstance(arg, (ast.List, ast.Tuple)) and arg.elts:
             arg = arg.elts[0]
-        return isinstance(arg, ast.Constant) and arg.value == "gh"
+        if not (isinstance(arg, ast.Constant) and isinstance(arg.value, str)):
+            return False
+        return arg.value == "gh" or (shell and re.match(r"gh\s", arg.value) is not None)
+
+    def runs_gh(call):
+        command = [*call.args[:1], *(k.value for k in call.keywords if k.arg == "args")]
+        return any(is_gh(arg, name(call) in SHELL_RUNNERS) for arg in command)
 
     return [
         node.lineno
         for node in ast.walk(ast.parse(source))
-        if isinstance(node, ast.Call) and node.args and is_gh(node.args[0])
+        if isinstance(node, ast.Call) and runs_gh(node)
     ]

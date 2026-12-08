@@ -418,6 +418,9 @@ class FakeGitHub:
     def json(self, *args):
         return json.loads(self.gh(*args) or "null")
 
+    def rate_limit(self):
+        return self.json("api", "rate_limit")
+
     def quiet(self, *args, retry=True):
         try:
             return self.gh(*args, retry=retry)
