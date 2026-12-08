@@ -1,4 +1,4 @@
-"""The test guard: the test writer's lines that no later agent may change (#101)."""
+"""The protected lines: the test writer's lines that no later agent may change (#101)."""
 
 import subprocess
 import tempfile
@@ -6,44 +6,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from fake_repo import GO_DJANGO_JEST_TEST_PATHS, NEW_TEST, OLD_TEST, commit, git, identity
+from fake_repo import NEW_TEST, OLD_TEST, commit, git, identity
 from fakes import fix_night, nf, night_state
-
-
-class TestFiles(unittest.TestCase):
-    """The one rule for a file that holds tests, or the support they share (#321)."""
-
-    def test_test_files_and_their_support_files_are_tests(self):
-        for path in (
-            "test/app.test.js",
-            "src/sum.spec.ts",
-            "pkg/test_sum.py",
-            "conftest.py",
-            "pkg/conftest.py",
-            "playwright.config.ts",
-            "web/vitest.config.mts",
-            "jest.config.js",
-            "cypress.config.ts",
-            "cypress/support/commands.js",
-            "fixtures/users.json",
-            "src/__fixtures__/page.html",
-            "src/__mocks__/api.js",
-            *GO_DJANGO_JEST_TEST_PATHS,
-        ):
-            self.assertTrue(nf.is_test(path), path)
-
-    def test_code_and_other_config_are_not(self):
-        for path in (
-            "app.js",
-            "src/contest.py",
-            "app/mytests.py",
-            "src/snapshot.ts",
-            "vite.config.ts",
-            "package.json",
-            "src/testing.js",
-            ".github/workflows/ci.yml",
-        ):
-            self.assertFalse(nf.is_test(path), path)
 
 
 class TestGuard(unittest.TestCase):

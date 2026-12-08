@@ -4,9 +4,10 @@ wrong (#373)."""
 from ..agent_step import Step, made_commits, uncommitted
 from ..brief import Brief
 from ..core import STATUS_SCHEMA, handoff
+from ..git_reads import changed_files
 from ..kinds import StopKind
-from ..protected_lines import changed_files, is_test
 from ..stops import Reason
+from ..which_tests import is_test
 
 TEST_RIGHT = "test-right"  # the test writer says its test is right, and why
 

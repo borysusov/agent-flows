@@ -7,10 +7,12 @@ import typing
 from . import process
 from .brief import write_brief
 from .core import STATUS_SCHEMA, TEST_WRONG
+from .git_reads import DiffFailed, changed_files, held
 from .kinds import StopKind
-from .protected_lines import WORKFLOWS, DiffFailed, broken, changed_files, edited_tests, held
+from .protected_lines import broken
 from .stops import Reason, TicketStop
 from .text import cut
+from .which_tests import WORKFLOWS, edited_tests
 from .worktrees import head
 
 # what every step runs on: the ticket's `number` ("night" for the night's steps), its

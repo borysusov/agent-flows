@@ -1,26 +1,10 @@
-"""The test guard: which files hold tests, and which of them, or of the test writer's lines,
-an agent changed since a commit; and where those lines stand after the test writer fixed them."""
+"""The protected lines: the test writer's lines no other agent may change, which of them an
+agent changed since a commit, and where they stand after the test writer fixed them."""
 
 import difflib
-import re
 
 from . import process
-
-
-class DiffFailed(RuntimeError):
-    """A `git diff` the test guard reads failed: without it the guard can't tell which lines
-    to protect, so its ticket stops (#368)."""
-
-
-def git_diff(wt, *args):
-    """`git diff args` in `wt`, its output as is: process.run strips it, and a guarded last
-    line's trailing spaces count. Throw DiffFailed if it fails: an empty diff would turn the
-    guard off quietly (#368)."""
-    cmd = ("git", "diff", *args)
-    r = process.try_run(*cmd, cwd=wt)
-    if r.returncode:
-        raise DiffFailed(f"{' '.join(cmd)} failed: {(r.stderr or r.stdout).strip()[-500:]}")
-    return r.stdout
+from .git_reads import changed_files, git_diff, lines_at
 
 
 def added_lines(wt, since, until="HEAD"):
@@ -95,12 +79,6 @@ def after_fix(wt, before, protected):
     return out
 
 
-def lines_at(wt, ref, name):
-    """File `name`'s lines at commit `ref`, or none where it doesn't exist."""
-    r = process.try_run("git", "show", f"{ref}:{name}", cwd=wt)
-    return [] if r.returncode else r.stdout.splitlines()
-
-
 def runs(lines, marked):
     """The runs of consecutive `lines` whose indices are in `marked`, as blocks."""
     blocks, last = [], None
@@ -119,55 +97,6 @@ def merge_protected(*protected):
         for name, blocks in (p or {}).items():
             out.setdefault(name, []).extend(blocks)
     return out
-
-
-# a file that holds tests or the support they share (a conftest, a test tool's config, a
-# fixture, mock, golden-file or snapshot folder), by its path: the one rule is_test() reads
-# (#101, #321, #386)
-TEST_PATH = re.compile(
-    r"(^|/)(tests?|specs?|__tests__|e2e|cypress|fixtures|__fixtures__|__mocks__"
-    r"|testdata|__snapshots__)/"
-    r"|[._-](test|spec)\.\w+$|(^|/)test_[^/]*$|(^|/)(conftest|tests)\.py$|\.snap$"
-    r"|(^|/)(playwright|vitest|jest|cypress)\.config\.\w+$",
-    re.I,
-)
-
-
-WORKFLOWS = ".github/workflows/"  # the repo's CI, which no fix step may change
-
-
-def is_test(path):
-    """A file that holds tests or their support, by its path: the one test-path rule, for the
-    report, the test writer's verify (its fixed test too) and the fix steps' (#101, #321)."""
-    return bool(TEST_PATH.search(path))
-
-
-def changed_files(wt, since, until="HEAD"):
-    """The files the commits `since..until` added, changed or deleted, a rename as both."""
-    try:
-        names = process.run(
-            "git", "diff", "--name-only", "--no-renames", f"{since}..{until}", cwd=wt
-        )
-    except RuntimeError as e:  # the guard reads this list too
-        raise DiffFailed(str(e)) from e
-    return [f for f in names.splitlines() if f]
-
-
-def held(wt, ref, name):
-    """File `name` exists at commit `ref`."""
-    return process.try_run("git", "cat-file", "-e", f"{ref}:{name}", cwd=wt).returncode == 0
-
-
-def edited_tests(wt, since, until="HEAD", tests=()):
-    """The files that held tests at `since` and that the commits `since..until` changed or
-    deleted: by their path, or named in `tests`. A new test file is not in it: adding a test
-    changes none."""
-    rows = process.run("git", "diff", "--name-status", "--no-renames", f"{since}..{until}", cwd=wt)
-    return [
-        name
-        for status, _, name in (r.partition("\t") for r in rows.splitlines())
-        if status in ("M", "D") and (name in tests or is_test(name))
-    ]
 
 
 def missing(wt, ref, protected, elsewhere=()):

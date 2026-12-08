@@ -16,6 +16,7 @@ from .end_report import *  # noqa: F403
 from .findings import *  # noqa: F403
 from .flow import *  # noqa: F403
 from .follow_ups import *  # noqa: F403
+from .git_reads import *  # noqa: F403
 from .github import *  # noqa: F403
 from .issues import *  # noqa: F403
 from .kinds import *  # noqa: F403
@@ -54,4 +55,5 @@ from .ticket_files import *  # noqa: F403
 from .tickets import *  # noqa: F403
 from .timeline import *  # noqa: F403
 from .view import *  # noqa: F403
+from .which_tests import *  # noqa: F403
 from .worktrees import *  # noqa: F403
