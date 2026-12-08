@@ -116,6 +116,7 @@ class Flow:
         self.of = of  # the night's settings: a NightOf
         self.no_ci_wait = NO_CI_WAIT  # seconds a PR with no check waits before it stops (#262)
         self.budgets = {}  # worktree -> its FixBudget
+        self.cfgs = {}  # worktree -> its ticket's settings, for a test writer's answer after CI
         # worktree -> the first test-wrong and the test writer's answer to it: one per ticket
         self.test_answers = {}
 
@@ -198,6 +199,7 @@ class Flow:
         ticket = Ticket(n, wt, branch, None, f"origin/{self.of.base}")
         cfg = ticket_cfg(self.of.cfg, issue["labels"])
         setup = ticket_setup(cfg, issue["labels"])
+        self.cfgs[wt] = cfg
         # recorded before it's assigned: a crash in between leaves a trace a resumed night clears
         self.tickets.start(n, title=issue["title"], branch=ticket.branch, setup=setup)
         self.view.doing("setting up its worktree")
@@ -450,7 +452,8 @@ class Flow:
     def to_merged(self, ticket, title, body, tests, on_pr):
         """Take `ticket`'s branch (a Ticket with no PR yet) to merged: rebase it, push it, open
         its PR into the night branch, and the CI wait, which merges it once its checks pass.
-        Up to maxFixTries CI fix runs while red, a rebase on conflict. Return (pr, None) once
+        Up to maxFixTries CI fix runs while red, a rebase on conflict; a CI fix's test-wrong
+        gets the test writer's one answer, and `tests` follow it (#359). Return (pr, None) once
         merged, else (pr, reason)."""
         budget, own, conflict = self.budget(ticket.worktree), [], False
         while True:
@@ -463,7 +466,7 @@ class Flow:
             if isinstance(result, ci_wait.Merged):
                 self.ticket_branch.merged(ticket)
                 return ticket.pr, None
-            reason = self.after_wait(ticket, result, tests, budget)
+            reason, tests = self.after_wait(ticket, result, tests, budget)
             if reason:
                 return ticket.pr, reason
             conflict = isinstance(result, ci_wait.Conflict)
@@ -511,10 +514,11 @@ class Flow:
         return result
 
     def after_wait(self, ticket, result, tests, budget):
-        """What a CI wait that didn't merge leads to: a stop (its reason), or None to push and
-        wait again (after a CI fix, or for a rebase on conflict)."""
+        """What a CI wait that didn't merge leads to: (a stop's reason, or None to push and wait
+        again after a CI fix or for a rebase on conflict; the test writer's lines `tests` as
+        they stand then)."""
         if isinstance(result, ci_wait.Stop):
-            return result.reason
+            return result.reason, tests
         if isinstance(result, ci_wait.Red):
             known = self.folder.known_failing() or set()
             before = [c["name"] for c in result.failed if c["name"] in known]
@@ -525,18 +529,18 @@ class Flow:
                     f"{', '.join(before)} {were} already failing on {self.of.default} before the "
                     f"night, so {'it is' if len(before) == 1 else 'they are'} not this "
                     f"ticket's; no fix agent runs for {ticket.pr}",
-                )
+                ), tests
             why = budget.take("ci")
             if why:
                 return Reason(
                     StopKind.CI, f"CI still red {why} ({names(result.failed)}): {ticket.pr}"
-                )
+                ), tests
             return self.fix_ci(ticket, result.failed, tests, budget.attempt("ci"))
         # a conflict: each rebase for one is a rebase try, and the next look waits a poll
         self.say.note(
             f"#{ticket.number} PR conflicts with {self.of.base}, rebasing", kind=StopKind.REBASE
         )
-        return None
+        return None, tests
 
     def rebase(self, ticket, tests):
         """Rebase `ticket`'s branch onto the night branch. On a conflict, rebase agents run from
@@ -571,8 +575,11 @@ class Flow:
         return None
 
     def fix_ci(self, ticket, failed, tests, attempt):
-        """CI is red (after a re-run, if it had one): one CI fix on `ticket`'s branch. Return a
-        reason to stop the ticket, or None when there is a fix commit to push."""
+        """CI is red (after a re-run, if it had one): one CI fix on `ticket`'s branch. When it says a test
+        writer's test is wrong, its work is undone and the test writer answers, once a ticket
+        (#359). Return (a reason to stop the ticket, or None when there is a commit to push; the
+        test writer's lines `tests` as they stand then)."""
+        wt, start = ticket.worktree, head(ticket.worktree)
         log = self.ticket_branch.failed_logs(failed)
         what = f"CI red ({names(failed)})"
         self.say.note(f"#{ticket.number} {what}, fix try {attempt}", kind=StopKind.CI)
@@ -581,7 +588,13 @@ class Flow:
         _, problem = self.agent_runs.run_step(
             steps.ci_fix, ticket, tests=tests, facts=facts, trying=trying
         )
-        return Reason(problem.kind, f"{what}; {problem}") if problem else None
+        if problem is None:
+            return None, tests
+        # the night fix has no test writer of its own to answer
+        if problem.kind == StopKind.TEST_WRONG and tests and isinstance(ticket.number, int):
+            process.run("git", "reset", "-q", "--hard", start, cwd=wt)
+            return None, self.answer_test_wrong(ticket, self.cfgs.get(wt), tests, problem)
+        return Reason(problem.kind, f"{what}; {problem}"), tests
 
     def wait(self, ticket, settle=False, own=None):
         """The CI wait on `ticket`'s PR (ci_wait.CiWait): its result. `settle`: a poll first;

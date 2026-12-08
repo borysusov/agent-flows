@@ -698,7 +698,7 @@ class CiTries(unittest.TestCase):
         n.folder.write_known_failures(*known if known else ("", []))
         n.flow.rebase = mock.Mock(return_value=None)
         n.flow.wait = mock.Mock(side_effect=results)
-        n.flow.fix_ci = mock.Mock(return_value=None)
+        n.flow.fix_ci = mock.Mock(return_value=(None, {"t.js": [["x"]]}))
 
         def run(*c, cwd=None):
             return "https://pr/1"
@@ -1104,12 +1104,13 @@ class FastChecksOnly(unittest.TestCase):
         n.view.thread = mock.Mock()
         n.agent_runs.run_step = mock.Mock(return_value=nf.Outcome({"status": "done"}, None))
         wt = Path(tempfile.mkdtemp())
-        n.flow.fix_ci(
-            nf.Ticket(1, wt, "ticket/1-x", None),
-            [{"name": "e2e", "link": "x/runs/5/job/1"}],
-            {},
-            "1/2",
-        )
+        with mock.patch.object(nf.flow, "head", mock.Mock(return_value="abc")):
+            n.flow.fix_ci(
+                nf.Ticket(1, wt, "ticket/1-x", None),
+                [{"name": "e2e", "link": "x/runs/5/job/1"}],
+                {},
+                "1/2",
+            )
         rebased = iter([1, 0, 0])  # the rebase conflicts, the abort, then HEAD is on the base
 
         def git(*args, **kw):
@@ -1590,7 +1591,7 @@ class TestsChangedKind(unittest.TestCase):
         fake_agents(n, answering(claude))
         red = [{"name": "test", "link": "x/runs/5/job/1"}]
         (self.wt / ".night-flow").mkdir(exist_ok=True)  # the CI log goes there
-        reason = n.flow.fix_ci(
+        reason, _ = n.flow.fix_ci(
             nf.Ticket(1, self.wt, "ticket/1-x", None), red, {self.TEST: [["new"]]}, "1/2"
         )
         self.assertTrue(reason.startswith("CI red (test); the fix agent changed"))  # as before
@@ -1613,7 +1614,7 @@ class TestsChangedKind(unittest.TestCase):
         fake_agents(n, answering(drop))
         red = [{"name": "test", "link": "x/runs/5/job/1"}]
         (self.wt / ".night-flow").mkdir(exist_ok=True)  # the CI log goes there
-        reason = n.flow.fix_ci(
+        reason, _ = n.flow.fix_ci(
             nf.Ticket(1, self.wt, "ticket/1-x", None), red, {self.TEST: [["new"]]}, "1/2"
         )
         self.assertIn(

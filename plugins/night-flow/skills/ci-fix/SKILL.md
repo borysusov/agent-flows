@@ -11,4 +11,6 @@ Fix the red CI checks on the branch for `$ARGUMENTS` (a ticket number, or `night
 3. Find the cause and fix it on this branch: run the fast checks, then commit.
 4. Never edit, skip or delete a test, fixture or test config that was there before this branch's work began, or change `.github/workflows/`; the test writer's lines in `.night-flow/protected-tests.md` (if it exists) stay as they are too. Tests this branch added you may fix, and new ones add. Do not push.
 
+If the only red checks are tests listed in `.night-flow/protected-tests.md` and such a test contradicts the ticket, change nothing and return status `test-wrong`, naming the test and the ticket criterion it contradicts. The test writer then gets one try to fix its test or say why it is right, CI runs again, and if it is still red you run again: read the test writer's answer in `.night-flow/test-answer.md`. A second `test-wrong` stops the ticket for the owner. For `night` there is no test writer: `test-wrong` stops the fix.
+
 If the cause is outside this branch's work (another ticket's code, the CI setup, a flaky service) or needs its own ticket, change nothing and return status `blocked` with the cause.

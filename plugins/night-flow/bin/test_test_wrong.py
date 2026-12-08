@@ -23,7 +23,9 @@ def handed(wt, name):
     return f.read_text() if f.exists() else None
 
 
-class TestWrongRetry(unittest.TestCase):
+class OneTicket(unittest.TestCase):
+    """Ticket #1 in a real repo, its agents fake launches: the helpers only."""
+
     def setUp(self):
         identity(self)
         root = Path(tempfile.mkdtemp())
@@ -38,12 +40,14 @@ class TestWrongRetry(unittest.TestCase):
         nf.exclude_night_folder()  # as the night's start does
         self.seen = []  # (run, the test-wrong handoff, the test writer's answer handoff)
 
-    def night(self, answers, labels=()):
+    def night(self, answers, labels=(), ci=None, **cfg):
         """Ticket #1 on a fake night, with `labels`: each agent run of a kind takes the next of
         its `answers`, given as {kind: [function(wt) -> answer]}; the ticket review finds
-        nothing."""
+        nothing. With `ci`, the CI waits' results in turn, the ticket goes to its PR for real;
+        else its to_merged merges at once."""
         left = {k: list(v) for k, v in answers.items()}
-        n = fix_night(state=self.top.parent / "state", results={}, github=FakeGitHub())
+        github = FakeGitHub({"pr create": "https://pr/1"})
+        n = fix_night(state=self.top.parent / "state", results={}, github=github, **cfg)
         n.say.warn = lambda *a, **k: None
 
         def write_ticket(num, wt, snap):
@@ -59,7 +63,10 @@ class TestWrongRetry(unittest.TestCase):
 
         n.files.write_ticket = write_ticket
         fake_agents(n, agent)
-        n.flow.to_merged = mock.Mock(return_value=("https://pr/1", None))
+        if ci is None:
+            n.flow.to_merged = mock.Mock(return_value=("https://pr/1", None))
+        else:
+            n.flow.wait = mock.Mock(side_effect=ci)
         ticket_on(n, {"number": 1, "title": "Sum", "labels": list(labels)})
         return n
 
@@ -78,6 +85,11 @@ class TestWrongRetry(unittest.TestCase):
         commit(wt, {"sum.js": "sum = (a, b) => a + b\n"}, "build (#1)")
         return {"status": "done", "message": "adds sum"}
 
+    def defends(self, wt):
+        return {"status": nf.test_answer.TEST_RIGHT, "message": "criterion 2 says 4"}
+
+
+class TestWrongRetry(OneTicket):
     def test_a_fixed_test_is_guarded_anew_and_the_ticket_goes_on(self):
         n = self.night(
             {
@@ -98,9 +110,6 @@ class TestWrongRetry(unittest.TestCase):
         guarded = handed(n.folder.worktree(1), "protected-tests")
         self.assertIn("toBe(3)", guarded)
         self.assertNotIn("toBe(4)", guarded)
-
-    def defends(self, wt):
-        return {"status": nf.test_answer.TEST_RIGHT, "message": "criterion 2 says 4"}
 
     def test_a_defended_test_stays_guarded_and_the_build_reads_why(self):
         n = self.night(
@@ -223,6 +232,85 @@ class TestWrongRetry(unittest.TestCase):
         self.assertEqual(n.flow.to_merged.call_args.args[3], {FILE: [fixed.splitlines()]})
 
 
+RED = nf.ci_wait.Red([{"name": "e2e", "link": "x/runs/5/job/1"}])
+
+
+class CiTestWrong(OneTicket):
+    """#359: CI is red only on the test writer's protected tests, and the CI fix answers
+    test-wrong: the same one answer as the implementer's, then the branch goes on to merged."""
+
+    def ci_complains(self, wt):
+        (wt / "sum.js").write_text("tried\n")  # undone: a test-wrong changes nothing
+        return {"status": nf.TEST_WRONG, "message": COMPLAINT}
+
+    def ci(self, *results):
+        """The CI waits' `results` in turn; each wait keeps the test file on the pushed branch
+        in self.at_wait."""
+        self.at_wait, left = [], list(results)
+        origin = self.top.parent / "origin"
+
+        def wait(ticket, settle=False, own=None):
+            self.at_wait.append(git("show", f"refs/heads/{ticket.branch}:{FILE}", cwd=origin))
+            return left.pop(0)
+
+        return wait
+
+    def test_a_fixed_test_turns_ci_green_and_the_ticket_merges(self):
+        n = self.night(
+            {
+                "tests": [self.writes(WRONG), self.writes(RIGHT)],
+                "build": [self.builds],
+                "fix": [self.ci_complains],
+            },
+            ci=self.ci(RED, nf.ci_wait.Merged()),
+            maxFixTries=2,
+        )
+        record = n.tickets.data["1"]
+        self.assertEqual(record["status"], "merged", record)
+        self.assertEqual(
+            [s[0] for s in self.seen], ["tests", "build", "ticket-review", "fix", "tests"]
+        )
+        self.assertIn(COMPLAINT, self.seen[4][1])  # the test writer reads the CI fix's words
+        # CI first ran the wrong test, then the fixed one, with nothing of the CI fix's
+        self.assertEqual(self.at_wait, [WRONG.rstrip("\n"), RIGHT.rstrip("\n")])
+        self.assertEqual(record["protected"], {FILE: [RIGHT.splitlines()]})  # guarded anew
+        self.assertEqual(len(n.github.sent("issue close 1")), 1)
+
+    def test_a_second_test_wrong_stops_the_ticket_naming_both_and_the_answer(self):
+        again = {"status": nf.TEST_WRONG, "message": "still 4 against 3"}
+        n = self.night(
+            {
+                "tests": [self.writes(WRONG), self.defends],
+                "build": [self.builds],
+                "fix": [self.ci_complains, lambda wt: again],
+            },
+            ci=self.ci(RED, RED),
+            maxFixTries=2,
+        )
+        record = n.tickets.data["1"]
+        self.assertEqual((record["status"], record["kind"]), ("stopped", "test-wrong"))
+        self.assertEqual(
+            record["reason"],
+            "the fix agent says a test is wrong: still 4 against 3, after the test writer's "
+            f"answer: the fix agent says a test is wrong: {COMPLAINT}; the test writer says "
+            "its test is right: criterion 2 says 4",
+        )
+        # the second CI fix read the test writer's answer
+        self.assertIn("criterion 2 says 4", self.seen[-1][2])
+
+    def test_the_night_fix_has_no_test_writer_so_its_test_wrong_stops(self):
+        n = fix_night(state=self.top.parent / "state", github=FakeGitHub())
+        fake_agents(n, {"status": nf.TEST_WRONG, "message": COMPLAINT})
+        (self.top / ".night-flow").mkdir()
+        night = nf.Ticket("night", self.top, "review-fix/x", None)
+        reason, tests = n.flow.fix_ci(night, RED.failed, {FILE: [["x"]]}, "1/2")
+        self.assertEqual(reason.kind, "test-wrong")
+        self.assertEqual(
+            str(reason), f"CI red (e2e); the fix agent says a test is wrong: {COMPLAINT}"
+        )
+        self.assertEqual(tests, {FILE: [["x"]]})
+
+
 class Words(unittest.TestCase):
     """What the agents are told about the one answer to a test-wrong."""
 
@@ -239,6 +327,19 @@ class Words(unittest.TestCase):
         line = next(x for x in text.splitlines() if x.startswith("- `test-wrong`"))
         self.assertIn(nf.handoff("test-answer"), line)
         self.assertIn("A second `test-wrong` stops the ticket", line)
+
+    def test_tests_are_written_at_the_fastest_level_agents_run(self):
+        # #359: an e2e test no agent can run is first seen red in CI
+        for skill in ("tests", "ticket"):
+            text = (self.SKILLS / skill / "SKILL.md").read_text()
+            self.assertIn("fastest level", text, skill)
+            self.assertIn("end-to-end only when nothing else covers that interface", text, skill)
+
+    def test_the_ci_fix_may_answer_test_wrong_once_on_protected_tests_only(self):
+        text = (self.SKILLS / "ci-fix" / "SKILL.md").read_text()
+        line = next(x for x in text.splitlines() if "`test-wrong`" in x)
+        for words in (nf.handoff("protected-tests"), nf.handoff("test-answer"), "A second"):
+            self.assertIn(words, line)
 
     def test_its_brief_runs_the_test_writer_in_fix_mode_on_the_complaint(self):
         brief = nf.test_answer.brief(None, "the implementer says a test is wrong: x")
