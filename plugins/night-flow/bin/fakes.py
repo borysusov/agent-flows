@@ -160,7 +160,7 @@ def queue_night(tickets, cfg=None, sources=None, **kw):
 
 
 def pr_ticket(pr, number=None):
-    """The Ticket record of a test's PR `pr`: what the CI wait takes."""
+    """The Ticket of a test's PR `pr`: what the CI wait takes."""
     return nf.Ticket(number, Path("."), None, pr)
 
 
