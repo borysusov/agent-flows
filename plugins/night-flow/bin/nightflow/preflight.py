@@ -259,6 +259,30 @@ def ci_files(files, base):
     ]
 
 
+def paths_filter(block):
+    """The `paths` filter key (paths, paths-ignore) in a trigger block, or None."""
+    m = re.search(r"^\s*(paths(?:-ignore)?)\s*:", block or "", re.M)
+    return m and m.group(1)
+
+
+def paths_warnings(files, base):
+    """A line for each workflow among `files` ((name, text) pairs) that counts as CI on a night
+    only for some paths (#293): every trigger of it that covers the night has a `paths:` or
+    `paths-ignore:` filter, so a ticket outside them gets no check."""
+    out = []
+    for name, text in files:
+        covering = [("pull_request", base), ("push", TICKET_BRANCH)]
+        keys = [
+            paths_filter(trigger_block(text, e)) for e, b in covering if trigger_covers(text, e, b)
+        ]
+        if keys and all(keys):
+            out.append(
+                f"{name} runs only for some files (`{keys[0]}:`): a ticket that changes none of "
+                "them gets no check and stops after its agents have run"
+            )
+    return out
+
+
 def workflow_texts(ref, show):
     """The workflow files on `ref` as (file name, text) pairs, read through `show` (a git
     command's output)."""
@@ -393,13 +417,12 @@ def quoted(patterns):
     return ", ".join(f"'{p}'" for p in patterns)
 
 
-def night_pr_ci(workflows, base, default, run_cmd):
+def night_pr_ci(workflows, files, base, default):
     """(workflows that count, their file names, why there is no CI and what to change): a
-    repo whose workflows on `default` all skip pull requests into `base` and pushes to ticket
-    branches has no CI on night PRs, like a repo with none (#222, #238). A workflow whose
+    repo whose workflow `files` on `default` all skip pull requests into `base` and pushes to
+    ticket branches has no CI on night PRs, like a repo with none (#222, #238). A workflow whose
     pull_request branch filter leaves out `base` is named, with the edit (#291). Workflows that
     can't be read count, with no names."""
-    files = workflow_texts(f"origin/{default}", run_cmd) if workflows else []
     names = ci_files(files, base)
     if files and not names:
         fixes = [f for f in (filter_fix(n, text, base) for n, text in files) if f]
@@ -432,10 +455,12 @@ def run_preflight(of, github, run_cmd=None):
     if GH_SIGNED_OUT in stops:  # every check below asks GitHub
         return Preflight(stops, [], 0, [], [])
     process.try_run("git", "fetch", "origin")  # the default branch and the earlier night branches
-    workflows, ci_names, why = night_pr_ci(ci_workflows(repo, github), base, default, run_cmd)
+    workflows = ci_workflows(repo, github)
+    files = workflow_texts(f"origin/{default}", run_cmd) if workflows else []
+    workflows, ci_names, why = night_pr_ci(workflows, files, base, default)
     stop = no_ci_stop(workflows, cfg, why)
     stops += [stop] if stop else []
-    warnings = warning_lines(run_cmd)
+    warnings = warning_lines(run_cmd) + paths_warnings(files, base)
     warnings += unmerged_nights(default, base, github, run_cmd)
     if methods[0] != "rebase":
         warnings.append(f"rebase merging is off in this repo: night PRs merge with {methods[0]}")

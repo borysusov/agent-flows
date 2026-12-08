@@ -628,6 +628,43 @@ class PreFlight(unittest.TestCase):
         stop = self.ci_stop([("a.yml", main_only), ("b.yml", main_only)])
         self.assertIn("in a.yml, add 'night/**' to `branches:` under pull_request; in b.yml", stop)
 
+    def paths_warnings(self, files):
+        """`night-flow check`'s WARNING lines about `paths` filters, on the workflow `files`."""
+        with mock.patch.object(nf.preflight, "workflow_texts", lambda ref, show: files):
+            code, lines, _ = self.machine()
+        self.assertEqual(code, 0)
+        return [x for x in lines if x.startswith("WARNING: ") and "paths" in x]
+
+    def test_a_ci_workflow_with_a_paths_filter_warns_and_names_its_file(self):
+        # #293: a ticket outside its paths gets no check, and stops after its agents ran
+        (line,) = self.paths_warnings([("ci.yml", "on:\n  pull_request:\n    paths: ['src/**']\n")])
+        self.assertIn("ci.yml", line)
+        self.assertIn("`paths:`", line)
+        self.assertIn("gets no check and stops", line)
+
+    def test_a_ci_workflow_with_a_paths_ignore_filter_warns_too(self):
+        # #293: here it counts by its push to ticket branches
+        push = "on:\n  push:\n    branches: ['ticket/**']\n    paths-ignore:\n      - docs/**\n"
+        (line,) = self.paths_warnings([("tests.yaml", push)])
+        self.assertIn("tests.yaml", line)
+        self.assertIn("`paths-ignore:`", line)
+
+    def test_a_paths_filter_that_cant_skip_a_ticket_gives_no_warning(self):
+        # #293
+        cases = {
+            "no filter": "on:\n  pull_request:\n    branches: ['night/**']\n",
+            "on a trigger that doesn't cover the night": (
+                "on:\n  pull_request:\n    branches: ['night/**']\n"
+                "  push:\n    branches: [main]\n    paths: ['src/**']\n"
+            ),
+            "with another covering trigger that has none": (
+                "on:\n  pull_request:\n    paths: ['src/**']\n"
+                "  push:\n    branches: ['ticket/**']\n"
+            ),
+        }
+        for case, text in cases.items():
+            self.assertEqual(self.paths_warnings([("ci.yml", text)]), [], case)
+
     def test_each_machine_problem_says_what_to_do(self):
         _, lines, _ = self.machine(installed=False)
         self.assertIn(
