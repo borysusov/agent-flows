@@ -29,7 +29,7 @@ class NightStops:
             self.say.log(f"#{n} would stop now ({cut(reason, 100)}), but it already ended")
             return
         self.say.events.stopped(n, reason)
-        self.github.quiet(
+        self.github.try_gh(
             "issue",
             "comment",
             str(n),
@@ -39,9 +39,9 @@ class NightStops:
                 or f"night-flow stopped on this ticket ({self.base}); the rest of the night "
                 f"went on:\n\n{reason}"
             ),
-            retry=False,
+            safe_to_repeat=False,
         )
-        self.github.quiet("issue", "edit", str(n), "--add-label", STOP_LABEL)
+        self.github.try_gh("issue", "edit", str(n), "--add-label", STOP_LABEL)
 
     def stop_night(self, reason, n=None):
         """A problem with the whole night (setup, claude -p itself, new issues): start no new

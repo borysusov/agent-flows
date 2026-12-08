@@ -867,7 +867,7 @@ class GitHubErrors(FakeGh):
         # the first one may have gone through
         self.answers({"code": 1, "stderr": "HTTP 502: Bad Gateway"}, {})
         with self.assertRaises(RuntimeError):
-            self.github.gh("issue", "comment", "7", "--body", "x", retry=False)
+            self.github.gh("issue", "comment", "7", "--body", "x", safe_to_repeat=False)
         self.assertEqual(len(self.calls()), 1)
 
     def test_a_rate_limit_is_waited_out_with_a_plain_line(self):
@@ -995,7 +995,7 @@ class ClearLabels(unittest.TestCase):
         }
         n = self.night(labels, used={"lane:ui"})
         n.cleanup.clear_labels(n.snap)
-        edits = [c.args for c in n.github.quiet.call_args_list if c.args[:2] == ("issue", "edit")]
+        edits = [c.args for c in n.github.try_gh.call_args_list if c.args[:2] == ("issue", "edit")]
         self.assertEqual(
             edits,
             [
@@ -1018,7 +1018,7 @@ class ClearLabels(unittest.TestCase):
             ],
         )
         deleted = [
-            c.args[2] for c in n.github.quiet.call_args_list if c.args[:2] == ("label", "delete")
+            c.args[2] for c in n.github.try_gh.call_args_list if c.args[:2] == ("label", "delete")
         ]
         # lane:ui: another open issue still uses it; the stop label stays for the morning
         self.assertEqual(
@@ -1034,7 +1034,7 @@ class ClearLabels(unittest.TestCase):
         self.assertTrue(
             all(
                 c.args[-1] == "--yes"
-                for c in n.github.quiet.call_args_list
+                for c in n.github.try_gh.call_args_list
                 if c.args[:2] == ("label", "delete")
             )
         )
@@ -1051,9 +1051,9 @@ class ClearLabels(unittest.TestCase):
             old_label=True,
         )
         n.cleanup.clear_labels(n.snap)
-        quiet = [c.args for c in n.github.quiet.call_args_list]
+        tried = [c.args for c in n.github.try_gh.call_args_list]
         self.assertEqual(
-            [c for c in quiet if c[:2] == ("issue", "edit")],
+            [c for c in tried if c[:2] == ("issue", "edit")],
             [
                 ("issue", "edit", "2", "--remove-label", "night-flow:tonight"),
                 (
@@ -1067,7 +1067,7 @@ class ClearLabels(unittest.TestCase):
                 ),
             ],
         )
-        deleted = [c[2] for c in quiet if c[:2] == ("label", "delete")]
+        deleted = [c[2] for c in tried if c[:2] == ("label", "delete")]
         self.assertEqual(deleted, ["night-flow:tonight", "night-flow-stopped"])
 
     def test_the_report_says_what_was_removed(self):
@@ -1717,7 +1717,7 @@ class GhClock(FakeGh):
     def night(self, **kw):
         """Night parts (fix_night(**kw)) on the real GitHub, which runs the fake gh; their log
         lines, GitHub's too, go to self.logged."""
-        n = fix_night(github=nf.GitHub(log=lambda msg: n.say.log(msg, kind="github")), **kw)
+        n = fix_night(github=nf.GitHub(log=lambda msg: n.say.log(msg, kind=nf.StopKind.GITHUB)), **kw)
         n.say.log = lambda msg, *a, **k: self.logged.append(msg)
         return n
 
@@ -2712,7 +2712,7 @@ class Attribution(unittest.TestCase):
         stops = night_stops(night_state(), github)
         stops.tickets.start(1, title="a")
         stops.stop_ticket(1, nf.Reason(nf.StopKind.CI, "CI red"))
-        body = github.quiet.call_args_list[0][0][4]
+        body = github.try_gh.call_args_list[0][0][4]
         self.assertTrue(body.startswith("night-flow stopped on this ticket"))
         self.assert_signed(body)
         self.assertIn("CI red", body)

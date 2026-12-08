@@ -31,7 +31,7 @@ from pathlib import Path
 from . import nights, process, settings, worktrees
 from .core import CAP, PLUGIN
 from .flow import night_runs, ticket_runs
-from .github import GitHub, merge_methods, ruleset_checks
+from .github import GitHub
 from .night import Night, NightStart
 from .night_files import read_night
 from .night_folder import NightFolder
@@ -45,6 +45,7 @@ from .nights import (
     unfinished_night,
 )
 from .preflight import PreflightOf, run_preflight
+from .repo_facts import merge_methods, ruleset_checks
 from .report import render_report
 from .report_html import write_html
 from .settings import (

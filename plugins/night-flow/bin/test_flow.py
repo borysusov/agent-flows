@@ -929,7 +929,7 @@ class PartialTicket(unittest.TestCase):
         n.tickets.start(1, title="a", branch="ticket/1")
         n.tickets.note(1, pr="https://pr/1", partial=self.WHY)
         n.cleanup.retry_cut_off()
-        closes = [c for c in n.github.quiet.call_args_list if c[0][:2] == ("issue", "close")]
+        closes = [c for c in n.github.try_gh.call_args_list if c[0][:2] == ("issue", "close")]
         self.assertEqual(closes, [])
         self.assertEqual(n.tickets.data["1"]["status"], "merged")
 
@@ -1056,7 +1056,7 @@ class FastChecksOnly(unittest.TestCase):
     def fix_prompts(self):
         """The CI-fix and rebase agents' prompts, as the flow writes them."""
         github = mock.Mock()
-        github.quiet = mock.Mock(return_value="")
+        github.try_gh = mock.Mock(return_value="")
         n = fix_night(github=github)
         n.view.thread = mock.Mock()
         n.agent_runs.run_step = mock.Mock(return_value=nf.Outcome({"status": "done"}, None))
@@ -1542,7 +1542,7 @@ class TestsChangedKind(unittest.TestCase):
             return {"status": "done", "message": "ok"}
 
         github = mock.Mock()
-        github.quiet = mock.Mock(return_value="")
+        github.try_gh = mock.Mock(return_value="")
         n = fix_night(github=github)
         fake_agents(n, answering(claude))
         red = [{"name": "test", "link": "x/runs/5/job/1"}]
@@ -1565,7 +1565,7 @@ class TestsChangedKind(unittest.TestCase):
             return {"status": "done", "message": "ok"}
 
         github = mock.Mock()
-        github.quiet = mock.Mock(return_value="")
+        github.try_gh = mock.Mock(return_value="")
         n = fix_night(github=github)
         fake_agents(n, answering(drop))
         red = [{"name": "test", "link": "x/runs/5/job/1"}]

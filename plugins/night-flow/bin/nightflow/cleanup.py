@@ -41,9 +41,13 @@ class Cleanup:
                 # issue stays open (#251)
                 comment = signed(merged_comment(self.base, r["pr"], r.get("partial")))
                 if r.get("partial"):
-                    self.github.quiet("issue", "comment", k, "--body", comment, retry=False)
+                    self.github.try_gh(
+                        "issue", "comment", k, "--body", comment, safe_to_repeat=False
+                    )
                 else:
-                    self.github.quiet("issue", "close", k, "--comment", comment, retry=False)
+                    self.github.try_gh(
+                        "issue", "close", k, "--comment", comment, safe_to_repeat=False
+                    )
                 self.tickets.merged(n, cut_off=True)
                 with self.tickets.lock:  # the follow-ups its runs resolved count now (#320)
                     self.folder.resolve_follow_ups(n)
@@ -64,13 +68,13 @@ class Cleanup:
         if state == "OPEN":
             # no --delete-branch: gh would delete the local branch too, which fails while the
             # ticket's worktree still has it checked out (#179); the branch goes below
-            self.github.quiet("pr", "close", pr)
+            self.github.try_gh("pr", "close", pr)
         if branch:
             process.try_run("git", "push", "origin", "--delete", branch)
         worktrees.close_worktree(self.folder.worktree(k), self.folder.worktrees)
         if branch:
             process.try_run("git", "branch", "-D", branch)
-        self.github.quiet("issue", "edit", k, "--remove-assignee", "@me")
+        self.github.try_gh("issue", "edit", k, "--remove-assignee", "@me")
         return state
 
     def own_commits(self):
@@ -148,7 +152,7 @@ class Cleanup:
             info = self.github.json("issue", "view", str(n), "--json", "labels")
             mine = night_labels([x["name"] for x in info["labels"]])
             if mine:
-                self.github.quiet("issue", "edit", str(n), "--remove-label", ",".join(mine))
+                self.github.try_gh("issue", "edit", str(n), "--remove-label", ",".join(mine))
                 removed.update(mine)
                 tickets.append(n)
         repo = (
@@ -172,7 +176,7 @@ class Cleanup:
                 "1",
             )
             if not used:
-                self.github.quiet("label", "delete", label, "--yes")
+                self.github.try_gh("label", "delete", label, "--yes")
                 deleted.append(label)
         if any(x["name"] == OLD_STOP_LABEL for x in repo):
             self.move_old_stop_label()
@@ -199,7 +203,7 @@ class Cleanup:
             "1000",
         )
         for x in old or []:
-            self.github.quiet(
+            self.github.try_gh(
                 "issue",
                 "edit",
                 str(x["number"]),
@@ -208,7 +212,7 @@ class Cleanup:
                 "--add-label",
                 STOP_LABEL,
             )
-        self.github.quiet("label", "delete", OLD_STOP_LABEL, "--yes")
+        self.github.try_gh("label", "delete", OLD_STOP_LABEL, "--yes")
 
     def clear_worktrees(self):
         """The night is over: remove every worktree in wt/ but a ticket's stopped by you (kept

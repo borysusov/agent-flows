@@ -229,7 +229,7 @@ class CleanStopped(unittest.TestCase):
             (n.state / "wt" / k).mkdir(parents=True)
         git = self.git(mock.Mock())
         n.cleanup.clean_stopped()
-        calls = [c.args for c in n.github.quiet.call_args_list]
+        calls = [c.args for c in n.github.try_gh.call_args_list]
         self.assertIn(("pr", "close", "https://pr/9"), calls)
         for k in ("4", "5"):
             self.assertIn(("issue", "edit", k, "--remove-assignee", "@me"), calls)
@@ -259,7 +259,7 @@ class CleanStopped(unittest.TestCase):
             {"4": {"status": "stopped", "reason": "x", "pr": "https://pr/9", "branch": "t/4"}}
         )
         order = []
-        n.github.quiet = lambda *a, **k: order.append(("gh", *a[:3]))
+        n.github.try_gh = lambda *a, **k: order.append(("gh", *a[:3]))
         self.git(lambda *a, **k: order.append(a))
         with mock.patch.object(
             nf.worktrees, "close_worktree", lambda *a: order.append(("close_worktree",))
@@ -281,7 +281,7 @@ class CleanStopped(unittest.TestCase):
         (n.state / "wt" / "4").mkdir(parents=True)
         git = self.git(mock.Mock())
         n.cleanup.clean_stopped()
-        n.github.quiet.assert_not_called()
+        n.github.try_gh.assert_not_called()
         git.assert_not_called()
         self.assertTrue((n.state / "wt" / "4").exists())
 
@@ -289,7 +289,7 @@ class CleanStopped(unittest.TestCase):
         n = self.night({"4": {"status": "stopped", "reason": "x", "cleaned": True, "branch": "b"}})
         git = self.git(mock.Mock())
         n.cleanup.clean_stopped()
-        n.github.quiet.assert_not_called()
+        n.github.try_gh.assert_not_called()
         git.assert_not_called()
 
     def test_ctrl_c_cleans_the_stopped_tickets_but_not_the_ones_in_flight(self):

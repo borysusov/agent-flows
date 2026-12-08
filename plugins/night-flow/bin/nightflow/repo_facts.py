@@ -1,0 +1,129 @@
+"""The repo facts a night reads through GitHub: its CI workflows, required checks, merge methods and a PR's checks."""
+
+import re
+
+from .core import MERGE_METHODS
+
+
+def ci_workflows(repo, github):
+    """How many of the repo's workflows are files under .github/workflows/.
+
+    The API also lists GitHub's own (Dependabot updates, Pages, Copilot review), which never
+    run a PR's checks, so they don't count as CI (#180).
+    """
+    listed = github.json("api", f"repos/{repo}/actions/workflows?per_page=100") or {}
+    return sum(
+        w.get("path", "").startswith(".github/workflows/") for w in listed.get("workflows", [])
+    )
+
+
+def ruleset_checks(repo, base, github):
+    """The checks the repo's rulesets require on branch `base`.
+
+    GitHub refuses a merge without them, so a night waits for them even before they show.
+    """
+    rules = github.json("api", f"repos/{repo}/rules/branches/{base}") or []
+    return sorted(
+        {
+            c["context"]
+            for r in rules
+            if r.get("type") == "required_status_checks"
+            for c in r["parameters"]["required_status_checks"]
+        }
+    )
+
+
+def protection_checks(repo, branch, github):
+    """The checks classic branch protection requires on `branch`, which must exist.
+
+    None known when GitHub answers 404 (no rule) or 403 (no rights to read it); a merge
+    GitHub then refuses stops its ticket at once (#106).
+    """
+    try:
+        data = github.json(
+            "api", f"repos/{repo}/branches/{branch}/protection/required_status_checks"
+        )
+    except RuntimeError as e:
+        if re.search(r"HTTP 40[34]|Not Found|Branch not (found|protected)", str(e)):
+            return []
+        raise
+    data = data if isinstance(data, dict) else {}
+    found = set(data.get("contexts") or [])
+    found |= {c["context"] for c in data.get("checks") or [] if c.get("context")}
+    return sorted(found)
+
+
+ACTIONS = "github-actions"  # the app that runs GitHub Actions jobs
+
+
+def check_apps(repo, ref, github):
+    """{check name: the app that ran it} on commit `ref`.
+
+    A check run's app slug, or "status" for a commit status, which no Actions job sets.
+    """
+    runs = github.json("api", f"repos/{repo}/commits/{ref}/check-runs?per_page=100") or {}
+    status = github.json("api", f"repos/{repo}/commits/{ref}/status?per_page=100") or {}
+    out = {s["context"]: "status" for s in status.get("statuses") or [] if s.get("context")}
+    for r in runs.get("check_runs") or []:
+        out[r["name"]] = (r.get("app") or {}).get("slug")
+    return out
+
+
+# `gh repo view`'s field for each merge method
+MERGE_ALLOWED = {
+    "rebase": "rebaseMergeAllowed",
+    "squash": "squashMergeAllowed",
+    "merge": "mergeCommitAllowed",
+}
+
+
+def merge_methods(info):
+    """The merge methods the repo allows (from `gh repo view`), in night-flow's order."""
+    allowed = [m for m in MERGE_METHODS if info.get(MERGE_ALLOWED[m]) is not False]
+    return allowed or list(MERGE_METHODS)
+
+
+# a commit status's state -> its bucket; any other state is pending
+STATUS_BUCKETS = {"SUCCESS": "pass", "FAILURE": "fail", "ERROR": "fail"}
+
+# a completed check run's conclusion -> its bucket; any other conclusion is fail
+CONCLUSION_BUCKETS = {
+    "SUCCESS": "pass",
+    "NEUTRAL": "pass",
+    "SKIPPED": "pass",
+    "CANCELLED": "cancel",
+    "STALE": None,  # superseded, as gh pr checks treats it: pending
+}
+
+
+def pr_checks(rollup, only=None):
+    """The checks in a PR's statusCheckRollup, like `gh pr checks`.
+
+    Each is {name, bucket (pass, fail, cancel or pending), link, actions}; `only`: just these
+    names. `actions`: a GitHub Actions check run, not an outside app's check or a status.
+    """
+    return [rollup_check(c) for c in rollup or [] if only is None or rollup_name(c) in only]
+
+
+def rollup_name(c):
+    """A rollup entry's name: a check run's name or a commit status's context."""
+    return c.get("name") or c.get("context")
+
+
+def rollup_check(c):
+    """One rollup entry as pr_checks gives it."""
+    if c.get("__typename") == "StatusContext":  # a commit status, not an Actions check run
+        bucket = STATUS_BUCKETS.get(c.get("state"))
+        link, actions = c.get("targetUrl"), False
+    else:
+        done = c.get("status") == "COMPLETED"
+        bucket = done and CONCLUSION_BUCKETS.get(c.get("conclusion"), "fail")
+        link = c.get("detailsUrl")
+        # an app's check (Codecov, Vercel) links to its own site; Actions links to its run
+        actions = bool(c.get("workflowName")) or not link or "/actions/runs/" in link
+    return {
+        "name": rollup_name(c),
+        "bucket": bucket or "pending",
+        "link": link or "",
+        "actions": actions,
+    }

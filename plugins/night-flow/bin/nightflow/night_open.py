@@ -6,11 +6,11 @@ from pathlib import Path
 
 from . import process, worktrees
 from .core import QUEUE_FIELDS, QUEUE_LIMIT, TONIGHT
-from .github import protection_checks
 from .issues import body_hash
 from .kinds import StopKind
 from .preflight import LAPTOP, PreflightOf, failures_text, known_failures, run_preflight
 from .queue import lane
+from .repo_facts import protection_checks
 from .worktrees import exclude_night_folder
 
 

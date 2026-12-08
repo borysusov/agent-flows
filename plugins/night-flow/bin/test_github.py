@@ -1,4 +1,4 @@
-"""The GitHub seam: the in-memory adapter tests use, and the repo facts read through either one."""
+"""The GitHub seam: the in-memory adapter tests use, the rate-limit wait, and that only GitHub runs gh."""
 
 import ast
 import datetime
@@ -28,11 +28,11 @@ class InMemoryGitHub(unittest.TestCase):
         self.assertIsNone(FakeGitHub({}).json("issue", "list", "--limit", "5"))
         self.assertEqual(FakeGitHub({}, default=[]).json("issue", "list", "--limit", "5"), [])
 
-    def test_an_error_answer_is_raised_and_quiet_swallows_it(self):
+    def test_an_error_answer_is_raised_and_try_gh_swallows_it(self):
         github = FakeGitHub({"pr merge": RuntimeError("HTTP 405")})
         with self.assertRaises(RuntimeError):
             github.gh("pr", "merge", "7", "--rebase")
-        self.assertEqual(github.quiet("pr", "merge", "7", "--rebase"), "")
+        self.assertEqual(github.try_gh("pr", "merge", "7", "--rebase"), "")
 
     def test_a_function_answers_from_the_args(self):
         github = FakeGitHub({"issue view": lambda args: {"number": int(args[2])}})
@@ -45,51 +45,20 @@ class InMemoryGitHub(unittest.TestCase):
 
     def test_sent_lists_the_calls_that_start_with_a_prefix(self):
         github = FakeGitHub({})
-        github.gh("issue", "comment", "1", "--body", "hi", retry=False)
-        github.quiet("issue", "edit", "1", "--add-label", "x")
+        github.gh("issue", "comment", "1", "--body", "hi", safe_to_repeat=False)
+        github.try_gh("issue", "edit", "1", "--add-label", "x")
         github.json("pr", "view", "1")
         self.assertEqual(github.sent("issue comment"), [("issue", "comment", "1", "--body", "hi")])
         self.assertEqual(len(github.calls), 3)
 
     def test_once_lists_the_calls_sent_without_retry(self):
         github = FakeGitHub({})
-        github.gh("pr", "merge", "7", "--rebase", retry=False)
-        github.quiet("issue", "comment", "7", "--body", "hi", retry=False)
+        github.gh("pr", "merge", "7", "--rebase", safe_to_repeat=False)
+        github.try_gh("issue", "comment", "7", "--body", "hi", safe_to_repeat=False)
         github.gh("pr", "view", "7")
         self.assertEqual(
             github.once,
             [("pr", "merge", "7", "--rebase"), ("issue", "comment", "7", "--body", "hi")],
-        )
-
-
-class ProtectionChecks(unittest.TestCase):
-    """#106: classic branch protection's required checks count too."""
-
-    PATH = "api repos/o/r/branches/night/2026-12-06/protection/required_status_checks"
-
-    def test_required_checks_from_classic_protection(self):
-        body = {"contexts": ["lint"], "checks": [{"context": "e2e", "app_id": 1}]}
-        github = FakeGitHub({self.PATH: body})
-        self.assertEqual(nf.protection_checks("o/r", "night/2026-12-06", github), ["e2e", "lint"])
-        self.assertEqual(github.calls, [tuple(self.PATH.split())])
-
-    def test_no_protection_or_no_rights_is_none(self):
-        for err in ("gh: Branch not protected (HTTP 404)", "gh: Not Found (HTTP 404)", "HTTP 403"):
-            github = FakeGitHub({self.PATH: RuntimeError(err)})
-            self.assertEqual(nf.protection_checks("o/r", "night/2026-12-06", github), [], err)
-
-    def test_any_other_error_is_raised(self):
-        github = FakeGitHub({self.PATH: RuntimeError("HTTP 500")})
-        with self.assertRaises(RuntimeError):
-            nf.protection_checks("o/r", "night/2026-12-06", github)
-
-
-class MergeMethods(unittest.TestCase):
-    def test_merge_methods_from_the_repo(self):
-        self.assertEqual(nf.merge_methods({}), ["rebase", "squash", "merge"])
-        self.assertEqual(
-            nf.merge_methods({"rebaseMergeAllowed": False, "squashMergeAllowed": False}),
-            ["merge"],
         )
 
 

@@ -10,7 +10,7 @@ import sys
 
 from . import process
 from .core import QUEUE_LIMIT, STOP_LABEL, TONIGHT
-from .github import ACTIONS, check_apps, ci_workflows, protection_checks, ruleset_checks
+from .repo_facts import ACTIONS, check_apps, ci_workflows, protection_checks, ruleset_checks
 from .settings import ignored_files
 
 MIN_GH = (2, 94, 0)  # the issue fields blockedBy, parent, subIssuesSummary in --json came in 2.94.0
@@ -384,13 +384,13 @@ def stop_lines(repo, base, tag, default, github, run_cmd=None):
             "`claude setup-token` and export CLAUDE_CODE_OAUTH_TOKEN"
         )
     try:
-        problem = gh_version_problem(github.gh("--version", retry=False))
+        problem = gh_version_problem(github.gh("--version", safe_to_repeat=False))
     except RuntimeError:
         problem = None
     if problem:
         out.append(problem)
     try:
-        github.gh("auth", "status", retry=False)
+        github.gh("auth", "status", safe_to_repeat=False)
     except RuntimeError:
         return [*out, GH_SIGNED_OUT]
     out += ruleset_stops(repo, base, tag, default, github)

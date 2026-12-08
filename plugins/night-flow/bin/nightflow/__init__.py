@@ -27,6 +27,7 @@ from .preflight import *  # noqa: F403
 from .process import *  # noqa: F403
 from .protected_lines import *  # noqa: F403
 from .queue import *  # noqa: F403
+from .repo_facts import *  # noqa: F403
 from .report import *  # noqa: F403
 from .report_gaps import *  # noqa: F403
 from .report_html import *  # noqa: F403
