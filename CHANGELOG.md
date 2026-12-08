@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.9.10
+
+- `check` and `start` warn when a workflow that counts as CI on a night runs only for some files: every trigger of it that covers the night (`pull_request` into `night/**`, or `push` to `ticket/**`) has a `paths:` or `paths-ignore:` filter. The WARNING names the file and says a ticket that changes none of those files gets no check and stops after its agents have run. It warns, never stops (#293).
+
 ## 0.9.9
 
 - `patch_all` is gone from `fakes.py`. Modules call the functions many of them use through the module that owns them (`process.run`, `process.try_run`, `process.now`, `process.pause`, `process.clock`, `process.run_command`, `worktrees.repo_top`, `worktrees.need_repo`, `worktrees.close_worktree`, `agent_processes.alive`, `nights.night_running`, `nights.state_root`, `nights.repo_name`, `settings.load_config`), so a test patches each one once, there; a new test fails if a module imports one of them by name again. `nights.nights` is now `nights.night_names`, so `nf.nights` is the module. The config and start tests answer the ruleset through `FakeGitHub` instead of patching `ruleset_checks`. No behaviour change (#340).
