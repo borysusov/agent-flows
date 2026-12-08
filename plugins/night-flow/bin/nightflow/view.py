@@ -8,9 +8,9 @@ import shutil
 import sys
 import threading
 
+from . import process
 from .core import MODEL_SONNET, NIGHT, SOLO, TESTS_OFF, VIEW_EVERY
 from .night_folder import WAITING_FOR_CI, doing_line
-from .process import clock
 from .text import pr_number, step_name, usd
 from .tickets import BY_YOU
 
@@ -55,7 +55,7 @@ class View:
         self.costs = {}  # key -> dollars its agent runs cost
         self.notes = {}  # key -> [(text, warn)]: what happened to it, for the board (#103)
         self.warnings = []  # the night's own warnings, under the board's header
-        self.since = clock()  # the view's start, for the night's time
+        self.since = process.clock()  # the view's start, for the night's time
         self.thread = threading.local()  # .key: whose Doing this thread sets
         self.drawn = []  # the board's rows on the terminal now
         self.full = False  # the board has the terminal's alternate screen
@@ -69,13 +69,13 @@ class View:
         was = self.key()
         self.thread.key = key
         with self.lock:
-            self.started[key] = clock()
+            self.started[key] = process.clock()
         try:
             yield
         finally:
             with self.lock:
                 self.current.pop(key, None)
-                self.took[key] = clock() - self.started[key]
+                self.took[key] = process.clock() - self.started[key]
             self.thread.key = was
 
     def key(self):
@@ -88,8 +88,8 @@ class View:
             old = self.current.get(key)
             if old is None or old.text != text:
                 if old is not None:
-                    self.history.setdefault(key, []).append((old.text, clock() - old.since))
-                self.current[key] = Doing(text, clock())
+                    self.history.setdefault(key, []).append((old.text, process.clock() - old.since))
+                self.current[key] = Doing(text, process.clock())
 
     def done(self):
         with self.lock:
@@ -102,7 +102,7 @@ class View:
         key = self.key()
         with self.lock:
             was = self.current.get(key)
-            self.current[key] = Doing(text, clock())
+            self.current[key] = Doing(text, process.clock())
         try:
             yield
         finally:
@@ -117,7 +117,7 @@ class View:
         with self.lock:
             old = self.waits
             self.waits = {
-                n: old[n] if n in old and old[n].text == text else Doing(text, clock())
+                n: old[n] if n in old and old[n].text == text else Doing(text, process.clock())
                 for n, text in waits.items()
             }
 
@@ -140,7 +140,7 @@ class View:
 
     def lines(self, agents):
         with self.lock:
-            return view_lines(agents, self.current, self.waits, clock())
+            return view_lines(agents, self.current, self.waits, process.clock())
 
     def board(self, head, snap, results, running, agents, stops):
         """The live view's state: head is (repo, date, cap, model, settings), settings the ones
@@ -195,7 +195,7 @@ class View:
         others = tuple((k, current[k]) for k in ("night", "queue") if k in current)
         return Board(
             *head,
-            took=clock() - self.since,
+            took=process.clock() - self.since,
             cost=sum(costs.values()),
             total=len(tickets),
             tickets=tuple(tickets),

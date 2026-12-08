@@ -185,10 +185,9 @@ class CleanStopped(unittest.TestCase):
 
     def git(self, try_run):
         """`try_run` for the cleanup's git commands and its worktrees'."""
-        for module in (nf.cleanup, nf.worktrees):
-            p = mock.patch.object(module, "try_run", try_run)
-            p.start()
-            self.addCleanup(p.stop)
+        p = mock.patch.object(nf.process, "try_run", try_run)
+        p.start()
+        self.addCleanup(p.stop)
         return try_run
 
     def test_a_ticket_with_a_pr_and_one_with_only_a_worktree_are_both_undone(self):
@@ -241,7 +240,7 @@ class CleanStopped(unittest.TestCase):
         n.github.quiet = lambda *a, **k: order.append(("gh", *a[:3]))
         self.git(lambda *a, **k: order.append(a))
         with mock.patch.object(
-            nf.cleanup, "close_worktree", lambda *a: order.append(("close_worktree",))
+            nf.worktrees, "close_worktree", lambda *a: order.append(("close_worktree",))
         ):
             n.cleanup.clean_stopped()
         self.assertEqual(

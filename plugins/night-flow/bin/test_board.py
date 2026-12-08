@@ -5,7 +5,7 @@ import io
 import unittest
 from unittest import mock
 
-from fakes import PR, fake_board, fix_night, nf, patch_all, queue_night
+from fakes import PR, fake_board, fix_night, nf, queue_night
 
 
 class Board(unittest.TestCase):
@@ -155,7 +155,7 @@ class Board(unittest.TestCase):
 
     def test_the_view_keeps_each_tickets_steps_times_costs_and_states(self):
         t = [0.0]
-        with patch_all("clock", lambda: t[0]):
+        with mock.patch.object(nf.process, "clock", lambda: t[0]):
             n = queue_night([1, 2, 3, 4, 5, 6])  # its view starts at t 0
             n.view.style = nf.Style()
             n.opener.snap = {

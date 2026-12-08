@@ -1,10 +1,9 @@
 """A ticket's branch: its rebase, its push and PR, and its worktree once merged."""
 
+from . import process, worktrees
 from .ci_wait import foreign
 from .issues import signed
-from .process import run, try_run
 from .text import run_ids
-from .worktrees import close_worktree
 
 
 class Shipper:
@@ -19,17 +18,17 @@ class Shipper:
         """Rebase `ticket`'s branch onto the night branch: True if it went through on its own,
         else False, with the rebase aborted."""
         self.view.doing(f"rebasing onto {self.base}")
-        run("git", "fetch", "origin", self.base)
+        process.run("git", "fetch", "origin", self.base)
         onto = f"origin/{self.base}"
-        if try_run("git", "rebase", onto, cwd=ticket.worktree).returncode == 0:
+        if process.try_run("git", "rebase", onto, cwd=ticket.worktree).returncode == 0:
             return True
-        try_run("git", "rebase", "--abort", cwd=ticket.worktree)
+        process.try_run("git", "rebase", "--abort", cwd=ticket.worktree)
         return False
 
     def on_night_branch(self, ticket):
         """Whether `ticket`'s branch sits on the night branch now."""
         onto = f"origin/{self.base}"
-        r = try_run("git", "merge-base", "--is-ancestor", onto, "HEAD", cwd=ticket.worktree)
+        r = process.try_run("git", "merge-base", "--is-ancestor", onto, "HEAD", cwd=ticket.worktree)
         return r.returncode == 0
 
     def foreign_push(self, branch, pr, own):
@@ -37,7 +36,7 @@ class Shipper:
         push (a person's commit), else None (#146)."""
         if not pr:
             return None
-        line = run("git", "ls-remote", "origin", f"refs/heads/{branch}")
+        line = process.run("git", "ls-remote", "origin", f"refs/heads/{branch}")
         sha = line.split()[0] if line.strip() else ""
         return foreign(pr, sha) if sha and sha not in own else None
 
@@ -45,8 +44,8 @@ class Shipper:
         """Push `ticket`'s branch; return the head commit pushed."""
         self.view.doing("pushing" if ticket.pr else "pushing and opening its PR")
         branch = f"HEAD:refs/heads/{ticket.branch}"
-        run("git", "push", "--force-with-lease", "origin", branch, cwd=ticket.worktree)
-        return run("git", "rev-parse", "HEAD", cwd=ticket.worktree)
+        process.run("git", "push", "--force-with-lease", "origin", branch, cwd=ticket.worktree)
+        return process.run("git", "rev-parse", "HEAD", cwd=ticket.worktree)
 
     def open_pr(self, ticket, title, body):
         """Open `ticket`'s PR into the night branch; return its URL."""
@@ -66,8 +65,8 @@ class Shipper:
 
     def merged(self, ticket):
         """`ticket`'s PR merged: its worktree and its local branch go."""
-        close_worktree(ticket.worktree, self.folder.worktrees)
-        try_run("git", "branch", "-D", ticket.branch)
+        worktrees.close_worktree(ticket.worktree, self.folder.worktrees)
+        process.try_run("git", "branch", "-D", ticket.branch)
 
     def failed_logs(self, failed):
         """The logs of the `failed` checks' runs, the end of each."""

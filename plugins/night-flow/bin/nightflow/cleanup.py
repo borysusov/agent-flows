@@ -3,12 +3,11 @@
 import contextlib
 import datetime
 
+from . import process, worktrees
 from .core import OLD_STOP_LABEL, STOP_LABEL
 from .issues import merged_comment, signed
-from .process import try_run
 from .settings import made_by_night, night_labels
 from .tickets import BY_YOU
-from .worktrees import close_worktree
 
 GITHUB_COMMITTER = "noreply@github.com"  # the committer of every merge GitHub makes
 
@@ -62,10 +61,10 @@ class Cleanup:
             # ticket's worktree still has it checked out (#179); the branch goes below
             self.github.quiet("pr", "close", pr)
         if branch:
-            try_run("git", "push", "origin", "--delete", branch)
-        close_worktree(self.folder.worktree(k), self.folder.worktrees)
+            process.try_run("git", "push", "origin", "--delete", branch)
+        worktrees.close_worktree(self.folder.worktree(k), self.folder.worktrees)
         if branch:
-            try_run("git", "branch", "-D", branch)
+            process.try_run("git", "branch", "-D", branch)
         self.github.quiet("issue", "edit", k, "--remove-assignee", "@me")
         return state
 
@@ -94,9 +93,9 @@ class Cleanup:
         (#146), and a rebase-merged PR's commits keep their author time and subject (#179).
         They are allowed: later tickets rebased onto them."""
         tag = f"night-start-{self.date}"
-        if try_run("git", "fetch", "origin", self.base).returncode:
+        if process.try_run("git", "fetch", "origin", self.base).returncode:
             return
-        r = try_run(
+        r = process.try_run(
             "git",
             "log",
             "--first-parent",
@@ -216,7 +215,7 @@ class Cleanup:
         for wt in sorted(folder.iterdir()):
             if self.tickets.data.get(wt.name, {}).get("reason") == BY_YOU:
                 continue
-            close_worktree(wt, folder)
-        try_run("git", "worktree", "prune")
+            worktrees.close_worktree(wt, folder)
+        process.try_run("git", "worktree", "prune")
         with contextlib.suppress(OSError):
             folder.rmdir()  # only if no worktree of a ticket stopped by you is left

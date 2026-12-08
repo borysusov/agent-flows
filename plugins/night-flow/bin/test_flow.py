@@ -23,7 +23,6 @@ from fakes import (
     logged,
     nf,
     night_state,
-    patch_all,
     queue_night,
     stopped_on,
     ticket_on,
@@ -79,8 +78,8 @@ def build(
     n.flow.ship = mock.Mock(return_value=ship)
     n.git = []
     with (
-        patch_all("run", build_git(n, dirty, empty)),
-        patch_all("try_run", mock.Mock()),
+        mock.patch.object(nf.process, "run", build_git(n, dirty, empty)),
+        mock.patch.object(nf.process, "try_run", mock.Mock()),
         mock.patch.object(nf.flow, "added_lines", lambda wt, since: dict(PROTECTED)),
     ):
         ticket_on(n, {"number": 1, "title": "Sum", "labels": list(labels)})
@@ -179,8 +178,8 @@ class ReviewBudgetCap(unittest.TestCase):
         n = ReviewFix.night(ReviewFix(), FakeGitHub({"issue view": issue}))
         n.runner.launch.answers = [nf.TicketStop("review agent run hit maxBudgetUsd ($5)")]
         with (
-            patch_all("run", fake_git),
-            patch_all("try_run", mock.Mock()),
+            mock.patch.object(nf.process, "run", fake_git),
+            mock.patch.object(nf.process, "try_run", mock.Mock()),
         ):
             n.flow.night_review()
         report = nf.render_report(n.state)
@@ -215,8 +214,8 @@ class ReviewFix(unittest.TestCase):
     def test_a_finding_stays_on_its_own_numbered_line(self):
         n = self.night()
         with (
-            patch_all("run", fake_git),
-            patch_all("try_run", mock.Mock()),
+            mock.patch.object(nf.process, "run", fake_git),
+            mock.patch.object(nf.process, "try_run", mock.Mock()),
         ):
             n.flow.fix_review(n.wt, ["a.js:3 bug\n2. see also b.js", "c.js:1 bug"])
         md = (n.wt / ".night-flow" / "findings.md").read_text()
@@ -257,8 +256,8 @@ class ReviewFix(unittest.TestCase):
 
     def fix(self, n):
         with (
-            patch_all("run", fake_git),
-            patch_all("try_run", mock.Mock()),
+            mock.patch.object(nf.process, "run", fake_git),
+            mock.patch.object(nf.process, "try_run", mock.Mock()),
         ):
             n.flow.fix_review(n.wt, list(self.FINDINGS))
         return nf.render_report(n.state)
@@ -354,8 +353,10 @@ class ReviewFix(unittest.TestCase):
             self.assert_all_left(report, reason)
         n = self.night()
         with (
-            patch_all("run", lambda *c, cwd=None: "0" if "rev-list" in c else "x"),
-            patch_all("try_run", mock.Mock()),
+            mock.patch.object(
+                nf.process, "run", lambda *c, cwd=None: "0" if "rev-list" in c else "x"
+            ),
+            mock.patch.object(nf.process, "try_run", mock.Mock()),
         ):
             n.flow.fix_review(n.wt, list(self.FINDINGS))
         n.flow.ship.assert_not_called()
@@ -411,9 +412,11 @@ class ReviewFix(unittest.TestCase):
             return 0, ""
 
         with (
-            patch_all("run", fake_git),
-            patch_all("try_run", mock.Mock(return_value=mock.Mock(returncode=0))),
-            mock.patch.object(nf.flow, "run_command", run_command),
+            mock.patch.object(nf.process, "run", fake_git),
+            mock.patch.object(
+                nf.process, "try_run", mock.Mock(return_value=mock.Mock(returncode=0))
+            ),
+            mock.patch.object(nf.process, "run_command", run_command),
         ):
             n.flow.night_review()
         self.assertEqual(n.runner.launch.calls[0].schema, nf.NIGHT_REVIEW_SCHEMA)
@@ -491,9 +494,9 @@ class ReviewFix(unittest.TestCase):
         n = self.night(FakeGitHub({"issue view": issue}), setup="npm ci")
         n.runner.launch.answers = [nf.TicketStop("review agent run hit maxBudgetUsd ($5)")]
         with (
-            patch_all("run", fake_git),
-            patch_all("try_run", mock.Mock()),
-            mock.patch.object(nf.flow, "run_command", lambda *a, **k: (1, "npm ERR! 404")),
+            mock.patch.object(nf.process, "run", fake_git),
+            mock.patch.object(nf.process, "try_run", mock.Mock()),
+            mock.patch.object(nf.process, "run_command", lambda *a, **k: (1, "npm ERR! 404")),
         ):
             n.flow.night_review()
         review = (n.state / "review.md").read_text()
@@ -509,7 +512,7 @@ class ReviewFix(unittest.TestCase):
         self.review([]).flow.fix_review.assert_not_called()
 
     def test_nothing_protected_is_nothing_broken(self):
-        with patch_all("try_run", mock.Mock()) as try_run:
+        with mock.patch.object(nf.process, "try_run", mock.Mock()) as try_run:
             self.assertEqual(nf.broken(Path("."), "abc", {}), "")
         try_run.assert_not_called()
 
@@ -596,8 +599,8 @@ class CiTries(unittest.TestCase):
         n.flow.wait = mock.Mock(side_effect=results)
         n.flow.fix_ci = mock.Mock(return_value=None)
         with (
-            patch_all("run", lambda *c, cwd=None: "https://pr/1"),
-            patch_all("try_run", mock.Mock()),
+            mock.patch.object(nf.process, "run", lambda *c, cwd=None: "https://pr/1"),
+            mock.patch.object(nf.process, "try_run", mock.Mock()),
         ):
             _, reason = n.flow.ship(
                 nf.Ticket(1, Path("."), "ticket/1-x", None),
@@ -875,7 +878,10 @@ class FastChecksOnly(unittest.TestCase):
         def git(*args, **kw):
             return subprocess.CompletedProcess(args, next(rebased), "", "")
 
-        with patch_all("run", mock.Mock(return_value="")), patch_all("try_run", git):
+        with (
+            mock.patch.object(nf.process, "run", mock.Mock(return_value="")),
+            mock.patch.object(nf.process, "try_run", git),
+        ):
             self.assertIsNone(n.flow.rebase(nf.Ticket(1, wt, "ticket/1-x", None), {}))
         runs = n.runner.run_step.call_args_list
         self.assertEqual([c.args[0].RUN for c in runs], ["fix", "rebase"])
@@ -1118,7 +1124,9 @@ class TicketReview(unittest.TestCase):
         n = fix_night(state=wt, results={})
         n.flow.reviewed = mock.Mock(side_effect=[[self.F1], second_look])
         fake_agents(n, {"status": fix_status, "message": "1 is wrong"})
-        with patch_all("run", lambda *c, cwd=None: "0" if "rev-list" in c else ""):
+        with mock.patch.object(
+            nf.process, "run", lambda *c, cwd=None: "0" if "rev-list" in c else ""
+        ):
             return n, n.flow.review(nf.Ticket(1, wt, "ticket/1-x", None), {"t.js": [["x"]]})
 
     def test_a_fix_agent_may_decline_a_wrong_finding_and_the_second_look_decides(self):
@@ -1149,7 +1157,7 @@ class TicketReview(unittest.TestCase):
         def fake_run(*c, cwd=None):
             return next(heads) if c[1] == "rev-parse" else ""
 
-        with patch_all("run", fake_run), self.assertRaises(nf.TicketStop) as e:
+        with mock.patch.object(nf.process, "run", fake_run), self.assertRaises(nf.TicketStop) as e:
             n.flow.reviewed(nf.Ticket(1, wt, "ticket/1-x", None))
         self.assertIn("the ticket review committed; it may only read the code", str(e.exception))
 
@@ -1162,7 +1170,7 @@ class TicketReview(unittest.TestCase):
         def dirty(*c, cwd=None):  # setup rewrote the lockfile before the review started
             return " M package-lock.json" if c[1] == "status" else "a"
 
-        with patch_all("run", dirty):
+        with mock.patch.object(nf.process, "run", dirty):
             self.assertEqual(n.flow.reviewed(nf.Ticket(1, wt, "ticket/1-x", None)), [])
 
     def test_a_blocked_review_stops_the_ticket(self):
@@ -1171,7 +1179,7 @@ class TicketReview(unittest.TestCase):
         wt = Path(tempfile.mkdtemp())
         (wt / ".night-flow").mkdir()
         with (
-            patch_all("run", lambda *c, cwd=None: "x"),
+            mock.patch.object(nf.process, "run", lambda *c, cwd=None: "x"),
             self.assertRaises(nf.TicketStop) as e,
         ):
             n.flow.reviewed(nf.Ticket(1, wt, "ticket/1-x", None))
@@ -1351,7 +1359,7 @@ class StuckPr(unittest.TestCase):
         n = fix_night(requiredChecks=["test"], github=github)
         n.flow.rebase = mock.Mock(return_value=None)
         with (
-            patch_all("run", lambda *c, cwd=None: ""),
+            mock.patch.object(nf.process, "run", lambda *c, cwd=None: ""),
             mock.patch.object(nf.process, "clock", lambda: t[0]),
             mock.patch.object(nf.process, "pause", lambda s: t.__setitem__(0, t[0] + s)),
         ):
@@ -1413,9 +1421,9 @@ class NotMergeable(unittest.TestCase):
         )
         n = self.night(github, requiredChecks=["test"])
         with (
-            patch_all("run", lambda *c, cwd=None: "abc1234"),
-            patch_all("try_run", mock.Mock()),
-            mock.patch.object(nf.night_ship, "close_worktree", lambda *a: None),
+            mock.patch.object(nf.process, "run", lambda *c, cwd=None: "abc1234"),
+            mock.patch.object(nf.process, "try_run", mock.Mock()),
+            mock.patch.object(nf.worktrees, "close_worktree", lambda *a: None),
             mock.patch.object(nf.process, "clock", lambda: t[0]),
             mock.patch.object(nf.process, "pause", lambda s: t.__setitem__(0, t[0] + s)),
         ):
@@ -1524,7 +1532,7 @@ class DefaultBranch(unittest.TestCase):
         n = master_queue_night()
         ran = []
         with (
-            mock.patch.object(nf.flow, "run_command", lambda *a, **k: ran.append(a) or (0, "")),
+            mock.patch.object(nf.process, "run_command", lambda *a, **k: ran.append(a) or (0, "")),
             mock.patch.object(nf.night_queue, "POLL", 0.01),
             mock.patch.object(nf.end_report, "render_report", lambda state: ""),
         ):
@@ -1539,7 +1547,7 @@ class DefaultBranch(unittest.TestCase):
         n = master_queue_night({"run view": {"jobs": jobs}, "run list": runs})
         ran = []
         with (
-            mock.patch.object(nf.flow, "run_command", lambda *a, **k: ran.append(a) or (0, "")),
+            mock.patch.object(nf.process, "run_command", lambda *a, **k: ran.append(a) or (0, "")),
             mock.patch.object(nf.night_queue, "POLL", 0.01),
             mock.patch.object(nf.end_report, "render_report", lambda state: ""),
         ):

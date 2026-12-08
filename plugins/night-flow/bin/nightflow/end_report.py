@@ -2,11 +2,11 @@
 
 import shutil
 
+from . import process
 from .agent_step import follow_up_line, merged_follow_ups
 from .core import NIGHT
 from .night_folder import read_night
 from .preflight import branch_line, branch_state, night_prs
-from .process import run
 from .report import render_report
 from .report_html import write_html
 from .view import summary_box
@@ -29,7 +29,7 @@ class EndReport:
             return
         base, default = self.of.base, self.of.default
         try:
-            state = branch_state(base, default, night_prs(default, self.github), run)
+            state = branch_state(base, default, night_prs(default, self.github), process.run)
         except RuntimeError as e:
             self.say.log(f"can't tell if {base} is on {default}: {e}")
             return

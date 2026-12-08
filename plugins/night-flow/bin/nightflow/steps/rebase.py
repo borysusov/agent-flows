@@ -1,8 +1,8 @@
 """The rebase step: resolve the conflicts of one branch's rebase onto the night branch."""
 
+from .. import process
 from ..agent_step import Brief
 from ..core import STATUS_SCHEMA
-from ..process import run, try_run
 
 RUN = "rebase"  # names its run: its run file, its board line, its model
 NAME = "rebase agent"  # how a problem names it
@@ -25,8 +25,8 @@ def tidy(ticket):
     worktree is aborted, so the checks see the branch as it was and the next try starts clean."""
     wt = ticket.worktree
     for d in ("rebase-merge", "rebase-apply"):
-        if (wt / run("git", "rev-parse", "--git-path", d, cwd=wt)).exists():
-            try_run("git", "rebase", "--abort", cwd=wt)
+        if (wt / process.run("git", "rev-parse", "--git-path", d, cwd=wt)).exists():
+            process.try_run("git", "rebase", "--abort", cwd=wt)
             return
 
 

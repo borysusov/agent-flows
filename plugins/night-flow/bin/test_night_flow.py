@@ -22,7 +22,6 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from fakes import (  # noqa: E402
     CI,
-    MODULES,
     agent_runner,
     bare,
     commit,
@@ -39,7 +38,6 @@ from fakes import (  # noqa: E402
     night_state,
     night_stops,
     parts,
-    patch_all,
     pr_ticket,
     queue_night,
 )
@@ -177,22 +175,32 @@ class AgentCmd(unittest.TestCase):
         self.assertNotIn("--bare", self.cmd())
 
 
-class Package(unittest.TestCase):
-    def test_every_patched_name_is_in_a_module(self):
-        tests = "".join(f.read_text() for f in HERE.glob("test_*.py"))
-        names = set(re.findall(r'patch_all\(\s*"(\w+)"', tests))
-        self.assertGreater(len(names), 20)
-        own = {n for m in MODULES[1:] for n in vars(m)}
-        self.assertEqual(names - own, set())
+# functions many modules call: each lives only in its own module, which callers go through
+# (process.run(...)), so a test patches it once there
+SHARED = {
+    "process": "run try_run now pause clock run_command",
+    "worktrees": "repo_top need_repo close_worktree",
+    "agent_processes": "alive",
+    "nights": "night_running state_root repo_name",
+    "settings": "load_config",
+}
 
-    def test_patch_all_reaches_every_module_that_imported_the_name(self):
-        holders = [m.__name__ for m in MODULES[1:] if "try_run" in vars(m)]
-        self.assertGreater(len(holders), 2)
-        with patch_all("try_run", return_value="x"):
-            self.assertEqual({m.try_run() for m in MODULES if "try_run" in vars(m)}, {"x"})
-        missing = "no_such_name"
-        with self.assertRaises(AttributeError):
-            patch_all(missing)
+
+class Package(unittest.TestCase):
+    def test_a_shared_function_lives_in_its_own_module_only(self):
+        # a module that imports it by name holds its own reference, which a patch misses
+        modules = [m for k, m in sys.modules.items() if k.startswith("nightflow.")]
+        held = {}
+        for mod, names in SHARED.items():
+            owner = getattr(nf, mod)
+            for name in names.split():
+                value = getattr(owner, name)
+                others = [
+                    m.__name__ for m in modules if m is not owner and vars(m).get(name) is value
+                ]
+                if others:
+                    held[f"{mod}.{name}"] = others
+        self.assertEqual(held, {})
 
 
 class ReviewNames(unittest.TestCase):
@@ -247,7 +255,7 @@ class SoloStartsAtOnce(unittest.TestCase):
         n.flow.ticket = mock.Mock()
         with (
             mock.patch.object(os, "getloadavg") as load,
-            patch_all("try_run", mock.Mock()) as tried,
+            mock.patch.object(nf.process, "try_run", mock.Mock()) as tried,
         ):
             n.queue.work({"number": 3, "title": "t", "labels": ["night-flow:solo"]}, n.flow.ticket)
         n.flow.ticket.assert_called_once()
@@ -283,9 +291,9 @@ class Cleanup(unittest.TestCase):
 class Cap(unittest.TestCase):
     def test_start_passes_cap_from_the_flag(self):
         with (
-            patch_all("need_repo"),
-            patch_all("keep_awake"),
-            patch_all("start_night") as night,
+            mock.patch.object(nf.worktrees, "need_repo"),
+            mock.patch.object(nf.cli, "keep_awake"),
+            mock.patch.object(nf.cli, "start_night") as night,
         ):
             night.return_value.run.return_value = 0
             nf.main(["night-flow", "start"])
@@ -513,9 +521,9 @@ class KeepAwake(unittest.TestCase):
 
     def test_start_keeps_the_mac_awake(self):
         with (
-            patch_all("need_repo"),
-            patch_all("keep_awake") as awake,
-            patch_all("start_night") as night,
+            mock.patch.object(nf.worktrees, "need_repo"),
+            mock.patch.object(nf.cli, "keep_awake") as awake,
+            mock.patch.object(nf.cli, "start_night") as night,
         ):
             night.return_value.run.return_value = 0
             self.assertEqual(nf.main(["night-flow", "start"]), 0)
@@ -581,7 +589,7 @@ class LiveView(unittest.TestCase):
 
     def view(self):
         v, t = nf.View(live=False), [100.0]
-        patch = patch_all("clock", lambda: t[0])
+        patch = mock.patch.object(nf.process, "clock", lambda: t[0])
         patch.start()
         self.addCleanup(patch.stop)
         return v, t
@@ -626,9 +634,9 @@ class LiveView(unittest.TestCase):
         reset = int(datetime.datetime(2030, 1, 1, 4, 10).timestamp())
         answers = iter([{"code": 1, "stderr": LIMITED}, {"stdout": "[]"}])
         with (
-            patch_all("try_run", self.fake_gh(answers, reset)),
-            patch_all("pause", pause),
-            patch_all("now", lambda: datetime.datetime(2030, 1, 1, 4, 0)),
+            mock.patch.object(nf.process, "try_run", self.fake_gh(answers, reset)),
+            mock.patch.object(nf.process, "pause", pause),
+            mock.patch.object(nf.process, "now", lambda: datetime.datetime(2030, 1, 1, 4, 0)),
         ):
             nf.GitHub(log=lambda m: None, waiting=v.waiting).gh("pr", "view", "9")
         self.assertEqual(seen, ["#3 GitHub rate limit, retrying at 04:10 (10 min)"])
@@ -659,9 +667,9 @@ class LiveView(unittest.TestCase):
             seen.extend(n.view.lines([]))
 
         with (
-            patch_all("now", lambda: clock[0]),
-            patch_all("pause", pause),
-            patch_all("clock", lambda: 0.0),
+            mock.patch.object(nf.process, "now", lambda: clock[0]),
+            mock.patch.object(nf.process, "pause", pause),
+            mock.patch.object(nf.process, "clock", lambda: 0.0),
         ):
             n.runner.wait_for_usage("#2 build", datetime.datetime(2026, 12, 7, 4, 5))
         self.assertEqual(set(seen), {"#2 usage limit, retrying at 04:05 (0 s)"})
@@ -800,8 +808,8 @@ class FakeGh(unittest.TestCase):
                 os.environ,
                 {"PATH": f"{self.dir}{os.pathsep}{os.environ['PATH']}", "FAKE_GH": str(self.dir)},
             ),
-            patch_all("pause", pause),
-            patch_all("now", lambda: self.clock[0]),
+            mock.patch.object(nf.process, "pause", pause),
+            mock.patch.object(nf.process, "now", lambda: self.clock[0]),
         ):
             p.start()
             self.addCleanup(p.stop)
@@ -888,7 +896,7 @@ class ClearWorktrees(unittest.TestCase):
         for name in ("1", "2", "3", "review"):
             (state / "wt" / name / "node_modules").mkdir(parents=True)
         git = mock.Mock()
-        with patch_all("try_run", git):
+        with mock.patch.object(nf.process, "try_run", git):
             n.cleanup.clear_worktrees()
         self.assertEqual([p.name for p in (state / "wt").iterdir()], ["2"])
         self.assertIn(
@@ -900,7 +908,7 @@ class ClearWorktrees(unittest.TestCase):
     def test_no_stopped_ticket_leaves_no_wt_folder(self):
         n = fix_night(results={"1": {"status": "merged"}})
         (n.folder.path / "wt" / "1").mkdir(parents=True)
-        with patch_all("try_run", mock.Mock()):
+        with mock.patch.object(nf.process, "try_run", mock.Mock()):
             n.cleanup.clear_worktrees()
         self.assertFalse((n.folder.path / "wt").exists())
 
@@ -1339,7 +1347,7 @@ class Gaps(unittest.TestCase):
             issue(1, **found), labels=[{"name": "night-flow:tonight"}], blockedBy=None
         )
         n = fix_night(github=github)
-        with patch_all("run", lambda *a, **k: ""):
+        with mock.patch.object(nf.process, "run", lambda *a, **k: ""):
             (c,) = n.queue.candidates([1])
             self.assertIsNone(nf.not_ready(c, {}, "night-flow:tonight"))
             found["assignees"] = ["me", "x"]
@@ -1460,7 +1468,7 @@ class ShipLimits(unittest.TestCase):
         n = self.night()
         n.flow.wait = mock.Mock(return_value=nf.ci_wait.Conflict())
         wt = Path(tempfile.mkdtemp())
-        with patch_all("run", mock.Mock(return_value="")):
+        with mock.patch.object(nf.process, "run", mock.Mock(return_value="")):
             _, reason = n.flow.ship(
                 nf.Ticket(1, wt, "ticket/1-x", None), "t", "b", {}, lambda pr: None
             )
@@ -1486,9 +1494,9 @@ class ShipLimits(unittest.TestCase):
 
         wt = Path(tempfile.mkdtemp())
         with (
-            patch_all("run", mock.Mock(return_value="")),
-            patch_all("try_run", git),
-            patch_all("close_worktree", lambda *a: None),
+            mock.patch.object(nf.process, "run", mock.Mock(return_value="")),
+            mock.patch.object(nf.process, "try_run", git),
+            mock.patch.object(nf.worktrees, "close_worktree", lambda *a: None),
         ):
             _, reason = n.flow.ship(
                 nf.Ticket(1, wt, "ticket/1-x", None), "t", "b", {}, lambda pr: None
@@ -1687,7 +1695,7 @@ class GhClock(FakeGh):
         def seconds():  # the fake clock as clock() gives it
             return (self.clock[0] - self.T0).total_seconds()
 
-        p = patch_all("clock", seconds)
+        p = mock.patch.object(nf.process, "clock", seconds)
         p.start()
         self.addCleanup(p.stop)
         self.logged = []
@@ -1783,10 +1791,16 @@ class RepoAndHome(GhClock):
         claude.write_text(f"#!{sys.executable}\nprint('{{\"loggedIn\": true}}')\n")
         claude.chmod(0o755)
         for p in (
-            patch_all("repo_top", lambda: self.top),
-            patch_all("awake_problem", lambda *a: None),  # a Linux runner has no caffeinate
-            patch_all("laptop_problem", lambda *a: None),  # nor a battery; a Mac may
-            patch_all("short_command_problem", lambda *a: None),  # no ~/.local/bin here
+            mock.patch.object(nf.worktrees, "repo_top", lambda: self.top),
+            mock.patch.object(
+                nf.preflight, "awake_problem", lambda *a: None
+            ),  # a Linux runner has no caffeinate
+            mock.patch.object(
+                nf.preflight, "laptop_problem", lambda *a: None
+            ),  # nor a battery; a Mac may
+            mock.patch.object(
+                nf.preflight, "short_command_problem", lambda *a: None
+            ),  # no ~/.local/bin here
             mock.patch.object(nf.os, "chdir", lambda path: None),
             mock.patch.object(nf.Path, "home", lambda: self.home),
         ):
@@ -1853,7 +1867,7 @@ class FreshRepo(RepoAndHome):
         self.assertEqual(n.of.methods[0], "rebase")
         self.assertEqual(n.flow.no_ci_wait, nf.NO_CI_WAIT)
         n.flow.rebase = mock.Mock(return_value=None)
-        with patch_all("run", lambda *c, cwd=None: ""):
+        with mock.patch.object(nf.process, "run", lambda *c, cwd=None: ""):
             pr, reason = n.flow.ship(
                 nf.Ticket(1, self.top, "ticket/1-x", None), "t", "b", [], lambda pr: None
             )
@@ -1887,7 +1901,7 @@ class FreshRepo(RepoAndHome):
         state.mkdir(parents=True, exist_ok=True)
         (state / "snapshot.json").write_text(json.dumps({"tickets": []}))
         (state / "results.json").write_text("{}")
-        with patch_all("laptop_problem", lambda *a: lid):
+        with mock.patch.object(nf.preflight, "laptop_problem", lambda *a: lid):
             n.opener.preflight()
         self.assertIn(lid, (state / "night.log").read_text())
         self.assertEqual(nf.gaps(nf.read_night(state)), {})
@@ -1903,8 +1917,10 @@ class CiRequired(GhClock):
         n.flow.rebase = mock.Mock(return_value=None)
         ran = []
         with (
-            patch_all("run", lambda *c, cwd=None: "abc" if "rev-parse" in c else ""),
-            patch_all("run_command", lambda *a, **k: ran.append(a) or (0, "")),
+            mock.patch.object(
+                nf.process, "run", lambda *c, cwd=None: "abc" if "rev-parse" in c else ""
+            ),
+            mock.patch.object(nf.process, "run_command", lambda *a, **k: ran.append(a) or (0, "")),
             mock.patch.object(nf.ci_wait, "POLL", 30),
         ):
             pr, reason = n.flow.ship(
@@ -2016,7 +2032,7 @@ class Resume(RepoAndHome):
             },  # with the repo's merge settings
             {"stdout": "[]"},  # the ruleset for the night's branch
         )
-        with patch_all("night_running", lambda results: None):
+        with mock.patch.object(nf.nights, "night_running", lambda results: None):
             return nf.start_night(self.github, resume=resume)
 
     def test_after_midnight_resume_continues_the_cut_off_night(self):
@@ -2072,7 +2088,8 @@ class Resume(RepoAndHome):
             )
         self.assertEqual(self.start().parts.of.date, "2026-12-07-10")
         self.assertEqual(
-            nf.nights(self.home / ".night-flow" / "o-app")[-2:], ["2026-12-07-9", "2026-12-07-10"]
+            nf.night_names(self.home / ".night-flow" / "o-app")[-2:],
+            ["2026-12-07-9", "2026-12-07-10"],
         )
 
     def test_a_night_the_network_cut_off_resumes(self):
@@ -2105,9 +2122,9 @@ class Resume(RepoAndHome):
         """`night-flow report <args>`, a night-flow with pid `running` on this night: its output."""
         out = io.StringIO()
         with (
-            patch_all("need_repo"),
-            patch_all("repo_name", lambda github: "o/app"),
-            patch_all("night_running", lambda results: running),
+            mock.patch.object(nf.worktrees, "need_repo"),
+            mock.patch.object(nf.nights, "repo_name", lambda github: "o/app"),
+            mock.patch.object(nf.nights, "night_running", lambda results: running),
             contextlib.redirect_stdout(out),
         ):
             self.assertEqual(nf.main(["night-flow", "report", *args]), 0)
@@ -2158,8 +2175,10 @@ class Resume(RepoAndHome):
         ps = subprocess.CompletedProcess([], 0, "python3 /x/bin/night-flow start\n", "")
         real = nf.try_run
         with (
-            patch_all("alive", lambda pid: True),
-            patch_all("try_run", lambda *a, **k: ps if a[0] == "ps" else real(*a)),
+            mock.patch.object(nf.agent_processes, "alive", lambda pid: True),
+            mock.patch.object(
+                nf.process, "try_run", lambda *a, **k: ps if a[0] == "ps" else real(*a)
+            ),
             self.assertRaises(SystemExit) as e,
         ):
             nf.start_night(self.github, resume=True)
@@ -2169,8 +2188,8 @@ class Resume(RepoAndHome):
         )
         reused = subprocess.CompletedProcess([], 0, "/usr/bin/some-app\n", "")
         with (
-            patch_all("alive", lambda pid: True),
-            patch_all("try_run", lambda *a, **k: reused),
+            mock.patch.object(nf.agent_processes, "alive", lambda pid: True),
+            mock.patch.object(nf.process, "try_run", lambda *a, **k: reused),
         ):
             self.assertIsNone(nf.night_running({"_night": {"pid": 4242}}))
 
@@ -2203,7 +2222,7 @@ class Resume(RepoAndHome):
         def try_run(*a, **k):  # gh goes to the fake gh; git is only written down
             return real(*a, **k) if a[0] == "gh" else git.append(" ".join(a))
 
-        with patch_all("try_run", try_run):
+        with mock.patch.object(nf.process, "try_run", try_run):
             n.cleanup.retry_cut_off()
         self.assertEqual(
             self.calls(),
@@ -2598,8 +2617,8 @@ class PastCosts(unittest.TestCase):
     def cost(self):
         out = io.StringIO()
         with (
-            patch_all("need_repo"),
-            patch_all("state_root", lambda github: self.root),
+            mock.patch.object(nf.worktrees, "need_repo"),
+            mock.patch.object(nf.nights, "state_root", lambda github: self.root),
             contextlib.redirect_stdout(out),
         ):
             self.assertEqual(nf.main(["night-flow", "cost"]), 0)
@@ -2680,7 +2699,7 @@ class Attribution(unittest.TestCase):
         launch = fake_agents(n, {"status": "done", "findings": [finding]})
         wt = Path(tempfile.mkdtemp())
         (wt / ".night-flow").mkdir()
-        with patch_all("run", lambda *c, cwd=None: ""):
+        with mock.patch.object(nf.process, "run", lambda *c, cwd=None: ""):
             self.assertEqual(n.flow.reviewed(nf.Ticket(3, wt, "ticket/3-x", None)), [finding])
         prompt = bare(launch.calls[-1].prompt)
         self.assertEqual(prompt, "/night-flow:ticket-review 3")  # the skill above is its prompt
@@ -2935,7 +2954,7 @@ class ReportPage(unittest.TestCase):
         (state / nf.IMAGES / "3" / "a.png").write_bytes(b"x")
         self.assertEqual(nf.write_html(state), state / "report.html")
         (state / "morning.md").write_text("notes")
-        with patch_all("try_run", lambda *a, **k: None):
+        with mock.patch.object(nf.process, "try_run", lambda *a, **k: None):
             nf.clean_night(state)
         self.assertEqual(
             sorted(p.name for p in state.iterdir()),

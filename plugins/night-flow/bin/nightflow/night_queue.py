@@ -5,8 +5,8 @@ import contextlib
 import re
 import threading
 
+from . import process
 from .core import ISSUE_POLL, POLL, QUEUE_LIMIT, READY_FIELDS, SOLO, TONIGHT
-from .process import clock, run
 from .queue import fits, lane, not_ready, pick, queue_waits, slot
 from .stops import NetworkError, NightStop, Reason, Stopped, TicketStop, stop_of
 
@@ -30,7 +30,7 @@ class Queue:
         self.me = None  # the signed-in GitHub user, once asked (login)
 
     def candidates(self, tickets):
-        branches = run("git", "ls-remote", "--heads", "origin", "ticket/*")
+        branches = process.run("git", "ls-remote", "--heads", "origin", "ticket/*")
         taken = {int(m) for m in re.findall(r"refs/heads/ticket/(\d+)-", branches)}
         out = []
         for n in tickets:
@@ -93,7 +93,7 @@ class Queue:
 
     def due(self, checked, key):
         """True once every ISSUE_POLL seconds per key, and the first time."""
-        t = clock()
+        t = process.clock()
         if key in checked and t - checked[key] < ISSUE_POLL:
             return False
         checked[key] = t
@@ -139,7 +139,7 @@ class Queue:
             idle = not self.running
         if not free or not (woke or idle or self.due(checked, "queue")):
             return []
-        checked["queue"] = clock()
+        checked["queue"] = process.clock()
         cands = self.candidates(snap["tickets"])
         # why the others can't start: the report lists a ticket that never did, and why
         waiting = {str(c["number"]): not_ready(c, {}, TONIGHT) for c in cands}

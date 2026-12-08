@@ -25,7 +25,6 @@ from fakes import (
     merged_now,
     most_at_once,
     nf,
-    patch_all,
     queue_night,
 )
 
@@ -199,8 +198,8 @@ class MergeBesideSolo(unittest.TestCase):
         n.flow.wait = lambda *a, **k: (solo_builds.wait(3), nf.ci_wait.Merged())[1]
         with (
             mock.patch.object(nf.night_queue, "POLL", 0.01),
-            patch_all("run", lambda *c, cwd=None: "abc"),
-            patch_all("try_run", mock.Mock()),
+            mock.patch.object(nf.process, "run", lambda *c, cwd=None: "abc"),
+            mock.patch.object(nf.process, "try_run", mock.Mock()),
             mock.patch.object(nf.end_report, "render_report", lambda state: ""),
         ):
             n.flow.run()
@@ -492,7 +491,7 @@ class BudgetCap(unittest.TestCase):
         paused = []
         with (
             mock.patch.object(nf.agent_run, "agent_cmd", agent_printing(signed_out)),
-            mock.patch.object(nf.agent_run, "pause", paused.append),
+            mock.patch.object(nf.process, "pause", paused.append),
             mock.patch.object(nf.agent_run, "claude_signed_in", lambda *a: False),
             self.assertRaises(nf.NightStop) as e,
         ):
@@ -516,7 +515,7 @@ class BudgetCap(unittest.TestCase):
         paused = []
         with (
             mock.patch.object(nf.agent_run, "agent_cmd", agent_printing(NO_CREDIT)),
-            mock.patch.object(nf.agent_run, "pause", paused.append),
+            mock.patch.object(nf.process, "pause", paused.append),
             mock.patch.object(nf.end_report, "render_report", lambda state: ""),
             mock.patch.object(nf.night_queue, "POLL", 0.02),
         ):
@@ -567,9 +566,9 @@ class UsageLimit(unittest.TestCase):
             self.clock[0] += datetime.timedelta(seconds=seconds)
 
         for p in (
-            mock.patch.object(nf.agent_run, "now", lambda: self.clock[0]),
+            mock.patch.object(nf.process, "now", lambda: self.clock[0]),
             mock.patch.object(nf.process, "now", lambda: self.clock[0]),  # too_late()
-            mock.patch.object(nf.agent_run, "pause", pause),
+            mock.patch.object(nf.process, "pause", pause),
         ):
             p.start()
             self.addCleanup(p.stop)
@@ -661,8 +660,8 @@ class TicketRecordInANight(unittest.TestCase):
         github.reset_mock()
         n.say.warn = lambda *a, **k: None
         with (
-            mock.patch.object(nf.cleanup, "try_run", mock.Mock()),
-            mock.patch.object(nf.worktrees, "try_run", mock.Mock()),
+            mock.patch.object(nf.process, "try_run", mock.Mock()),
+            mock.patch.object(nf.process, "try_run", mock.Mock()),
         ):
             n.cleanup.retry_cut_off()
         github.quiet.assert_any_call("issue", "edit", "7", "--remove-assignee", "@me")

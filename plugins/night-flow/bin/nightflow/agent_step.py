@@ -3,8 +3,8 @@
 import collections
 import re
 
+from . import process
 from .core import TEST_WRONG, handoff
-from .process import run, try_run
 from .protected_lines import WORKFLOWS, broken, changed_files, edited_tests, held
 from .stops import Reason
 from .worktrees import head
@@ -90,7 +90,7 @@ def undo_rewrites(ticket):
     """The tidy(ticket) of a step that only reads the code: what its test run rewrote in the
     tracked files of its worktree (a snapshot, a lockfile) is undone. A commit stays: its
     verify sees it."""
-    run("git", "checkout", "--", ".", cwd=ticket.worktree)
+    process.run("git", "checkout", "--", ".", cwd=ticket.worktree)
 
 
 def done_means_committed(kind, name):
@@ -134,7 +134,7 @@ def work_start(ticket, before):
     (after a rebase too), else `before` when it has no start or git can't find one."""
     if not ticket.start:
         return before
-    r = try_run("git", "merge-base", "HEAD", ticket.start, cwd=ticket.worktree)
+    r = process.try_run("git", "merge-base", "HEAD", ticket.start, cwd=ticket.worktree)
     return r.stdout.strip() if r.returncode == 0 else before
 
 
@@ -155,7 +155,7 @@ def shared_problem(step, answer, changed):
 
 def committed(wt, before):
     """A step's agent made at least one commit in `wt` since `before`: a fact its verify checks."""
-    return run("git", "rev-list", "--count", f"{before}..HEAD", cwd=wt) != "0"
+    return process.run("git", "rev-list", "--count", f"{before}..HEAD", cwd=wt) != "0"
 
 
 # -- follow-ups: what an agent noticed outside its ticket (#118) ----------------------

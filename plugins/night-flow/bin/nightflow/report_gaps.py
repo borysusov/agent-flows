@@ -2,7 +2,7 @@
 
 import re
 
-from .agent_processes import alive
+from . import agent_processes
 from .core import QUEUE_LIMIT
 from .kinds import GAPS
 from .night_folder import (
@@ -56,7 +56,7 @@ def stop_gaps(t):
     for reason in stops:
         at = logged(stop_line(t.log, night=reason))
         yield kinds.get(reason, "stop"), f"night: {cut(reason)}{where(at)}"
-    dead = not alive(t.night.get("pid"))
+    dead = not agent_processes.alive(t.night.get("pid"))
     for k, v in sorted(t.results.items(), key=lambda kv: int(kv[0])):
         reason = v.get("reason", "")
         if v.get("status") == "stopped" and reason not in stops and reason != BY_YOU:

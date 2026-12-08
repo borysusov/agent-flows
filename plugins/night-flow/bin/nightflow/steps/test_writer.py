@@ -1,8 +1,8 @@
 """The test writer step: commit failing acceptance tests for one ticket, before any code."""
 
+from .. import process
 from ..agent_step import Brief, committed, untouched
 from ..core import STATUS_SCHEMA, TEST_WRONG
-from ..process import run
 from ..protected_lines import changed_files, is_test
 from ..stops import Reason
 from ..text import cut
@@ -39,7 +39,7 @@ def verify(ticket, before, answer):
     believed: the script runs no test writer for a ticket whose every criterion is checked by
     hand, so one runs only when a criterion isn't (#321)."""
     wt = ticket.worktree
-    left = run("git", "status", "--porcelain", "--untracked-files=no", cwd=wt)
+    left = process.run("git", "status", "--porcelain", "--untracked-files=no", cwd=wt)
     if left:
         return Reason("no-change", f"the {NAME} left changes it didn't commit: {cut(left, 200)}")
     files = changed_files(wt, before)

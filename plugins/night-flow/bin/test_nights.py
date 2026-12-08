@@ -14,7 +14,6 @@ from fakes import (
     FakeGitHub,
     nf,
     night_state,
-    patch_all,
 )
 
 
@@ -30,7 +29,7 @@ class CleanNight(unittest.TestCase):
         (state / "report.md").write_text("# night-flow report")
         (state / "morning-risk.md").write_text("# risk")
         git = mock.Mock()
-        with patch_all("try_run", git):
+        with mock.patch.object(nf.process, "try_run", git):
             out = nf.clean_night(state)
         self.assertEqual(sorted(f.name for f in state.iterdir()), ["morning-risk.md", "report.md"])
         self.assertIn(
@@ -82,14 +81,15 @@ class StartCleansOldNights(unittest.TestCase):
         )
         out = io.StringIO()
         with (
-            patch_all("need_repo"),
-            patch_all("keep_awake"),
-            patch_all("repo_top", lambda: home),
-            patch_all("ruleset_checks", lambda *a: []),
-            patch_all(
-                "try_run", lambda *c, **k: subprocess.CompletedProcess(c, 0, "night-flow", "")
+            mock.patch.object(nf.worktrees, "need_repo"),
+            mock.patch.object(nf.cli, "keep_awake"),
+            mock.patch.object(nf.worktrees, "repo_top", lambda: home),
+            mock.patch.object(
+                nf.process,
+                "try_run",
+                lambda *c, **k: subprocess.CompletedProcess(c, 0, "night-flow", ""),
             ),
-            patch_all("alive", lambda pid: pid in running),
+            mock.patch.object(nf.agent_processes, "alive", lambda pid: pid in running),
             mock.patch.object(nf.cli, "Night") as night,
             mock.patch.object(nf.Path, "home", lambda: home),
             contextlib.redirect_stdout(out),
@@ -101,14 +101,14 @@ class StartCleansOldNights(unittest.TestCase):
     def test_seven_reviewed_nights_leave_the_five_most_recent(self):
         home, root = self.nights(*["done"] * 7)
         out = self.start(home)
-        self.assertEqual(nf.nights(root), [f"2026-11-{i:02d}" for i in range(3, 8)])
+        self.assertEqual(nf.night_names(root), [f"2026-11-{i:02d}" for i in range(3, 8)])
         self.assertIn("deleted 2 old nights: 2026-11-01, 2026-11-02", out)
 
     def test_a_running_resumable_or_unreviewed_night_stays(self):
         home, root = self.nights("running", "cut", "unreviewed", "done", *["done"] * 5)
         out = self.start(home, running=(os.getpid() + 1,))
         self.assertEqual(
-            nf.nights(root),
+            nf.night_names(root),
             ["2026-11-01", "2026-11-02", "2026-11-03"] + [f"2026-11-{i:02d}" for i in range(5, 10)],
         )
         self.assertIn("deleted 1 old night: 2026-11-04", out)
@@ -116,7 +116,7 @@ class StartCleansOldNights(unittest.TestCase):
     def test_nothing_to_delete_says_nothing(self):
         home, root = self.nights(*["done"] * 5)
         out = self.start(home)
-        self.assertEqual(len(nf.nights(root)), 5)
+        self.assertEqual(len(nf.night_names(root)), 5)
         self.assertNotIn("deleted", out)
 
     def test_clean_by_hand_still_works(self):
@@ -124,9 +124,9 @@ class StartCleansOldNights(unittest.TestCase):
         state = root / "2026-11-01"
         out = io.StringIO()
         with (
-            patch_all("need_repo"),
-            patch_all("state_root", lambda github: root),
-            patch_all("try_run", mock.Mock()),
+            mock.patch.object(nf.worktrees, "need_repo"),
+            mock.patch.object(nf.nights, "state_root", lambda github: root),
+            mock.patch.object(nf.process, "try_run", mock.Mock()),
             contextlib.redirect_stdout(out),
         ):
             self.assertEqual(nf.main(["night-flow", "clean", "2026-11-01"]), 0)

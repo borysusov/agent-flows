@@ -2,7 +2,7 @@
 
 import re
 
-from .process import try_run
+from . import process
 
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{3,}")  # a word-like token of 4+ characters
 DOCS = ("*.md", "*.mdx", "*.markdown")
@@ -32,7 +32,7 @@ def removed_names(diff):
 def grep(wt, names, paths, *flags):
     """`git grep` for the whole words `names` in the tracked `paths`; its output lines."""
     patterns = [a for name in sorted(names) for a in ("-e", name)]
-    r = try_run("git", "grep", "-I", "-w", "-F", *flags, *patterns, "--", *paths, cwd=wt)
+    r = process.try_run("git", "grep", "-I", "-w", "-F", *flags, *patterns, "--", *paths, cwd=wt)
     return r.stdout.splitlines() if r.returncode == 0 else []
 
 
