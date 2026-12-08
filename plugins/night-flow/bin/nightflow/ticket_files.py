@@ -21,14 +21,15 @@ class TicketFiles:
     its spec, tonight's queue, the failures before tonight, the night's merged tickets), and
     what it reads back for a PR (its body, its images, the existing tests it changed)."""
 
-    def __init__(self, night):
-        self.night = night  # its folder, its snapshot, its records and its GitHub
+    def __init__(self, say, github, folder, tickets, base):
+        self.say, self.github, self.folder, self.tickets = say, github, folder, tickets
+        self.base = base  # the night branch
 
-    def write_ticket(self, n, wt):
+    def write_ticket(self, n, wt, snap):
         """Write the ticket for the agent into the worktree. Return a reason to stop if the
-        issue text changed after tonight's snapshot (it was reviewed before, not after)."""
-        issue = self.night.github.json("issue", "view", str(n), "--json", TICKET_FIELDS)
-        was = self.night.snap.get("bodies", {}).get(str(n))
+        issue text changed after tonight's snapshot `snap` (it was reviewed before, not after)."""
+        issue = self.github.json("issue", "view", str(n), "--json", TICKET_FIELDS)
+        was = snap.get("bodies", {}).get(str(n))
         if was and was != body_hash(issue["body"]):
             return Reason(
                 "edited", "the issue text changed after the night started; review it again"
@@ -36,7 +37,7 @@ class TicketFiles:
         (wt / handoff("ticket")).parent.mkdir(exist_ok=True)
         (wt / handoff("ticket")).write_text(ticket_markdown(issue))
         self.write_spec(wt, parent_number(issue))
-        (wt / handoff("tonight")).write_text(tonight_markdown(self.night.snap, n))
+        (wt / handoff("tonight")).write_text(tonight_markdown(snap, n))
         self.give_baseline(wt)
         return None
 
@@ -47,7 +48,7 @@ class TicketFiles:
 
     def give_baseline(self, wt):
         """The default branch's failures before tonight, if any, into the worktree `wt`."""
-        found = self.night.folder.known_failures()
+        found = self.folder.known_failures()
         if found:
             (wt / handoff("already-failing")).parent.mkdir(exist_ok=True)
             (wt / handoff("already-failing")).write_text(found)
@@ -57,7 +58,7 @@ class TicketFiles:
         shared decisions (its latest trusted comment starting with NOTES_MARKER) as .night-flow/notes.md."""
         if not spec:
             return
-        issue = self.night.github.json("issue", "view", str(spec), "--json", SPEC_FIELDS)
+        issue = self.github.json("issue", "view", str(spec), "--json", SPEC_FIELDS)
         (wt / handoff("spec")).write_text(ticket_markdown(issue))
         notes = [c["body"] for c in trusted(issue) if is_notes(c)]
         if notes:
@@ -72,7 +73,7 @@ class TicketFiles:
         text = pr.read_text() if pr.is_file() else summary
         if len(text) > MAX_BODY:
             text = text[:MAX_BODY] + f"\n\n(cut at {MAX_BODY} characters)"
-        return ticket_body(n, self.night.base, text, images, changed, bool(partial))
+        return ticket_body(n, self.base, text, images, changed, bool(partial))
 
     def keep_images(self, n, wt):
         """Copy the agent's evidence files to the night folder (images/<n>/), where the report
@@ -85,7 +86,7 @@ class TicketFiles:
             else []
         )
         if files:
-            kept = self.night.folder.images(n)
+            kept = self.folder.images(n)
             kept.mkdir(parents=True, exist_ok=True)
             for f in files:
                 shutil.copyfile(f, kept / f.name)
@@ -101,9 +102,9 @@ class TicketFiles:
         extended = edited_tests(wt, start, since, protected) if start and start != since else []
         later = edited_tests(wt, since, "HEAD", protected)
         files = extended + [f for f in later if f not in extended]
-        if files and files != self.night.results.get(str(n), {}).get("changedTests"):
-            self.night.note(f"#{n} changed existing tests: {', '.join(files)}")
-        self.night.record(n, changedTests=files)
+        if files and files != self.tickets.data.get(str(n), {}).get("changedTests"):
+            self.say.note(f"#{n} changed existing tests: {', '.join(files)}")
+        self.tickets.note(n, changedTests=files)
         note = wt / handoff("changed-tests")
         if files:
             note.write_text(
@@ -123,7 +124,7 @@ class TicketFiles:
         tickets, the failures before tonight and the first spec."""
         (wt / ".night-flow").mkdir(exist_ok=True)
         tickets = [
-            self.night.github.json("issue", "view", k, "--json", TICKET_FIELDS)
+            self.github.json("issue", "view", k, "--json", TICKET_FIELDS)
             for k in sorted(merged, key=int)
         ]
         (wt / handoff("tickets")).write_text("\n".join(ticket_markdown(t) for t in tickets))

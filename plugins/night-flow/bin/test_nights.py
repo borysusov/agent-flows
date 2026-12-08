@@ -90,11 +90,11 @@ class StartCleansOldNights(unittest.TestCase):
                 "try_run", lambda *c, **k: subprocess.CompletedProcess(c, 0, "night-flow", "")
             ),
             patch_all("alive", lambda pid: pid in running),
-            patch_all("Night") as night,
+            mock.patch.object(nf.cli, "Night") as night,
             mock.patch.object(nf.Path, "home", lambda: home),
             contextlib.redirect_stdout(out),
         ):
-            night.return_value.run.return_value = 0
+            night.open.return_value.run.return_value = 0
             self.assertEqual(nf.command(["night-flow", "start"], github), 0)
         return out.getvalue()
 

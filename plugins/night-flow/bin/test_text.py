@@ -1,14 +1,11 @@
 """Short text: a long reason cut at a word."""
 
-import tempfile
-import threading
 import unittest
-from pathlib import Path
 from unittest import mock
 
 from fakes import (
-    fix_night,
     nf,
+    night,
 )
 
 
@@ -27,11 +24,10 @@ class Clip(unittest.TestCase):
         self.assertEqual(nf.clip("x" * 20, 5), "…xxxx")
 
     def test_a_crash_reason_keeps_whole_words(self):
-        n = fix_night()
-        n.state, n.lock = Path(tempfile.mkdtemp()), threading.Lock()
+        n = night()
         n.halt = lambda: (None, [])
-        n.stop_night, n.finish = mock.Mock(), mock.Mock()
+        n.parts.stops.stop_night, n.parts.flow.end = mock.Mock(), mock.Mock()
         n.crashed(RuntimeError(" ".join(f"word{i}" for i in range(200))))
-        reason = n.stop_night.call_args.args[0]
+        reason = n.parts.stops.stop_night.call_args.args[0]
         self.assertIn("unexpected error: …word", reason)
         self.assertNotIn("error: ord", reason)

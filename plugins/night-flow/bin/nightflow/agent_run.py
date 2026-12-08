@@ -24,7 +24,7 @@ from .core import (
     USAGE_WAITS,
 )
 from .preflight import claude_signed_in
-from .process import clock, now, pause
+from .process import clock, now, pause, too_late
 from .stops import NightStop, Reason, Stopped, TicketStop
 from .text import cut, step_name, who
 from .worktrees import setup_env, worktree_env
@@ -40,6 +40,11 @@ AgentCommand = collections.namedtuple("AgentCommand", "argv ticket kind")
 # what a launch gives back: what the run printed (`stdout`, `stderr`), its exit `code`, and its
 # wall time in ms, measured by night-flow
 Ran = collections.namedtuple("Ran", "stdout stderr code wall_ms", defaults=(0,))
+
+# what the agent runs read besides their parts: `cfg`, the night's settings (a ticket's own may
+# replace them); the night's `lock`; `stopping()`, whether Ctrl+C is stopping the night; and
+# `mark`, the RUN_MARK prefix of this night's runs (mark_of())
+RunnerOf = collections.namedtuple("RunnerOf", "cfg lock stopping mark")
 
 AGENT_RETRY = 60  # seconds before a failed claude -p runs once more: a network blip passes (#183)
 
@@ -139,9 +144,10 @@ class AgentRunner:
     retries, and its run file. `launch(cmd, wt)` runs one AgentCommand in the worktree `wt`
     and returns a Ran: the real one is ClaudeLaunch, the tests' a FakeLaunch."""
 
-    def __init__(self, night, launch=None):
-        self.night = night  # its settings, log, view, folder, lock and Ctrl+C
-        self.launch = launch or ClaudeLaunch(night)
+    def __init__(self, say, view, folder, tickets, of, launch=None):
+        self.say, self.view, self.folder, self.tickets = say, view, folder, tickets
+        self.of = of  # a RunnerOf: the night's settings, lock, Ctrl+C check and run mark
+        self.launch = launch or ClaudeLaunch(say, folder, of)
         self.paused_until = None  # a usage limit's reset: no new ticket starts before it
 
     def run_step(self, step, ticket, cfg=None, trying=None, **kw):
@@ -149,7 +155,7 @@ class AgentRunner:
         run_step()), on `cfg` (the ticket's settings, else the night's); `trying` names a fix
         or rebase try on the board. Return Outcome. The follow-ups in its answer are kept for
         the report (#118)."""
-        folder, lock = self.night.folder, self.night.lock
+        folder, lock = self.folder, self.of.lock
         give_follow_ups(folder, lock, ticket.worktree)
         ask = functools.partial(self.ask, cfg=cfg, trying=trying)
         outcome = run_step(ask, step, ticket, known=folder.known_failures(), **kw)
@@ -166,7 +172,7 @@ class AgentRunner:
         - anything else (a crash, the network, an API error): run once more after AGENT_RETRY;
           a second failure is a TicketStop, or a NightStop when claude is signed out (#183)."""
         n, wt = ticket.number, ticket.worktree
-        cmd = AgentCommand(agent_cmd(cfg or self.night.cfg, prompt, kind, wt, schema), n, kind)
+        cmd = AgentCommand(agent_cmd(cfg or self.of.cfg, prompt, kind, wt, schema), n, kind)
         label = f"{who(n)} {kind}"
         waits, failed = 0, False
         while waits < USAGE_WAITS:
@@ -196,15 +202,13 @@ class AgentRunner:
         """Launch `cmd` once in the worktree `wt`, with `trying` on the board, and keep its run
         file under runs/; return its Ran."""
         n, kind = cmd.ticket, cmd.kind
-        self.night.events.run_started(n, kind)  # the report times each run from the log (#110)
+        self.say.events.run_started(n, kind)  # the report times each run from the log (#110)
         # the view's history keeps its time; a fix or rebase run says which try, for what
-        self.night.view.doing(
-            f"{step_name(n, kind)} agent running" + (f" ({trying})" if trying else "")
-        )
+        self.view.doing(f"{step_name(n, kind)} agent running" + (f" ({trying})" if trying else ""))
         stamp = datetime.datetime.now().strftime("%H%M%S")
         r = self.launch(cmd, wt)
-        self.night.view.doing(f"checking the {step_name(n, kind)} agent's work")
-        self.night.folder.run_file(n, kind, stamp).write_text(
+        self.view.doing(f"checking the {step_name(n, kind)} agent's work")
+        self.folder.run_file(n, kind, stamp).write_text(
             with_wall_time(r.stdout or r.stderr, r.wall_ms)
         )
         return r
@@ -221,8 +225,8 @@ class AgentRunner:
         if not isinstance(data, dict):
             failed = f"claude -p exit {r.code}: {r.stderr.strip()[-500:]}"
             return {"result": r.stderr}, None if USAGE_LIMIT.search(r.stderr) else failed, None
-        self.night.events.run_cost(n, kind, data.get("total_cost_usd", 0))
-        self.night.view.spend(n, data.get("total_cost_usd"))
+        self.say.events.run_cost(n, kind, data.get("total_cost_usd", 0))
+        self.view.spend(n, data.get("total_cost_usd"))
         out = data.get("structured_output")
         if not (r.code or data.get("is_error")) and isinstance(out, dict):
             return data, None, out
@@ -230,7 +234,7 @@ class AgentRunner:
             raise TicketStop(
                 Reason(
                     "budget",
-                    f"{kind} agent run hit maxBudgetUsd (${self.night.cfg['maxBudgetUsd']})",
+                    f"{kind} agent run hit maxBudgetUsd (${self.of.cfg['maxBudgetUsd']})",
                 )
             )
         failed = f"claude -p failed: {run_text(data).strip()[-500:]}"
@@ -240,7 +244,7 @@ class AgentRunner:
         """claude -p failed with `error`: pause before the one more run, or, failed `before`
         too, stop the ticket; signed out, the night."""
         if not before:
-            self.night.events.note(
+            self.say.events.note(
                 f"#{n} {kind} run failed, running it again in {AGENT_RETRY}s: {cut(error, 200)}",
                 kind="agent-error",
             )
@@ -261,25 +265,25 @@ class AgentRunner:
         meanwhile), or raise NightStop if it comes too late or its time is unknown."""
         if at is None:
             raise NightStop(Reason("usage", "usage limit, reset time unknown"))
-        late = self.night.too_late(at)
+        late = too_late(at)
         if late:
             raise NightStop(Reason("usage", f"usage limit, resets at {at:%H:%M}{late}"))
-        with self.night.lock:
+        with self.of.lock:
             self.paused_until = max(self.paused_until or at, at)
-        self.night.note(
+        self.say.note(
             f"{label}: usage limit, retrying at {at:%H:%M}; no new ticket starts before",
             warn=True,
             kind="usage",
         )
-        with self.night.view.waiting(f"usage limit, retrying at {at:%H:%M}"):
+        with self.view.waiting(f"usage limit, retrying at {at:%H:%M}"):
             while now() < at + USAGE_MARGIN:
-                if self.night.stopping:
+                if self.of.stopping():
                     raise Stopped
                 pause(min(POLL, (at + USAGE_MARGIN - now()).total_seconds()))
 
     def paused(self):
         """A usage limit hasn't reset yet."""
-        with self.night.lock:
+        with self.of.lock:
             return self.paused_until is not None and now() < self.paused_until
 
     def env(self, wt, setup=False):
@@ -289,11 +293,11 @@ class AgentRunner:
     # -- temp folders and leftover processes (#109) ------------------------------
     def mark(self, key=""):
         """The RUN_MARK prefix of this night's agent runs, or of one ticket's (`key`)."""
-        return run_mark(self.night, key)
+        return run_mark(self.of.mark, key)
 
     def tmp(self, key):
         """A ticket's own temp folder (or the review's, key "night"): TMPDIR of its agents."""
-        return self.night.folder.tmp(key)
+        return self.folder.tmp(key)
 
     def open_tmp(self, key):
         shutil.rmtree(self.tmp(key), ignore_errors=True)
@@ -307,24 +311,26 @@ class AgentRunner:
         shutil.rmtree(folder, ignore_errors=True)
         done = "removed" if not folder.exists() else f"not removed: {folder} is still there"
         if left:
-            self.night.note(f"{who(key)} stopped {left} process(es) its agents left running")
+            self.say.note(f"{who(key)} stopped {left} process(es) its agents left running")
         if isinstance(key, int):
-            self.night.record(key, tmp=done)
+            self.tickets.note(key, tmp=done)
 
     def clear_tmp(self):
         """Temp folders and processes an earlier start of this night left (it died, or was
         cut off): none of its agents runs now, so they all go."""
         left = stop_marked(self.mark())
         if left:
-            self.night.log(
-                f"stopped {left} process(es) an earlier start of this night left running"
-            )
-        shutil.rmtree(self.night.folder.tmp(), ignore_errors=True)
+            self.say.log(f"stopped {left} process(es) an earlier start of this night left running")
+        shutil.rmtree(self.folder.tmp(), ignore_errors=True)
 
 
-def run_mark(night, key=""):
-    """The RUN_MARK prefix of `night`'s agent runs, or of one ticket's (`key`)."""
-    prefix = f"{night.repo.replace('/', '-')}.{night.date}."
+def mark_of(repo, date):
+    """The RUN_MARK prefix of the agent runs of the night of `repo` on `date`."""
+    return f"{repo.replace('/', '-')}.{date}."
+
+
+def run_mark(prefix, key=""):
+    """The RUN_MARK `prefix` of a night's agent runs (mark_of()), or of one ticket's (`key`)."""
     return prefix + (f"{key}." if key != "" else "")
 
 
@@ -339,17 +345,18 @@ class ClaudeLaunch:
     folder, and stops whatever it left running. `agents`: each running one, by pid, for the
     board and for Ctrl+C."""
 
-    def __init__(self, night):
-        self.night = night  # its lock, folder, note and Ctrl+C
+    def __init__(self, say, folder, of):
+        self.say, self.folder = say, folder
+        self.of = of  # a RunnerOf: the night's lock, Ctrl+C check and run mark
         self.agents = {}  # pid -> Agent of each running claude -p
 
     def __call__(self, cmd, wt):
         """Run `cmd` (an AgentCommand) in the worktree `wt`; return a Ran."""
         n, kind = cmd.ticket, cmd.kind
-        tmp = self.night.folder.tmp(n)
+        tmp = self.folder.tmp(n)
         tmp.mkdir(parents=True, exist_ok=True)
         stamp = datetime.datetime.now().strftime("%H%M%S")
-        mark = f"{run_mark(self.night, n)}{kind}-{stamp}-{threading.get_ident()}"
+        mark = f"{run_mark(self.of.mark, n)}{kind}-{stamp}-{threading.get_ident()}"
         # its own temp folder, and a mark every process it starts inherits (#109)
         env = {**os.environ, "TMPDIR": str(tmp), "TMP": str(tmp), "TEMP": str(tmp), RUN_MARK: mark}
         # the worktree's own venv, never the owner's (#116)
@@ -357,8 +364,8 @@ class ClaudeLaunch:
         # its output goes to files, not pipes: a server the run leaves behind would hold a
         # pipe open, and the wait for the run's end would never end
         out, err = tmp / f".{kind}-{stamp}.out", tmp / f".{kind}-{stamp}.err"
-        with self.night.lock, open(out, "w+") as fo, open(err, "w+") as fe:
-            if self.night.stopping:  # with the check, so Ctrl+C sees every agent that starts
+        with self.of.lock, open(out, "w+") as fo, open(err, "w+") as fe:
+            if self.of.stopping():  # with the check, so Ctrl+C sees every agent that starts
                 raise Stopped
             # its own process group: Ctrl+C reaches only the script, which stops the whole group
             started = time.monotonic()
@@ -373,14 +380,14 @@ class ClaudeLaunch:
         stdout, stderr = (f.read_text(errors="replace") for f in (out, err))
         for f in (out, err):
             f.unlink()
-        with self.night.lock:
+        with self.of.lock:
             self.agents.pop(p.pid, None)
         # what the run left running: anything with its mark, then its process group (#109)
         left = stop_marked(mark)
         stop_agent(p)
         if left:
-            self.night.note(f"{who(n)} {kind} run left {left} process(es) running: stopped them")
-        if self.night.stopping:
+            self.say.note(f"{who(n)} {kind} run left {left} process(es) running: stopped them")
+        if self.of.stopping():
             raise Stopped
         return Ran(stdout, stderr, p.returncode, wall_ms)
 

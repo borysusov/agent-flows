@@ -3,18 +3,22 @@
 from .agent_processes import *  # noqa: F403
 from .agent_run import *  # noqa: F403
 from .agent_step import *  # noqa: F403
+from .board import *  # noqa: F403
 from .ci_wait import *  # noqa: F403
 from .cleanup import *  # noqa: F403
 from .cli import *  # noqa: F403
 from .core import *  # noqa: F403
+from .end_report import *  # noqa: F403
 from .flow import *  # noqa: F403
 from .github import *  # noqa: F403
 from .issues import *  # noqa: F403
 from .kinds import *  # noqa: F403
 from .night import *  # noqa: F403
 from .night_folder import *  # noqa: F403
+from .night_open import *  # noqa: F403
 from .night_queue import *  # noqa: F403
 from .night_ship import *  # noqa: F403
+from .night_stops import *  # noqa: F403
 from .nights import *  # noqa: F403
 from .preflight import *  # noqa: F403
 from .process import *  # noqa: F403
@@ -23,6 +27,7 @@ from .queue import *  # noqa: F403
 from .report import *  # noqa: F403
 from .report_gaps import *  # noqa: F403
 from .report_html import *  # noqa: F403
+from .say import *  # noqa: F403
 from .settings import *  # noqa: F403
 from .stale_docs import *  # noqa: F403
 from .steps import build as build  # each step is a module: nf.build.verify

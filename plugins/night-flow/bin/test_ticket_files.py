@@ -6,7 +6,7 @@ from pathlib import Path
 
 from fakes import (
     FakeGitHub,
-    bare_night,
+    nf,
 )
 
 
@@ -22,9 +22,10 @@ class SpecNotes(unittest.TestCase):
         }
         wt = Path(tempfile.mkdtemp())
         (wt / ".night-flow").mkdir()
-        n = bare_night()
-        n.github = FakeGitHub({"issue view 1": spec})
-        n.files.write_spec(wt, 1)
+        folder = nf.NightFolder(Path(tempfile.mkdtemp()))
+        github = FakeGitHub({"issue view 1": spec})
+        files = nf.TicketFiles(None, github, folder, nf.Tickets(), "night/2026-12-06")
+        files.write_spec(wt, 1)
         self.spec_md = (wt / ".night-flow" / "spec.md").read_text()
         notes = wt / ".night-flow" / "notes.md"
         return notes.read_text() if notes.exists() else None

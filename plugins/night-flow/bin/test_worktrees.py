@@ -14,7 +14,6 @@ from fakes import (
     git,
     identity,
     nf,
-    patch_all,
 )
 
 
@@ -38,9 +37,7 @@ class WorktreeFiles(unittest.TestCase):
 
     def night(self, **cfg):
         n = fix_night(**cfg)
-        n.warned = []
-        n.warn = lambda line, *a, **k: n.warned.append(line)
-        top = patch_all("repo_top", lambda: self.top)
+        top = mock.patch.object(nf.flow, "repo_top", lambda: self.top)
         top.start()
         self.addCleanup(top.stop)
         return n
@@ -125,7 +122,7 @@ class WorktreeFiles(unittest.TestCase):
         self.addCleanup(os.chdir, here)
         nf.exclude_night_folder()  # as every night does: .night-flow/ and .venv/ stay out of git
         n = self.night()
-        n.cfg["setup"] = nf.lockfile_setup(self.top)[0]
+        n.of.cfg["setup"] = nf.lockfile_setup(self.top)[0]
         with mock.patch.dict(os.environ, mine):
             self.assertIsNone(n.flow.run_setup(self.wt))
             env = nf.worktree_env(self.wt)

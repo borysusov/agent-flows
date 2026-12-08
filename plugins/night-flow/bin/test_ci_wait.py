@@ -8,7 +8,6 @@ from unittest import mock
 from fakes import (
     FakeClock,
     FakeGitHub,
-    fix_night,
     gaps_of,
     in_turn,
     nf,
@@ -366,7 +365,7 @@ class WaitTable(Wait):
 
     def test_a_pr_closed_without_merging_is_closed_by_a_person(self):
         result = self.wait([view(state="CLOSED")])
-        gaps = gaps_of(stopped_on(fix_night(), result.reason))
+        gaps = gaps_of(stopped_on(result.reason))
         self.assertEqual(list(gaps), ["PR closed by a person"])
         self.assertIn("pull/7 was closed without merging", gaps["PR closed by a person"])
 
@@ -506,15 +505,13 @@ class FlakyRed(Wait):
     stayed red still is."""
 
     def report_after_wait(self, after_rerun, ticket):
-        n = fix_night()
-        n.state = night_state({"1": {"title": "a", "pr": PR, **ticket}})
-        n.log = nf.Night.log.__get__(n)
-        n.view = mock.Mock()
+        folder = nf.NightFolder(night_state({"1": {"title": "a", "pr": PR, **ticket}}))
+        say = nf.Say(mock.Mock(), folder, threading.Lock())
         red = view("aaa", check("test", "fail", RUN), check("lint"))
         self.wait([red, *after_rerun])
         for text, warn, kind in self.told.notes:
-            n.note(text, warn, kind)
-        return n.state, gaps_of(nf.render_report(n.state))
+            say.note(text, warn, kind)
+        return folder.path, gaps_of(nf.render_report(folder.path))
 
     def test_a_red_the_re_run_turned_green_is_no_gap(self):
         green = view("aaa", check("test", "pass", RUN + "0"), check("lint"))

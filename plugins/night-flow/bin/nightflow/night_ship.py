@@ -1,6 +1,7 @@
 """A ticket's branch: its rebase, its push and PR, and its worktree once merged."""
 
 from .ci_wait import foreign
+from .issues import signed
 from .process import run, try_run
 from .text import run_ids
 from .worktrees import close_worktree
@@ -11,15 +12,15 @@ class Shipper:
     worktree once merged (the CI wait merges it). Each method does one thing and reports; the
     flow decides what comes next."""
 
-    def __init__(self, night):
-        self.night = night  # its records, its GitHub, its settings and its view
+    def __init__(self, view, github, folder, base):
+        self.view, self.github, self.folder, self.base = view, github, folder, base
 
     def rebase_onto_night(self, ticket):
         """Rebase `ticket`'s branch onto the night branch: True if it went through on its own,
         else False, with the rebase aborted."""
-        self.night.view.doing(f"rebasing onto {self.night.base}")
-        run("git", "fetch", "origin", self.night.base)
-        onto = f"origin/{self.night.base}"
+        self.view.doing(f"rebasing onto {self.base}")
+        run("git", "fetch", "origin", self.base)
+        onto = f"origin/{self.base}"
         if try_run("git", "rebase", onto, cwd=ticket.worktree).returncode == 0:
             return True
         try_run("git", "rebase", "--abort", cwd=ticket.worktree)
@@ -27,7 +28,7 @@ class Shipper:
 
     def on_night_branch(self, ticket):
         """Whether `ticket`'s branch sits on the night branch now."""
-        onto = f"origin/{self.night.base}"
+        onto = f"origin/{self.base}"
         r = try_run("git", "merge-base", "--is-ancestor", onto, "HEAD", cwd=ticket.worktree)
         return r.returncode == 0
 
@@ -42,35 +43,35 @@ class Shipper:
 
     def push(self, ticket):
         """Push `ticket`'s branch; return the head commit pushed."""
-        self.night.view.doing("pushing" if ticket.pr else "pushing and opening its PR")
+        self.view.doing("pushing" if ticket.pr else "pushing and opening its PR")
         branch = f"HEAD:refs/heads/{ticket.branch}"
         run("git", "push", "--force-with-lease", "origin", branch, cwd=ticket.worktree)
         return run("git", "rev-parse", "HEAD", cwd=ticket.worktree)
 
     def open_pr(self, ticket, title, body):
         """Open `ticket`'s PR into the night branch; return its URL."""
-        return self.night.github.gh(
+        return self.github.gh(
             "pr",
             "create",
             "--base",
-            self.night.base,
+            self.base,
             "--head",
             ticket.branch,
             "--title",
             title,
             "--body",
-            self.night.signed(body),
+            signed(body),
             retry=False,
         )
 
     def merged(self, ticket):
         """`ticket`'s PR merged: its worktree and its local branch go."""
-        close_worktree(ticket.worktree, self.night.folder.worktrees)
+        close_worktree(ticket.worktree, self.folder.worktrees)
         try_run("git", "branch", "-D", ticket.branch)
 
     def failed_logs(self, failed):
         """The logs of the `failed` checks' runs, the end of each."""
         return "\n".join(
-            self.night.github.quiet("run", "view", run_id, "--log-failed")[-20000:]
+            self.github.quiet("run", "view", run_id, "--log-failed")[-20000:]
             for run_id in run_ids(failed)
         )

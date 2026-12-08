@@ -1,7 +1,6 @@
 """The test guard: the test writer's lines that no later agent may change (#101)."""
 
 import tempfile
-import threading
 import unittest
 from pathlib import Path
 
@@ -67,8 +66,7 @@ class TestGuard(unittest.TestCase):
         commit(self.wt, {self.FILE: OLD_TEST + "\n" + NEW_TEST}, "test: acceptance tests for #1")
         self.head = git("rev-parse", "HEAD", cwd=self.wt)
         self.protected = nf.added_lines(self.wt, start)
-        self.n = fix_night()
-        self.n.state, self.n.lock, self.n.results = self.wt, threading.Lock(), {}
+        self.n = fix_night(state=self.wt, results={})
 
     def build(self, text):
         commit(self.wt, {self.FILE: text, "app.js": "x = 2\n"}, "build (#1)")
@@ -83,7 +81,7 @@ class TestGuard(unittest.TestCase):
         self.assertEqual(
             self.n.files.changed_tests(1, self.wt, self.head, self.protected), [self.FILE]
         )
-        self.assertEqual(self.n.results["1"]["changedTests"], [self.FILE])
+        self.assertEqual(self.n.tickets.data["1"]["changedTests"], [self.FILE])
         self.assertIn(self.FILE, (self.wt / nf.handoff("changed-tests")).read_text())
 
     def test_lines_added_around_and_inside_older_tests_carry_on(self):
