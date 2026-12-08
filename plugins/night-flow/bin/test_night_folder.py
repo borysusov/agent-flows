@@ -21,14 +21,18 @@ def written(write):
 @contextlib.contextmanager
 def cut_off():
     """Every file write inside stops half way, as Ctrl+C in the middle of it would."""
-    real = Path.write_text
+    real = nf.Path.write_text
 
     def half(self, text):
         real(self, text[: len(text) // 2])
         raise KeyboardInterrupt
 
-    with mock.patch.object(nf.Path, "write_text", half), contextlib.suppress(KeyboardInterrupt):
-        yield
+    with mock.patch.object(nf.Path, "write_text", half):
+        try:
+            yield
+        except KeyboardInterrupt:
+            return
+    raise AssertionError("no write was cut off")
 
 
 class LogLines(unittest.TestCase):
