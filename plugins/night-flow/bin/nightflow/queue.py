@@ -4,7 +4,8 @@ from .core import SOLO
 
 
 def lane(issue):
-    return next((x for x in issue["labels"] if x.startswith("lane:")), "default")
+    """Its lane:* label; a ticket with none is in a lane of its own."""
+    return next((x for x in issue["labels"] if x.startswith("lane:")), f"#{issue['number']}")
 
 
 def is_spec(issue):

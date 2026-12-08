@@ -62,7 +62,7 @@ Prep proposes these, and adds them once you agree. When a night ends (not after 
 
 | Label | Effect |
 |---|---|
-| `lane:<name>` | Tickets in one lane run one after another |
+| `lane:<name>` | Tickets in one lane run one after another. A ticket with no `lane:*` label is in a lane of its own |
 | `night-flow:solo` | Runs with nothing beside it: it starts as soon as the tickets in flight finish. For timing tests, a shared database, or a check CI can't run |
 | `night-flow:model-sonnet` | Sonnet for this ticket's test writer and implementer |
 | `night-flow:tests-off` | No separate test writer for this ticket. Prep sets it when every acceptance criterion is by hand |

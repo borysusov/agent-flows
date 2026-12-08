@@ -9,11 +9,11 @@ from fakes import HERE, load, nf
 
 
 class Constants(unittest.TestCase):
-    def test_default_poll_is_10_and_env_overrides(self):
+    def test_default_poll_is_30_and_env_overrides(self):
         path = HERE / "nightflow" / "core.py"
         with mock.patch.dict(os.environ):
             os.environ.pop("NIGHT_FLOW_POLL", None)
-            self.assertEqual(load("nf_default", path).POLL, 10)
+            self.assertEqual(load("nf_default", path).POLL, 30)
             os.environ["NIGHT_FLOW_POLL"] = "3"
             self.assertEqual(load("nf_env", path).POLL, 3)
 
