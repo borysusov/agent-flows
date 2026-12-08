@@ -14,7 +14,7 @@ from unittest import mock
 
 from fake_github import CI, FakeGitHub
 from fake_launch import FakeLaunch
-from fake_repo import commit, git, identity
+from fake_repo import cloned, commit, git
 from fakes import fake_board, fix_night, nf, night_of, night_state
 
 HERE = Path(__file__).resolve().parent
@@ -872,24 +872,14 @@ class NightBranch(unittest.TestCase):
     the night branch is: the start, the report and the end box say when it isn't yet."""
 
     def setUp(self):
-        identity(self)
-        root = Path(tempfile.mkdtemp())
-        self.origin, self.top = root / "origin", root / "app"
-        git("init", "-q", "--bare", "-b", "main", str(self.origin), cwd=root)
-        git("clone", "-q", str(self.origin), str(self.top), cwd=root)
-        commit(self.top, {"app.js": "x = 1\n"}, "base")
-        git("push", "-q", "origin", "HEAD:refs/heads/main", cwd=self.top)
         # 12-03: squash-merged by its PR; 12-04: nothing merged into it; 12-05: never merged
+        same = ("main", "night/2026-12-04", "night/2026-12-06")
+        _, self.origin, self.top = cloned(self, {"app.js": "x = 1\n"}, push=same, name="app")
         for night in ("night/2026-12-03", "night/2026-12-05"):
             git("switch", "-qc", night, "main", cwd=self.top)
             commit(self.top, {f"{night[-2:]}.js": "y\n"}, f"ticket of {night}")
             git("push", "-q", "origin", f"HEAD:refs/heads/{night}", cwd=self.top)
-        git("push", "-q", "origin", "main:refs/heads/night/2026-12-04", cwd=self.top)
-        git("push", "-q", "origin", "main:refs/heads/night/2026-12-06", cwd=self.top)
         git("fetch", "-q", "origin", cwd=self.top)
-        here = os.getcwd()
-        os.chdir(self.top)
-        self.addCleanup(os.chdir, here)
         self.prs = [
             {"headRefName": "night/2026-12-03", "state": "MERGED", "url": "https://pr/3"},
             {"headRefName": "night/2026-12-05", "state": "CLOSED", "url": "https://pr/4"},

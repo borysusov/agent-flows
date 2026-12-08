@@ -10,7 +10,8 @@ from . import process
 TEST_PATH = re.compile(
     r"(^|/)(tests?|specs?|__tests__|e2e|cypress|fixtures|__fixtures__|__mocks__"
     r"|testdata|__snapshots__)/"
-    r"|[._-](test|spec)\.\w+$|(^|/)test_[^/]*$|(^|/)(conftest|tests)\.py$|\.snap$"
+    r"|[._-](test|spec)\.\w+$|(^|/)test_[^/]*$|(^|/)(conftest|tests)\.py$"
+    r"|[._-](test|spec)\.\w+\.snap$|(^|/)snapshots/[^/]*\.snap$"
     r"|(^|/)(playwright|vitest|jest|cypress)\.config\.\w+$",
     re.I,
 )

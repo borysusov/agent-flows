@@ -12,7 +12,7 @@ from unittest import mock
 
 from fake_github import FakeGitHub, in_turn
 from fake_launch import fake_agents
-from fake_repo import NEW_TEST, OLD_TEST, commit, git, identity
+from fake_repo import NEW_TEST, OLD_TEST, cloned, commit, git, identity
 from fakes import (
     bare,
     fix_night,
@@ -605,16 +605,7 @@ class TestWriterExtends(unittest.TestCase):
     EXTRA = "  expect(size(big)).toBeLessThan(500)\n"
 
     def setUp(self):
-        identity(self)
-        root = Path(tempfile.mkdtemp())
-        origin, self.top = root / "origin", root / "top"
-        git("init", "-q", "--bare", "-b", "main", str(origin), cwd=root)
-        git("clone", "-q", str(origin), str(self.top), cwd=root)
-        commit(self.top, {"app.js": "x = 1\n", self.FILE: OLD_TEST}, "base")
-        git("push", "-q", "origin", "HEAD:refs/heads/night/2026-12-06", cwd=self.top)
-        here = os.getcwd()
-        os.chdir(self.top)
-        self.addCleanup(os.chdir, here)
+        _, _, self.top = cloned(self, {"app.js": "x = 1\n", self.FILE: OLD_TEST})
         nf.exclude_night_folder()  # as the night's start does
 
     def night(self, claude):
@@ -673,14 +664,14 @@ class TestWriterExtends(unittest.TestCase):
                 commit(wt, {"app.js": f"x = {num + 1}\n"}, f"build (#{num})")
             return {"status": "done", "message": "ok", "findings": []}
 
-        real = nf.process.try_run
+        real = nf.process.run
 
-        def try_run(*cmd, **kw):
+        def run(*cmd, **kw):
             if "-U0" in cmd and "test/t1.test.js" in cmd:
-                return subprocess.CompletedProcess(cmd, 128, "", "fatal: bad object")
+                raise nf.process.failed(cmd, "fatal: bad object")
             return real(*cmd, **kw)
 
-        with mock.patch.object(nf.process, "try_run", try_run):
+        with mock.patch.object(nf.process, "run", run):
             n = self.night(writes_tests)
             ticket_on(n, {"number": 2, "title": "Two", "labels": []})
         one = n.tickets.data["1"]
@@ -1838,17 +1829,8 @@ class MergedBranchGoes(unittest.TestCase):
     reopened ticket is a candidate again the next night, and the review fix's branch goes too."""
 
     def setUp(self):
-        identity(self)
-        root = Path(tempfile.mkdtemp())
-        origin, self.top = root / "origin", root / "app"
-        git("init", "-q", "--bare", "-b", "main", str(origin), cwd=root)
-        git("clone", "-q", str(origin), str(self.top), cwd=root)
-        commit(self.top, {"app.js": "x = 1\n"}, "base")
-        for branch in ("main", "ticket/5-x", "review-fix/2026-12-06-010203"):
-            git("push", "-q", "origin", f"HEAD:refs/heads/{branch}", cwd=self.top)
-        here = os.getcwd()
-        os.chdir(self.top)
-        self.addCleanup(os.chdir, here)
+        branches = ("main", "ticket/5-x", "review-fix/2026-12-06-010203")
+        root, _, self.top = cloned(self, {"app.js": "x = 1\n"}, push=branches, name="app")
         self.n = fix_night(state=root / "state", results={}, github=FakeGitHub())
 
     def merged(self, n, branch):
@@ -1879,16 +1861,9 @@ class DefaultBranch(unittest.TestCase):
     """#112: a repo whose default branch isn't `main`; its tests don't run here (#262)."""
 
     def setUp(self):
-        identity(self)
-        root = Path(tempfile.mkdtemp())
-        self.origin, self.top = root / "origin", root / "app"
-        git("init", "-q", "--bare", "-b", "master", str(self.origin), cwd=root)
-        git("clone", "-q", str(self.origin), str(self.top), cwd=root)
-        commit(self.top, {"app.js": "x = 1\n"}, "base")
-        git("push", "-q", "origin", "HEAD:refs/heads/master", cwd=self.top)
-        here = os.getcwd()
-        os.chdir(self.top)
-        self.addCleanup(os.chdir, here)
+        _, self.origin, self.top = cloned(
+            self, {"app.js": "x = 1\n"}, push=("master",), default="master", name="app"
+        )
 
     def night(self, github=None, **cfg):
         github = github or FakeGitHub(

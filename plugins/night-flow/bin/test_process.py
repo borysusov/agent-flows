@@ -1,4 +1,4 @@
-"""Running commands: Ctrl+C, and a command that runs over its limit (#223)."""
+"""Running commands: their output, Ctrl+C, and a command that runs over its limit (#223)."""
 
 import shutil
 import sys
@@ -23,6 +23,11 @@ class Commands(unittest.TestCase):
         with self.assertRaises(nf.Stopped):
             nf.try_run("exit 130")
         self.assertEqual(nf.try_run("exit 3").returncode, 3)
+
+    def test_run_strips_its_output_unless_told_not_to(self):
+        cmd = (sys.executable, "-c", "print('  a  ')")
+        self.assertEqual(nf.run(*cmd), "a")
+        self.assertEqual(nf.run(*cmd, strip=False), "  a  \n")
 
     def test_a_server_that_left_the_group_cant_hold_a_command_past_its_limit(self):
         # a daemonised server: its own session, our output pipe still open

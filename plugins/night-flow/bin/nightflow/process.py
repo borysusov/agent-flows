@@ -117,12 +117,13 @@ def failed(cmd, err):
     return kind(f"{' '.join(map(str, cmd))} failed: {err[-500:]}")
 
 
-def run(*cmd, cwd=None, env=None):
-    """Run a command; return its output text. Throw if it fails. `env` adds to its environment."""
+def run(*cmd, cwd=None, env=None, strip=True):
+    """Run a command; return its output text, stripped unless not `strip`. Throw if it fails.
+    `env` adds to its environment."""
     r = _tried(cmd, cwd, env)
     if r.returncode:
         raise failed(cmd, (r.stderr or r.stdout).strip())
-    return r.stdout.strip()
+    return r.stdout.strip() if strip else r.stdout
 
 
 def try_run(*cmd, cwd=None, env=None):
