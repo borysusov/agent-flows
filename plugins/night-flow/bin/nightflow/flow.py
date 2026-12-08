@@ -383,7 +383,7 @@ class Flow:
             f"{cut(findings[0], 100)}"
         )
         what = "ticket review findings"
-        # the board shows "fix agent running (<what>)"
+        # the board shows "review fix agent running (<what>)"
         _, reason = self.agent_runs.step(steps.review_fix, ticket, tests=tests, trying=what)
         if reason:
             return Reason(reason.kind, f"{what}; {reason}. The review found: {numbered(found)}")
@@ -583,7 +583,7 @@ class Flow:
         log = self.ticket_branch.failed_logs(failed)
         what = f"CI red ({names(failed)})"
         self.say.note(f"#{ticket.number} {what}, fix try {attempt}", kind=StopKind.CI)
-        trying = f"{attempt}: {what}"  # the board: "fix agent running (...)"
+        trying = f"{attempt}: {what}"  # the board: "ci fix agent running (...)"
         facts = {"checks": names(failed), "log": log}
         _, problem = self.agent_runs.step(
             steps.ci_fix, ticket, tests=tests, facts=facts, trying=trying

@@ -9,7 +9,7 @@ STEP = Step(run="review-fix", name="review fix agent", stops_as=StopKind.REVIEW)
 
 
 def brief(ticket):
-    """The `ticket`'s fix agent runs its skill on the findings the script wrote, and keeps the
+    """The `ticket`'s review fix agent runs its skill on the findings the script wrote, and keeps the
     PR body true to the code."""
     return Brief(
         "review-fix",
