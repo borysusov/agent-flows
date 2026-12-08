@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from fakes import fix_night, issue, nf, night_state, patch_all, queue_night, stopped_on
+from fakes import fix_night, gaps_of, issue, nf, night_state, patch_all, queue_night, stopped_on
 
 
 class StopOf(unittest.TestCase):
@@ -83,6 +83,20 @@ class TicketEnds(unittest.TestCase):
             n = self.end(e, stopping=True)
             n.skip.assert_not_called()
             n.stop_night.assert_not_called()
+
+    def test_a_ticket_stop_after_ctrl_c_leaves_the_ticket_stopped_by_you(self):
+        # a flow stop (a review's findings) that ends after Ctrl+C: halt() set `stopping`
+        # first, then stopped_by_you() marks the tickets in flight. The ticket's own reason is
+        # neither recorded nor commented on its issue.
+        n = queue_night([])
+        n.tickets.start(7)
+        n.stopping = True
+        n.queue.stop(7, nf.TicketStop(nf.Reason("review", "the ticket review's findings")))
+        n.tickets.stopped_by_you(7)
+        saved = n.tickets.get(7)
+        self.assertEqual((saved["status"], saved["reason"]), ("stopped", nf.BY_YOU))
+        self.assertEqual(n.github.sent("issue comment"), [])
+        self.assertEqual(n.github.sent("issue edit"), [])
 
     def test_a_flow_stop_reaches_the_queue_as_a_ticket_stop(self):
         # flow's own stops (a review's findings, a PR not merged) travel as TicketStop
@@ -277,3 +291,32 @@ class CleanStopped(unittest.TestCase):
         report = nf.render_report(state)
         self.assertIn("CI still red; the next night redoes it", report)
         self.assertIn(f"{nf.BY_YOU}; `night-flow start --resume` runs it again", report)
+
+
+OLD_FIX = {  # a stopped fix.json from before #330: no "kind"
+    "findings": ["api.js:3 mutates before validating"],
+    "status": "stopped",
+    "left": {},
+    "reason": "fix agent run hit maxBudgetUsd ($5)",
+}
+
+
+class OldFixJson(unittest.TestCase):
+    """fix.json keeps a stop's kind (#330); an old night's has none and still reads as before."""
+
+    def read(self, fix):
+        state = night_state({}, fix=fix)
+        page = nf.write_html(state)
+        return nf.render_report(state), page.read_text() if page else None
+
+    def test_an_old_fix_json_without_a_kind_reads_as_one_with_it(self):
+        old = self.read(dict(OLD_FIX))
+        new = self.read({**OLD_FIX, "kind": "budget"})
+        self.assertEqual(old, new)
+        report, _ = old
+        self.assertIn("Review fix stopped: fix agent run hit maxBudgetUsd ($5)", report)
+        # the report files a stopped fix under the review-run gap, kind or not
+        self.assertIn(
+            "night: review fix stopped: fix agent run hit maxBudgetUsd ($5) (fix.json)",
+            gaps_of(report)[nf.GAPS["review-run"].what],
+        )
