@@ -3,7 +3,6 @@
 from . import process, worktrees
 from .ci_wait import foreign
 from .issues import signed
-from .preflight import PASSED
 from .text import run_ids
 
 
@@ -14,7 +13,7 @@ class Shipper:
 
     def __init__(self, view, github, folder, of):
         self.view, self.github, self.folder = view, github, folder
-        self.repo, self.base = of.repo, of.base  # from the night's settings (a NightOf)
+        self.base = of.base  # from the night's settings (a NightOf)
 
     def rebase_onto_night(self, ticket):
         """Start rebasing `ticket`'s branch onto the night branch. Return None if it went
@@ -73,27 +72,6 @@ class Shipper:
         """`ticket`'s PR merged: its worktree and its local branch go."""
         worktrees.close_worktree(ticket.worktree, self.folder.worktrees)
         process.try_run("git", "branch", "-D", ticket.branch)
-
-    def red_on_night(self, failed):
-        """The names of the `failed` checks that are red on the night branch's latest commit
-        too: red there, they are not the ticket's doing (#322). GitHub not answering lists
-        none."""
-        line = process.run("git", "ls-remote", "origin", f"refs/heads/{self.base}")
-        sha = line.split()[0] if line.strip() else ""
-        if not sha:
-            return []
-        try:
-            runs = self.github.json(
-                "api", f"repos/{self.repo}/commits/{sha}/check-runs?per_page=100"
-            )
-        except RuntimeError:
-            return []
-        red = {
-            r.get("name")
-            for r in (runs or {}).get("check_runs", [])
-            if r.get("status") == "completed" and r.get("conclusion") not in (*PASSED, "cancelled")
-        }
-        return [c["name"] for c in failed if c["name"] in red]
 
     def failed_logs(self, failed):
         """The logs of the `failed` checks' runs, the end of each."""
