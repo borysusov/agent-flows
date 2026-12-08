@@ -60,20 +60,18 @@ class Cleanup:
 
     def undo(self, k, r):
         """Undo a ticket's run so a night can start it afresh: its PR closed, its branch and
-        worktree removed, unassigned. Return "MERGED", and undo nothing, if its PR merged: only
-        its branch on GitHub goes, so a partial or reopened ticket can run again (#385)."""
+        worktree removed, unassigned. Return "MERGED" if its PR merged, with only its branch on
+        GitHub gone, so a partial or reopened ticket can run again (#385)."""
         pr, branch = r.get("pr"), r.get("branch")
         state = self.github.json("pr", "view", pr, "--json", "state")["state"] if pr else None
-        if state == "MERGED":
-            if branch:
-                process.try_run("git", "push", "origin", "--delete", branch)
-            return state
         if state == "OPEN":
             # no --delete-branch: gh would delete the local branch too, which fails while the
             # ticket's worktree still has it checked out (#179); the branch goes below
             self.github.try_gh("pr", "close", pr)
         if branch:
             process.try_run("git", "push", "origin", "--delete", branch)
+        if state == "MERGED":
+            return state
         worktrees.close_worktree(self.folder.worktree(k), self.folder.worktrees)
         if branch:
             process.try_run("git", "branch", "-D", branch)
