@@ -259,7 +259,7 @@ class Flow:
         """The test writer commits failing acceptance tests from the ticket alone, before any
         code (HEAD at `start`). Return its own lines, which no later agent may change (#101)."""
         n, wt = ticket.number, ticket.worktree
-        _, problem = self.agent_runs.run_step(steps.test_writer, ticket, cfg=cfg)
+        _, problem = self.agent_runs.step(steps.test_writer, ticket, cfg=cfg)
         if problem:  # a no-tests answer is one: its verify never believes it
             raise TicketStop(problem)
         files, tests = guard_read(lambda: (changed_files(wt, start), added_lines(wt, start)))
@@ -297,7 +297,7 @@ class Flow:
         runs again (#373). Return what it leaves: a Built."""
         while True:
             start = head(ticket.worktree)
-            answer, problem = self.agent_runs.run_step(steps.build, ticket, cfg=cfg, tests=tests)
+            answer, problem = self.agent_runs.step(steps.build, ticket, cfg=cfg, tests=tests)
             if problem is None:
                 break
             if problem.kind != StopKind.TEST_WRONG or not tests:  # no test writer's to answer
@@ -327,7 +327,7 @@ class Flow:
         self.say.note(f"#{n} {cut(str(complaint), 100)}; the test writer answers it once")
         before = head(wt)
         facts = {"complaint": str(complaint)}
-        answer, problem = self.agent_runs.run_step(steps.test_answer, ticket, cfg=cfg, facts=facts)
+        answer, problem = self.agent_runs.step(steps.test_answer, ticket, cfg=cfg, facts=facts)
         if problem:
             raise TicketStop(Reason(problem.kind, f"{complaint}; then {problem}"))
         said = "fixed its test" if answer["status"] == "done" else "says its test is right"
@@ -392,7 +392,7 @@ class Flow:
         )
         what = "ticket review findings"
         # the board shows "fix agent running (<what>)"
-        _, reason = self.agent_runs.run_step(steps.review_fix, ticket, tests=tests, trying=what)
+        _, reason = self.agent_runs.step(steps.review_fix, ticket, tests=tests, trying=what)
         if reason:
             return Reason(reason.kind, f"{what}; {reason}. The review found: {numbered(found)}")
         # the second look checks every finding, the ones the fix never read too
@@ -428,7 +428,7 @@ class Flow:
             stale.write_text(found)
         elif stale.exists():
             stale.unlink()
-        answer, problem = self.agent_runs.run_step(steps.ticket_review, ticket)
+        answer, problem = self.agent_runs.step(steps.ticket_review, ticket)
         if problem:
             raise TicketStop(problem)
         return answer
@@ -570,7 +570,7 @@ class Flow:
             )
             trying = f"{attempt}: conflict with {self.of.base}"
             facts = {"onto": onto, "conflicts": conflicts}
-            _, problem = self.agent_runs.run_step(
+            _, problem = self.agent_runs.step(
                 steps.rebase, ticket, tests=tests, facts=facts, trying=trying
             )
             if problem:
@@ -593,7 +593,7 @@ class Flow:
         self.say.note(f"#{ticket.number} {what}, fix try {attempt}", kind=StopKind.CI)
         trying = f"{attempt}: {what}"  # the board: "fix agent running (...)"
         facts = {"checks": names(failed), "log": log}
-        _, problem = self.agent_runs.run_step(
+        _, problem = self.agent_runs.step(
             steps.ci_fix, ticket, tests=tests, facts=facts, trying=trying
         )
         if problem is None:
@@ -706,7 +706,7 @@ class Flow:
         led by `note`. Return its findings that hold."""
         ticket = Ticket("night", wt, None, None)
         facts = {"date": self.of.date}
-        answer, problem = self.agent_runs.run_step(steps.night_review, ticket, facts=facts)
+        answer, problem = self.agent_runs.step(steps.night_review, ticket, facts=facts)
         findings, covered = proved(answer) if problem is None else ([], "")
         if problem is None:
             self.folder.write_review(note + answer["message"] + covered)
@@ -756,7 +756,7 @@ class Flow:
             self.files.protected_tests(wt, tests)
         facts = {"date": self.of.date, "base": self.of.base, "findings": findings}
         ticket = Ticket("night", wt, branch, None, f"night-start-{self.of.date}")
-        answer, problem = self.agent_runs.run_step(
+        answer, problem = self.agent_runs.step(
             steps.night_fix, ticket, tests=tests, facts=facts
         )
         if answer.get("status") == "done":

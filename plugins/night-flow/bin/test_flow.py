@@ -87,7 +87,7 @@ def build(
         return {**out, "partial": verdict} if verdict else out
 
     fake_agents(n, answering(agent))
-    n.agent_runs.run_step = mock.Mock(wraps=n.agent_runs.run_step)
+    n.agent_runs.step = mock.Mock(wraps=n.agent_runs.step)
     n.flow.to_merged = mock.Mock(return_value=to_merged)
     n.git = []
     with (
@@ -96,7 +96,7 @@ def build(
         mock.patch.object(nf.flow, "added_lines", lambda wt, since: dict(PROTECTED)),
     ):
         ticket_on(n, {"number": 1, "title": "Sum", "labels": list(labels)})
-    n.steps_run = n.agent_runs.run_step.call_args_list
+    n.steps_run = n.agent_runs.step.call_args_list
     return n
 
 
@@ -1102,7 +1102,7 @@ class FastChecksOnly(unittest.TestCase):
         github.try_gh = mock.Mock(return_value="")
         n = fix_night(github=github)
         n.view.thread = mock.Mock()
-        n.agent_runs.run_step = mock.Mock(return_value=nf.Outcome({"status": "done"}, None))
+        n.agent_runs.step = mock.Mock(return_value=nf.Outcome({"status": "done"}, None))
         wt = Path(tempfile.mkdtemp())
         with mock.patch.object(nf.flow, "head", mock.Mock(return_value="abc")):
             n.flow.fix_ci(
@@ -1121,7 +1121,7 @@ class FastChecksOnly(unittest.TestCase):
             mock.patch.object(nf.process, "try_run", git),
         ):
             self.assertIsNone(n.flow.rebase(nf.Ticket(1, wt, "ticket/1-x", None), {}))
-        runs = n.agent_runs.run_step.call_args_list
+        runs = n.agent_runs.step.call_args_list
         self.assertEqual([c.args[0].STEP.run for c in runs], ["fix", "rebase"])
         briefs = [c.args[0].brief(c.args[1], **c.kwargs["facts"]) for c in runs]
         return [f"/night-flow:{b.skill} 1\n\n{b.line}" for b in briefs]

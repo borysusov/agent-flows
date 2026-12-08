@@ -33,7 +33,9 @@ class Step:
     """Who a step is, in one record its module holds as STEP; its brief() and verify() are the
     module's own functions."""
 
-    run: str  # names its run: its run file, its board line, its model
+    # both stay: `run` is a key the script and old nights' files read, `name` the words a
+    # person reads; the build's are "build" and "implementer"
+    run: str  # names its run: its run file, its night.log lines, its board line
     name: str  # how a problem names its agent
     stops_as: StopKind  # the kind of a stop when its agent says it can't finish
     # its answer's schema: a status and a message unless it says more
@@ -58,7 +60,7 @@ def run_step(ask, step, ticket, *, tests=None, facts=None, known=""):
     prompt = write_brief(step.brief(ticket, **(facts or {})), ticket, known)
     answer = ask(ticket, prompt, step.STEP.run, schema=step.STEP.schema)
     step.STEP.tidy(ticket)
-    problem = shared_problem(step.STEP, answer, broken(wt, before, tests or {}))
+    problem = common_checks(step.STEP, answer, broken(wt, before, tests or {}))
     return Outcome(answer, problem or step.verify(ticket, before, answer))
 
 
@@ -104,7 +106,7 @@ def work_start(ticket, before):
     return r.stdout.strip() if r.returncode == 0 else before
 
 
-def shared_problem(step, answer, changed):
+def common_checks(step, answer, changed):
     """The checks every `step` (a Step) shares, after its agent ran, in this order: the test
     writer's lines are intact (`changed` names the files whose lines aren't), and the agent
     didn't stop (a stop is of the step's stops_as). A problem (a Reason), or None. No push needs
