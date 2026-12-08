@@ -2,6 +2,12 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.10.22
+
+- The CI fix, the review fix and the night fix each have their own run (`ci-fix`, `review-fix`, `night-fix`) and name ("CI fix agent", "review fix agent", "night fix agent"), so their run files, night.log lines, board lines and stop messages tell them apart. The report's timeline colours them as fixes, and ticket and night review runs as reviews (#376).
+- A git diff the test guard can't read while it checks an agent's work stops only that ticket, as it already did for the flow's own reads, instead of the whole night. A night review agent that stops is logged as a review-run gap (#376).
+- Structure only: `agent_run.py` is split by job, the finding checks move to `findings.py`, two steps that verify alike share one helper, and a few names say what they are (#376).
+
 ## 0.10.21
 
 - Structure only: the CI wait's records are all frozen dataclasses, a look asks the run list and decides again at most once, and `foreign()` and `MergeMethods` moved to the modules that use them. No behaviour change (#369).
