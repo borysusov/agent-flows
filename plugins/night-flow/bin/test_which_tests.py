@@ -38,5 +38,7 @@ class TestFiles(unittest.TestCase):
             "package.json",
             "src/testing.js",
             ".github/workflows/ci.yml",
+            "dist/app_1.0_amd64.snap",  # a Snapcraft package, no snapshot
+            "app.snap",
         ):
             self.assertFalse(nf.is_test(path), path)

@@ -3,7 +3,6 @@ agent changed since a commit, and where they stand after the test writer fixed t
 
 import difflib
 
-from . import process
 from .git_reads import changed_files, git_diff, lines_at
 
 
@@ -28,12 +27,10 @@ def added_lines(wt, since, until="HEAD"):
 
 
 def trim(block):
-    """A block without its blank first and last lines: a reflow of blank lines changes no test."""
-    while not block[0].strip():
-        block = block[1:]
-    while not block[-1].strip():
-        block = block[:-1]
-    return block
+    """A block without its blank first and last lines: a reflow of blank lines changes no test.
+    An all-blank block is empty."""
+    kept = [i for i, line in enumerate(block) if line.strip()]
+    return block[kept[0] : kept[-1] + 1] if kept else []
 
 
 def intact(lines, blocks):
@@ -105,19 +102,17 @@ def missing(wt, ref, protected, elsewhere=()):
     `elsewhere` files."""
     texts = {}
 
-    def lines(name):
+    def lines(name):  # a file missing at `ref` has no lines, so no block is intact in it
         if name not in texts:
-            r = process.try_run("git", "show", f"{ref}:{name}", cwd=wt)
-            texts[name] = None if r.returncode else r.stdout.splitlines()
+            texts[name] = lines_at(wt, ref, name)
         return texts[name]
 
     out = []
     for name, kept in protected.items():
         blocks = [list(b) for b in kept]
-        own = lines(name)
-        if own is not None and intact(own, blocks):
+        if intact(lines(name), blocks):
             continue
-        if all(any(intact(lines(f) or [], [b]) for f in elsewhere) for b in blocks):
+        if all(any(intact(lines(f), [b]) for f in elsewhere) for b in blocks):
             continue
         out.append(name)
     return out

@@ -21,7 +21,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from fake_github import CI  # noqa: E402
 from fake_launch import fake_agents  # noqa: E402
-from fake_repo import commit, git, identity  # noqa: E402
+from fake_repo import cloned, commit, git, identity  # noqa: E402
 from fakes import (  # noqa: E402
     agent_runs_night,
     bare,
@@ -315,13 +315,7 @@ class PrBody(unittest.TestCase):
     stay in the night folder, and the body lists them. No branch but the night's gets a push."""
 
     def setUp(self):
-        identity(self)
-        root = Path(tempfile.mkdtemp())
-        self.origin, self.wt = root / "origin", root / "wt"
-        git("init", "-q", "--bare", "-b", "main", str(self.origin), cwd=root)
-        git("clone", "-q", str(self.origin), str(self.wt), cwd=root)
-        commit(self.wt, {"app.js": "x = 1\n"}, "base")
-        git("push", "-q", "origin", "HEAD:refs/heads/night/2026-12-06", cwd=self.wt)
+        root, self.origin, self.wt = cloned(self, {"app.js": "x = 1\n"}, name="wt", chdir=False)
         git("switch", "-qc", "ticket/7-x", cwd=self.wt)
         commit(self.wt, {"app.js": "x = 2\n"}, "build (#7)")
         self.head = git("rev-parse", "HEAD", cwd=self.wt)
@@ -405,13 +399,7 @@ class StaleDocs(unittest.TestCase):
     one no code uses any more reach the ticket review as findings."""
 
     def setUp(self):
-        identity(self)
-        root = Path(tempfile.mkdtemp())
-        origin, self.wt = root / "origin", root / "wt"
-        git("init", "-q", "--bare", "-b", "main", str(origin), cwd=root)
-        git("clone", "-q", str(origin), str(self.wt), cwd=root)
-        commit(self.wt, STALE_BASE, "base")
-        git("push", "-q", "origin", "HEAD:refs/heads/night/2026-12-06", cwd=self.wt)
+        _, _, self.wt = cloned(self, STALE_BASE, name="wt", chdir=False)
         git("fetch", "-q", "origin", cwd=self.wt)
         git("switch", "-qc", "ticket/1-x", cwd=self.wt)
         (self.wt / ".night-flow").mkdir()

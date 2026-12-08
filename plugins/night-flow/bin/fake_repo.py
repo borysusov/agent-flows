@@ -3,6 +3,8 @@ files the protected-lines and test-path tests share."""
 
 import os
 import subprocess
+import tempfile
+from pathlib import Path
 from unittest import mock
 
 
@@ -49,5 +51,24 @@ GO_DJANGO_JEST_TEST_PATHS = (
     "tests.py",
     "app/tests.py",
     "src/__snapshots__/page.txt",
-    "ui/button.snap",
+    "ui/button.test.js.snap",
+    "src/snapshots/app__render.snap",
 )
+
+
+def cloned(test, files, push=("night/2026-12-06",), default="main", name="top", chdir=True):
+    """A clone `name` of a new bare origin whose default branch is `default`, for `test` (with
+    an identity to commit with): one commit "base" of `files`, pushed as each branch of `push`,
+    and the clone the working folder until the test ends unless not `chdir`. Return (root,
+    origin, clone): both sit in root, a new temp folder."""
+    identity(test)
+    root = Path(tempfile.mkdtemp())
+    origin, top = root / "origin", root / name
+    git("init", "-q", "--bare", "-b", default, str(origin), cwd=root)
+    git("clone", "-q", str(origin), str(top), cwd=root)
+    commit(top, files, "base")
+    git("push", "-q", "origin", *(f"HEAD:refs/heads/{b}" for b in push), cwd=top)
+    if chdir:
+        test.addCleanup(os.chdir, os.getcwd())
+        os.chdir(top)
+    return root, origin, top

@@ -2,15 +2,13 @@
 its test, and the build runs again; a second test-wrong stops the ticket. Whole tickets in a
 real repo, every agent a fake launch."""
 
-import os
-import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from fake_github import FakeGitHub
 from fake_launch import fake_agents
-from fake_repo import commit, git, identity
+from fake_repo import cloned, commit, git
 from fakes import fix_night, nf, ticket_on
 
 FILE = "test/sum.test.js"
@@ -30,16 +28,7 @@ class OneTicket(unittest.TestCase):
     """Ticket #1 in a real repo, its agents fake launches: the helpers only."""
 
     def setUp(self):
-        identity(self)
-        root = Path(tempfile.mkdtemp())
-        origin, self.top = root / "origin", root / "top"
-        git("init", "-q", "--bare", "-b", "main", str(origin), cwd=root)
-        git("clone", "-q", str(origin), str(self.top), cwd=root)
-        commit(self.top, {"sum.js": "// sum\n"}, "base")
-        git("push", "-q", "origin", "HEAD:refs/heads/night/2026-12-06", cwd=self.top)
-        here = os.getcwd()
-        os.chdir(self.top)
-        self.addCleanup(os.chdir, here)
+        _, _, self.top = cloned(self, {"sum.js": "// sum\n"})
         nf.exclude_night_folder()  # as the night's start does
         self.seen = []  # (run, the test-wrong handoff, the test writer's answer handoff)
 

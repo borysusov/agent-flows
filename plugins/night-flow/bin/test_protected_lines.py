@@ -1,6 +1,5 @@
 """The protected lines: the test writer's lines that no later agent may change (#101)."""
 
-import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,6 +7,14 @@ from unittest import mock
 
 from fake_repo import NEW_TEST, OLD_TEST, commit, git, identity
 from fakes import fix_night, nf, night_state
+
+
+class Trim(unittest.TestCase):
+    def test_a_block_loses_its_blank_first_and_last_lines(self):
+        self.assertEqual(nf.trim(["", "  a", " ", "b", "  "]), ["  a", " ", "b"])
+
+    def test_an_all_blank_block_is_empty(self):
+        self.assertEqual(nf.trim(["", "  "]), [])
 
 
 class TestGuard(unittest.TestCase):
@@ -38,15 +45,15 @@ class TestGuard(unittest.TestCase):
 
     def test_a_failed_diff_throws_and_does_not_turn_the_guard_off(self):
         # #368: an empty result would leave the file unguarded
-        real = nf.process.try_run
+        real = nf.process.run
 
-        def try_run(*cmd, **kw):
+        def run(*cmd, **kw):
             if "-U0" in cmd:
-                return subprocess.CompletedProcess(cmd, 128, "", "fatal: bad object")
+                raise nf.process.failed(cmd, "fatal: bad object")
             return real(*cmd, **kw)
 
-        failing = mock.patch.object(nf.process, "try_run", try_run)
-        with failing, self.assertRaisesRegex(RuntimeError, "-U0.*bad object"):
+        failing = mock.patch.object(nf.process, "run", run)
+        with failing, self.assertRaisesRegex(nf.DiffFailed, "-U0.*bad object"):
             nf.added_lines(self.wt, self.start)
 
     def test_a_failed_file_list_throws_the_guards_own_error(self):

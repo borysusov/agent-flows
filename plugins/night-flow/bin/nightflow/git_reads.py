@@ -10,14 +10,13 @@ class DiffFailed(RuntimeError):
 
 
 def git_diff(wt, *args):
-    """`git diff args` in `wt`, its output as is: process.run strips it, and a guarded last
-    line's trailing spaces count. Throw DiffFailed if it fails: an empty diff would turn the
-    guard off quietly (#368)."""
-    cmd = ("git", "diff", *args)
-    r = process.try_run(*cmd, cwd=wt)
-    if r.returncode:
-        raise DiffFailed(f"{' '.join(cmd)} failed: {(r.stderr or r.stdout).strip()[-500:]}")
-    return r.stdout
+    """`git diff args` in `wt`, its output as is: a protected last line's trailing spaces
+    count. Throw DiffFailed if it fails: an empty diff would turn the protected lines off
+    quietly (#368)."""
+    try:
+        return process.run("git", "diff", *args, cwd=wt, strip=False)
+    except RuntimeError as e:
+        raise DiffFailed(str(e)) from e
 
 
 def changed_files(wt, since, until="HEAD"):
@@ -26,7 +25,7 @@ def changed_files(wt, since, until="HEAD"):
         names = process.run(
             "git", "diff", "--name-only", "--no-renames", f"{since}..{until}", cwd=wt
         )
-    except RuntimeError as e:  # the guard reads this list too
+    except RuntimeError as e:  # the protected lines are read from this list too
         raise DiffFailed(str(e)) from e
     return [f for f in names.splitlines() if f]
 
