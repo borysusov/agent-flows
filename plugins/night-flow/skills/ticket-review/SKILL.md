@@ -12,14 +12,28 @@ Review the change for ticket #$ARGUMENTS before it is pushed. The current direct
    If `.night-flow/stale-docs.md` exists, each line in it is a spec finding: a doc line that still names something this change removed from the code, which no code uses any more. Report it with its `file:line`, unless the line is right as it is (an ordinary word, not the removed name).
 4. Check each acceptance criterion of the ticket, one by one: the test that checks it (`file` and test name), "by hand" for one the ticket marks so (its text says "by hand" or "manual"), or "no test". Any other criterion with no test, or with a test that doesn't check what it says, is a spec finding, also when no test writer ran: a test could check it, and nobody wrote one.
 5. Review the diff on two separate axes:
-   - **Standards**: the repo's documented rules (AGENTS.md, CLAUDE.md, coding standards, lint config) and `.night-flow/notes.md`.
+   - **Standards**: the repo's documented rules (AGENTS.md, CLAUDE.md, coding standards, lint config) and `.night-flow/notes.md`, then the smell list below against each hunk. The repo's documented rules win: a smell they endorse is no smell, and one the lint already checks is skipped. A smell that is plain in this change's own code (a copied block, a name that says the wrong thing) is a finding; a possible smell goes in `message` as "possible <smell>: `file:line`", since findings stop the ticket.
+     - **Mysterious Name**: a name that doesn't say what it does or holds.
+     - **Duplicated Code**: the same logic in more than one hunk or file.
+     - **Feature Envy**: a function that uses another object's data more than its own.
+     - **Data Clumps**: the same few fields or arguments that always travel together.
+     - **Primitive Obsession**: a string or number standing in for a domain concept.
+     - **Repeated Switches**: the same `if` chain or `switch` on the same value at more than one site.
+     - **Shotgun Surgery**: one logical change spread over many scattered edits.
+     - **Divergent Change**: one file edited for several unrelated reasons.
+     - **Speculative Generality**: an abstraction, argument or hook the ticket doesn't need.
+     - **Message Chains**: a long `a.b().c().d()` walk the caller shouldn't depend on.
+     - **Middle Man**: a function or class that mostly passes calls on.
+     - **Refused Bequest**: a subclass that ignores or overrides most of what it inherits.
+
+     The list is Fowler's (_Refactoring_, ch. 3), from Matt Pocock's `code-review` skill.
    - **Spec**: missing, wrong or unasked-for behaviour against the ticket and the spec. Quote the ticket. Try the edge cases it names (an empty value, a different case, a repeat) against the code. Each existing test in `.night-flow/changed-tests.md`: a change the ticket doesn't ask for, or a check made weaker than the ticket says, is a finding.
 6. When a change alters what a file, schema or function accepts or returns (a stricter schema, a renamed field, a new required argument), search the repo for every reader or caller of it (`grep` or `git grep`, not from memory) and name each one in `message`: covered (the change handles it), not affected, or a finding. A reader outside the diff counts: the ticket's change breaks it.
 
 The implementer gets one try to fix your findings; any that still stand stop the ticket. So report only real problems in this ticket's own change that you'd want fixed before it merges: a broken rule or behaviour, not taste, and nothing another ticket owns.
 
 Finish with status `done` and:
-- `message`: a `Tests:` line (the command and its result), the acceptance criteria one line each with its test, "by hand" or "no test", each changed file, schema or function with its readers, one line each with covered, not affected or a finding, then the findings per axis, or one line per axis saying there are none.
+- `message`: a `Tests:` line (the command and its result), the acceptance criteria one line each with its test, "by hand" or "no test", each changed file, schema or function with its readers, one line each with covered, not affected or a finding, the possible smells, then the findings per axis, or one line per axis saying there are none.
 - `findings`: the findings, most severe first, one line each that stands on its own: `file:line` (a real line in this checkout: a finding whose line isn't stays out of the fix but still stops the ticket while it stands), the axis, what is wrong and why it matters. No findings: an empty list.
 - `partial`, only if `.night-flow/partial.md` exists (the implementer says the ticket is only partly done, and why): `partial`: `confirmed` if the change leaves undone part of what the ticket asks, `rejected` if it does all of it. The script keeps your answer: rejected, the PR closes the ticket's issue.
 

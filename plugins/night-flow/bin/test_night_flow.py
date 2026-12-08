@@ -3050,6 +3050,17 @@ class TicketSkillRules(unittest.TestCase):
         self.assertIn("A bug that won't reproduce", self.ticket)
         self.assertIn("read the code paths that can fail", self.ticket)
 
+    def test_it_makes_the_tests_pass_with_pocock_s_tdd_or_its_short_fallback(self):
+        # #374: a night run loads the plugin only when the repo's own settings enable it
+        self.assertIn("`mattpocock-skills:tdd`", self.ticket)
+        self.assertIn("if your skills list has it", self.ticket)
+        for loop_word in ("red", "green", "tracer bullet"):
+            self.assertIn(loop_word, self.ticket)
+
+    def test_the_acceptance_tests_are_the_agreed_seams_so_it_asks_nobody(self):
+        # tdd has the user confirm the seams first; at night nobody answers
+        self.assertIn("the acceptance tests are the agreed seams", self.ticket)
+
 
 if __name__ == "__main__":
     unittest.main()
