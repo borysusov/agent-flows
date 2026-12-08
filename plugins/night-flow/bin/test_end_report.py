@@ -5,7 +5,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from fakes import FakeGitHub, nf, night_of
+from fake_github import FakeGitHub
+from fakes import nf, night_of
 
 
 def end_report():

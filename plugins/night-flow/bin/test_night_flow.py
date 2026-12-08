@@ -19,17 +19,15 @@ HERE = Path(__file__).resolve().parent
 
 
 sys.path.insert(0, str(HERE))
+from fake_github import CI  # noqa: E402
+from fake_launch import fake_agents  # noqa: E402
+from fake_repo import commit, git, identity  # noqa: E402
 from fakes import (  # noqa: E402
-    CI,
     agent_runs_night,
     bare,
-    commit,
-    fake_agents,
     fake_board,
     fix_night,
     gaps_of,
-    git,
-    identity,
     issue,
     load,
     most_at_once,

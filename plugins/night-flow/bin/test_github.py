@@ -8,7 +8,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from fakes import FakeGitHub, in_turn, nf
+from fake_github import FakeGitHub, in_turn
+from fakes import nf
 
 
 class InMemoryGitHub(unittest.TestCase):

@@ -15,18 +15,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from fakes import (
-    BUDGET,
-    DONE_OUT,
-    agent_night,
-    fix_night,
-    issue,
-    limited,
-    merged_now,
-    most_at_once,
-    nf,
-    queue_night,
-)
+from fake_launch import BUDGET, DONE_OUT, limited
+from fakes import agent_night, fix_night, issue, merged_now, most_at_once, nf, queue_night
 
 HERE = Path(__file__).resolve().parent
 

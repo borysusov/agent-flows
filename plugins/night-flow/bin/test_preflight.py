@@ -12,19 +12,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from fakes import (
-    CI,
-    FakeGitHub,
-    FakeLaunch,
-    commit,
-    fake_board,
-    fix_night,
-    git,
-    identity,
-    nf,
-    night_of,
-    night_state,
-)
+from fake_github import CI, FakeGitHub
+from fake_launch import FakeLaunch
+from fake_repo import commit, git, identity
+from fakes import fake_board, fix_night, nf, night_of, night_state
 
 HERE = Path(__file__).resolve().parent
 

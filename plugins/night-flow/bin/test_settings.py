@@ -8,12 +8,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from fakes import (
-    FakeGitHub,
-    git,
-    nf,
-    queue_night,
-)
+from fake_github import FakeGitHub
+from fake_repo import git
+from fakes import nf, queue_night
 
 HERE = Path(__file__).resolve().parent
 

@@ -16,7 +16,7 @@ class GitHub:
 
     Each rate-limit wait or retry is one line to `log`. `too_late(at)` says why a wait until
     `at` would end the night (or None); `waiting(text)` shows a wait (a context manager). A
-    night builds its own; outside a night, GitHub() prints. Tests use FakeGitHub in fakes.py.
+    night builds its own; outside a night, GitHub() prints. Tests use FakeGitHub in fake_github.py.
     """
 
     def __init__(self, log=None, too_late=None, waiting=None):
