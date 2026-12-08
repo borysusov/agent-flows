@@ -2,7 +2,8 @@
 
 import unittest
 
-from fakes import FakeGitHub, nf
+from fake_github import FakeGitHub
+from fakes import nf
 
 
 class ProtectionChecks(unittest.TestCase):

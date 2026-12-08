@@ -5,15 +5,9 @@ import threading
 import unittest
 from unittest import mock
 
-from fakes import (
-    FakeClock,
-    FakeGitHub,
-    gaps_of,
-    in_turn,
-    nf,
-    night_state,
-    stopped_on,
-)
+from fake_github import FakeGitHub, in_turn
+from fake_launch import FakeClock
+from fakes import gaps_of, nf, night_state, stopped_on
 
 ci_wait = nf.ci_wait
 PR = "https://github.com/o/r/pull/7"

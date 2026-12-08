@@ -7,7 +7,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from fakes import FakeGitHub, commit, git, identity, nf, night_of, parts
+from fake_github import FakeGitHub
+from fake_repo import commit, git, identity
+from fakes import nf, night_of, parts
 
 PROTECTION = "api repos/o/r/branches/night/2026-12-06/protection/required_status_checks"
 

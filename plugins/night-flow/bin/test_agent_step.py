@@ -6,7 +6,8 @@ import types
 import unittest
 from pathlib import Path
 
-from fakes import commit, git, identity, nf
+from fake_repo import commit, git, identity
+from fakes import nf
 
 
 class SharedChecks(unittest.TestCase):

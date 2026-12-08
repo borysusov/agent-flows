@@ -1,11 +1,11 @@
-"""What the night-flow tests share: the package, a night's parts and fake issues, a real git repo, a fake night folder, a fake GitHub, a fake clock and a fake launch."""
+"""What the night-flow tests share: the package, and a night's parts, records and fake issues
+built for a test. The fakes of its outside world live beside it: fake_github.py (GitHub),
+fake_launch.py (the clock and claude -p) and fake_repo.py (a real git repo)."""
 
-import collections
 import importlib.machinery
 import importlib.util
 import json
 import os
-import subprocess
 import sys
 import tempfile
 import threading
@@ -26,6 +26,7 @@ def load(name, path):
 
 sys.path.insert(0, str(HERE))
 import nightflow as nf  # noqa: E402
+from fake_github import FakeGitHub  # noqa: E402
 
 
 def night_of(
@@ -163,58 +164,11 @@ def pr_ticket(pr, number=None):
     return nf.Ticket(number, Path("."), None, pr)
 
 
-def git(*args, cwd):
-    return subprocess.run(
-        ["git", "-c", "core.editor=true", *args],
-        cwd=cwd,
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.strip()
-
-
-def commit(repo, files, msg):
-    for name, text in files.items():
-        (repo / name).parent.mkdir(parents=True, exist_ok=True)
-        (repo / name).write_text(text)
-    git("add", "-A", cwd=repo)
-    git("commit", "-qm", msg, cwd=repo)
-
-
 def fix_night(cap=nf.CAP, **kw):
     """Night parts with no log, for a ticket's or the night's flow."""
     n = parts(cap=cap, **kw)
     n.say.log = lambda msg, *a, **k: None
     return n
-
-
-def identity(test):
-    """A git author and committer for a test that commits: a CI runner has none (macOS git
-    makes one up, so such a test passes there without)."""
-    who = {
-        f"GIT_{r}_{k}": v
-        for r in ("AUTHOR", "COMMITTER")
-        for k, v in (("NAME", "t"), ("EMAIL", "t@t"))
-    }
-    env = mock.patch.dict(os.environ, who)
-    env.start()
-    test.addCleanup(env.stop)
-
-
-OLD_TEST = "it('caps the size', () => {\n  expect(size).toBeLessThan(500)\n})\n"
-
-
-NEW_TEST = "it('sums', () => {\n  expect(sum(1, 2)).toBe(3)\n})\n"
-
-
-# Go golden files, Django tests and Jest snapshots: one path per pattern #386 added
-GO_DJANGO_JEST_TEST_PATHS = (
-    "pkg/testdata/golden.txt",
-    "tests.py",
-    "app/tests.py",
-    "src/__snapshots__/page.txt",
-    "ui/button.snap",
-)
 
 
 def night_state(results=None, log=None, runs=None, snapshot=None, fix=None):
@@ -337,35 +291,6 @@ def fake_board(others=(), stops=()):
     )
 
 
-CI = {"workflows": [{"path": ".github/workflows/ci.yml"}]}
-
-
-# what claude -p 2.1 printed for `--max-budget-usd 0.0001` (trimmed): exit 1, no structured_output
-BUDGET = {
-    "type": "result",
-    "subtype": "error_max_budget_usd",
-    "is_error": True,
-    "terminal_reason": "budget_exhausted",
-    "errors": ["Reached maximum budget ($0.0001)"],
-    "total_cost_usd": 0.0079602,
-}
-
-
-DONE_OUT = {"structured_output": {"status": "done", "message": "ok"}, "total_cost_usd": 0.1}
-
-
-# a usage-limit refusal, in the shape claude -p 2.1 documents: api_error and rate_limit_info
-def limited(reset, text="You've hit your session limit · resets 5am"):
-    return {
-        "type": "result",
-        "subtype": "success",
-        "is_error": True,
-        "result": text,
-        "api_error": "usage_limit_reached",
-        "api_error_params": {"rate_limit_info": {"status": "rejected", "resetsAt": reset}},
-    }
-
-
 def gaps_of(report):
     """The Gaps section: {heading: its text}."""
     section = report[report.index("## Gaps") :]
@@ -397,121 +322,3 @@ def most_at_once(cap):
     ):
         n.flow.run()
     return max(seen)
-
-
-class FakeGitHub:
-    """GitHub in memory, the other adapter of nf.GitHub's seam, with no hooks. A call gets the
-    answer of the longest key its arguments start with ("pr view 7" before "pr view"), else
-    `default`. An answer is what `json` returns, and `gh` its text; an exception is raised; a
-    function is called with the args and answers in turn (see in_turn). `calls`: the args of
-    every call, in order; `once`: of those not safe to repeat (a merge, a comment)."""
-
-    def __init__(self, answers=(), default=None):
-        self.answers, self.default = dict(answers), default
-        self.calls, self.once = [], []
-
-    def gh(self, *args, safe_to_repeat=True):
-        line = " ".join(map(str, args))
-        self.calls.append(args)
-        if not safe_to_repeat:
-            self.once.append(args)
-        keys = [k for k in self.answers if line.startswith(k)]
-        answer = self.answers[max(keys, key=len)] if keys else self.default
-        if callable(answer):
-            answer = answer(args)
-        if isinstance(answer, BaseException):
-            raise answer
-        if answer is None:
-            return ""
-        return answer if isinstance(answer, str) else json.dumps(answer)
-
-    def json(self, *args):
-        return json.loads(self.gh(*args) or "null")
-
-    def rate_limit(self):
-        return self.json("api", "rate_limit")
-
-    def try_gh(self, *args, safe_to_repeat=True):
-        try:
-            return self.gh(*args, safe_to_repeat=safe_to_repeat)
-        except RuntimeError:
-            return ""
-
-    def sent(self, prefix):
-        """The args of each call that starts with `prefix`, such as "pr merge" or "issue
-        comment 7"."""
-        return [c for c in self.calls if " ".join(map(str, c)).startswith(prefix)]
-
-
-def in_turn(*answers):
-    """An answer that is each of `answers` in turn, one per call, then the last one again."""
-    left = list(answers)
-
-    def answer(args):
-        return left.pop(0) if len(left) > 1 else left[0]
-
-    return answer
-
-
-class FakeClock:
-    """The clock a wait runs on, in memory: now() is seconds from `start`, and sleep() jumps
-    it on at once. `slept`: each sleep, in order."""
-
-    def __init__(self, start=0.0):
-        self.at, self.slept = start, []
-
-    def now(self):
-        return self.at
-
-    def sleep(self, seconds):
-        self.slept.append(seconds)
-        self.at += seconds
-
-
-# one run the fake launch was asked for, read back from its command line: the ticket's number,
-# the worktree, the agent's prompt, its step's run name, its answer schema and the model
-Asked = collections.namedtuple("Asked", "ticket worktree prompt kind schema model")
-
-
-def claude_out(data, code=None):
-    """What claude -p prints for `data` (a JSON object): exit 0 with a structured answer, else 1."""
-    if code is None:
-        code = 0 if "structured_output" in data else 1
-    return nf.Ran(json.dumps(data), "", code)
-
-
-CRASH = nf.Ran("oops", "connection reset", 1)  # not JSON: claude -p crashed, or the network went
-
-
-class FakeLaunch:
-    """claude -p in memory, the other adapter of the agent run's launch. Each run answers the
-    next of `answers`, the last one again once they run out (a plain done with none): a dict
-    is the agent's structured answer, a Ran what claude -p printed (see claude_out), an
-    exception is raised, and a function is called with the run's Asked and answers in turn.
-    `calls`: each run's Asked, in order; `agents`: none ever runs as a process."""
-
-    def __init__(self, *answers):
-        self.answers = list(answers) or [{"status": "done", "message": "ok"}]
-        self.calls, self.agents = [], {}
-
-    def __call__(self, cmd, wt):
-        argv = cmd.argv
-        schema = json.loads(argv[argv.index("--json-schema") + 1])
-        model = argv[argv.index("--model") + 1]
-        asked = Asked(cmd.ticket, wt, argv[2], cmd.kind, schema, model)
-        self.calls.append(asked)
-        answer = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
-        if callable(answer):
-            answer = answer(asked)
-        if isinstance(answer, BaseException):
-            raise answer
-        if isinstance(answer, nf.Ran):
-            return answer
-        return claude_out({"structured_output": answer, "total_cost_usd": 0.1})
-
-
-def fake_agents(n, *answers):
-    """Night parts `n`'s agents run on a FakeLaunch of `answers` (see there), their run files in
-    its night folder; return the launch."""
-    n.agent_runs.launch = FakeLaunch(*answers)
-    return n.agent_runs.launch

@@ -5,7 +5,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from fakes import NEW_TEST, OLD_TEST, commit, git, identity, nf
+from fake_repo import NEW_TEST, OLD_TEST, commit, git, identity
+from fakes import nf
 
 night_fix = nf.night_fix
 

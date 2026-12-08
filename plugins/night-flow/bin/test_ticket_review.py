@@ -5,7 +5,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from fakes import commit, git, identity, nf
+from fake_repo import commit, git, identity
+from fakes import nf
 
 ticket_review = nf.ticket_review
 

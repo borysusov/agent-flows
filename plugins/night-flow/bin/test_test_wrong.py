@@ -8,7 +8,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from fakes import FakeGitHub, commit, fake_agents, fix_night, git, identity, nf, ticket_on
+from fake_github import FakeGitHub
+from fake_launch import fake_agents
+from fake_repo import commit, git, identity
+from fakes import fix_night, nf, ticket_on
 
 FILE = "test/sum.test.js"
 WRONG = "it('sums', () => {\n  expect(sum(1, 2)).toBe(4)\n})\n"

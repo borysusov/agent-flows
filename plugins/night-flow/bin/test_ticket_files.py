@@ -4,10 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from fakes import (
-    FakeGitHub,
-    nf,
-)
+from fake_github import FakeGitHub
+from fakes import nf
 
 
 class SpecNotes(unittest.TestCase):

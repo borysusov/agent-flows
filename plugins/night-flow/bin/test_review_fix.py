@@ -5,7 +5,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from fakes import GO_DJANGO_JEST_TEST_PATHS, NEW_TEST, OLD_TEST, commit, git, identity, nf
+from fake_repo import GO_DJANGO_JEST_TEST_PATHS, NEW_TEST, OLD_TEST, commit, git, identity
+from fakes import nf
 
 review_fix = nf.review_fix
 

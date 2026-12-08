@@ -10,18 +10,13 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from fake_github import FakeGitHub, in_turn
+from fake_launch import fake_agents
+from fake_repo import NEW_TEST, OLD_TEST, commit, git, identity
 from fakes import (
-    NEW_TEST,
-    OLD_TEST,
-    FakeGitHub,
     bare,
-    commit,
-    fake_agents,
     fix_night,
     gaps_of,
-    git,
-    identity,
-    in_turn,
     issue,
     logged,
     nf,

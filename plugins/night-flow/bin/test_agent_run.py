@@ -13,17 +13,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from fakes import (
-    BUDGET,
-    CRASH,
-    DONE_OUT,
-    FakeLaunch,
-    agent_runs_night,
-    claude_out,
-    issue,
-    limited,
-    nf,
-)
+from fake_launch import BUDGET, CRASH, DONE_OUT, FakeLaunch, claude_out, limited
+from fakes import agent_runs_night, issue, nf
 
 T0 = datetime.datetime(2026, 12, 7, 3, 0)
 FIVE = int(datetime.datetime(2026, 12, 7, 5, 0).timestamp())
