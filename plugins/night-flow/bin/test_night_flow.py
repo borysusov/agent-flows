@@ -1532,15 +1532,15 @@ class MachineWhileCi(unittest.TestCase):
         self.assertEqual(nf.pick([same_lane], {}, 1, "night-flow:tonight", held={"lane:x"}), [])
 
     def test_its_fix_waits_and_never_runs_beside_a_solo_one(self):
-        running = {1: nf.SOLO, 2: "default"}
+        running = {1: nf.SOLO, 2: "#2"}
         self.assertFalse(nf.fits(1, running, {1}, 1))  # B's agent runs: A waits
         self.assertTrue(nf.fits(1, {1: nf.SOLO}, {1}, 1))
-        self.assertFalse(nf.fits(2, {1: nf.SOLO, 2: "default"}, {2}, 3))  # a solo one runs
-        self.assertTrue(nf.fits(2, {1: "a", 2: "default"}, {2}, 2))
+        self.assertFalse(nf.fits(2, {1: nf.SOLO, 2: "#2"}, {2}, 3))  # a solo one runs
+        self.assertTrue(nf.fits(2, {1: "a", 2: "#2"}, {2}, 2))
 
     def test_back_from_ci_it_takes_its_slot_when_the_other_ends(self):
         n = fix_night(cap=1)
-        n.queue.running.update({1: nf.SOLO, 2: "default"})
+        n.queue.running.update({1: nf.SOLO, 2: "#2"})
         n.queue.parked = {1}
         done = threading.Event()
         t = threading.Thread(target=lambda: (n.queue.take_slot(1), done.set()))
@@ -1678,7 +1678,7 @@ class PersonDuringNight(unittest.TestCase):
         github = mock.Mock()
         github.json = mock.Mock(return_value=new)
         n = fix_night(cap=1, github=github)
-        n.queue.running[1] = "default"  # no free slot: only the new-issue check runs
+        n.queue.running[1] = "#1"  # no free slot: only the new-issue check runs
         n.queue.start_ready(
             {"started": "2026-12-06T22:00:00Z", "tickets": [1]}, False, {}, n.flow.ticket
         )
@@ -1781,11 +1781,11 @@ class NetworkDrops(GhClock):
     def test_a_network_error_that_outlasts_the_tries_stops_only_its_ticket(self):
         self.git_answers(*[{"code": 128, "stderr": NO_GIT_HOST}] * nf.GH_TRIES)
         n = fix_night(date="2026-12-07")
-        n.queue.running.update({7: "default", 8: "default"})
+        n.queue.running.update({7: "#7", 8: "#8"})
         n.flow.ticket = lambda i: nf.run("git", "fetch", "origin", "night/2026-12-07")
         n.queue.work(issue(7), n.flow.ticket)
         self.assertEqual(n.stops.reasons, [])  # the night goes on: #8 keeps running, more may start
-        self.assertEqual(n.queue.running, {8: "default"})
+        self.assertEqual(n.queue.running, {8: "#8"})
         r = n.tickets.data["7"]
         self.assertEqual((r["status"], r["kind"]), ("stopped", "github"))
         self.assertIn("git fetch origin night/2026-12-07 failed", r["reason"])
