@@ -48,7 +48,7 @@ def write_whole(path, text):
 
 
 def write_json(path, data):
-    """Write `data` as JSON all at once (write_whole)."""
+    """Write `data` as indented JSON, all or nothing like write_whole."""
     write_whole(path, json.dumps(data, indent=2))
 
 
@@ -99,7 +99,7 @@ class NightFolder:
 
     def started(self):
         """Whether it got its queue (a snapshot)."""
-        return (self.path / SNAPSHOT).exists()
+        return self.snapshot_path().exists()
 
     def finished(self):
         """Whether it wrote its end report."""
@@ -120,9 +120,8 @@ class NightFolder:
 
     def strict_snapshot(self):
         """The queue as the night started, for the night itself: None when snapshot.json is
-        missing or can't be read, which stops the night before any ticket. Kept though
-        write_snapshot() writes whole (#367): a night can still lose the file, or have one an
-        older night-flow cut off. The report reads read_snapshot(), which never fails."""
+        missing or can't be read (lost, or cut off by an older night-flow), which stops the
+        night before any ticket. The report reads read_snapshot() instead, which never fails."""
         with contextlib.suppress(OSError, ValueError):
             snap = json.loads(self.text(SNAPSHOT) or "null")
             return snap if isinstance(snap, dict) and "tickets" in snap else None
