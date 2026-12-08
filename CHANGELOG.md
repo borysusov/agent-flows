@@ -2,6 +2,11 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.10.16
+
+- `night-flow check` and `start` stop with one `STOP:` line for each gating check red on the default branch: a failed job of its latest CI run in a workflow that runs on night PRs, or another app's check run or a commit status named in `requiredChecks`. A cancelled run doesn't count. No ticket can merge while it's red, so the night would pay for each ticket and merge none (#381).
+- `requiredChecks` adds to the GitHub Actions checks instead of replacing them, also when set in the per-repo file: a red Actions check the list doesn't name still holds the merge. `check`'s suggested command lists only the required checks Actions doesn't run, and prep says what `null` means (#382).
+
 ## 0.10.15
 
 - Opening the night and the night's review fetch only night-flow's own `night-start-*` tags, not every tag: a tag the owner moved on GitHub (`v1`, `latest`) no longer fails the fetch with "would clobber existing tag" and crashes the night before any ticket (#387).
@@ -13,11 +18,6 @@ night-flow versions. Numbers in brackets are issues in this repo.
 ## 0.10.13
 
 - A ticket with no `lane:*` label is in a lane of its own, so unlabelled tickets run side by side up to `cap` instead of one at a time in one shared lane. The CI wait polls every 30 s, not 10 s: a third of the `gh` calls; a merge needs two green polls in a row, so it comes up to 40 s later. The queue's idle check and the usage-limit wait share that poll (#375).
-
-## 0.10.13
-
-- `night-flow check` and `start` stop with one `STOP:` line for each gating check red on the default branch: a failed job of its latest CI run in a workflow that runs on night PRs, or another app's check run or a commit status named in `requiredChecks`. A cancelled run doesn't count. No ticket can merge while it's red, so the night would pay for each ticket and merge none (#381).
-- `requiredChecks` adds to the GitHub Actions checks instead of replacing them, also when set in the per-repo file: a red Actions check the list doesn't name still holds the merge. `check`'s suggested command lists only the required checks Actions doesn't run, and prep says what `null` means (#382).
 
 ## 0.10.12
 
