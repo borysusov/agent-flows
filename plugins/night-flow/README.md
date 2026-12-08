@@ -65,7 +65,7 @@ Prep proposes these, and adds them once you agree. When a night ends (not after 
 | `lane:<name>` | Tickets in one lane run one after another. A ticket with no `lane:*` label is in a lane of its own |
 | `night-flow:solo` | Runs with nothing beside it: it starts as soon as the tickets in flight finish. For timing tests, a shared database, or a check CI can't run |
 | `night-flow:model-sonnet` | Sonnet for this ticket's test writer and implementer |
-| `night-flow:tests-off` | No separate test writer for this ticket. Prep sets it when every acceptance criterion is by hand |
+| `night-flow:tests-off` | No separate test writer for this ticket. Prep sets it when every acceptance criterion is by hand. A repo whose tests sit inside its code files (Rust's `#[cfg(test)]` modules) needs it on every ticket: night-flow tells a test file only by its path |
 
 ## Commands
 
@@ -108,7 +108,7 @@ The rest of the night goes on. A stopped ticket gets a comment (its reason, and 
 - the ticket review's findings survive one fix try;
 - the script can't read the test writer's commits with `git diff`, so it can't tell which lines to protect;
 - an agent changed or removed a line the test writer wrote. A test moved unchanged to another file is fine. Other lines, in the same test files too, the implementer may change (say the ticket tightens an existing check); the PR and the report list each existing test it changed;
-- a CI fix, review fix or night fix changed or deleted a test file (or a conftest, test tool config, fixture or mock) that was there before the ticket (for the night fix, the night) began, or touched `.github/workflows/`. Tests the ticket or night added it may fix, and new ones add;
+- a CI fix, review fix or night fix changed or deleted a test file (or a conftest, test tool config, fixture, mock, Go `testdata/` file or Jest snapshot) that was there before the ticket (for the night fix, the night) began, or touched `.github/workflows/`. Tests the ticket or night added it may fix, and new ones add;
 - the issue was edited after the night started (checked when the ticket starts, and again before its PR merges);
 - its branch has a commit night-flow didn't push (a person's), checked before each push and before the merge;
 - an agent run hit `maxBudgetUsd`;

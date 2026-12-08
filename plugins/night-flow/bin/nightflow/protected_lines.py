@@ -122,10 +122,12 @@ def merge_protected(*protected):
 
 
 # a file that holds tests or the support they share (a conftest, a test tool's config, a
-# fixture or mock folder), by its path: the one rule is_test() reads (#101, #321)
+# fixture, mock, golden-file or snapshot folder), by its path: the one rule is_test() reads
+# (#101, #321, #386)
 TEST_PATH = re.compile(
-    r"(^|/)(tests?|specs?|__tests__|e2e|cypress|fixtures|__fixtures__|__mocks__)/"
-    r"|[._-](test|spec)\.\w+$|(^|/)test_[^/]*$|(^|/)conftest\.py$"
+    r"(^|/)(tests?|specs?|__tests__|e2e|cypress|fixtures|__fixtures__|__mocks__"
+    r"|testdata|__snapshots__)/"
+    r"|[._-](test|spec)\.\w+$|(^|/)test_[^/]*$|(^|/)(conftest|tests)\.py$|\.snap$"
     r"|(^|/)(playwright|vitest|jest|cypress)\.config\.\w+$",
     re.I,
 )
