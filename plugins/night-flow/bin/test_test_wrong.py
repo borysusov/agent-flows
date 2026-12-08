@@ -263,7 +263,7 @@ class CiTestWrong(OneTicket):
                 "fix": [self.ci_complains],
             },
             ci=self.ci(RED, nf.ci_wait.Merged()),
-            maxFixTries=2,
+            maxFixTries=1,
         )
         record = n.tickets.data["1"]
         self.assertEqual(record["status"], "merged", record)
@@ -285,7 +285,7 @@ class CiTestWrong(OneTicket):
                 "fix": [self.ci_complains, lambda wt: again],
             },
             ci=self.ci(RED, RED),
-            maxFixTries=2,
+            maxFixTries=1,
         )
         record = n.tickets.data["1"]
         self.assertEqual((record["status"], record["kind"]), ("stopped", "test-wrong"))
@@ -303,7 +303,7 @@ class CiTestWrong(OneTicket):
         fake_agents(n, {"status": nf.TEST_WRONG, "message": COMPLAINT})
         (self.top / ".night-flow").mkdir()
         night = nf.Ticket("night", self.top, "review-fix/x", None)
-        reason, tests = n.flow.fix_ci(night, RED.failed, {FILE: [["x"]]}, "1/2")
+        reason, tests = n.flow.fix_ci(night, RED.failed, {FILE: [["x"]]}, nf.FixBudget(1, 2))
         self.assertEqual(reason.kind, "test-wrong")
         self.assertEqual(
             str(reason), f"CI red (e2e); the fix agent says a test is wrong: {COMPLAINT}"
