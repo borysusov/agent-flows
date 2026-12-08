@@ -79,19 +79,24 @@ class TestGuard(unittest.TestCase):
 
     def test_a_failed_diff_throws_and_does_not_turn_the_guard_off(self):
         # #368: an empty result would leave the file unguarded
-        real = nf.process._exec
+        real = nf.process.try_run
 
-        def exec_(cmd, *a, **kw):
+        def try_run(*cmd, **kw):
             if "-U0" in cmd:
                 return subprocess.CompletedProcess(cmd, 128, "", "fatal: bad object")
-            return real(cmd, *a, **kw)
+            return real(*cmd, **kw)
 
-        with mock.patch.object(nf.process, "_exec", exec_), self.assertRaises(RuntimeError):
+        failing = mock.patch.object(nf.process, "try_run", try_run)
+        with failing, self.assertRaisesRegex(RuntimeError, "-U0.*bad object"):
             nf.added_lines(self.wt, self.start)
 
     def test_a_last_added_lines_trailing_spaces_are_kept(self):
         commit(self.wt, {self.FILE: OLD_TEST + "\n" + NEW_TEST + "// end  \n"}, "test: more")
         self.assertEqual(nf.added_lines(self.wt, self.head), {self.FILE: [["// end  "]]})
+
+    def test_blank_only_added_blocks_guard_nothing(self):
+        commit(self.wt, {self.FILE: OLD_TEST + "\n\n" + NEW_TEST + "\n  \n"}, "test: blank")
+        self.assertEqual(nf.added_lines(self.wt, self.head), {})
 
     def test_an_older_test_tightened_in_the_same_file_carries_on_and_is_listed(self):
         tightened = OLD_TEST.replace("500", "200")
