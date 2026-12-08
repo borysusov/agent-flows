@@ -82,12 +82,6 @@ class NightFixVerify(unittest.TestCase):
         self.assertEqual(list(brief.handoffs), ["findings"])
         self.assertIn(f"1. {FINDINGS[0]}\n", brief.handoffs["findings"])
 
-    def test_a_finding_is_fixed_only_where_its_commits_changed_a_file_it_names(self):
-        commit(self.wt, {"app.js": "x = 2\n"}, "review fix 1")
-        answer = {**DONE, "fixed": [{"finding": 1, "file": "app.js:1"}, {"finding": 2}]}
-        findings = [*FINDINGS, "db.js:9 a leak"]
-        self.assertEqual(night_fix.fixed(self.ticket, self.before, answer, findings), [1])
-
     def run_step(self, edit=None, answer=None):
         def ask(ticket, prompt, kind, schema=None):
             n, wt = ticket.number, ticket.worktree

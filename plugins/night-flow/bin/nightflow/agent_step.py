@@ -60,8 +60,14 @@ def run_step(ask, step, ticket, *, tests=None, facts=None, known=""):
     prompt = write_brief(step.brief(ticket, **(facts or {})), ticket, known)
     answer = ask(ticket, prompt, step.STEP.run, schema=step.STEP.schema)
     step.STEP.tidy(ticket)
-    problem = common_checks(step.STEP, answer, broken(wt, before, tests or {}))
-    return Outcome(answer, problem or step.verify(ticket, before, answer))
+    return Outcome(answer, checked(step, ticket, before, answer, tests))
+
+
+def checked(step, ticket, before, answer, tests):
+    """The problem `step`'s work on `ticket` shows since `before`: the checks every step shares,
+    then its own verify. A problem (a Reason), or None."""
+    changed = broken(ticket.worktree, before, tests or {})
+    return common_checks(step.STEP, answer, changed) or step.verify(ticket, before, answer)
 
 
 def start_of(wt):
@@ -131,6 +137,24 @@ def uncommitted(ticket, name):
         return Reason(
             StopKind.NO_CHANGE, f"the {name} left changes it didn't commit: {cut(left, 200)}"
         )
+    return None
+
+
+def committed_fix(ticket, before, step):
+    """The verify a fix step that must commit shares (the CI fix, the night fix): done means
+    its agent committed a fix, which changes no existing test and no CI workflow. A problem (a
+    Reason, of `step`'s stops_as when it made no commits), or None."""
+    problem = changed_tests(ticket, before, step.name)
+    if problem or made_commits(ticket, before):
+        return problem
+    return Reason(step.stops_as, f"the {step.name} said done but made no commits")
+
+
+def read_only(ticket, before, step):
+    """The verify a review step shares (the ticket review, the night review): it only reads the
+    code, so a commit since `before` is a problem of `step`'s stops_as. Else None."""
+    if head(ticket.worktree) != before:
+        return Reason(step.stops_as, f"the {step.name} committed; it may only read the code")
     return None
 
 
