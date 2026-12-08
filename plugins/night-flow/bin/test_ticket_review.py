@@ -118,6 +118,20 @@ class LocatedFindings(unittest.TestCase):
 
 class Skill(unittest.TestCase):
     SKILL = Path(__file__).parent.parent / "skills" / "ticket-review" / "SKILL.md"
+    SMELLS = (
+        "Mysterious Name",
+        "Duplicated Code",
+        "Feature Envy",
+        "Data Clumps",
+        "Primitive Obsession",
+        "Repeated Switches",
+        "Shotgun Surgery",
+        "Divergent Change",
+        "Speculative Generality",
+        "Message Chains",
+        "Middle Man",
+        "Refused Bequest",
+    )
 
     def test_it_leaves_an_empty_diff_to_the_script(self):
         # #322: the build's verify stops a change with no file (no-change) before the review
@@ -128,6 +142,23 @@ class Skill(unittest.TestCase):
     def test_it_says_a_finding_with_no_real_line_still_counts(self):
         # #320: it only stays out of the fix's input
         self.assertIn("stays out of the fix but still stops the ticket", self.SKILL.read_text())
+
+    def test_its_standards_axis_carries_code_review_s_smell_list_with_credit(self):
+        # #374: copied in, since a night run can't use code-review itself
+        text = self.SKILL.read_text()
+        for smell in self.SMELLS:
+            self.assertIn(f"**{smell}**", text)
+        self.assertIn("Matt Pocock's `code-review` skill", text)
+        self.assertIn("documented rules win", text)
+
+    def test_it_keeps_none_of_code_review_s_questions_fetches_or_subagents(self):
+        text = self.SKILL.read_text().lower()
+        for interactive in ("ask the user", "gh issue", "subagent", "sub-agent", "setup-matt"):
+            self.assertNotIn(interactive, text)
+
+    def test_a_smell_is_a_finding_only_when_it_is_plain_in_this_change(self):
+        # findings stop the ticket, so a judgement call goes in `message` only
+        self.assertIn("a possible smell goes in `message`", self.SKILL.read_text())
 
 
 class PartialClaim(unittest.TestCase):

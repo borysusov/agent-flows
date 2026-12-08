@@ -2,6 +2,12 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.10.8
+
+Skill text only.
+
+- The `ticket` skill makes the acceptance tests pass red → green, with Matt Pocock's `mattpocock-skills:tdd` skill when the repo's own settings load it (the acceptance tests are its agreed seams) and the short loop in the skill when they don't. The `ticket-review` skill's standards axis carries Fowler's smell list from Pocock's `code-review` skill: a smell alone is never a finding: it goes in the review's message as a possible smell (#374).
+
 ## 0.10.7
 
 - `night-flow config` also names the other lockfiles at the repo's root, each with its install, not only the first one `setup` comes from: a root with `package-lock.json` and `pyproject.toml` shows both, so prep proposes one chained `setup`. Only the first of each kind (Node, Python) counts: `uv.lock` and its `pyproject.toml` are one project (#360).
