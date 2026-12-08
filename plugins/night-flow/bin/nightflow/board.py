@@ -3,8 +3,8 @@
 import collections
 import shutil
 
+from . import process
 from .core import HEARTBEAT, VIEW_EVERY
-from .process import clock
 from .settings import settings_short
 from .view import board_rows
 
@@ -25,15 +25,15 @@ class Board:
     def heartbeat(self, done):
         """What each ticket is doing, until `done` is set; then the old screen back."""
         live = self.view.live
-        last = clock()
+        last = process.clock()
         while not done.wait(VIEW_EVERY if live else HEARTBEAT):
             with self.parts.lock:
                 agents = list(self.parts.runner.launch.agents.values())
             lines = self.view.lines(agents)
             if live:
                 self.view.draw(self.screen())
-            if not live or clock() - last >= HEARTBEAT:
-                last = clock()
+            if not live or process.clock() - last >= HEARTBEAT:
+                last = process.clock()
                 for line in lines:
                     self.say.log(line, terminal=not live)
         self.view.close()
@@ -54,5 +54,9 @@ class Board:
         few log lines above stay in sight."""
         size = shutil.get_terminal_size()
         return board_rows(
-            self.board(), clock(), self.view.style, size.columns - 1, max(size.lines * 2 // 3, 5)
+            self.board(),
+            process.clock(),
+            self.view.style,
+            size.columns - 1,
+            max(size.lines * 2 // 3, 5),
         )

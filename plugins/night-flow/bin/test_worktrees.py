@@ -37,7 +37,7 @@ class WorktreeFiles(unittest.TestCase):
 
     def night(self, **cfg):
         n = fix_night(**cfg)
-        top = mock.patch.object(nf.flow, "repo_top", lambda: self.top)
+        top = mock.patch.object(nf.worktrees, "repo_top", lambda: self.top)
         top.start()
         self.addCleanup(top.stop)
         return n

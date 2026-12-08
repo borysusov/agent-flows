@@ -43,9 +43,9 @@ class AgentRun(unittest.TestCase):
 
         self.signed_in = True
         for p in (
-            mock.patch.object(nf.agent_run, "now", lambda: self.clock[0]),
+            mock.patch.object(nf.process, "now", lambda: self.clock[0]),
             mock.patch.object(nf.process, "now", lambda: self.clock[0]),  # too_late()
-            mock.patch.object(nf.agent_run, "pause", pause),
+            mock.patch.object(nf.process, "pause", pause),
             mock.patch.object(nf.agent_run, "claude_signed_in", lambda *a: self.signed_in),
         ):
             p.start()

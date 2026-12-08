@@ -5,11 +5,11 @@ import datetime
 import os
 import re
 
-from . import ci_wait, steps
+from . import ci_wait, process, steps, worktrees
 from .agent_step import Ticket
 from .core import NO_CI_WAIT, handoff
 from .issues import all_by_hand, merged_comment, signed
-from .process import Clock, ran_over, run, run_command
+from .process import Clock, ran_over
 from .protected_lines import added_lines, changed_files, merge_protected
 from .report import findings_md, fix_body, numbered, proved
 from .settings import setup_text, ticket_cfg, ticket_setup, unknown_labels
@@ -19,12 +19,10 @@ from .text import cut, names, who
 from .tickets import BY_YOU
 from .view import TAGS
 from .worktrees import (
-    close_worktree,
     copy_env_files,
     exclude_night_folder,
     head,
     open_worktree,
-    repo_top,
 )
 
 __all__ = ["FixBudget", "Flow", "FlowParts"]
@@ -163,7 +161,7 @@ class Flow:
         self.tickets.start(n, title=issue["title"], branch=ticket.branch, setup=setup)
         self.view.doing("setting up its worktree")
         self.github.gh("issue", "edit", str(n), "--add-assignee", "@me")
-        run("git", "fetch", "origin", self.of.base)
+        process.run("git", "fetch", "origin", self.of.base)
         base = f"origin/{self.of.base}"
         open_worktree(ticket.worktree, self.folder.worktrees, "-B", ticket.branch, base)
         unknown = unknown_labels(issue["labels"])
@@ -179,12 +177,12 @@ class Flow:
     def run_setup(self, wt):
         """Copy the git-ignored .env* files into a new worktree and run the config's `setup`
         there; return why it failed, or None. One that runs over stops this ticket only."""
-        copy_env_files(repo_top(), wt)
+        copy_env_files(worktrees.repo_top(), wt)
         if not self.of.cfg["setup"]:
             return None
         self.view.doing("running setup")
         setup = self.of.cfg["setup"]
-        code, output = run_command(
+        code, output = process.run_command(
             setup, wt, self.runner.env(wt, setup=True), stopping=self.stops.stopping
         )
         if code is None:  # it may hang on this ticket only: the night goes on (#223)
@@ -287,7 +285,7 @@ class Flow:
         """One ticket review of this ticket's diff; return its findings. With
         handoff("review-findings") in the worktree, it checks only whether those still stand."""
         wt = ticket.worktree
-        diff = run("git", "diff", f"origin/{self.of.base}...HEAD", cwd=wt)
+        diff = process.run("git", "diff", f"origin/{self.of.base}...HEAD", cwd=wt)
         (wt / handoff("diff")).write_text(diff + "\n")
         stale, found = wt / handoff("stale-docs"), stale_docs(wt, diff)
         if found:
@@ -482,12 +480,12 @@ class Flow:
             except RuntimeError as e:  # a failed review must not lose the night's report
                 self.say.log(f"review failed: {e}", kind="review-run")
             finally:
-                close_worktree(wt, self.folder.worktrees)
+                worktrees.close_worktree(wt, self.folder.worktrees)
                 self.runner.close_tmp("night")
 
     def open_night_worktree(self):
         """The night review's worktree: the night branch, detached. Return it."""
-        run("git", "fetch", "origin", "--tags", self.of.base)
+        process.run("git", "fetch", "origin", "--tags", self.of.base)
         exclude_night_folder()  # `review` on a clone where `start` never ran
         wt = self.folder.worktree("review")
         open_worktree(wt, self.folder.worktrees, "--detach", f"origin/{self.of.base}")
@@ -537,7 +535,7 @@ class Flow:
         stopped, or None once its PR merged."""
         branch = f"review-fix/{self.of.date}-{datetime.datetime.now():%H%M%S}"
         # the night review's tidy already undid what its test run rewrote
-        run("git", "switch", "-C", branch, cwd=wt)
+        process.run("git", "switch", "-C", branch, cwd=wt)
         tests = merge_protected(*(v.get("protected") for k, v in self.tickets.items()))
         before = head(wt)
         self.say.events.fixing(len(findings), branch)

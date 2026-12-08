@@ -1,4 +1,4 @@
-"""What the night-flow tests share: the package, patch_all, a night's parts and fake issues, a real git repo, a fake night folder, a fake GitHub, a fake clock and a fake launch."""
+"""What the night-flow tests share: the package, a night's parts and fake issues, a real git repo, a fake night folder, a fake GitHub, a fake clock and a fake launch."""
 
 import collections
 import importlib.machinery
@@ -26,38 +26,6 @@ def load(name, path):
 
 sys.path.insert(0, str(HERE))
 import nightflow as nf  # noqa: E402
-
-MODULES = [nf] + [m for k, m in sorted(sys.modules.items()) if k.startswith("nightflow.")]
-
-
-class patch_all:
-    """mock.patch.object for a name in every nightflow module that holds it: each module that
-    imported the name has its own reference, so the script's one global is now several. Raises
-    if no module has it."""
-
-    def __init__(self, name, new=mock.DEFAULT, **kwargs):
-        original = getattr(nf, name)
-        self.holders = [m for m in MODULES if m.__dict__.get(name, self) is original]
-        self.name, self.new, self.kwargs, self.patchers = name, new, kwargs, []
-
-    def start(self):
-        first = mock.patch.object(self.holders[0], self.name, self.new, **self.kwargs)
-        value = first.start()
-        rest = [mock.patch.object(m, self.name, value) for m in self.holders[1:]]
-        for p in rest:
-            p.start()
-        self.patchers = [first, *rest]
-        return value
-
-    def stop(self):
-        for p in reversed(self.patchers):
-            p.stop()
-
-    def __enter__(self):
-        return self.start()
-
-    def __exit__(self, *exc):
-        self.stop()
 
 
 def night_of(

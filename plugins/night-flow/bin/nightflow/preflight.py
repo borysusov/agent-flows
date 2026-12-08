@@ -8,16 +8,16 @@ import re
 import shutil
 import sys
 
+from . import process
 from .core import QUEUE_LIMIT, STOP_LABEL, TONIGHT
 from .github import ci_workflows
-from .process import run, try_run
 from .settings import ignored_files
 
 MIN_GH = (2, 94, 0)  # the issue fields blockedBy, parent, subIssuesSummary in --json came in 2.94.0
 PASSED = ("success", "skipped", "neutral")  # a check's conclusion that is no failure
 
 
-def claude_signed_in(run_cmd=run):
+def claude_signed_in(run_cmd=process.run):
     """Whether `claude auth status` says claude -p is signed in."""
     try:
         return bool(json.loads(run_cmd("claude", "auth", "status")).get("loggedIn"))
@@ -303,7 +303,7 @@ def short_command_problem(home, shell=None):
     if not (home / ".local" / "bin" / "night-flow").exists():
         return "the short command `night-flow` isn't installed: run `night-flow setup`"
     shell = shell or os.environ.get("SHELL") or "/bin/sh"
-    found = try_run(
+    found = process.try_run(
         "env", "-i", f"HOME={home}", "TERM=dumb", shell, "-lic", "command -v night-flow"
     )
     if found.returncode:
@@ -431,7 +431,7 @@ def run_preflight(of, github, run_cmd=None):
     stops = stop_lines(repo, base, f"night-start-{day}", default, github, run_cmd)
     if GH_SIGNED_OUT in stops:  # every check below asks GitHub
         return Preflight(stops, [], 0, [], [])
-    try_run("git", "fetch", "origin")  # the default branch and the earlier night branches
+    process.try_run("git", "fetch", "origin")  # the default branch and the earlier night branches
     workflows, ci_names, why = night_pr_ci(ci_workflows(repo, github), base, default, run_cmd)
     stop = no_ci_stop(workflows, cfg, why)
     stops += [stop] if stop else []

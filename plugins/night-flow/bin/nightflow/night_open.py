@@ -4,13 +4,13 @@ import datetime
 import sys
 from pathlib import Path
 
+from . import process, worktrees
 from .core import QUEUE_FIELDS, QUEUE_LIMIT, TONIGHT
 from .github import protection_checks
 from .issues import body_hash
 from .preflight import LAPTOP, PreflightOf, known_failures, run_preflight
-from .process import run
 from .queue import lane
-from .worktrees import exclude_night_folder, repo_top
+from .worktrees import exclude_night_folder
 
 
 class NightOpen:
@@ -27,9 +27,9 @@ class NightOpen:
         what might hurt it, and go on (#112)."""
         of = self.of
         checked = PreflightOf(
-            of.repo, of.date, of.default, of.cfg, of.methods, repo_top(), Path.home()
+            of.repo, of.date, of.default, of.cfg, of.methods, worktrees.repo_top(), Path.home()
         )
-        found = run_preflight(checked, self.github, run)
+        found = run_preflight(checked, self.github, process.run)
         for line in found.warnings:
             self.say.warn(f"WARNING: {line}", kind=None if line == LAPTOP else "config")
         if found.stops:
@@ -56,12 +56,12 @@ class NightOpen:
         """The night branch, made from the default branch unless an earlier start made it, and
         the queue as the night started, read once per night. Return it (also `snap`)."""
         base, date = self.of.base, self.of.date
-        run("git", "fetch", "origin", "--tags")
-        if run("git", "ls-remote", "--heads", "origin", base):
+        process.run("git", "fetch", "origin", "--tags")
+        if process.run("git", "ls-remote", "--heads", "origin", base):
             self.say.log(f"reusing {base}", not self.view.live)
         else:
-            sha = run("git", "rev-parse", f"origin/{self.of.default}")
-            run(
+            sha = process.run("git", "rev-parse", f"origin/{self.of.default}")
+            process.run(
                 "git",
                 "push",
                 "origin",
@@ -71,7 +71,7 @@ class NightOpen:
             self.say.log(
                 f"created {base} and tag night-start-{date} at {sha[:7]}", not self.view.live
             )
-        run("git", "fetch", "origin", "--tags")
+        process.run("git", "fetch", "origin", "--tags")
         exclude_night_folder()
         if not self.folder.started():
             self.folder.write_snapshot(self.queue_snapshot())

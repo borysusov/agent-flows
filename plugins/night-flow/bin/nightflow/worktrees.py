@@ -5,8 +5,8 @@ import shutil
 import sys
 from pathlib import Path
 
+from . import process
 from .core import VENV
-from .process import run, try_run
 
 NO_BYTECODE = {"PYTHONDONTWRITEBYTECODE": "1"}  # no __pycache__ an agent could commit
 
@@ -45,7 +45,7 @@ def copy_env_files(top, wt):
     """Copy every git-ignored .env* file in the checkout `top` into the worktree `wt`, where
     the tests may need them (#263). A file git doesn't ignore isn't copied: it could be
     committed."""
-    found = run(
+    found = process.run(
         *("git", "ls-files", "-z", "--others", "--ignored", "--exclude-standard"),
         *("--", ":(glob)**/.env*"),
         cwd=top,
@@ -60,7 +60,7 @@ def copy_env_files(top, wt):
 def exclude_night_folder():
     """Keep the night's service folder (.night-flow/ in each worktree) out of git, through the
     repo's info/exclude, on every path that makes a worktree for an agent."""
-    exclude = Path(run("git", "rev-parse", "--git-path", "info/exclude"))
+    exclude = Path(process.run("git", "rev-parse", "--git-path", "info/exclude"))
     exclude.parent.mkdir(parents=True, exist_ok=True)
     have = exclude.read_text() if exclude.exists() else ""
     # a Python worktree's venv and bytecode, too (#116)
@@ -82,7 +82,7 @@ def close_worktree(wt, root):
     path, such as the checkout itself passed by mistake, is left as it is, by git too."""
     if not in_night(wt, root):
         return
-    try_run("git", "worktree", "remove", "--force", str(wt))
+    process.try_run("git", "worktree", "remove", "--force", str(wt))
     shutil.rmtree(wt, ignore_errors=True)
 
 
@@ -92,20 +92,20 @@ def open_worktree(wt, root, *add):
     if not in_night(wt, root):
         raise RuntimeError(f"a night's worktree must be inside {root}, not at {wt}")
     close_worktree(wt, root)
-    run("git", "worktree", "prune")
-    run("git", "worktree", "add", *add[:-1], str(wt), add[-1])
+    process.run("git", "worktree", "prune")
+    process.run("git", "worktree", "add", *add[:-1], str(wt), add[-1])
 
 
 def repo_top():
     """The root folder of the repo the command runs in."""
-    return Path(run("git", "rev-parse", "--show-toplevel"))
+    return Path(process.run("git", "rev-parse", "--show-toplevel"))
 
 
 def need_repo(cmd):
     """Outside a git repo, one line and exit 1, not a traceback."""
-    if try_run("git", "rev-parse", "--show-toplevel").returncode:
+    if process.try_run("git", "rev-parse", "--show-toplevel").returncode:
         sys.exit(f"Run night-flow {cmd} from the root of the repo you want to build")
 
 
 def head(wt):
-    return run("git", "rev-parse", "HEAD", cwd=wt)
+    return process.run("git", "rev-parse", "HEAD", cwd=wt)

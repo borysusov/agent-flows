@@ -24,7 +24,6 @@ from fakes import (
     nf,
     night_of,
     night_state,
-    patch_all,
 )
 
 HERE = Path(__file__).resolve().parent
@@ -95,11 +94,15 @@ class PreFlight(unittest.TestCase):
         n.say.warn = lambda line, *a, **k: n.warned.append(line)
         n.opener.open = mock.Mock()
         for p in (
-            patch_all("run", run),
-            patch_all("try_run", lambda *c, **k: subprocess.CompletedProcess(c, 0, "", "")),
-            patch_all("awake_problem", lambda *a: None),
-            patch_all("short_command_problem", lambda *a: None),  # #206 tests it
-            patch_all("repo_top", lambda: top),
+            mock.patch.object(nf.process, "run", run),
+            mock.patch.object(
+                nf.process, "try_run", lambda *c, **k: subprocess.CompletedProcess(c, 0, "", "")
+            ),
+            mock.patch.object(nf.preflight, "awake_problem", lambda *a: None),
+            mock.patch.object(
+                nf.preflight, "short_command_problem", lambda *a: None
+            ),  # #206 tests it
+            mock.patch.object(nf.worktrees, "repo_top", lambda: top),
         ):
             p.start()
             self.addCleanup(p.stop)
@@ -231,8 +234,11 @@ class PreFlight(unittest.TestCase):
         n = self.night()
         with (
             mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "x"}),
-            patch_all("awake_problem", lambda *a: "nothing keeps this machine awake tonight"),
-            patch_all(
+            mock.patch.object(
+                nf.preflight, "awake_problem", lambda *a: "nothing keeps this machine awake tonight"
+            ),
+            mock.patch.object(
+                nf.preflight,
                 "workflow_texts",
                 lambda ref, show: [("ci.yml", "on: pull_request\n")],
             ),
@@ -300,7 +306,7 @@ class PreFlight(unittest.TestCase):
         files = [("main.yml", self.MAIN_ONLY), ("push.yml", "on: push\n")]
         logged = []
         n.say.log = lambda msg, *a, **k: logged.append(msg)
-        with patch_all("workflow_texts", lambda ref, show: files):
+        with mock.patch.object(nf.preflight, "workflow_texts", lambda ref, show: files):
             n.opener.preflight()
         self.assertFalse([x for x in n.warned if "no CI" in x], n.warned)
         self.assertIn("CI: push.yml", logged)
@@ -332,11 +338,15 @@ class PreFlight(unittest.TestCase):
             github = FakeGitHub(answers(blocked))
             out = io.StringIO()
             with (
-                patch_all("run", signed_in),
-                patch_all("try_run", lambda *c, **k: subprocess.CompletedProcess(c, 0, "", "")),
-                patch_all("repo_top", lambda: Path(tempfile.mkdtemp())),
-                patch_all("load_config", lambda *a, **k: (dict(nf.DEFAULTS), {})),
-                patch_all("awake_problem", lambda *a: None),
+                mock.patch.object(nf.process, "run", signed_in),
+                mock.patch.object(
+                    nf.process, "try_run", lambda *c, **k: subprocess.CompletedProcess(c, 0, "", "")
+                ),
+                mock.patch.object(nf.worktrees, "repo_top", lambda: Path(tempfile.mkdtemp())),
+                mock.patch.object(
+                    nf.settings, "load_config", lambda *a, **k: (dict(nf.DEFAULTS), {})
+                ),
+                mock.patch.object(nf.preflight, "awake_problem", lambda *a: None),
                 contextlib.redirect_stdout(out),
             ):
                 self.assertEqual(nf.command(["night-flow", "check"], github), code)
@@ -369,10 +379,12 @@ class PreFlight(unittest.TestCase):
         )
         out = io.StringIO()
         with (
-            patch_all("run", signed_in),
-            patch_all("try_run", lambda *c, **k: subprocess.CompletedProcess(c, 0, "", "")),
-            patch_all("repo_top", lambda: top),
-            patch_all("awake_problem", lambda *a: None),
+            mock.patch.object(nf.process, "run", signed_in),
+            mock.patch.object(
+                nf.process, "try_run", lambda *c, **k: subprocess.CompletedProcess(c, 0, "", "")
+            ),
+            mock.patch.object(nf.worktrees, "repo_top", lambda: top),
+            mock.patch.object(nf.preflight, "awake_problem", lambda *a: None),
             mock.patch.object(nf.Path, "home", lambda: home),
             contextlib.redirect_stdout(out),
         ):
@@ -400,12 +412,16 @@ class PreFlight(unittest.TestCase):
         """`night-flow check`'s STOP and WARNING lines."""
         out = io.StringIO()
         with (
-            patch_all("run", signed_in),
-            patch_all("try_run", lambda *c, **k: subprocess.CompletedProcess(c, 0, "", "")),
-            patch_all("repo_top", lambda: top),
-            patch_all("load_config", lambda *a, **k: (cfg, {})),
-            patch_all("awake_problem", lambda *a: None),
-            patch_all("short_command_problem", lambda *a: None),  # as start_lines
+            mock.patch.object(nf.process, "run", signed_in),
+            mock.patch.object(
+                nf.process, "try_run", lambda *c, **k: subprocess.CompletedProcess(c, 0, "", "")
+            ),
+            mock.patch.object(nf.worktrees, "repo_top", lambda: top),
+            mock.patch.object(nf.settings, "load_config", lambda *a, **k: (cfg, {})),
+            mock.patch.object(nf.preflight, "awake_problem", lambda *a: None),
+            mock.patch.object(
+                nf.preflight, "short_command_problem", lambda *a: None
+            ),  # as start_lines
             mock.patch.object(nf.Path, "home", lambda: home),
             contextlib.redirect_stdout(out),
         ):
@@ -423,7 +439,7 @@ class PreFlight(unittest.TestCase):
         )
         n.opener.protection = mock.Mock(side_effect=AssertionError("went on"))
         with (
-            patch_all("repo_top", lambda: top),
+            mock.patch.object(nf.worktrees, "repo_top", lambda: top),
             mock.patch.object(nf.Path, "home", lambda: home),
         ):
             try:
@@ -466,8 +482,10 @@ class PreFlight(unittest.TestCase):
                 ran = []
                 (top / "package.json").write_text('{"scripts": {"test": "jest"}}')
                 with (
-                    patch_all("workflow_texts", lambda ref, show, f=files: f),
-                    patch_all("run_command", lambda *a, r=ran, **k: r.append(a) or (0, "")),
+                    mock.patch.object(nf.preflight, "workflow_texts", lambda ref, show, f=files: f),
+                    mock.patch.object(
+                        nf.process, "run_command", lambda *a, r=ran, **k: r.append(a) or (0, "")
+                    ),
                 ):
                     checked = self.check_lines(top, home, github, cfg)
                     started, went_on = self.start_lines(top, home, github, cfg)
@@ -525,11 +543,11 @@ class PreFlight(unittest.TestCase):
 
         out = io.StringIO()
         with (
-            patch_all("run", run),
-            patch_all("try_run", try_run),
-            patch_all("repo_top", lambda: top),
-            patch_all("load_config", lambda *a, **k: (dict(nf.DEFAULTS), {})),
-            patch_all("awake_problem", lambda *a: None),
+            mock.patch.object(nf.process, "run", run),
+            mock.patch.object(nf.process, "try_run", try_run),
+            mock.patch.object(nf.worktrees, "repo_top", lambda: top),
+            mock.patch.object(nf.settings, "load_config", lambda *a, **k: (dict(nf.DEFAULTS), {})),
+            mock.patch.object(nf.preflight, "awake_problem", lambda *a: None),
             mock.patch.object(nf.Path, "home", lambda: home),
             mock.patch.dict(os.environ, env or {}),
             contextlib.redirect_stdout(out),
@@ -563,18 +581,18 @@ class PreFlight(unittest.TestCase):
             ("deploy.yml", "on:\n  push:\n    branches: [main]\n"),
             ("pr.yml", "on: pull_request\n"),
         ]
-        with patch_all("workflow_texts", lambda ref, show: files):
+        with mock.patch.object(nf.preflight, "workflow_texts", lambda ref, show: files):
             _, lines, _ = self.machine()
         self.assertIn("CI: ci.yml, pr.yml", lines)
         self.assertFalse([x for x in lines if "no CI" in x], lines)
-        with patch_all("workflow_texts", lambda ref, show: files[1:2]):
+        with mock.patch.object(nf.preflight, "workflow_texts", lambda ref, show: files[1:2]):
             _, lines, _ = self.machine()
         self.assertFalse([x for x in lines if x.startswith("CI: ")], lines)
         self.assertTrue([x for x in lines if x.startswith("STOP: no CI on night PRs")], lines)
 
     def ci_stop(self, files):
         """`night-flow check`'s one STOP line about CI on a repo with the workflow `files`."""
-        with patch_all("workflow_texts", lambda ref, show: files):
+        with mock.patch.object(nf.preflight, "workflow_texts", lambda ref, show: files):
             _, lines, _ = self.machine()
         (stop,) = [x for x in lines if x.startswith("STOP: ") and "CI" in x]
         return stop
@@ -698,7 +716,7 @@ class NightBranch(unittest.TestCase):
         def real_git(*cmd, **k):
             return real(*cmd, **k) if cmd[0] == "git" else signed_in(*cmd, **k)
 
-        with patch_all("run", real_git):
+        with mock.patch.object(nf.process, "run", real_git):
             n.opener.preflight()
         self.assertEqual(
             n.warned,

@@ -11,6 +11,7 @@ import subprocess
 import threading
 import time
 
+from . import process
 from .agent_processes import RUN_MARK, stop_agent, stop_marked
 from .agent_step import give_follow_ups, keep_follow_ups, run_step
 from .core import (
@@ -24,7 +25,7 @@ from .core import (
     USAGE_WAITS,
 )
 from .preflight import claude_signed_in
-from .process import clock, now, pause, too_late
+from .process import too_late
 from .stops import NightStop, Reason, Stopped, TicketStop
 from .text import cut, step_name, who
 from .worktrees import setup_env, worktree_env
@@ -193,7 +194,7 @@ class AgentRunner:
                 failed = True
                 continue
             waits += 1
-            self.wait_for_usage(label, usage_reset(data, now()))
+            self.wait_for_usage(label, usage_reset(data, process.now()))
         raise NightStop(
             Reason("usage", f"usage limit: {label} still refused after {USAGE_WAITS} waits")
         )
@@ -248,7 +249,7 @@ class AgentRunner:
                 f"#{n} {kind} run failed, running it again in {AGENT_RETRY}s: {cut(error, 200)}",
                 kind="agent-error",
             )
-            pause(AGENT_RETRY)
+            process.pause(AGENT_RETRY)
             return
         if not claude_signed_in():
             raise NightStop(
@@ -276,15 +277,15 @@ class AgentRunner:
             kind="usage",
         )
         with self.view.waiting(f"usage limit, retrying at {at:%H:%M}"):
-            while now() < at + USAGE_MARGIN:
+            while process.now() < at + USAGE_MARGIN:
                 if self.of.stopping():
                     raise Stopped
-                pause(min(POLL, (at + USAGE_MARGIN - now()).total_seconds()))
+                process.pause(min(POLL, (at + USAGE_MARGIN - process.now()).total_seconds()))
 
     def paused(self):
         """A usage limit hasn't reset yet."""
         with self.of.lock:
-            return self.paused_until is not None and now() < self.paused_until
+            return self.paused_until is not None and process.now() < self.paused_until
 
     def env(self, wt, setup=False):
         """What a command or agent run in the worktree `wt` runs with (see agent_env())."""
@@ -372,7 +373,7 @@ class ClaudeLaunch:
             p = subprocess.Popen(  # noqa: S603
                 cmd.argv, cwd=wt, stdout=fo, stderr=fe, text=True, start_new_session=True, env=env
             )
-            self.agents[p.pid] = Agent(n, kind, clock(), p)
+            self.agents[p.pid] = Agent(n, kind, process.clock(), p)
         # Ctrl+C here (the review runs on the main thread) leaves it in self.agents, so
         # stopped_by_you stops it
         p.wait()

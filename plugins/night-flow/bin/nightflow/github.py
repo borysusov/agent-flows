@@ -5,8 +5,9 @@ import datetime
 import json
 import re
 
+from . import process
 from .core import LIMIT_WAITS, MERGE_METHODS, RATE_LIMITED, SECONDARY_WAIT
-from .process import failed, now, pause, retrying, try_run
+from .process import failed, retrying
 from .stops import NightStop, Reason
 
 
@@ -31,7 +32,7 @@ class GitHub:
         what = " ".join(map(str, ("gh", *args[:2])))
 
         def attempt():
-            return try_run("gh", *args)
+            return process.try_run("gh", *args)
 
         while True:
             r = retrying(attempt, what, self.log) if retry else attempt()
@@ -46,15 +47,15 @@ class GitHub:
     def _wait_out(self, err):
         """Wait until the rate limit named in `err` resets, or stop the night if that's too late."""
         at = github_reset(err)
-        seconds = SECONDARY_WAIT if at is None else max((at - now()).total_seconds(), 0) + 5
-        until = now() + datetime.timedelta(seconds=seconds)
+        seconds = SECONDARY_WAIT if at is None else max((at - process.now()).total_seconds(), 0) + 5
+        until = process.now() + datetime.timedelta(seconds=seconds)
         late = self.too_late(until)
         if late:
             raise NightStop(Reason("github", f"GitHub rate limit, resets at {until:%H:%M}{late}"))
         wait = f"GitHub rate limit, retrying at {until:%H:%M}"
         self.log(wait)
         with self.waiting(wait):
-            pause(seconds)
+            process.pause(seconds)
 
     def json(self, *args):
         return json.loads(self.gh(*args) or "null")
@@ -125,7 +126,7 @@ def github_reset(err):
     """When the rate limit named in a gh error resets (local time), or None for a secondary
     limit, which has none. `gh api rate_limit` does not count against the limit."""
     try:
-        res = json.loads(try_run("gh", "api", "rate_limit").stdout)["resources"]
+        res = json.loads(process.try_run("gh", "api", "rate_limit").stdout)["resources"]
     except (ValueError, KeyError, TypeError):
         return None
     spent = {k: v["reset"] for k, v in res.items() if v.get("remaining") == 0}

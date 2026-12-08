@@ -7,13 +7,11 @@ import shutil
 import sys
 from pathlib import Path
 
-from .agent_processes import alive
+from . import agent_processes, process, worktrees
 from .core import NIGHT
 from .night_folder import KEPT, MORNING, NightFolder
-from .process import try_run
 from .settings import repo_dir
 from .tickets import Tickets
-from .worktrees import close_worktree
 
 
 def repo_name(github):
@@ -38,13 +36,13 @@ def night_order(name):
 
 def new_night_id(root, day):
     """A fresh night's id: the date, or the date and the next free number that day."""
-    taken = {n for n in nights(root) if n.startswith(day.isoformat())}
+    taken = {n for n in night_names(root) if n.startswith(day.isoformat())}
     if day.isoformat() not in taken:
         return day.isoformat()
     return f"{day.isoformat()}-{max(night_order(n)[1] for n in taken) + 1}"
 
 
-def nights(root):
+def night_names(root):
     """The nights in a repo's folder under ~/.night-flow, oldest first."""
     if not root.exists():
         return []
@@ -55,7 +53,7 @@ def nights(root):
 def unfinished_night(root):
     """The latest night if it started (a snapshot) and never finished (no report.md): cut off
     by a crash, a dead battery or Ctrl+C. None otherwise."""
-    found = nights(root)
+    found = night_names(root)
     if not found:
         return None
     night = NightFolder(root / found[-1])
@@ -72,9 +70,9 @@ def results_of(state):
 def night_running(results):
     """The pid of a night-flow still running this night (another terminal), or None."""
     pid = results.get(NIGHT, {}).get("pid")
-    if not pid or pid == os.getpid() or not alive(pid):
+    if not pid or pid == os.getpid() or not agent_processes.alive(pid):
         return None
-    r = try_run("ps", "-p", str(pid), "-o", "command=")
+    r = process.try_run("ps", "-p", str(pid), "-o", "command=")
     return pid if "night-flow" in r.stdout else None  # not a reused pid
 
 
@@ -125,8 +123,8 @@ def clean_night(state):
     folder = NightFolder(state).worktrees
     if folder.is_dir():
         for wt in sorted(folder.iterdir()):
-            close_worktree(wt, folder)
-        try_run("git", "worktree", "prune")
+            worktrees.close_worktree(wt, folder)
+        process.try_run("git", "worktree", "prune")
     for f in state.iterdir():
         if f.name not in KEPT:
             shutil.rmtree(f) if f.is_dir() else f.unlink()
@@ -141,7 +139,7 @@ def drop_old_nights(root):
     """`night-flow start`: delete the nights beyond the KEEP_NIGHTS most recent that
     `night-flow clean` would clean and whose morning has run (#207); return their ids."""
     gone = []
-    for name in nights(root)[:-KEEP_NIGHTS]:
+    for name in night_names(root)[:-KEEP_NIGHTS]:
         state = root / name
         if kept_because(state, reviewed=True):
             continue
@@ -153,7 +151,7 @@ def drop_old_nights(root):
 
 def latest_night(github, date=None):
     root = state_root(github)
-    found = nights(root)
+    found = night_names(root)
     date = date or (found[-1] if found else None)
     if not date or not (root / date).exists():
         sys.exit(f"night-flow: no night found in {root}")

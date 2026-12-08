@@ -1,8 +1,8 @@
 """The night fix step: fix the night review's findings, on a branch from the night branch."""
 
+from .. import process
 from ..agent_step import Brief, done_means_committed, keeps_tests, untouched
 from ..core import FIX_SCHEMA
-from ..process import run
 from ..report import findings_md, verified
 
 RUN = "fix"  # names its run: its run file, its board line, its model
@@ -31,5 +31,5 @@ def fixed(ticket, before, answer, findings):
     """The findings (numbers) its answer says it fixed that the script sees a change for since
     `before` (#136): a fact for the PR body and the report, never a problem. The others are
     "not verified", never "fixed"."""
-    changed = run("git", "diff", "--name-only", f"{before}..HEAD", cwd=ticket.worktree)
+    changed = process.run("git", "diff", "--name-only", f"{before}..HEAD", cwd=ticket.worktree)
     return verified(findings, answer, changed.splitlines())

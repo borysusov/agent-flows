@@ -8,6 +8,7 @@ import threading
 import traceback
 from pathlib import Path
 
+from . import nights
 from .agent_processes import stop_agent
 from .agent_run import AgentRunner, RunnerOf, mark_of
 from .board import Board, BoardOf
@@ -22,7 +23,6 @@ from .night_open import NightOpen
 from .night_queue import Queue, QueueOf
 from .night_ship import Shipper
 from .night_stops import NightStops
-from .nights import night_running
 from .process import too_late
 from .say import Say
 from .settings import repo_dir, settings_lines
@@ -131,7 +131,7 @@ class Night:
         for r in read_runs(folder.path):  # an earlier start of this night's runs
             view.spend(int(r.key) if r.key.isdigit() else r.key, r.cost)
         tickets = Tickets.read(folder.results, threading.Lock())
-        pid = night_running(tickets.data)
+        pid = nights.night_running(tickets.data)
         if pid:
             sys.exit(f"night-flow: the night of {date} is still running (pid {pid})")
         return cls(build_parts(of, folder, view, tickets), continued)

@@ -9,8 +9,8 @@ from pathlib import Path
 from unittest import mock
 
 from fakes import (
+    FakeGitHub,
     nf,
-    patch_all,
     queue_night,
 )
 
@@ -138,16 +138,21 @@ class LaptopConfig(unittest.TestCase):
     def config(self, *args, rules=("test",)):
         """`night-flow <args>` on the fake repo and home, GitHub's ruleset requiring `rules`;
         return what it prints."""
+        checks = [{"context": r} for r in rules]
+        ruleset = [
+            {"type": "required_status_checks", "parameters": {"required_status_checks": checks}}
+        ]
+        github = FakeGitHub(
+            {"repo view": {"nameWithOwner": "o/app"}, "api repos/o/app/rules/branches/": ruleset}
+        )
         out = io.StringIO()
         with (
-            patch_all("need_repo"),
-            patch_all("repo_top", lambda: self.top),
-            patch_all("repo_name", lambda github: "o/app"),
-            patch_all("ruleset_checks", lambda repo, base, github: list(rules)),
+            mock.patch.object(nf.worktrees, "need_repo"),
+            mock.patch.object(nf.worktrees, "repo_top", lambda: self.top),
             mock.patch.object(nf.Path, "home", lambda: self.home),
             contextlib.redirect_stdout(out),
         ):
-            self.assertEqual(nf.main(["night-flow", *args]), 0)
+            self.assertEqual(nf.command(["night-flow", *args], github), 0)
         return out.getvalue()
 
     def test_this_repos_file_under_home_holds_any_setting(self):
@@ -267,7 +272,7 @@ class LaptopConfig(unittest.TestCase):
         for name in ("2026-12-05", "2026-12-06"):
             (root / name).mkdir(parents=True)
         self.write(mine={"maxFixTries": 1})
-        self.assertEqual(nf.nights(root), ["2026-12-05", "2026-12-06"])
+        self.assertEqual(nf.night_names(root), ["2026-12-05", "2026-12-06"])
 
     def test_start_logs_the_settings_and_config_prints_them(self):
         cfg, sources = self.load()

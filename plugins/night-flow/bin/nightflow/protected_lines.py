@@ -3,7 +3,7 @@ an agent changed since a commit."""
 
 import re
 
-from .process import run, try_run
+from . import process
 
 
 def added_lines(wt, since, until="HEAD"):
@@ -12,7 +12,7 @@ def added_lines(wt, since, until="HEAD"):
     they guard nothing. The script, not an agent, protects exactly these lines (#101)."""
     out = {}
     for name in changed_files(wt, since, until):
-        diff = try_run(
+        diff = process.try_run(
             "git",
             "diff",
             "-U0",
@@ -88,20 +88,20 @@ def is_test(path):
 
 def changed_files(wt, since, until="HEAD"):
     """The files the commits `since..until` added, changed or deleted, a rename as both."""
-    names = run("git", "diff", "--name-only", "--no-renames", f"{since}..{until}", cwd=wt)
+    names = process.run("git", "diff", "--name-only", "--no-renames", f"{since}..{until}", cwd=wt)
     return [f for f in names.splitlines() if f]
 
 
 def held(wt, ref, name):
     """File `name` exists at commit `ref`."""
-    return try_run("git", "cat-file", "-e", f"{ref}:{name}", cwd=wt).returncode == 0
+    return process.try_run("git", "cat-file", "-e", f"{ref}:{name}", cwd=wt).returncode == 0
 
 
 def edited_tests(wt, since, until="HEAD", tests=()):
     """The files that held tests at `since` and that the commits `since..until` changed or
     deleted: by their path, or named in `tests`. A new test file is not in it: adding a test
     changes none."""
-    rows = run("git", "diff", "--name-status", "--no-renames", f"{since}..{until}", cwd=wt)
+    rows = process.run("git", "diff", "--name-status", "--no-renames", f"{since}..{until}", cwd=wt)
     return [
         name
         for status, _, name in (r.partition("\t") for r in rows.splitlines())
@@ -117,7 +117,7 @@ def missing(wt, ref, protected, elsewhere=()):
 
     def lines(name):
         if name not in texts:
-            r = try_run("git", "show", f"{ref}:{name}", cwd=wt)
+            r = process.try_run("git", "show", f"{ref}:{name}", cwd=wt)
             texts[name] = None if r.returncode else r.stdout.splitlines()
         return texts[name]
 
