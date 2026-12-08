@@ -119,7 +119,7 @@ class MergeAfterGreen(Wait):
         self.assertEqual(result, ci_wait.Merged())
         self.assertEqual(self.merges(), [f"pr merge {PR} --rebase --match-head-commit aaa"])
         self.assertEqual(self.github.once, self.github.sent("pr merge"))  # never sent twice
-        self.assertEqual([c[:2] for c in self.github.calls[:3]], [("pr", "view")] * 3)
+        self.assertEqual(self.github.calls[0][:2], ("pr", "view"))
 
     def test_red_never_merges(self):
         result = self.wait(
@@ -397,14 +397,70 @@ class WaitTable(Wait):
         )
         self.assertEqual(self.clock.slept, [nf.POLL] * 4)
 
-    def test_one_call_per_look(self):
+    def test_one_view_per_look_and_the_run_list_only_on_a_green_one(self):
         self.wait([view("aaa"), GREEN, MERGED])
-        self.assertEqual(len(self.github.calls), 3)
+        calls = [" ".join(c[:2]) for c in self.github.calls]
+        self.assertEqual(
+            calls, ["pr view", "pr view", f"{RUNS}?head_sha=aaa&per_page=100", "pr view"]
+        )
 
     def test_ctrl_c_ends_the_wait(self):
         with self.assertRaises(nf.Stopped):
             self.wait([GREEN], stopping=lambda: True)
         self.assertEqual(self.github.calls, [])
+
+
+def runs(*statuses):
+    """One answer to the run list for the head commit: a workflow run per status."""
+    return {"workflow_runs": [{"status": s} for s in statuses]}
+
+
+RUNS = "api repos/o/r/actions/runs"  # the run list for a commit, as the fake GitHub is asked
+
+
+class RunsStillGoing(Wait):
+    """#362: a look is not green while a workflow run for the head commit hasn't finished (a
+    job with `needs:` shows its check only once the job it waits on is done)."""
+
+    def test_green_checks_with_a_run_in_progress_do_not_merge(self):
+        result = self.wait(
+            [GREEN, GREEN, GREEN, MERGED],
+            answers={RUNS: in_turn(runs("completed", "in_progress"), runs("completed"))},
+        )
+        self.assertEqual(result, ci_wait.Merged())
+        # the first look saw a run going: two green looks after it, so the merge is on look 3
+        self.assertEqual(len(self.github.sent("pr view")), 4)
+        self.assertEqual(len(self.merges()), 1)
+        self.assertEqual(
+            self.github.sent(RUNS)[0],
+            ("api", "repos/o/r/actions/runs?head_sha=aaa&per_page=100"),
+        )
+
+    def test_a_run_list_that_cant_be_read_is_not_green(self):
+        unreadable = RuntimeError("gh api failed: HTTP 403: Resource not accessible")
+        result = self.wait(
+            [GREEN, GREEN, GREEN, MERGED],
+            answers={RUNS: in_turn(unreadable, runs("completed"))},
+        )
+        self.assertEqual(result, ci_wait.Merged())
+        self.assertEqual(len(self.merges()), 1)  # not on look 2: look 1 didn't count
+        self.assertIn("can't read the workflow runs", self.told.logs[0])
+
+    def test_a_network_drop_on_the_run_list_is_a_look_that_didnt_happen(self):
+        result = self.wait(
+            [GREEN, GREEN, GREEN, MERGED],
+            answers={RUNS: in_turn(DOWN, runs("completed"))},
+        )
+        self.assertEqual(result, ci_wait.Merged())
+        self.assertIn("waiting for GitHub", self.told.logs[0])
+
+    def test_no_runs_for_the_commit_keeps_the_no_ci_handling(self):
+        result = self.wait([view("aaa")], no_ci_wait=60, answers={RUNS: runs()})
+        self.assertEqual(result.reason.kind, "no-ci")
+        self.assertEqual(self.github.sent(RUNS), [])  # never green: never asked
+        result = self.wait([GREEN, GREEN, MERGED], answers={RUNS: runs()})
+        self.assertEqual(result, ci_wait.Merged())
+        self.assertEqual(len(self.merges()), 1)
 
 
 class StuckPr(Wait):
