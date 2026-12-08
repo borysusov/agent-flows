@@ -213,7 +213,9 @@ class ReviewBudgetCap(unittest.TestCase):
 
     def test_a_usage_limit_in_the_review_fix_stops_the_night_with_its_kind(self):
         n = ReviewFix.night(ReviewFix())
-        n.agent_runs.launch.answers = [nf.NightStop(nf.Reason(nf.StopKind.USAGE, "usage limit, resets 9:00"))]
+        n.agent_runs.launch.answers = [
+            nf.NightStop(nf.Reason(nf.StopKind.USAGE, "usage limit, resets 9:00"))
+        ]
         ReviewFix.fix(ReviewFix(), n)
         night = json.loads((n.state / "results.json").read_text())["_night"]
         self.assertEqual(night["kinds"], {"usage limit, resets 9:00": "usage"})
@@ -942,7 +944,7 @@ class TicketStart(unittest.TestCase):
 
     def test_each_step_of_a_ticket_starts_from_the_night_branch(self):
         n = build(reviews=(["a.js:1 wrong"], []))
-        steps = [c.args[0].RUN for c in n.steps_run]
+        steps = [c.args[0].STEP.run for c in n.steps_run]
         self.assertEqual(steps, ["tests", "build", "ticket-review", "fix", "ticket-review"])
         starts = {c.args[1].start for c in n.steps_run}
         self.assertEqual(starts, {f"origin/{n.of.base}"})
@@ -1076,7 +1078,7 @@ class FastChecksOnly(unittest.TestCase):
         ):
             self.assertIsNone(n.flow.rebase(nf.Ticket(1, wt, "ticket/1-x", None), {}))
         runs = n.agent_runs.run_step.call_args_list
-        self.assertEqual([c.args[0].RUN for c in runs], ["fix", "rebase"])
+        self.assertEqual([c.args[0].STEP.run for c in runs], ["fix", "rebase"])
         briefs = [c.args[0].brief(c.args[1], **c.kwargs["facts"]) for c in runs]
         return [f"/night-flow:{b.skill} 1\n\n{b.line}" for b in briefs]
 

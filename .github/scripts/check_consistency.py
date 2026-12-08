@@ -200,8 +200,8 @@ def removed_module_rule(root):
 
 # -- constant-twice --------------------------------------------------------------------------
 
-# What every step module declares, by design (steps/__init__.py): its own value of each.
-STEP_CONTRACT = {"NAME", "RUN", "KIND", "SCHEMA", "DONE"}
+# What step modules declare, by design (steps/__init__.py): its own value of each.
+STEP_CONTRACT = {"STEP", "SCHEMA"}
 
 
 def constants(text):

@@ -1,34 +1,29 @@
 """The night fix step: fix the night review's findings, on a branch from the night branch."""
 
 from .. import process
-from ..agent_step import done_means_committed, keeps_tests, untouched
+from ..agent_step import Step, changed_tests, made_commits
 from ..brief import Brief
 from ..core import FIX_SCHEMA
 from ..kinds import StopKind
 from ..report import findings_md, verified
+from ..stops import Reason
 
-RUN = "fix"  # names its run: its run file, its board line, its model
-NAME = "fix agent"  # how a problem names it
-KIND = (
-    StopKind.QUESTION
-)  # the kind of a stop when its agent says it can't finish, or commits nothing
-
-SCHEMA = FIX_SCHEMA  # its answer: a status, a message, and the findings it fixed and left
-
-DONE = ("done",)  # the statuses that say its job is done; any other is the agent stopping
-
-tidy = untouched  # nothing to put back after its agent, before the checks
+# its answer: a status, a message, and the findings it fixed and left
+STEP = Step(run="fix", name="fix agent", stops_as=StopKind.QUESTION, schema=FIX_SCHEMA)
 
 
 def brief(ticket, date, base, findings):
     """The night fix runs its skill on the night of `date`, with the review's `findings` of the
     night branch `base` numbered in a handoff."""
-    return Brief(skill="fix", line="", handoffs={"findings": findings_md(base, findings)}, on=date)
+    return Brief("fix", handoffs={"findings": findings_md(base, findings)}, on=date)
 
 
-# the facts behind its answer: done means it committed a fix to merge, which changes no existing
-# test and no CI workflow
-verify = keeps_tests(NAME, done_means_committed(KIND, NAME))
+def verify(ticket, before, answer):
+    """The facts behind its answer: done means it committed a fix to merge, which changes no
+    existing test and no CI workflow."""
+    if not made_commits(ticket, before):
+        return Reason(StopKind.QUESTION, "the fix agent said done but made no commits")
+    return changed_tests(ticket, before, "fix agent")
 
 
 def fixed(ticket, before, answer, findings):

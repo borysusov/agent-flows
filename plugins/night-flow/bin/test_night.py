@@ -679,7 +679,9 @@ class TicketRecordInANight(unittest.TestCase):
     def test_after_ctrl_c_a_late_stop_or_merge_keeps_stopped_by_you(self):
         n = self.night()
         n.tickets.stopped_by_you(1)
-        n.stops.stop_ticket(1, nf.Reason(nf.StopKind.CI, "CI still red"))  # the ticket's thread ends late
+        n.stops.stop_ticket(
+            1, nf.Reason(nf.StopKind.CI, "CI still red")
+        )  # the ticket's thread ends late
         self.assertEqual(n.github.calls, [])  # no comment, no label
         n.flow.to_merged = mock.Mock(
             return_value=("https://pr/1", None)

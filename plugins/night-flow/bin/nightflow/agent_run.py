@@ -161,7 +161,7 @@ class AgentRuns:
         give_follow_ups(folder, lock, ticket.worktree)
         ask = functools.partial(self.ask, cfg=cfg, trying=trying)
         outcome = run_step(ask, step, ticket, known=folder.known_failures(), **kw)
-        keep_follow_ups(folder, lock, ticket.number, step.RUN, outcome.answer)
+        keep_follow_ups(folder, lock, ticket.number, step.STEP.run, outcome.answer)
         return outcome
 
     def ask(self, ticket, prompt, kind, schema=STATUS_SCHEMA, cfg=None, trying=None):

@@ -1,1 +1,1 @@
-"""The night's steps, one module each: its brief, its answer schema and its verify."""
+"""The night's steps, one module each: its Step record (STEP), its brief() and its verify()."""

@@ -1156,7 +1156,9 @@ class Gaps(unittest.TestCase):
                     "#3 build: usage limit, retrying at 05:00; no new ticket starts before",
                     "usage",
                 ),
-                at("22:20:00").stopped(3, nf.Reason(nf.StopKind.UNMERGED, self.PR + "7 not merged")),
+                at("22:20:00").stopped(
+                    3, nf.Reason(nf.StopKind.UNMERGED, self.PR + "7 not merged")
+                ),
             ),
             runs={
                 "2-build-220500.json": {
