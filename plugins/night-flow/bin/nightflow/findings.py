@@ -60,7 +60,7 @@ def a_line(path, line):
 
 
 def verified(findings, out, changed):
-    """The findings (numbers) the fix agent said it fixed and the script sees a change for: a
+    """The findings (numbers) the night fix agent said it fixed and the script sees a change for: a
     file the fix commits changed is the one the agent named for it, or is named in the finding
     itself (#136). The others are "not verified", never "fixed"."""
     left = {x["finding"] for x in out.get("left") or []}

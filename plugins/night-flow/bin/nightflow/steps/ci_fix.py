@@ -9,7 +9,7 @@ STEP = Step(run="ci-fix", name="CI fix agent", stops_as=StopKind.CI)
 
 
 def brief(ticket, checks, log):
-    """The fix agent on `ticket` (one ticket's, or the night review's fix) runs its skill on
+    """The CI fix agent on `ticket` (one ticket's, or the night review's fix) runs its skill on
     the red `checks` (their names), with their failing `log` handed over."""
     return Brief(
         "ci-fix",
