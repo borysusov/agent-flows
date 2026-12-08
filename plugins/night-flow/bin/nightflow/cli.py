@@ -6,7 +6,7 @@
                               checkout); --resume continues the latest night that was cut off;
                               --cap N runs at most N tickets at once (default 3).
                               A new night first deletes reviewed nights beyond the last 5.
-                              Neither starts while the latest night still runs
+                              Neither a new night nor --resume starts while the latest night still runs.
   night-flow check            what would stop a night here, or might hurt it, without starting one
   night-flow config           print the settings a night would run on, each with its source,
                               and the other lockfiles, at the root and below it
@@ -76,10 +76,11 @@ def start_night(github, date=None, cap=None, resume=False):
     info = github.json("repo", "view", "--json", REPO_FIELDS)
     repo = info["nameWithOwner"]
     root = repo_dir(Path.home(), repo)
-    cut = None if date else unfinished_night(root)
-    pid = cut and nights.night_running(nights.results_of(root / cut))
+    unfinished = None if date else unfinished_night(root)
+    pid = unfinished and nights.night_running(nights.results_of(root / unfinished))
     if pid:  # not cut off: a second night would build the same tickets (#384)
-        sys.exit(f"night-flow: the night of {cut} is still running (pid {pid})")
+        sys.exit(f"night-flow: the night of {unfinished} is still running (pid {pid})")
+    cut = unfinished
     continued = None
     if resume:
         if not cut:
