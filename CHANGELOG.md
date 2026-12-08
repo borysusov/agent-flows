@@ -2,6 +2,12 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.10.1
+
+Structure only: same log lines, stop texts and waits.
+
+- Every `gh` call goes through `GitHub` in `github.py`: the rate-limit reset and preflight's `gh --version` and `gh auth status` did not, so tests can now fake them, and a test fails if other code runs `gh` directly (#356).
+
 ## 0.10.0
 
 Sums up 0.9.1–0.9.20; each line's details are in its own entry below.

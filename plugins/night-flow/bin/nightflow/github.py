@@ -46,8 +46,7 @@ class GitHub:
 
     def _wait_out(self, err):
         """Wait until the rate limit named in `err` resets, or stop the night if that's too late."""
-        at = github_reset(err)
-        seconds = SECONDARY_WAIT if at is None else max((at - process.now()).total_seconds(), 0) + 5
+        seconds = limit_wait(err, self)
         until = process.now() + datetime.timedelta(seconds=seconds)
         late = self.too_late(until)
         if late:
@@ -136,12 +135,20 @@ def merge_methods(info):
     return allowed or list(MERGE_METHODS)
 
 
-def github_reset(err):
-    """When the rate limit named in a gh error resets (local time), or None for a secondary
-    limit, which has none. `gh api rate_limit` does not count against the limit."""
+def limit_wait(err, github):
+    """Seconds to wait out the rate limit named in the gh error `err`: until it resets and 5
+    more, or SECONDARY_WAIT for a secondary limit or a reset `github` can't tell."""
+    at = github_reset(err, github)
+    return SECONDARY_WAIT if at is None else max((at - process.now()).total_seconds(), 0) + 5
+
+
+def github_reset(err, github):
+    """When the rate limit named in a gh error resets (local time), asked of `github`, or None
+    for a secondary limit, which has none. `gh api rate_limit` does not count against the
+    limit."""
     try:
-        res = json.loads(process.try_run("gh", "api", "rate_limit").stdout)["resources"]
-    except (ValueError, KeyError, TypeError):
+        res = github.json("api", "rate_limit")["resources"]
+    except (RuntimeError, ValueError, KeyError, TypeError):
         return None
     spent = {k: v["reset"] for k, v in res.items() if v.get("remaining") == 0}
     key = "graphql" if "graphql" in err.lower() else "core"

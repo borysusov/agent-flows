@@ -375,7 +375,7 @@ def token_line(environ=os.environ):
 
 def stop_lines(repo, base, tag, default, github, run_cmd=None):
     """Why a night of `repo` can't work, one line each, before any agent runs: claude signed
-    out, gh too old or signed out (then nothing on GitHub is asked), a rule that blocks the
+    out, gh too old or signed out (then nothing else is asked of GitHub), a rule that blocks the
     night's merges into `base` or its tag `tag`."""
     out = []
     if not claude_signed_in(run_cmd):
@@ -384,13 +384,13 @@ def stop_lines(repo, base, tag, default, github, run_cmd=None):
             "`claude setup-token` and export CLAUDE_CODE_OAUTH_TOKEN"
         )
     try:
-        problem = gh_version_problem(run_cmd("gh", "--version"))
+        problem = gh_version_problem(github.gh("--version", retry=False))
     except RuntimeError:
         problem = None
     if problem:
         out.append(problem)
     try:
-        run_cmd("gh", "auth", "status")
+        github.gh("auth", "status", retry=False)
     except RuntimeError:
         return [*out, GH_SIGNED_OUT]
     out += ruleset_stops(repo, base, tag, default, github)

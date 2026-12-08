@@ -1,6 +1,10 @@
 """The GitHub seam: the in-memory adapter tests use, and the repo facts read through either one."""
 
+import ast
+import datetime
 import unittest
+from pathlib import Path
+from unittest import mock
 
 from fakes import FakeGitHub, in_turn, nf
 
@@ -85,3 +89,68 @@ class MergeMethods(unittest.TestCase):
             nf.merge_methods({"rebaseMergeAllowed": False, "squashMergeAllowed": False}),
             ["merge"],
         )
+
+
+class RateLimitWait(unittest.TestCase):
+    """How long a rate limit is waited out, from GitHub's `rate_limit` answer."""
+
+    NOW = datetime.datetime(2026, 12, 7, 4, 0)
+
+    def wait(self, err, rate_limit):
+        github = FakeGitHub({"api rate_limit": rate_limit})
+        with mock.patch.object(nf.process, "now", lambda: self.NOW):
+            return nf.limit_wait(err, github)
+
+    def spent(self, minutes):
+        return {
+            "remaining": 0,
+            "reset": int((self.NOW + datetime.timedelta(minutes=minutes)).timestamp()),
+        }
+
+    def test_a_spent_limit_waits_until_it_resets_and_five_seconds_more(self):
+        limits = {"resources": {"core": self.spent(10), "graphql": {"remaining": 9, "reset": 0}}}
+        self.assertEqual(self.wait("API rate limit exceeded", limits), 605)
+
+    def test_a_graphql_error_waits_for_the_graphql_limit(self):
+        limits = {"resources": {"core": self.spent(30), "graphql": self.spent(2)}}
+        self.assertEqual(self.wait("GraphQL: API rate limit already exceeded", limits), 125)
+
+    def test_a_secondary_limit_has_no_reset_and_waits_a_minute(self):
+        limits = {"resources": {"core": {"remaining": 9, "reset": 0}}}
+        self.assertEqual(self.wait("secondary rate limit", limits), nf.SECONDARY_WAIT)
+
+    def test_an_unreadable_rate_limit_waits_a_minute(self):
+        self.assertEqual(self.wait("rate limit", RuntimeError("HTTP 502")), nf.SECONDARY_WAIT)
+        self.assertEqual(self.wait("rate limit", "not json"), nf.SECONDARY_WAIT)
+
+
+class OneSeam(unittest.TestCase):
+    """GitHub in github.py is the only code that runs gh, so tests can fake every call."""
+
+    def test_no_code_outside_github_py_runs_gh(self):
+        found = []
+        for path in sorted(Path(nf.__file__).parent.rglob("*.py")):
+            if path.name != "github.py":
+                found += [f"{path.name}:{line}" for line in gh_runs(path.read_text())]
+        self.assertEqual(found, [], "run gh through GitHub (github.py), not directly")
+
+    def test_the_check_finds_gh_run_directly(self):
+        source = "run('gh', 'auth')\nsubprocess.run(['gh', 'pr'])\nPopen(('gh', 'api'))\n"
+        self.assertEqual(gh_runs(source), [1, 2, 3])
+        self.assertEqual(gh_runs("if cmd[0] == 'gh':\n    say('gh is old')\n"), [])
+
+
+def gh_runs(source):
+    """The lines of `source` with a call whose command is gh: its first argument is "gh", or a
+    list or tuple starting with "gh"."""
+
+    def is_gh(arg):
+        if isinstance(arg, (ast.List, ast.Tuple)) and arg.elts:
+            arg = arg.elts[0]
+        return isinstance(arg, ast.Constant) and arg.value == "gh"
+
+    return [
+        node.lineno
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Call) and node.args and is_gh(node.args[0])
+    ]

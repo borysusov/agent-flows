@@ -30,11 +30,8 @@ HERE = Path(__file__).resolve().parent
 
 
 def signed_in(*cmd, cwd=None, env=None):
-    """`run` where claude is signed in and gh is new enough and signed in."""
-    if cmd[:2] == ("gh", "--version"):
-        return "gh version 2.94.0 (2026-06-10)"
-    if cmd[:3] == ("gh", "auth", "status"):
-        return "Logged in to github.com"
+    """`run` where claude is signed in; gh runs only through GitHub, which a FakeGitHub
+    answers: new enough and signed in unless told otherwise."""
     if cmd[:1] == ("claude",):
         return '{"loggedIn": true}'
     raise RuntimeError(f"{' '.join(cmd)} failed")
@@ -134,10 +131,7 @@ class PreFlight(unittest.TestCase):
         self.assertIn("claude -p is not signed in", line)
 
     def test_an_old_gh_stops_and_says_how_to_update(self):
-        def old(*cmd, **k):
-            return "gh version 2.4.0 (2022-01-01)" if cmd[0] == "gh" else signed_in(*cmd, **k)
-
-        (line,) = self.stops(self.night(run=old))
+        (line,) = self.stops(self.night({"--version": "gh version 2.4.0 (2022-01-01)"}))
         self.assertIn("gh 2.4.0 is older than 2.94.0", line)
         self.assertIn("Update it", line)
         self.assertIsNone(nf.gh_version_problem("gh version 2.94.0 (2026-06-10)"))
@@ -213,10 +207,11 @@ class PreFlight(unittest.TestCase):
 
     def test_every_stop_at_once_one_line_each(self):
         def out(*cmd, **k):
-            return '{"loggedIn": false}' if cmd[0] == "claude" else "gh version 2.0.0"
+            return '{"loggedIn": false}'
 
         answers = {
-            "api repos/o/app/rulesets?": [{"id": 7, "target": "branch", "enforcement": "active"}]
+            "--version": "gh version 2.0.0",
+            "api repos/o/app/rulesets?": [{"id": 7, "target": "branch", "enforcement": "active"}],
         }
         lines = self.stops(
             self.night({**answers, "api repos/o/app/rulesets/7": BLOCKING_RULESET}, run=out)
@@ -529,16 +524,10 @@ class PreFlight(unittest.TestCase):
                 "api repos/o/app/rulesets?": [],
                 "api repos/o/app/actions/workflows": fake.get("workflows", CI),
                 "issue list": [],
+                **({} if gh_auth else {"auth status": RuntimeError("not logged in")}),
                 **answers,
             }
         )
-
-        def run(*cmd, **k):
-            if cmd[:3] == ("gh", "auth", "status"):
-                if not gh_auth:
-                    raise RuntimeError("You are not logged into any GitHub hosts")
-                return ""
-            return signed_in(*cmd, **k)
 
         def try_run(*cmd, **k):
             found = "command -v night-flow" not in cmd or on_path
@@ -546,7 +535,7 @@ class PreFlight(unittest.TestCase):
 
         out = io.StringIO()
         with (
-            mock.patch.object(nf.process, "run", run),
+            mock.patch.object(nf.process, "run", signed_in),
             mock.patch.object(nf.process, "try_run", try_run),
             mock.patch.object(nf.worktrees, "repo_top", lambda: top),
             mock.patch.object(
