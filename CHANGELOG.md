@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.10.6
+
+- A `.venv` in any subfolder is git-excluded in night worktrees, and each `.venv/bin` one folder down (a monorepo's `api/.venv/bin`) is on the agents' PATH, after the root venv (#361).
+
 ## 0.10.5
 
 - Prep checks the test config (or asks) whether the fast tests bind a fixed port, and if so proposes `night-flow:solo` or one shared lane for the tickets that run them, saying why (#363).
