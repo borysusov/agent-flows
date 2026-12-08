@@ -511,10 +511,12 @@ class PreFlight(unittest.TestCase):
         ):
             self.assertEqual([x for x in lines if re.search(r"\bport\b", x, re.I)], [], lines)
 
-    def machine(self, installed=True, on_path=True, gh_auth=True, workflows=CI, env=None):
+    def machine(self, installed=True, on_path=True, gh_auth=True, env=None, **fake):
         """`night-flow check` on a fake machine (#206); return (exit code, its lines, the GitHub
         calls). `installed`: ~/.local/bin/night-flow exists; `on_path`: the owner's login
-        shell finds it; `gh_auth`: `gh auth status` passes."""
+        shell finds it; `gh_auth`: `gh auth status` passes. `fake`: GitHub's `answers` and
+        the `workflows` it lists (one CI workflow), and `cfg`, settings over the defaults."""
+        answers, cfg = fake.get("answers") or {}, fake.get("cfg") or {}
         root = Path(tempfile.mkdtemp())
         top, home = root / "repo", root / "home"
         top.mkdir()
@@ -525,8 +527,9 @@ class PreFlight(unittest.TestCase):
             {
                 "repo view": PF_REPO,
                 "api repos/o/app/rulesets?": [],
-                "api repos/o/app/actions/workflows": workflows,
+                "api repos/o/app/actions/workflows": fake.get("workflows", CI),
                 "issue list": [],
+                **answers,
             }
         )
 
@@ -546,7 +549,9 @@ class PreFlight(unittest.TestCase):
             mock.patch.object(nf.process, "run", run),
             mock.patch.object(nf.process, "try_run", try_run),
             mock.patch.object(nf.worktrees, "repo_top", lambda: top),
-            mock.patch.object(nf.settings, "load_config", lambda *a, **k: (dict(nf.DEFAULTS), {})),
+            mock.patch.object(
+                nf.settings, "load_config", lambda *a, **k: ({**nf.DEFAULTS, **cfg}, {})
+            ),
             mock.patch.object(nf.preflight, "awake_problem", lambda *a: None),
             mock.patch.object(nf.Path, "home", lambda: home),
             mock.patch.dict(os.environ, env or {}),
@@ -664,6 +669,57 @@ class PreFlight(unittest.TestCase):
         }
         for case, text in cases.items():
             self.assertEqual(self.paths_warnings([("ci.yml", text)]), [], case)
+
+    def outside_warnings(self, cfg=None, required=("ci/circleci", "test")):
+        """`night-flow check`'s WARNING lines about required checks outside GitHub Actions, when
+        master requires `required`: ci/circleci is a commit status, test an Actions job."""
+        rule = {
+            "type": "required_status_checks",
+            "parameters": {"required_status_checks": [{"context": c} for c in required]},
+        }
+        answers = {
+            "api repos/o/app/rules/branches/master": [rule] if required else [],
+            "api repos/o/app/commits/master/check-runs": {
+                "check_runs": [{"name": "test", "app": {"slug": "github-actions"}}]
+            },
+            "api repos/o/app/commits/master/status": {"statuses": [{"context": "ci/circleci"}]},
+        }
+        code, lines, _ = self.machine(answers=answers, cfg=cfg)
+        self.assertEqual(code, 0)
+        return [x for x in lines if x.startswith("WARNING: ") and "requiredChecks" in x]
+
+    def test_a_required_check_outside_github_actions_warns_with_the_command(self):
+        # #298: night PRs would merge on the Actions check alone
+        (line,) = self.outside_warnings()
+        self.assertIn('"ci/circleci"', line)
+        self.assertIn("master", line)
+        self.assertIn("""night-flow config set requiredChecks '["ci/circleci"]'""", line)
+
+    def test_a_required_check_already_in_required_checks_gives_no_warning(self):
+        # #298
+        self.assertEqual(self.outside_warnings(cfg={"requiredChecks": ["ci/circleci"]}), [])
+
+    def test_no_required_checks_on_the_default_branch_gives_no_warning(self):
+        # #298
+        self.assertEqual(self.outside_warnings(required=()), [])
+
+    def test_a_check_branch_protection_requires_counts_and_an_unreadable_one_is_quiet(self):
+        # #298: classic protection too; a warning never comes from a GitHub error
+        statuses = {"api repos/o/app/commits/master/status": {"statuses": [{"context": "ci/jk"}]}}
+        protection = "api repos/o/app/branches/master/protection/required_status_checks"
+        _, lines, _ = self.machine(answers={**statuses, protection: {"contexts": ["ci/jk"]}})
+        self.assertEqual(
+            [x for x in lines if '"ci/jk"' in x and "requiredChecks" in x],
+            [
+                'WARNING: master requires the check "ci/jk", which GitHub Actions doesn\'t run, so '
+                "a night PR would merge without waiting for it: add it with "
+                "`night-flow config set requiredChecks '[\"ci/jk\"]'`"
+            ],
+        )
+        broken = {**statuses, protection: RuntimeError("HTTP 502")}
+        code, lines, _ = self.machine(answers=broken)
+        self.assertEqual(code, 0)
+        self.assertEqual([x for x in lines if "requiredChecks" in x], [])
 
     def test_each_machine_problem_says_what_to_do(self):
         _, lines, _ = self.machine(installed=False)

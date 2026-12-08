@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.9.15
+
+- `check` and `start` warn about a check the default branch requires (its rulesets or classic branch protection) that GitHub Actions doesn't run, such as a CircleCI or Jenkins commit status, when it isn't in `requiredChecks`: a night waits only for Actions checks and `requiredChecks`, so its PRs would merge without it. The app that ran each check comes from the default branch's latest commit (`check_apps` in `github.py`); a check that commit doesn't show gives no warning. The WARNING names the check and gives the `night-flow config set requiredChecks '[...]'` command that adds it (#298).
+
 ## 0.9.14
 
 - Prep always gives the start command with its full path, `~/.local/bin/night-flow start`, on every OS: on Linux a terminal opened before `night-flow setup` may not find the short command even when a new login shell's PATH has `~/.local/bin`, so `check` passing isn't enough. `night-flow setup` ends with that full command and says the short `night-flow start` works in a new terminal. The check itself is unchanged (#296).

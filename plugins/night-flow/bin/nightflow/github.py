@@ -111,6 +111,20 @@ def protection_checks(repo, branch, github):
     return sorted(found)
 
 
+ACTIONS = "github-actions"  # the app that runs GitHub Actions jobs
+
+
+def check_apps(repo, ref, github):
+    """{check name: the app that ran it} on commit `ref`: a check run's app slug, or "status"
+    for a commit status, which no GitHub Actions job sets."""
+    runs = github.json("api", f"repos/{repo}/commits/{ref}/check-runs?per_page=100") or {}
+    status = github.json("api", f"repos/{repo}/commits/{ref}/status?per_page=100") or {}
+    out = {s["context"]: "status" for s in status.get("statuses") or [] if s.get("context")}
+    for r in runs.get("check_runs") or []:
+        out[r["name"]] = (r.get("app") or {}).get("slug")
+    return out
+
+
 def merge_methods(info):
     """The merge methods the repo allows (REPO_FIELDS of `gh repo view`), in night-flow's order."""
     keys = {
