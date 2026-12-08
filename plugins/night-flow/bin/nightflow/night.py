@@ -99,9 +99,8 @@ class Night:
         self.stops = []  # night-level stops: once non-empty, no new tickets start
         self.stopping = False  # Ctrl+C: no new agent starts
         self.runner = AgentRunner(self)  # each claude -p, its temp folder, usage-limit waits
-        self.queue = Queue(
-            self, self.runner
-        )  # which tickets start, and the machine slots they hold
+        # which tickets start, and the machine slots they hold
+        self.queue = Queue(self, self.runner)
         self.shipper = Shipper(self)  # a ticket's branch on GitHub: push, PR, checks, merge
         self.files = TicketFiles(self)  # the handoff files of a worktree
         self.cleanup = Cleanup(self)  # tickets undone, worktrees and labels cleared

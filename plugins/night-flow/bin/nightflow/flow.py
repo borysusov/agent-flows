@@ -395,8 +395,8 @@ class Flow:
         return Reason(problem.kind, f"{what}; {problem}") if problem else None
 
     def wait(self, ticket, settle=False, own=None):
-        """Wait for the checks on the head commit of `ticket`'s PR, one look per poll, and merge it once
-        they pass. The checks: every GitHub Actions check, each check a ruleset or branch
+        """Wait for the checks on the head commit of `ticket`'s PR, one look per poll, and
+        merge it once they pass. The checks: every GitHub Actions check, each check a ruleset or branch
         protection requires, and with requiredChecks set in the per-repo file only those (#117).
         Only a head commit seen green on GREEN_POLLS polls in a row merges, by its SHA, so a
         push in between waits again. `settle`: a poll first (after a rebase for a conflict,
