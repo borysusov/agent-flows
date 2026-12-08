@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from fakes import NEW_TEST_PATHS, commit, git, identity, nf
+from fakes import GO_DJANGO_JEST_TEST_PATHS, commit, git, identity, nf
 
 test_writer = nf.test_writer
 
@@ -46,7 +46,7 @@ class TestWriterVerify(unittest.TestCase):
 
     def test_golden_snapshot_and_django_test_files_are_test_files(self):
         # #386: Go's testdata/, Django's tests.py, Jest's snapshots
-        for path in NEW_TEST_PATHS:
+        for path in GO_DJANGO_JEST_TEST_PATHS:
             with self.subTest(path=path):
                 git("reset", "-q", "--hard", self.before, cwd=self.wt)
                 commit(self.wt, {"test/sum.test.js": "it('sums')\n", path: "x\n"}, "test")

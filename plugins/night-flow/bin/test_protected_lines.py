@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest import mock
 
 from fakes import (
+    GO_DJANGO_JEST_TEST_PATHS,
     NEW_TEST,
     OLD_TEST,
     commit,
@@ -36,6 +37,7 @@ class TestFiles(unittest.TestCase):
             "fixtures/users.json",
             "src/__fixtures__/page.html",
             "src/__mocks__/api.js",
+            *GO_DJANGO_JEST_TEST_PATHS,
         ):
             self.assertTrue(nf.is_test(path), path)
 
