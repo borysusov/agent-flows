@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.9.18
+
+- The morning skill and its retro and risk briefs call a night's folder the night folder, as the glossary does (#350). A new CI check, `.github/scripts/check_consistency.py`, keeps the code and skills to the glossary's words, flags removed module names, and flags a constant defined twice.
+
 ## 0.9.17
 
 - The script checks five claims agents make, instead of taking them as said (#320):

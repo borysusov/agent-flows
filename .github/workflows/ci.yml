@@ -62,6 +62,8 @@ jobs:
       - run: ruff format --check
       - name: gh list calls have --limit
         run: python3 .github/scripts/check_limit.py plugins
+      - name: night-flow's words and names agree
+        run: python3 .github/scripts/check_consistency.py
       - name: Plugin version bumped
         if: github.event_name == 'pull_request'
         run: python3 .github/scripts/check_version_bump.py HEAD^1

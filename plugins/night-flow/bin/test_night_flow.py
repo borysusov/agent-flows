@@ -3010,7 +3010,7 @@ class ReportPage(unittest.TestCase):
 
     def test_the_morning_skill_writes_its_notes_and_offers_the_page(self):
         skill = (HERE.parent / "skills" / "morning" / "SKILL.md").read_text()
-        self.assertIn("Write `morning.md` in the state folder", skill)
+        self.assertIn("Write `morning.md` in the night folder", skill)
         self.assertIn("`open <path>` on macOS", skill)
 
 
