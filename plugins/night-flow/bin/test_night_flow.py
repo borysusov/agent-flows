@@ -2231,6 +2231,7 @@ class Resume(RepoAndHome):
             "night-flow: the night of 2026-12-06 is still running (pid 4242)",
         )
         self.assertEqual(out.getvalue(), "")
+        self.assertEqual(len(self.calls()), 1)  # only `gh repo view`: no ruleset read
         self.assertEqual(nf.night_names(self.home / ".night-flow" / "o-app"), ["2026-12-06"])
 
     def test_the_tickets_in_flight_run_again_from_the_start(self):
