@@ -2607,15 +2607,18 @@ class PrepSkill(unittest.TestCase):
         ):
             self.assertFalse(gone in self.text, gone)
         # #263: the night gives no ticket a port of its own
-        self.assertNotIn("PORT", self.text)
+        for gone in ("PORT", "own port", "port of its own"):
+            self.assertNotIn(gone, self.text)
 
     def test_fixed_ports_in_the_fast_tests_run_alone_or_share_a_lane(self):
         # #363: fast tests on one fixed port clash across worktrees; prep proposes, the owner decides
         step = self.text[self.text.index("7. **Run alone") : self.text.index("8. **Model")]
-        self.assertIn("fixed port", step)
-        self.assertIn("one shared lane", step)
-        self.assertIn("`night-flow:solo`", step)
-        self.assertIn("confirmed or changed", step)
+        self.assertIn("Each ends when the owner has confirmed or changed it", step)
+        ports = step[step.index("- fixed ports:") :].splitlines()[0]
+        self.assertIn("Propose `night-flow:solo` for them, or one shared lane", ports)
+        self.assertIn("Name the port and the file that sets it", ports)
+        lanes = self.text[self.text.index("6. **Lanes") : self.text.index("7. **Run alone")]
+        self.assertNotIn("Shared files alone decide lanes", lanes)
 
     def test_prep_starts_the_night_with_the_full_path(self):
         # #296: the full path, whatever `check` said: a terminal opened before setup may not
