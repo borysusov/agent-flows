@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.10.5
+
+- Prep asks whether the fast tests bind a fixed port, and if so proposes `night-flow:solo` or one shared lane for the tickets that run them, saying why (#363).
+
 ## 0.10.4
 
 Docs only: the same night.
