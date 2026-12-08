@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.9.1
+
+- When a workflow's `pull_request` trigger has a branch filter that leaves out night PRs (`branches: [main]`, or a `branches-ignore:` pattern that matches `night/**`), `night-flow check` and `start` name that file and the one-line edit (add `'night/**'` to its `branches:`, or remove the pattern), instead of saying to add a workflow; prep shows that edit, not a new `ci.yml`. A repo with no `pull_request` trigger keeps the old line (#291). The root README's requirements name the GitHub Actions workflow a night needs (#297).
+
 ## 0.9.0
 
 The readable-script series (#301) is done: night-flow reads like a story, with no change to what a night does but one: the ticket review's tidy now undoes what its test run rewrote after every run, also one that stopped or committed (before, only after a clean one); the ticket stops the same way either way.

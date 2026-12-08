@@ -347,36 +347,59 @@ def stop_lines(repo, base, tag, default, github=PLAIN, run_cmd=None):
     return out
 
 
-NO_WORKFLOW = "no CI in this repo (no GitHub Actions workflow)"
+ADD_WORKFLOW = "add a workflow that runs on pull requests (`on: pull_request`)"
+NO_WORKFLOW = f"no CI in this repo (no GitHub Actions workflow): {ADD_WORKFLOW}"
 
 
 def no_ci_stop(workflows, cfg, why=NO_WORKFLOW):
-    """The night's stop for a repo with no CI on night PRs, `why` (#222), or None when it has
-    CI: night-flow merges only what CI checked, and runs no tests here instead (#262)."""
+    """The night's stop for a repo with no CI on night PRs, `why` and what to change (#222),
+    or None when it has CI: night-flow merges only what CI checked, and runs no tests here
+    instead (#262)."""
     if workflows or cfg["requiredChecks"]:
         return None
-    return (
-        f"{why}: add a workflow that runs on pull requests (`on: pull_request`); night-flow "
-        "merges only what CI checked"
-    )
+    return f"{why}; night-flow merges only what CI checked"
+
+
+def filter_fix(name, text, base):
+    """What to change in workflow file `name` (its `text`) so its pull_request trigger, whose
+    branch filter leaves out `base`, runs on PRs into it (#291); None without that trigger."""
+    block = trigger_block(text, "pull_request")
+    if block is None:
+        return None
+    under = "under pull_request"
+    only = branch_list(block, "branches")
+    if only is None:
+        hit = [p for p in branch_list(block, "branches-ignore") or [] if glob_match(p, base)]
+        return f"in {name}, remove {quoted(hit)} from `branches-ignore:` {under}"
+    out = []
+    if not any(glob_match(p, base) for p in only if not p.startswith("!")):
+        out.append(f"add 'night/**' to `branches:` {under}")
+    hit = [p for p in only if p.startswith("!") and glob_match(p[1:], base)]
+    if hit:
+        out.append(f"remove {quoted(hit)} from `branches:` {under}")
+    return f"in {name}, {' and '.join(out)}"
+
+
+def quoted(patterns):
+    """Branch `patterns` as a workflow file writes them: 'night/**', 'n*'."""
+    return ", ".join(f"'{p}'" for p in patterns)
 
 
 def night_pr_ci(workflows, base, default, run_cmd):
-    """(workflows that count, their file names, why there is no CI): a repo whose workflows
-    on `default` all skip pull requests into `base` and pushes to ticket branches has no CI
-    on night PRs, like a repo with none (#222, #238). Workflows that can't be read count, with
-    no names."""
+    """(workflows that count, their file names, why there is no CI and what to change): a
+    repo whose workflows on `default` all skip pull requests into `base` and pushes to ticket
+    branches has no CI on night PRs, like a repo with none (#222, #238). A workflow whose
+    pull_request branch filter leaves out `base` is named, with the edit (#291). Workflows that
+    can't be read count, with no names."""
     files = workflow_texts(f"origin/{default}", run_cmd) if workflows else []
     names = ci_files(files, base)
     if files and not names:
-        return (
-            0,
-            [],
-            (
-                f"no CI on night PRs (no workflow on {default} runs on pull requests into "
-                "night/** or on pushes to ticket/**)"
-            ),
+        fixes = [f for f in (filter_fix(n, text, base) for n, text in files) if f]
+        why = (
+            f"no CI on night PRs (no workflow on {default} runs on pull requests into "
+            "night/** or on pushes to ticket/**)"
         )
+        return 0, [], f"{why}: {'; '.join(fixes) or ADD_WORKFLOW}"
     return workflows, names, NO_WORKFLOW
 
 
