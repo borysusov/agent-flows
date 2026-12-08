@@ -144,7 +144,7 @@ class CiWait:
         if isinstance(action, Rerun) and self.failed_run_going(pr.url, after.sha, action.failed):
             after, action = decide(watch, v, now, now - asked, gates, running=True)
         held = after.counted_green and self.still_running(pr.url, after.sha)
-        if held:  # the run list is asked only of a green look, or a red one to re-run
+        if held:  # the run list is asked only of a green look, or a red one to re-run (above)
             after, action = decide(watch, v, now, now - asked, gates, running=True)
             after.doing += f" ({held})"
             after.held = held
@@ -163,41 +163,45 @@ class CiWait:
         run for head commit `sha` that hasn't finished (a job with `needs:` shows its check only
         once the job it waits on is done), or a run list that can't be read (#362). A
         NetworkError throws: the look didn't happen."""
+        going, error = self.read_runs(url, sha)
+        if error:
+            self.tell.log(f"{url}: can't read the workflow runs, not green yet ({error})")
+            return "can't read the workflow runs"
+        return f"still running: {', '.join(r['name'] for r in going)}" if going else None
+
+    def read_runs(self, url, sha):
+        """(the workflow runs for head commit `sha` of the PR at `url` that haven't finished,
+        None), or (None, why the run list can't be read). A NetworkError throws."""
         try:
-            going = runs_going(pr_repo(url), sha, self.github)
+            return runs_going(pr_repo(url), sha, self.github), None
         except NetworkError:
             raise
         except (RuntimeError, ValueError) as e:  # gh failed, or its answer isn't JSON
-            self.tell.log(
-                f"{url}: can't read the workflow runs, not green yet ({clip(str(e), 120)})"
-            )
-            return "can't read the workflow runs"
-        return f"still running: {', '.join(r['name'] for r in going)}" if going else None
+            return None, clip(str(e), 120)
 
     def failed_run_going(self, url, sha, failed):
         """Whether a run of the `failed` checks on head commit `sha` hasn't finished: GitHub
         refuses to re-run it until then (#380). A run list that can't be read is no answer,
         so the re-run is tried. A NetworkError throws: the look didn't happen."""
-        try:
-            going = runs_going(pr_repo(url), sha, self.github)
-        except NetworkError:
-            raise
-        except (RuntimeError, ValueError) as e:  # gh failed, or its answer isn't JSON
-            self.tell.log(f"{url}: can't read the workflow runs, re-running ({clip(str(e), 120)})")
+        going, error = self.read_runs(url, sha)
+        if error:
+            self.tell.log(f"{url}: can't read the workflow runs, re-running ({error})")
             return False
         return bool({str(r["id"]) for r in going} & set(run_ids(failed)))
 
     def rerun(self, url, failed):
         """Re-run the `failed` checks' runs once. Return whether GitHub took it: a re-run it
-        refuses is logged and is no re-run, so the checks are red (#380). A NetworkError
-        throws: the look didn't happen."""
+        refuses is no re-run, so the checks are red (#380), also when it took the re-run of
+        another of their runs first: the CI fix then starts while that one runs again. A
+        NetworkError throws: the look didn't happen."""
         for run_id in run_ids(failed):
             try:
                 self.github.gh("run", "rerun", run_id, "--failed")
             except NetworkError:
                 raise
             except RuntimeError as e:
-                self.tell.log(f"{url}: GitHub refused the CI re-run ({clip(str(e), 120)})")
+                why = clip(str(e).split(" failed: ", 1)[-1], 120)
+                self.tell.note(f"{url} CI red ({names(failed)}), GitHub refused the re-run: {why}")
                 return False
         # no gap yet: a red the re-run turns green was a flaky test (#248)
         self.tell.note(f"{url} CI red ({names(failed)}), re-running once")

@@ -548,8 +548,16 @@ class RedWhileRunGoes(Wait):
         result = self.wait([red, MERGED], answers={"run rerun": refusal})
         self.assertIsInstance(result, ci_wait.Red)
         self.assertEqual(nf.names(result.failed), "test")
-        self.assertIn("run 5 cannot be rerun", self.told.logs[-1])
-        self.assertEqual(self.told.notes, [])  # no "re-running once"
+        refused_note = f"{PR} CI red (test), GitHub refused the re-run: run 5 cannot be rerun"
+        self.assertEqual(self.told.notes, [(refused_note, False, None)])  # no "re-running once"
+
+    def test_a_re_run_refused_for_one_of_two_runs_is_red(self):
+        other = "https://github.com/o/r/actions/runs/6/job/2"
+        red = view("aaa", check("lint", "fail", RUN), check("test", "fail", other))
+        refusal = RuntimeError("gh run rerun 6 --failed failed: run 6 cannot be rerun")
+        result = self.wait([red, MERGED], answers={"run rerun 6": refusal})
+        self.assertEqual(nf.names(result.failed), "lint, test")
+        self.assertEqual(len(self.github.sent("run rerun")), 2)  # run 5's went through
 
     def test_a_red_check_is_re_run_once_its_run_has_finished(self):
         red = view("aaa", check("lint", "fail", RUN), check("test", "pending", RUN))
