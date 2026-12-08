@@ -203,7 +203,7 @@ HANDOFF = {
     "already-failing": "already-failing.md",  # failures on the default branch before tonight
     "no-test-writer": "no-test-writer.md",  # tells /night-flow:ticket to write the tests
     "pr": "pr.md",  # the ticket agent's PR body, if it wrote one
-    "evidence": "evidence",  # the ticket agent's images, copied to the night folder's IMAGES
+    "evidence": "evidence",  # the ticket agent's images, copied to the night folder's images/
     "setup-failed": "setup-failed.md",  # tells /night-flow:review to review by reading
     "diff": "diff.patch",  # the ticket's own change, for /night-flow:ticket-review
     "stale-docs": "stale-docs.md",  # doc lines naming what the diff removed, for the review
@@ -218,9 +218,6 @@ HANDOFF = {
 def handoff(name):
     """A handoff file's path in a worktree, e.g. ".night-flow/ticket.md"."""
     return f".night-flow/{HANDOFF[name]}"
-
-
-IMAGES = "images"  # in the night folder: a ticket's evidence files, images/<n>/<file>
 
 
 # characters of pr.md in a PR body: GitHub takes 65,536, and Linux one argument (gh's --body)

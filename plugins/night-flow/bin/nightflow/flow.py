@@ -2,7 +2,6 @@
 
 import collections
 import datetime
-import json
 import os
 import re
 
@@ -154,7 +153,7 @@ class Flow:
         night branch. Return (its Ticket, its settings, its setup)."""
         n = issue["number"]
         slug = re.sub(r"[^a-z0-9]+", "-", issue["title"].lower()).strip("-")[:40]
-        wt, branch = self.night.state / "wt" / str(n), f"ticket/{n}-{slug}"
+        wt, branch = self.night.folder.worktree(n), f"ticket/{n}-{slug}"
         ticket = Ticket(n, wt, branch, None, f"origin/{self.night.base}")
         cfg = ticket_cfg(self.night.cfg, issue["labels"])
         setup = ticket_setup(cfg, issue["labels"])
@@ -164,7 +163,7 @@ class Flow:
         self.night.github.gh("issue", "edit", str(n), "--add-assignee", "@me")
         run("git", "fetch", "origin", self.night.base)
         base = f"origin/{self.night.base}"
-        open_worktree(ticket.worktree, self.night.state / "wt", "-B", ticket.branch, base)
+        open_worktree(ticket.worktree, self.night.folder.worktrees, "-B", ticket.branch, base)
         unknown = unknown_labels(issue["labels"])
         if unknown:
             self.night.note(
@@ -308,7 +307,7 @@ class Flow:
             self.night.log(f"#{n} merged; partial, so its issue stays open")
             return
         self.night.github.gh("issue", "close", str(n), "--comment", comment, retry=False)
-        self.night.log(f"#{n} merged")
+        self.night.events.merged(n)
 
     # -- shipping a branch: push, the CI wait, fixes -------------------------------
     def ship(self, ticket, title, body, tests, on_pr):
@@ -465,7 +464,7 @@ class Flow:
                 )
                 (wt / handoff("setup-failed")).write_text(setup_error + "\n")
                 note = f"The review read the code without running the tests: {setup_error}\n\n"
-            self.night.log(f"reviewing {self.night.base} ({len(merged)} merged tickets)")
+            self.night.events.reviewing(self.night.base, len(merged))
             try:
                 findings = self.review_night(wt, note)
                 if findings:
@@ -473,20 +472,20 @@ class Flow:
             except (TicketStop, NightStop) as e:  # the cap, or a usage limit that resets too late
                 if isinstance(e, NightStop):
                     self.night.stop_night(reason_of(e))
-                (self.night.state / "review.md").write_text(f"{note}Review stopped: {e}")
+                self.night.folder.review_stopped(note, e)
                 self.night.log(f"review stopped: {e}", kind="review-run")
             except RuntimeError as e:  # a failed review must not lose the night's report
                 self.night.log(f"review failed: {e}", kind="review-run")
             finally:
-                close_worktree(wt, self.night.state / "wt")
+                close_worktree(wt, self.night.folder.worktrees)
                 self.night.runner.close_tmp("night")
 
     def open_night_worktree(self):
         """The night review's worktree: the night branch, detached. Return it."""
         run("git", "fetch", "origin", "--tags", self.night.base)
         exclude_night_folder()  # `review` on a clone where `start` never ran
-        wt = self.night.state / "wt" / "review"
-        open_worktree(wt, self.night.state / "wt", "--detach", f"origin/{self.night.base}")
+        wt = self.night.folder.worktree("review")
+        open_worktree(wt, self.night.folder.worktrees, "--detach", f"origin/{self.night.base}")
         return wt
 
     def review_night(self, wt, note):
@@ -496,11 +495,11 @@ class Flow:
         facts = {"date": self.night.date}
         answer, problem = self.night.runner.run_step(steps.night_review, ticket, facts=facts)
         findings, covered = proved(answer) if problem is None else ([], "")
-        text = answer["message"] + covered if problem is None else f"Review stopped: {problem}"
-        (self.night.state / "review.md").write_text(note + text)
-        fix = self.night.state / "fix.json"
-        if fix.exists():
-            fix.unlink()  # a re-run's findings replace the last ones
+        if problem is None:
+            self.night.folder.write_review(note + answer["message"] + covered)
+        else:
+            self.night.folder.review_stopped(note, problem)
+        self.night.folder.drop_fix()  # a re-run's findings replace the last ones
         return findings
 
     def fix_review(self, wt, findings, setup_error=None):
@@ -512,7 +511,7 @@ class Flow:
 
         def save(**fields):
             fix.update(fields)
-            (self.night.state / "fix.json").write_text(json.dumps(fix, indent=2))
+            self.night.folder.write_fix(fix)
 
         save()
         try:
@@ -529,7 +528,7 @@ class Flow:
             self.night.log(f"REVIEW FIX STOPPED: {reason}")
         else:
             save(status="merged")
-            self.night.log("review fix merged")
+            self.night.events.fix_merged()
 
     def fix_findings(self, wt, findings, save):
         """The night fix on a new branch in `wt`, then its ship. Return a reason the fix
@@ -539,7 +538,7 @@ class Flow:
         run("git", "switch", "-C", branch, cwd=wt)
         tests = merge_protected(*(v.get("protected") for k, v in self.night.tickets.items()))
         before = head(wt)
-        self.night.log(f"fixing {len(findings)} review findings on {branch}")
+        self.night.events.fixing(len(findings), branch)
         if tests:
             self.night.files.protected_tests(wt, tests)
         facts = {"date": self.night.date, "base": self.night.base, "findings": findings}

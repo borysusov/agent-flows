@@ -4,7 +4,7 @@ import json
 import threading
 
 from .core import NIGHT
-from .nightfiles import write_json
+from .night_folder import write_json
 
 BY_YOU = "stopped by you"  # the reason Ctrl+C gives each ticket in flight
 

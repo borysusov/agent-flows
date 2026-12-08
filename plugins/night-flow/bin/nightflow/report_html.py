@@ -6,16 +6,21 @@ import html
 import re
 from urllib.parse import quote
 
-from .core import IMAGES
-from .nightfiles import FOLLOW_UPS, follow_up_line, merged_follow_ups, read_night, timeline
+from .agent_step import follow_up_line, merged_follow_ups
+from .night_folder import (
+    IMAGES,
+    MORNING,
+    MORNING_RISK,
+    RAW,
+    NightFolder,
+    labels_of,
+    read_night,
+    run_names,
+    timeline,
+)
 from .report import fix_state, ticket_notes
 from .report_gaps import gap_lines, gaps
 from .text import elapsed
-
-PAGE = "report.html"
-MORNING = "morning.md"  # the morning's own notes, which /night-flow:morning writes
-MORNING_RISK = "morning-risk.md"
-RAW = ("night.log", "results.json", "snapshot.json", "review.md", "fix.json", FOLLOW_UPS)
 
 CSS = """
 :root{--bg:#fff;--fg:#1d1f23;--mute:#6a7079;--line:#dde1e6;--card:#f6f8fa;--ok:#1a7f37;
@@ -160,16 +165,6 @@ def repo_url(t):
     return None
 
 
-def labels_of(t):
-    """{ticket: its labels as its `start` log line shows them}."""
-    out = {}
-    for line in t.log:
-        m = re.fullmatch(r"start #(\d+) .*\[([^\]]*)\]", line.msg)
-        if m:
-            out[m.group(1)] = m.group(2)
-    return out
-
-
 def header(t, date, repo):
     """Repo, date, counts, time, cost and a bar like the board's."""
     merged = sum(v.get("status") == "merged" for v in t.results.values())
@@ -193,7 +188,7 @@ def header(t, date, repo):
 def card(t, k, v, steps, images=()):
     """One ticket of the night `t`: status, title, labels, links, its steps, notes, its stop
     reason in full, its ticket review, what the fix did, and its images in the night folder."""
-    repo, labels = repo_url(t), labels_of(t)
+    repo, labels = repo_url(t), labels_of(t.log)
     status = v.get("status", "not run")
     css = status.replace(" ", "-")
     mark = {"merged": "✓", "stopped": "✗"}.get(status, "…")
@@ -295,13 +290,13 @@ def review_section(t):
 
 def morning(state, name, title):
     """A file the morning wrote, as a section: its notes go first, its risk split last."""
-    path = state / name
-    return [f"<h2>{title}</h2>", md_html(path.read_text())] if path.exists() else []
+    text = NightFolder(state).text(name)
+    return [f"<h2>{title}</h2>", md_html(text)] if text is not None else []
 
 
 def images(state, k):
     """The names of ticket `k`'s images in the night folder."""
-    folder = state / IMAGES / k
+    folder = NightFolder(state).images(k)
     return sorted(p.name for p in folder.iterdir()) if folder.is_dir() else []
 
 
@@ -335,10 +330,8 @@ def render_html(state):
         page.append("</ul>")
     page += [md_html("\n".join(gap_lines(gaps(t))), shift=0)]
     page += morning(state, MORNING_RISK, "Morning: risk")
-    raw = [n for n in RAW if (state / n).exists()]
-    runs = (
-        sorted(p.name for p in (state / "runs").glob("*.json")) if (state / "runs").is_dir() else []
-    )
+    raw = [n for n in RAW if NightFolder(state).has(n)]
+    runs = run_names(state)
     page += ["<h2>Raw files</h2>", "<ul>"]
     page += [f"<li>{link(n)}</li>" for n in raw] + [f"<li>{link('runs/' + n)}</li>" for n in runs]
     page += ["</ul>", '<p class="mute">Built by night-flow from the night\'s files.</p>']
@@ -354,8 +347,9 @@ def render_html(state):
 def write_html(state):
     """Write report.html beside report.md; return its path. A night whose data files are gone
     (cleaned) keeps the page it has: None."""
-    if not (state / "results.json").exists():
+    folder = NightFolder(state)
+    if not folder.results.exists():
         return None
-    path = state / PAGE
+    path = folder.page
     path.write_text(render_html(state))
     return path

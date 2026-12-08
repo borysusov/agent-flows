@@ -368,11 +368,11 @@ class ReviewFix(unittest.TestCase):
             "covered": list(covered),
         }
         fixed = {"status": "done", "message": "fixed", "left": []}
-        n.events = []  # the setup command and the agent runs, in order
+        n.happened = []  # the setup command and the agent runs, in order
         n.prompts = []  # each agent's whole prompt
 
         def agent(num, wt, prompt, *a, **k):
-            n.events.append(("agent", bare(prompt), wt))
+            n.happened.append(("agent", bare(prompt), wt))
             n.prompts.append(prompt)
             failed = wt / nf.handoff(
                 "setup-failed"
@@ -386,7 +386,7 @@ class ReviewFix(unittest.TestCase):
 
         def run_command(cmd, cwd, env=None, limit=None, stopping=None):
             if cmd == "npm ci":
-                n.events.append(("setup", cwd))
+                n.happened.append(("setup", cwd))
                 return setup_code, "npm ERR! 404"
             return 0, ""
 
@@ -440,14 +440,14 @@ class ReviewFix(unittest.TestCase):
     def test_the_review_runs_setup_in_its_worktree_before_the_agent(self):
         n = self.review([], setup_code=0)
         self.assertEqual(
-            n.events, [("setup", n.wt), ("agent", "/night-flow:review 2026-12-05", n.wt)]
+            n.happened, [("setup", n.wt), ("agent", "/night-flow:review 2026-12-05", n.wt)]
         )
         self.assertIsNone(n.setup_failed)
         self.assertEqual((n.state / "review.md").read_text(), "# Review")
 
     def test_a_failed_setup_reviews_by_reading_and_says_so(self):
         n = self.review([], setup_code=1)
-        self.assertEqual([e[0] for e in n.events], ["setup", "agent"])
+        self.assertEqual([e[0] for e in n.happened], ["setup", "agent"])
         self.assertIn("npm ERR! 404", n.setup_failed)  # the agent knows
         review = (n.state / "review.md").read_text()
         self.assertTrue(review.startswith("The review read the code without running the tests"))
@@ -456,7 +456,7 @@ class ReviewFix(unittest.TestCase):
 
     def test_a_failed_setup_stops_the_fix_before_its_agent(self):
         n = self.review(list(self.FINDINGS), setup_code=1, fix_review=False)
-        self.assertEqual([e[0] for e in n.events], ["setup", "agent"])  # the review, no fix agent
+        self.assertEqual([e[0] for e in n.happened], ["setup", "agent"])  # the review, no fix agent
         n.flow.ship.assert_not_called()
         self.assert_all_left(nf.render_report(n.state), "setup failed")
 
@@ -486,8 +486,8 @@ class ReviewFix(unittest.TestCase):
 
     def test_setup_runs_once_for_the_review_and_its_fix(self):
         n = self.review(list(self.FINDINGS), setup_code=0, fix_review=False)
-        self.assertEqual([e[0] for e in n.events], ["setup", "agent", "agent"])
-        self.assertEqual(n.events[2][1], "/night-flow:fix 2026-12-05")
+        self.assertEqual([e[0] for e in n.happened], ["setup", "agent", "agent"])
+        self.assertEqual(n.happened[2][1], "/night-flow:fix 2026-12-05")
 
     def test_no_findings_no_fix_agent(self):
         self.review([]).flow.fix_review.assert_not_called()
@@ -1459,10 +1459,11 @@ class NotMergeable(unittest.TestCase):
 
     def gaps_after(self, n):
         """The report's gaps for a night whose only ticket #1 merged after the notes `n` made."""
-        log = []
-        for i, c in enumerate(n.note.call_args_list):
-            kind = c.kwargs.get("kind")
-            log.append(f"22:00:{i:02d} {f'[{kind}] ' if kind else ''}{c.args[0]}")
+
+        def log(at):
+            for i, c in enumerate(n.note.call_args_list):
+                at(f"22:00:{i:02d}").note(c.args[0], c.kwargs.get("kind"))
+
         state = night_state(
             {"_night": {"pid": 0}, "1": {"title": "t", "status": "merged", "pr": self.PR}}, log
         )

@@ -2,7 +2,6 @@
 
 import contextlib
 import datetime
-import json
 
 from .core import NIGHT, OLD_STOP_LABEL, STOP_LABEL
 from .issues import merged_comment
@@ -65,7 +64,7 @@ class Cleanup:
             self.night.github.quiet("pr", "close", pr)
         if branch:
             try_run("git", "push", "origin", "--delete", branch)
-        close_worktree(self.night.state / "wt" / k, self.night.state / "wt")
+        close_worktree(self.night.folder.worktree(k), self.night.folder.worktrees)
         if branch:
             try_run("git", "branch", "-D", branch)
         self.night.github.quiet("issue", "edit", k, "--remove-assignee", "@me")
@@ -79,8 +78,8 @@ class Cleanup:
             for _, r in self.night.tickets.items()
             if r.get("status") == "merged" and r.get("pr")
         ]
-        with contextlib.suppress(OSError, ValueError, AttributeError):
-            prs.append(json.loads((self.night.state / "fix.json").read_text())["pr"])
+        with contextlib.suppress(OSError, ValueError, AttributeError, TypeError):
+            prs.append(self.night.folder.read_fix()["pr"])
         own = set()
         for pr in filter(None, prs):
             try:
@@ -213,7 +212,7 @@ class Cleanup:
         """The night is over: remove every worktree in wt/ but a ticket's stopped by you (kept
         for `start --resume`), so the state folder holds logs and reports, not checkouts and node_modules.
         A merged ticket's branch is on GitHub; removing a worktree keeps its local branch."""
-        folder = self.night.state / "wt"
+        folder = self.night.folder.worktrees
         if not folder.is_dir():
             return
         for wt in sorted(folder.iterdir()):

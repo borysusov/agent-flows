@@ -7,6 +7,7 @@ import re
 from .core import MONTHS, NO_CREDIT, PLUGIN, STATUS_SCHEMA, USAGE_LIMIT, USAGE_WAITS
 from .errors import NightStop, TicketStop
 from .kinds import Reason
+from .night_folder import NightLog
 from .process import now, pause, run
 from .text import cut, who
 
@@ -152,11 +153,12 @@ def retry_pause(seconds):
 class Runner:
     """Runs one `claude -p` for an agent and returns its structured answer. `launch(n, kind, wt,
     cmd)` starts the process and returns its CompletedProcess (the seam tests replace);
-    `wait_for_usage(label, at)` waits out a usage limit or raises NightStop."""
+    `wait_for_usage(label, at)` waits out a usage limit or raises NightStop; `log`, a NightLog,
+    gets each run's start and cost (the report times and prices runs from them)."""
 
     def __init__(self, cfg, launch, wait_for_usage, log=None, spend=None):
         self.cfg, self.launch, self.wait_for_usage = cfg, launch, wait_for_usage
-        self.log = log or (lambda *a, **k: None)
+        self.log = log or NightLog(lambda *a, **k: None)
         self.spend = spend or (lambda *a: None)
 
     def ask(self, n, wt, prompt, kind, schema=STATUS_SCHEMA, cfg=None):
@@ -172,7 +174,7 @@ class Runner:
         label = f"{who(n)} {kind}"
         waits, failed = 0, False
         while waits < USAGE_WAITS:
-            self.log(f"#{n} {kind} run started")  # the report times each run from the log (#110)
+            self.log.run_started(n, kind)  # the report times each run from the log (#110)
             r = self.launch(n, kind, wt, cmd)
             try:
                 data = json.loads(r.stdout)
@@ -184,7 +186,7 @@ class Runner:
                     error = f"claude -p exit {r.returncode}: {r.stderr.strip()[-500:]}"
                 data = {"result": r.stderr}
             else:
-                self.log(f"#{n} {kind} run: ${data.get('total_cost_usd', 0):.2f}")
+                self.log.run_cost(n, kind, data.get("total_cost_usd", 0))
                 self.spend(n, data.get("total_cost_usd"))
                 out = data.get("structured_output")
                 if not (r.returncode or data.get("is_error")) and isinstance(out, dict):
@@ -220,7 +222,7 @@ class Runner:
         """claude -p failed with `error`: pause before the one more run, or, failed `before`
         too, stop the ticket; signed out, the night."""
         if not before:
-            self.log(
+            self.log.note(
                 f"#{n} {kind} run failed, running it again in {AGENT_RETRY}s: {cut(error, 200)}",
                 kind="agent-error",
             )

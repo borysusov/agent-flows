@@ -1,7 +1,6 @@
-"""A repo's night folders under ~/.night-flow: naming, finding, and cleaning them."""
+"""A repo's nights under ~/.night-flow: naming, finding, and cleaning their folders."""
 
 import contextlib
-import json
 import os
 import re
 import shutil
@@ -9,9 +8,11 @@ import sys
 from pathlib import Path
 
 from .agent_processes import alive
-from .core import IMAGES, NIGHT
+from .core import NIGHT
+from .night_folder import KEPT, MORNING, NightFolder
 from .process import try_run
 from .settings import repo_dir
+from .tickets import Tickets
 from .worktrees import close_worktree
 
 
@@ -57,12 +58,15 @@ def unfinished_night(root):
     found = nights(root)
     if not found:
         return None
-    night = root / found[-1]
-    return (
-        found[-1]
-        if (night / "snapshot.json").exists() and not (night / "report.md").exists()
-        else None
-    )
+    night = NightFolder(root / found[-1])
+    return found[-1] if night.started() and not night.finished() else None
+
+
+def results_of(state):
+    """A night's results.json through Tickets; an unreadable one is none."""
+    with contextlib.suppress(OSError, ValueError):
+        return Tickets.read(NightFolder(state).results).data
+    return {}
 
 
 def night_running(results):
@@ -77,12 +81,9 @@ def night_running(results):
 def unfinished_line(state):
     """`night-flow report`'s first line for a night with no end report (#225): it still runs,
     or it was cut off and `--resume` continues it. None for a finished night."""
-    if (state / "report.md").exists():
+    if NightFolder(state).finished():
         return None
-    results = {}
-    with contextlib.suppress(OSError, ValueError):
-        results = json.loads((state / "results.json").read_text())
-    pid = night_running(results)
+    pid = night_running(results_of(state))
     if pid:
         return (
             f"night-flow: the night of {state.name} is still running (pid {pid}); this report "
@@ -100,24 +101,17 @@ def unfinished_line(state):
     )
 
 
-# what a cleaned night keeps: the report, its page and the images it links, and the morning's
-# notes and risk split
-KEPT = ("report.md", "report.html", IMAGES, "morning.md", "morning-risk.md")
-
-
 def kept_because(state, reviewed=False):
     """Why a night's folder must stay as it is, or None: it has no report yet (still running,
     or cut off and resumable), or a night-flow runs it now (a review). With `reviewed`, also
     when its morning hasn't run (no morning.md)."""
-    if not (state / "report.md").exists():
+    folder = NightFolder(state)
+    if not folder.finished():
         return "it has no report yet; it isn't finished"
-    results = {}
-    with contextlib.suppress(OSError, ValueError):
-        results = json.loads((state / "results.json").read_text())
-    pid = night_running(results)
+    pid = night_running(results_of(state))
     if pid:
         return f"a night-flow runs it now (pid {pid})"
-    if reviewed and not (state / "morning.md").exists():
+    if reviewed and not folder.has(MORNING):
         return "its morning hasn't run"
     return None
 
@@ -128,7 +122,7 @@ def clean_night(state):
     why = kept_because(state)
     if why:
         sys.exit(f"night-flow: {state}: {why}, so nothing is removed")
-    folder = state / "wt"
+    folder = NightFolder(state).worktrees
     if folder.is_dir():
         for wt in sorted(folder.iterdir()):
             close_worktree(wt, folder)
@@ -136,7 +130,8 @@ def clean_night(state):
     for f in state.iterdir():
         if f.name not in KEPT:
             shutil.rmtree(f) if f.is_dir() else f.unlink()
-    return f"removed the night's files from {state}; kept {', '.join(k for k in KEPT if (state / k).exists())}"
+    kept = ", ".join(k for k in KEPT if NightFolder(state).has(k))
+    return f"removed the night's files from {state}; kept {kept}"
 
 
 KEEP_NIGHTS = 5  # the nights `start` keeps, to compare or replay

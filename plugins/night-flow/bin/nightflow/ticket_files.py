@@ -2,7 +2,7 @@
 
 import shutil
 
-from .core import IMAGES, MAX_BODY, SPEC_FIELDS, TICKET_FIELDS, handoff
+from .core import MAX_BODY, SPEC_FIELDS, TICKET_FIELDS, handoff
 from .issues import (
     body_hash,
     is_notes,
@@ -13,7 +13,6 @@ from .issues import (
     trusted,
 )
 from .kinds import Reason
-from .preflight import ALREADY_FAILING
 from .protected_lines import edited_tests, protected_md
 
 
@@ -48,10 +47,10 @@ class TicketFiles:
 
     def give_baseline(self, wt):
         """The default branch's failures before tonight, if any, into the worktree `wt`."""
-        found = self.night.state / ALREADY_FAILING
-        if found.is_file():
+        found = self.night.folder.known_failures()
+        if found:
             (wt / handoff("already-failing")).parent.mkdir(exist_ok=True)
-            (wt / handoff("already-failing")).write_text(found.read_text())
+            (wt / handoff("already-failing")).write_text(found)
 
     def write_spec(self, wt, spec):
         """The spec the ticket belongs to, with trusted comments, as .night-flow/spec.md, and prep's
@@ -76,7 +75,7 @@ class TicketFiles:
         return ticket_body(n, self.night.base, text, images, changed, bool(partial))
 
     def keep_images(self, n, wt):
-        """Copy the agent's evidence files to the night folder (IMAGES/<n>/), where the report
+        """Copy the agent's evidence files to the night folder (images/<n>/), where the report
         page links them; return their names. Nothing is pushed: night-flow pushes only night/*
         and ticket/* branches."""
         folder = wt / handoff("evidence")
@@ -86,7 +85,7 @@ class TicketFiles:
             else []
         )
         if files:
-            kept = self.night.state / IMAGES / str(n)
+            kept = self.night.folder.images(n)
             kept.mkdir(parents=True, exist_ok=True)
             for f in files:
                 shutil.copyfile(f, kept / f.name)

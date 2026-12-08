@@ -14,10 +14,10 @@ from .issues import *  # noqa: F403
 from .kinds import *  # noqa: F403
 from .night import *  # noqa: F403
 from .night_agents import *  # noqa: F403
-from .night_folders import *  # noqa: F403
+from .night_folder import *  # noqa: F403
 from .night_queue import *  # noqa: F403
 from .night_ship import *  # noqa: F403
-from .nightfiles import *  # noqa: F403
+from .nights import *  # noqa: F403
 from .preflight import *  # noqa: F403
 from .process import *  # noqa: F403
 from .protected_lines import *  # noqa: F403

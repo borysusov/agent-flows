@@ -1719,31 +1719,7 @@ class CleanStopped(unittest.TestCase):
 
 
 class OldNight(unittest.TestCase):
-    """#200: a night from before kinds (0.4.18) still loads and renders; what it stopped on
-    files under the catch-all "stop", and its untagged log lines are no gap."""
-
-    def test_a_night_without_kinds_renders_with_its_stops_under_stop(self):
-        state = night_state(
-            {
-                "_night": {"pid": 0, "stops": ["usage limit, reset time unknown"]},
-                "1": {"title": "a", "status": "stopped", "reason": "CI still red after 2 tries"},
-                "2": {"title": "b", "status": "merged", "pr": "https://github.com/o/r/pull/2"},
-            },
-            log=[
-                "22:00:00 #1 CI red (test), fix try 1/2",
-                "22:01:00 TICKET STOPPED: #1 CI still red after 2 tries",
-                "22:02:00 NIGHT STOPPED: usage limit, reset time unknown",
-            ],
-            snapshot={"tickets": [1, 2]},
-        )
-        found = nf.gaps(nf.read_night(state))
-        self.assertEqual(list(found), ["stop"])
-        self.assertEqual(len(found["stop"]), 2)  # the night's stop and #1's; no log line
-        report = nf.render_report(state)
-        self.assertIn("CI still red after 2 tries", report)
-        page = nf.render_html(state)
-        self.assertIn("<h2>Gaps</h2>", page)
-        self.assertIn(html.escape(nf.GAPS["stop"].what), page)
+    """#200: a stop from before kinds (0.4.18) files under the catch-all "stop"."""
 
     def test_a_plain_text_stop_files_under_stop(self):
         self.assertEqual(nf.reason_of(nf.TicketStop("boom")).kind, "stop")
@@ -1758,7 +1734,7 @@ class Gaps(unittest.TestCase):
     def test_a_night_with_nothing_wrong_has_an_empty_gaps_section(self):
         state = night_state(
             {"1": {"title": "a", "status": "merged", "pr": self.PR + "5"}},
-            log=["22:00:00 start #1 a [default]", "22:10:00 #1 merged"],
+            log=lambda at: (at("22:00:00").started(1, "a", "default"), at("22:10:00").merged(1)),
             runs={"1-build-221000.json": {"total_cost_usd": 0.5}},
         )
         report = nf.render_report(state)
@@ -1788,22 +1764,27 @@ class Gaps(unittest.TestCase):
                     "kind": "unmerged",
                 },
             },
-            log=[
-                "22:00:00 start #1 a [default]",
-                "22:00:00 start #2 b [lane:x]",
-                "22:00:05 [config] #1 ignoring unknown label(s): night-flow:fast",
-                "22:01:00 [github] GitHub rate limit, retrying at 22:30",
-                f"22:02:00 {self.PR}5 CI red (test), re-running once",
-                "22:03:00 [ci] #1 CI red (test), fix try 1/2",
-                "22:04:00 [rebase] #1 PR conflicts with night/2026-12-06, rebasing",
-                "22:04:01 [rebase] #1 rebase conflict, rebase agent try 1/2",
-                "22:05:00 [question] TICKET STOPPED: #2 " + question,
-                f"22:06:00 [unmerged] {self.PR}5 merge refused: Required status check is expected",
-                "22:07:00 #1 merged",
-                "22:08:00 start #3 c [default]",
-                "22:09:00 [usage] #3 build: usage limit, retrying at 05:00; no new ticket starts before",
-                "22:20:00 [unmerged] TICKET STOPPED: #3 " + self.PR + "7 not merged",
-            ],
+            log=lambda at: (
+                at("22:00:00").started(1, "a", "default"),
+                at("22:00:00").started(2, "b", "lane:x"),
+                at("22:00:05").note("#1 ignoring unknown label(s): night-flow:fast", "config"),
+                at("22:01:00").note("GitHub rate limit, retrying at 22:30", "github"),
+                at("22:02:00").note(f"{self.PR}5 CI red (test), re-running once"),
+                at("22:03:00").note("#1 CI red (test), fix try 1/2", "ci"),
+                at("22:04:00").note("#1 PR conflicts with night/2026-12-06, rebasing", "rebase"),
+                at("22:04:01").note("#1 rebase conflict, rebase agent try 1/2", "rebase"),
+                at("22:05:00").stopped(2, question, "question"),
+                at("22:06:00").note(
+                    f"{self.PR}5 merge refused: Required status check is expected", "unmerged"
+                ),
+                at("22:07:00").merged(1),
+                at("22:08:00").started(3, "c", "default"),
+                at("22:09:00").note(
+                    "#3 build: usage limit, retrying at 05:00; no new ticket starts before",
+                    "usage",
+                ),
+                at("22:20:00").stopped(3, self.PR + "7 not merged", "unmerged"),
+            ),
             runs={
                 "2-build-220500.json": {
                     "total_cost_usd": 0.2,
@@ -1859,7 +1840,7 @@ class Gaps(unittest.TestCase):
                 "1": {"title": "a", "status": "stopped", "reason": "stopped by you"},
                 "2": {"title": "b", "status": "stopped", "reason": reason},
             },
-            log=["22:00:00 [crash] NIGHT STOPPED: " + reason],
+            log=lambda at: at("22:00:00").night_stopped(reason, "crash"),
         )
         found = gaps_of(nf.render_report(state))
         self.assertEqual(list(found), ["An unexpected error stopped the night"])
@@ -1873,7 +1854,11 @@ class Gaps(unittest.TestCase):
             "1": {"title": "a", "status": "running"},
             "2": {"title": "b", "status": "merged"},
         }
-        log = ["22:00:00 start #1 a [default]", "22:01:00 #1 PR x"]
+
+        def log(at):
+            at("22:00:00").started(1, "a", "default")
+            at("22:01:00").note("#1 PR x")
+
         state = night_state(results, log=log, snapshot={"tickets": [1, 2, 3]})
         found = gaps_of(nf.render_report(state))
         # #3 never started because the night died, not for a reason of its own
@@ -1887,14 +1872,15 @@ class Gaps(unittest.TestCase):
         self.assertIn("## Gaps\n\nNone", nf.render_report(state))
 
     def test_outliers_in_cost_and_time_with_a_night_past_midnight(self):
-        log = [
-            "23:00:00 start #1 a [default]",
-            "23:10:00 #1 merged",
-            "23:10:00 start #2 b [default]",
-            "23:20:00 #2 merged",
-            "23:20:00 start #3 c [default]",
-            "00:40:00 #3 merged",  # 80 min, past midnight
-        ]
+        def log(at):
+            for n, start, end in (
+                (1, "23:00:00", "23:10:00"),
+                (2, "23:10:00", "23:20:00"),
+                (3, "23:20:00", "00:40:00"),  # 80 min, past midnight
+            ):
+                at(start).started(n, "t", "default")
+                at(end).merged(n)
+
         runs = {
             "1-build-231000.json": {"total_cost_usd": 1.0},
             "2-build-232000.json": {"total_cost_usd": 1.2},
@@ -1909,7 +1895,10 @@ class Gaps(unittest.TestCase):
         self.assertNotIn("#1", outlier)
 
     def test_more_than_ten_lines_of_evidence_are_counted(self):
-        log = [f"22:00:{i:02} [github] GitHub rate limit, retrying at 22:30" for i in range(13)]
+        def log(at):
+            for i in range(13):
+                at(f"22:00:{i:02}").note("GitHub rate limit, retrying at 22:30", "github")
+
         found = gaps_of(nf.render_report(night_state({}, log=log)))
         text = found["GitHub's rate limit or errors stopped or slowed the night"]
         self.assertEqual(text.count("\n- GitHub rate limit"), 10)
@@ -1924,7 +1913,7 @@ class Gaps(unittest.TestCase):
         }
         state = night_state({}, snapshot={"tickets": list(range(1, 501))}, fix=fix)
         # a night stopped early: its tickets that never started aren't each a gap
-        (state / "results.json").write_text(json.dumps({"_night": {"stops": ["x"]}}))
+        nf.write_json(nf.NightFolder(state).results, {"_night": {"stops": ["x"]}})
         found = gaps_of(nf.render_report(state))
         self.assertIn(
             "- night: review fix stopped: the fix agent fixed none (fix.json)",
@@ -1942,16 +1931,20 @@ class Gaps(unittest.TestCase):
                 "2": {"title": "b", "status": "stopped", "reason": reason},
                 "3": {"title": "c", "status": "merged", "cost": None},
             },
-            log=[
-                "22:00:00 [usage] night review: usage limit, retrying at 05:00; no new ticket starts before",
-                "22:01:00 [github] gh issue comment 2 failed: HTTP 502",
-                "22:02:00 [github] gh pr view 9 failed (connection reset",
-                "by peer), trying again in 5 s",
-                "22:03:00 [github] NIGHT STOPPED: " + reason,
-            ],
+            log=lambda at: (
+                at("22:00:00").note(
+                    "night review: usage limit, retrying at 05:00; no new ticket starts before",
+                    "usage",
+                ),
+                at("22:01:00").note("gh issue comment 2 failed: HTTP 502", "github"),
+                at("22:02:00").note(
+                    "gh pr view 9 failed (connection reset\nby peer), trying again in 5 s", "github"
+                ),
+                at("22:03:00").night_stopped(reason, "github"),
+            ),
             runs={"3-build-220000.json": {"total_cost_usd": None}},
         )
-        (state / "review.md").write_text("Review blocked: no tests ran")
+        nf.NightFolder(state).write_review("Review blocked: no tests ran")
         report = nf.render_report(state)
         self.assertIn("(build $0.00)", report)  # a cost that isn't a number counts as 0
         found = gaps_of(report)
@@ -2901,14 +2894,6 @@ class Resume(RepoAndHome):
         self.assertEqual(closes, [f"issue close 5 --comment Merged into night/2026-12-06 by {pr}."])
         self.assertEqual(n.results["5"]["status"], "merged")
 
-    def test_a_ticket_run_again_is_timed_from_its_last_start(self):
-        log = [
-            nf.Line(0, "22:00:00", "start #2 b [default]"),
-            nf.Line(600, "22:10:00", "start #2 b [default]"),
-            nf.Line(900, "22:15:00", "#2 merged"),
-        ]
-        self.assertEqual(nf.spans(log), {"2": 300})
-
 
 class Guard(unittest.TestCase):
     blocked = (
@@ -3293,28 +3278,6 @@ class PastCosts(unittest.TestCase):
         self.assertIn("`night-flow cost`", text)
 
 
-class StatusFile(unittest.TestCase):
-    def test_a_write_cut_off_half_way_leaves_the_previous_file_readable(self):
-        path = Path(tempfile.mkdtemp()) / "results.json"
-        nf.write_json(path, {"1": {"status": "merged"}})
-        real = Path.write_text
-
-        def half(self, text):
-            real(self, text[: len(text) // 2])
-            raise KeyboardInterrupt  # Ctrl+C in the middle of the write
-
-        with mock.patch.object(nf.Path, "write_text", half), self.assertRaises(KeyboardInterrupt):
-            nf.write_json(path, {"1": {"status": "merged"}, "2": {"status": "running"}})
-        self.assertEqual(json.loads(path.read_text()), {"1": {"status": "merged"}})
-
-    def test_the_status_file_is_replaced_whole(self):
-        path = Path(tempfile.mkdtemp()) / "results.json"
-        nf.write_json(path, {"1": {}})
-        nf.write_json(path, {"2": {}})
-        self.assertEqual(json.loads(path.read_text()), {"2": {}})
-        self.assertEqual(sorted(x.name for x in path.parent.iterdir()), ["results.json"])
-
-
 class NoPorts(unittest.TestCase):
     """#263: agents start no servers, so no ticket gets a port of its own."""
 
@@ -3432,7 +3395,7 @@ class FollowUps(unittest.TestCase):
             {"ticket": "night", "role": "night-review", "title": "Add a lint step", "why": ""},
         ]
         state = night_state({"3": {"title": "a"}, "5": {"title": "b"}})
-        (state / nf.FOLLOW_UPS).write_text(json.dumps(found))
+        nf.NightFolder(state).add_follow_ups(found)
         report = nf.render_report(state)
         self.assertIn("## Follow-ups (2)", report)
         self.assertIn("- Fix the flaky login test (#3, #5): times out\n", report)
@@ -3518,25 +3481,26 @@ class ReportPage(unittest.TestCase):
     REASON = (
         "test writer says blocked: " + "the criterion needs a real device. " * 30 + "\nlast line"
     )
-    LOG = (
-        "22:00:00 created night/2026-12-06",
-        "22:00:05 start #3 Add sums [lane:math, solo]",
-        "22:00:06 #3 tests run started",
-        "22:01:06 #3 tests run: $0.20",
-        "22:01:07 #3 build run started",
-        "22:14:37 #3 build run: $1.25",
-        "22:14:40 #3 PR https://github.com/o/app/pull/31, auto-merge on",
-        "22:14:41 #3 waiting for CI on PR 31 (0 s)",
-        "22:18:41 #3 waiting for CI on PR 31 (4 min)",
-        "22:20:00 #3 merged",
-        "22:20:05 start #4 Phone layout [lane:ui]",
-        "22:20:06 #4 tests run started",
-        "22:21:00 #4 tests run: $0.10",
-        "22:21:00 TICKET STOPPED: #4 test writer says blocked",
-        "22:30:00 reviewing night/2026-12-06 (1 merged tickets)",
-        "22:30:01 #night review run started",
-        "22:32:01 #night review run: $0.50",
-    )
+
+    @staticmethod
+    def log(at):
+        at("22:00:00").note("created night/2026-12-06")
+        at("22:00:05").started(3, "Add sums", "lane:math, solo")
+        at("22:00:06").run_started(3, "tests")
+        at("22:01:06").run_cost(3, "tests", 0.20)
+        at("22:01:07").run_started(3, "build")
+        at("22:14:37").run_cost(3, "build", 1.25)
+        at("22:14:40").note("#3 PR https://github.com/o/app/pull/31, auto-merge on")
+        at("22:14:41").note(nf.doing_line(3, f"{nf.WAITING_FOR_CI} 31", 0))  # the heartbeat
+        at("22:18:41").note(nf.doing_line(3, f"{nf.WAITING_FOR_CI} 31", 240))
+        at("22:20:00").merged(3)
+        at("22:20:05").started(4, "Phone layout", "lane:ui")
+        at("22:20:06").run_started(4, "tests")
+        at("22:21:00").run_cost(4, "tests", 0.10)
+        at("22:21:00").stopped(4, "test writer says blocked")
+        at("22:30:00").reviewing("night/2026-12-06", 1)
+        at("22:30:01").run_started("night", "review")
+        at("22:32:01").run_cost("night", "review", 0.50)
 
     def night(self):
         results = {
@@ -3557,7 +3521,7 @@ class ReportPage(unittest.TestCase):
         }
         state = night_state(
             results,
-            log=self.LOG,
+            log=self.log,
             runs=runs,
             snapshot={"tickets": [3, 4, 5], "titles": {"5": "Dark mode"}},
             fix={
@@ -3567,11 +3531,10 @@ class ReportPage(unittest.TestCase):
                 "left": {},
             },
         )
-        (state / "review.md").write_text(
-            "Tests: `npm test` passed\n\n## Findings\n\n- app.js:9 one\n"
-        )
-        (state / nf.FOLLOW_UPS).write_text(
-            json.dumps([{"ticket": 3, "role": "build", "title": "Fix the flaky test", "why": "x"}])
+        folder = nf.NightFolder(state)
+        folder.write_review("Tests: `npm test` passed\n\n## Findings\n\n- app.js:9 one\n")
+        folder.add_follow_ups(
+            [{"ticket": 3, "role": "build", "title": "Fix the flaky test", "why": "x"}]
         )
         return state
 
@@ -3610,9 +3573,6 @@ class ReportPage(unittest.TestCase):
         self.assertIn("<td>build</td><td>13 min</td><td>$1.25</td>", page)
         self.assertIn("<td>CI wait</td><td>5 min</td>", page)
         self.assertNotIn("10 s", page)
-        # a night from before the `run started` line: from the ticket's line before the run
-        log = [nf.Line(0, "", "start #3 a"), nf.Line(30, "", "#3 build run: $1.00")]
-        self.assertEqual(nf.timeline(log), {"3": [nf.Piece("build", 0, 30, 1.0)]})
 
     def test_the_page_loads_nothing_from_outside_and_escapes_what_agents_wrote(self):
         page = nf.render_html(self.night())
@@ -3662,9 +3622,12 @@ class ReportPage(unittest.TestCase):
         lines = []
         out = {"structured_output": {"status": "done"}, "total_cost_usd": 0.5}
         launch = lambda n, kind, wt, cmd: subprocess.CompletedProcess(cmd, 0, json.dumps(out), "")  # noqa: E731
-        nf.Runner(dict(nf.DEFAULTS), launch, mock.Mock(), log=lines.append).ask(
-            3, Path("."), "x", "build"
-        )
+        nf.Runner(
+            dict(nf.DEFAULTS),
+            launch,
+            mock.Mock(),
+            log=nf.NightLog(lambda msg, kind=None: lines.append(msg)),
+        ).ask(3, Path("."), "x", "build")
         self.assertEqual(lines, ["#3 build run started", "#3 build run: $0.50"])
 
     def test_the_morning_skill_writes_its_notes_and_offers_the_page(self):

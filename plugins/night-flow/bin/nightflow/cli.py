@@ -30,7 +30,8 @@ from .core import CAP, PLUGIN
 from .errors import Stopped
 from .github import GitHub, merge_methods, ruleset_checks
 from .night import Night, NightStart
-from .night_folders import (
+from .night_folder import NightFolder, read_night
+from .nights import (
     clean_night,
     drop_old_nights,
     latest_night,
@@ -41,7 +42,6 @@ from .night_folders import (
     unfinished_line,
     unfinished_night,
 )
-from .nightfiles import read_night
 from .preflight import PreflightOf, run_preflight
 from .process import now, run
 from .report import render_report
@@ -240,7 +240,7 @@ def check(github):
 def past_costs(root, last=3):
     """`night-flow cost`: one line per finished night (it has report.md), the last `last`:
     its date, the cost of all its agent runs and its ticket count. Prep's likely cost (#264)."""
-    done = [n for n in nights(root) if (root / n / "report.md").exists()][-last:]
+    done = [n for n in nights(root) if NightFolder(root / n).finished()][-last:]
     lines = []
     for name in done:
         t = read_night(root / name)
