@@ -296,9 +296,8 @@ class LaptopConfig(unittest.TestCase):
         self.assertIn('setup           "npm ci"  (package-lock.json)', out)
 
 
-class OtherLockfilesAtTheRoot(unittest.TestCase):
-    """#360: `setup` comes from the first lockfile at the root; `night-flow config` also names the
-    others there, each with its install, so prep can propose a `setup` that chains them."""
+class ARepoToTrackIn(unittest.TestCase):
+    """A fresh git repo, with `track` to commit-stage files in it."""
 
     def setUp(self):
         self.top = Path(tempfile.mkdtemp())
@@ -309,6 +308,11 @@ class OtherLockfilesAtTheRoot(unittest.TestCase):
             (self.top / name).parent.mkdir(parents=True, exist_ok=True)
             (self.top / name).write_text("{}")
         git("add", "-A", cwd=self.top)
+
+
+class OtherLockfilesAtTheRoot(ARepoToTrackIn):
+    """#360: `setup` comes from the first lockfile at the root; `night-flow config` also names the
+    others there, each with its install, so prep can propose a `setup` that chains them."""
 
     def config(self):
         github = FakeGitHub({"repo view": {"nameWithOwner": "o/app"}})
@@ -337,8 +341,17 @@ class OtherLockfilesAtTheRoot(unittest.TestCase):
     def test_one_lockfile_at_the_root_adds_no_lines(self):
         self.track("package-lock.json")
         out = self.config()
-        self.assertTrue(out[-1].startswith("  "), out[-1])
+        self.assertTrue(out[-1].startswith(f"  {list(nf.DEFAULTS)[-1]} "), out[-1])
+
+    def test_a_python_lock_and_its_pyproject_are_one_project_not_two(self):
+        self.track("uv.lock", "pyproject.toml", "requirements.txt")
+        out = self.config()
+        self.assertIn('  setup           "uv sync"  (uv.lock)', out)
         self.assertNotIn(nf.ROOT_HEADER, out)
+
+    def test_only_the_first_of_each_kind_at_the_root(self):
+        self.track("yarn.lock", "package-lock.json", "poetry.lock", "pyproject.toml")
+        self.assertEqual(self.config()[-2:], [nf.ROOT_HEADER, "  poetry.lock -> poetry install"])
 
     def test_below_the_root_still_listed_and_root_ones_not_among_them(self):
         self.track("package-lock.json", "uv.lock", "web/yarn.lock")
@@ -353,19 +366,9 @@ class OtherLockfilesAtTheRoot(unittest.TestCase):
         )
 
 
-class LockfilesBelowTheRoot(unittest.TestCase):
+class LockfilesBelowTheRoot(ARepoToTrackIn):
     """#294: `night-flow config` names the lockfiles git tracks below the repo's root, each with
     its folder and install, from the one LOCKFILES list, so prep can propose a monorepo setup."""
-
-    def setUp(self):
-        self.top = Path(tempfile.mkdtemp())
-        git("init", "-q", cwd=self.top)
-
-    def track(self, *names):
-        for name in names:
-            (self.top / name).parent.mkdir(parents=True, exist_ok=True)
-            (self.top / name).write_text("{}")
-        git("add", "-A", cwd=self.top)
 
     def test_python_and_node_lockfiles_in_subfolders_with_their_folders(self):
         self.track("api/requirements.txt", "web/package-lock.json")

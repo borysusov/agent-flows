@@ -72,10 +72,17 @@ ATTRIBUTION = "🤖 Written by night-flow, an AI agent workflow"  # the last lin
 VENV = ".venv"  # a Python worktree's own environment, which its setup makes
 
 
-LOCKFILES = (  # the first one at the repo's root gives `setup`; Python's go into the worktree's VENV
+NODE_LOCKFILES = (
     ("pnpm-lock.yaml", "pnpm install"),
     ("package-lock.json", "npm ci"),
     ("yarn.lock", "yarn install --frozen-lockfile"),
+)
+
+
+# the first one at the repo's root gives `setup`; each kind (Node, Python) installs its first
+# one there only (#360); Python's go into the worktree's VENV
+LOCKFILES = (
+    *NODE_LOCKFILES,
     ("uv.lock", "uv sync"),
     ("poetry.lock", "poetry install"),
     ("requirements*.txt", f"python3 -m venv {VENV} && {VENV}/bin/pip install {{requirements}}"),
