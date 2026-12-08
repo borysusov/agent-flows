@@ -33,15 +33,20 @@ class AvoidWords(unittest.TestCase):
             {"batch": "Night", "state folder": "Night folder", "night dir": "Night folder"},
         )
 
-    def test_a_word_is_found_inside_identifiers_and_text(self):
-        text = "x = 1\nclass AgentRunner:\nrunner_of = RunnerOf()\n# the Runners stop\n"
+    def test_a_word_is_found_in_any_case_inside_identifiers_and_text(self):
+        text = (
+            "x = 1\nclass AgentRunner:\nself.runner = RunnerOf()\n"
+            "# the Runners stop\nRUNNER_CAP = 2\nshipper_of = 1\n"
+        )
         self.assertEqual(
-            cc.avoid_hits(text, ["Runner"]), [(2, "Runner"), (3, "Runner"), (4, "Runner")]
+            cc.avoid_hits(text, ["Runner", "Shipper"]),
+            [(2, "Runner"), (3, "Runner"), (4, "Runner"), (5, "Runner"), (6, "Shipper")],
         )
 
-    def test_a_capitalised_word_is_a_name_and_matches_only_its_case(self):
-        text = "a test runner\nself.runner = AgentRunner()\n"
-        self.assertEqual(cc.avoid_hits(text, ["Runner"]), [(2, "Runner")])
+    def test_a_word_is_found_in_its_inflected_forms(self):
+        text = "validated\nvalidation\nvalidating\nstaged\nstaging\ncategories\nbatches\n"
+        hits = cc.avoid_hits(text, ["validate", "stage", "category", "batch"])
+        self.assertEqual([line for line, _ in hits], [1, 2, 3, 4, 5, 6, 7])
 
     def test_a_phrase_matches_across_space_underscore_and_case(self):
         text = "the state folder\nnight_dir = 1\nNightDirs\nthe night-dir\n"
@@ -73,8 +78,15 @@ class RemovedModules(unittest.TestCase):
             [(1, "night_agents"), (2, "errors"), (3, "shipping"), (4, "agents")],
         )
 
+    def test_a_python_import_in_markdown_code_is_found(self):
+        text = "```\nfrom nightflow import core, shipping\nimport nightflow.errors\n```\n"
+        self.assertEqual(cc.removed_hits(text, python=False), [(2, "shipping"), (3, "errors")])
+
     def test_a_plain_english_name_is_found_only_as_a_module(self):
-        text = "agents start no servers\nerrors, then shipping\nresults.errors\n"
+        # the trade-off: prose like "the shipping module" is not found either
+        text = (
+            "agents start no servers\nerrors, then shipping\nresults.errors\nthe shipping module\n"
+        )
         self.assertEqual(cc.removed_hits(text, python=False), [])
 
     def test_a_name_no_prose_uses_is_found_anywhere(self):
@@ -90,11 +102,11 @@ class RemovedModules(unittest.TestCase):
 class Constants(unittest.TestCase):
     def test_a_constant_in_two_modules_is_found_at_the_second(self):
         sources = {"a.py": "X = 1\nLIMIT = 30\n", "b.py": '"""Doc."""\nLIMIT = 30\n'}
-        self.assertEqual(cc.constant_hits(sources), [("b.py", 2, "LIMIT also at a.py:2")])
+        self.assertEqual(cc.constant_hits(sources), [("b.py", 2, "LIMIT", "a.py", 2)])
 
     def test_a_constant_set_twice_in_one_module_is_found(self):
         sources = {"a.py": "LIMIT = 30\nif x:\n    LIMIT = 5\nLIMIT: int = 40\n"}
-        self.assertEqual(cc.constant_hits(sources), [("a.py", 4, "LIMIT also at a.py:1")])
+        self.assertEqual(cc.constant_hits(sources), [("a.py", 4, "LIMIT", "a.py", 1)])
 
     def test_lower_case_and_local_names_are_not_constants(self):
         sources = {
@@ -116,7 +128,7 @@ class Constants(unittest.TestCase):
 
     def test_a_tuple_assignment_defines_each_name(self):
         sources = {"a.py": "A, B = 1, 2\n", "b.py": "B = 3\n"}
-        self.assertEqual(cc.constant_hits(sources), [("b.py", 1, "B also at a.py:1")])
+        self.assertEqual(cc.constant_hits(sources), [("b.py", 1, "B", "a.py", 1)])
 
 
 def tree(root, files):
@@ -156,7 +168,7 @@ class Scan(unittest.TestCase):
                 ],
             )
 
-    def test_a_known_hit_is_left_out_until_its_issue_is_done(self):
+    def test_known_hits_are_left_out_while_their_count_holds(self):
         with tempfile.TemporaryDirectory() as d:
             tree(
                 d,
@@ -165,24 +177,39 @@ class Scan(unittest.TestCase):
                     "bin/nightflow/c.py": "batch\n",
                 },
             )
-            known = {("plugins/night-flow/bin/nightflow/a.py", "batch"): "#9"}
+            known = {(f"{NF}/a.py", "batch"): (2, "#9")}
+            self.assertEqual(
+                cc.scan(d, known=known),
+                [f"{NF}/c.py:1: avoid-word: batch (the glossary says Night)"],
+            )
+
+    def test_a_new_hit_in_a_known_file_fails_and_shows_every_hit(self):
+        with tempfile.TemporaryDirectory() as d:
+            tree(d, {"bin/nightflow/a.py": "x = Batch()\ny = 1  # one batch\n"})
+            known = {(f"{NF}/a.py", "batch"): (1, "#9")}
             self.assertEqual(
                 cc.scan(d, known=known),
                 [
-                    "plugins/night-flow/bin/nightflow/c.py:1: avoid-word: batch (the glossary says Night)"
+                    f"{NF}/a.py:1: avoid-word: batch (the glossary says Night)",
+                    f"{NF}/a.py:2: avoid-word: batch (the glossary says Night)",
+                    f"{NF}/a.py: known-hit: batch hits 2 times, KNOWN says 1 (#9)",
                 ],
             )
 
-    def test_a_known_hit_that_no_longer_hits_is_reported_so_the_list_shrinks(self):
+    def test_fewer_hits_than_known_fails_so_the_list_shrinks(self):
         with tempfile.TemporaryDirectory() as d:
-            tree(d, {"bin/nightflow/a.py": "x = 1\n"})
-            known = {("plugins/night-flow/bin/nightflow/a.py", "batch"): "#9"}
+            tree(d, {"bin/nightflow/a.py": "x = 1  # a batch\n"})
+            known = {(f"{NF}/a.py", "batch"): (3, "#9"), (f"{NF}/b.py", "LIMIT"): (1, "#9")}
             self.assertEqual(
                 cc.scan(d, known=known),
                 [
-                    "plugins/night-flow/bin/nightflow/a.py: known-hit: batch no longer hits; remove it (#9)"
+                    f"{NF}/a.py: known-hit: batch hits 1 times, KNOWN says 3 (#9)",
+                    f"{NF}/b.py: known-hit: LIMIT hits 0 times, KNOWN says 1 (#9)",
                 ],
             )
+
+
+NF = "plugins/night-flow/bin/nightflow"
 
 
 if __name__ == "__main__":
