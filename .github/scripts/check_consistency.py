@@ -32,7 +32,7 @@ KNOWN = {
     (f"{NIGHTFLOW}/agent_step.py", "Runner"): (2, "#351"),
     (f"{NIGHTFLOW}/board.py", "Runner"): (4, "#351"),
     (f"{NIGHTFLOW}/flow.py", "Runner"): (16, "#351"),
-    (f"{NIGHTFLOW}/flow.py", "Shipper"): (13, "#351"),
+    (f"{NIGHTFLOW}/flow.py", "Shipper"): (12, "#351"),
     (f"{NIGHTFLOW}/night.py", "Runner"): (9, "#351"),
     (f"{NIGHTFLOW}/night.py", "Shipper"): (5, "#351"),
     (f"{NIGHTFLOW}/night_queue.py", "Runner"): (9, "#351"),
