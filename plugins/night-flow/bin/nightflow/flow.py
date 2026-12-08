@@ -563,17 +563,23 @@ class Flow:
                 self.runner.close_tmp("night")
 
     def review_stop(self, e, note):
-        """The night's review stopped on `e`: its review.md, led by `note`, says why. While
-        Ctrl+C stops the night, `e` is its echo: the owner's stop, no gap."""
+        """The night's review stopped on `e`: its review.md, led by `note`, says why."""
+        reason = self.night_stop_of(e)
+        self.folder.review_stopped(note, reason)
+        if reason == BY_YOU:  # untagged, as the night's own "Stopped by you": a kind is a gap
+            self.say.log(f"review {BY_YOU}")
+        else:
+            self.say.log(f"review stopped: {reason}", kind="review-run")
+
+    def night_stop_of(self, e):
+        """The Reason the night's review or its fix stops on `e`; a NightStop stops the night
+        too. While Ctrl+C stops the night, `e` is its echo: the owner's stop, BY_YOU."""
         reason = stop_of(e, self.stops.stopping())
         if reason is None:
-            self.folder.review_stopped(note, BY_YOU)
-            self.say.log(f"review {BY_YOU}")
-            return
+            return Reason("stop", BY_YOU)
         if isinstance(e, NightStop):
             self.stops.stop_night(reason)
-        self.folder.review_stopped(note, reason)
-        self.say.log(f"review stopped: {reason}", kind="review-run")
+        return reason
 
     def open_night_worktree(self):
         """The night review's worktree: the night branch, detached. Return it."""
@@ -623,14 +629,13 @@ class Flow:
         try:
             reason = setup_error or self.fix_findings(wt, findings, save)
         except Exception as e:  # a failed fix must not lose the night's report
-            # e.g. the fix agent hit maxBudgetUsd: only the fix stops; with Ctrl+C, its echo
-            reason = stop_of(e, self.stops.stopping())
-            if reason is None:
-                save(status="stopped", reason=BY_YOU)
-                return
-            if isinstance(e, NightStop):
-                self.stops.stop_night(reason)
-        if reason:
+            reason = self.night_stop_of(
+                e
+            )  # e.g. the fix agent hit maxBudgetUsd: only the fix stops
+        if reason == BY_YOU:  # untagged, no kind: Ctrl+C is the owner's, not a gap
+            save(status="stopped", reason=BY_YOU)
+            self.say.log(f"review fix {BY_YOU}")
+        elif reason:
             save(status="stopped", reason=reason, kind=reason.kind)
             self.say.log(f"REVIEW FIX STOPPED: {reason}")
         else:
