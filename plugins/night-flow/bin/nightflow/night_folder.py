@@ -46,6 +46,7 @@ def write_whole(path, text):
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
         with os.fdopen(fd, "w") as f:
+            os.fchmod(f.fileno(), 0o644)  # mkstemp's is owner-only; a record file never was
             f.write(text)
             f.flush()
             os.fsync(f.fileno())

@@ -38,6 +38,11 @@ class Records(unittest.TestCase):
         self.assertEqual(json.loads(path.read_text()), {"1": {"status": "merged"}})
         self.assertEqual([x.name for x in path.parent.iterdir()], ["results.json"])
 
+    def test_a_record_file_stays_readable_by_others_as_before(self):
+        path = Path(tempfile.mkdtemp()) / "results.json"
+        nf.write_json(path, {})
+        self.assertEqual(path.stat().st_mode & 0o777, 0o644)
+
     def test_each_write_goes_through_a_temporary_file_of_its_own(self):
         path = Path(tempfile.mkdtemp()) / "results.json"
         real, used = os.replace, []
