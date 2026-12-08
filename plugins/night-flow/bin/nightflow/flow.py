@@ -448,12 +448,15 @@ class Flow:
         if isinstance(result, ci_wait.Stop):
             return result.reason
         if isinstance(result, ci_wait.Red):
-            also = self.shipper.red_on_night(result.failed)
-            if also:  # a fix on the ticket's branch can't turn them green
+            known = self.folder.known_failing()
+            before = [c["name"] for c in result.failed if c["name"] in known]
+            if before:  # red before the night: a fix on the ticket's branch can't turn them green
+                were = "was" if len(before) == 1 else "were"
                 return Reason(
                     "ci",
-                    f"{', '.join(also)} {'is' if len(also) == 1 else 'are'} red on "
-                    f"{self.of.base} too, so not this ticket's; no fix agent runs for {ticket.pr}",
+                    f"{', '.join(before)} {were} already failing on {self.of.default} before the "
+                    f"night, so {'it is' if len(before) == 1 else 'they are'} not this "
+                    f"ticket's; no fix agent runs for {ticket.pr}",
                 )
             why = budget.take("ci")
             if why:

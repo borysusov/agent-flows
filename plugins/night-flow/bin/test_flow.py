@@ -631,20 +631,18 @@ class TestWriterExtends(unittest.TestCase):
 
 
 class CiTries(unittest.TestCase):
-    def ship(self, results, night_checks=(), night_head="https://pr/1", **cfg):
-        # its wt/ in a new folder: "." below is not in it, so nothing goes; `night_checks`: the
-        # check runs on the night branch's latest commit (an exception: GitHub's error)
-        runs = night_checks
-        if not isinstance(night_checks, BaseException):
-            runs = {"check_runs": list(night_checks)}
-        github = FakeGitHub({"pr create": "https://pr/1", "api repos/o/r/commits/": runs})
+    def ship(self, results, known="", **cfg):
+        # its wt/ in a new folder: "." below is not in it, so nothing goes; `known`: what
+        # already-failing.md records as failing on the default branch before the night
+        github = FakeGitHub({"pr create": "https://pr/1"})
         n = fix_night(state=Path(tempfile.mkdtemp()), github=github, **cfg)
+        n.folder.write_known_failures(known)
         n.flow.rebase = mock.Mock(return_value=None)
         n.flow.wait = mock.Mock(side_effect=results)
         n.flow.fix_ci = mock.Mock(return_value=None)
 
         def run(*c, cwd=None):
-            return night_head if "ls-remote" in c else "https://pr/1"
+            return "https://pr/1"
 
         with (
             mock.patch.object(nf.process, "run", run),
@@ -671,28 +669,33 @@ class CiTries(unittest.TestCase):
         self.assertIsNone(reason)
         self.assertEqual(n.flow.fix_ci.call_count, 2)
 
-    def test_a_check_red_on_the_night_branch_too_starts_no_fix_and_stops(self):
-        night = [{"name": "test", "status": "completed", "conclusion": "failure"}]
-        n, reason = self.ship([self.RED] * 3, night_checks=night, maxFixTries=2)
+    KNOWN = (
+        "Checks that failed in main's last CI run (abc1234), already failing before tonight:\n"
+        "- test: failure\n"
+    )
+
+    def test_a_check_already_failing_on_the_default_branch_starts_no_fix_and_stops(self):
+        # #322: red before the night, it is not the ticket's; a fix can't turn it green
+        n, reason = self.ship([self.RED] * 3, known=self.KNOWN, maxFixTries=2)
         n.flow.fix_ci.assert_not_called()
         self.assertEqual(reason.kind, "ci")
-        self.assertIn("test is red on night/2026-12-06 too", str(reason))
-        self.assertIn("not this ticket's", str(reason))
+        self.assertEqual(
+            str(reason),
+            "test was already failing on main before the night, so it is not this ticket's; "
+            "no fix agent runs for https://pr/1",
+        )
+        self.assertNotIn(("api",), [c[:1] for c in n.github.calls])  # nothing more to read
 
-    def test_a_check_green_on_the_night_branch_gets_its_fix(self):
-        night = [
-            {"name": "test", "status": "completed", "conclusion": "success"},
-            {"name": "lint", "status": "completed", "conclusion": "failure"},
-        ]
-        n, reason = self.ship([self.RED, nf.ci_wait.Merged()], night_checks=night)
+    def test_a_check_not_failing_before_the_night_gets_its_fix(self):
+        known = self.KNOWN.replace("- test:", "- lint:")
+        n, reason = self.ship([self.RED, nf.ci_wait.Merged()], known=known)
         self.assertIsNone(reason)
         self.assertEqual(n.flow.fix_ci.call_count, 1)
 
-    def test_no_night_branch_on_github_or_no_answer_still_gets_the_fix(self):
-        for unknown in ({"night_head": ""}, {"night_checks": RuntimeError("HTTP 502")}):
-            n, reason = self.ship([self.RED, nf.ci_wait.Merged()], **unknown)
-            self.assertIsNone(reason, unknown)
-            self.assertEqual(n.flow.fix_ci.call_count, 1, unknown)
+    def test_nothing_failing_before_the_night_gets_its_fix(self):
+        n, reason = self.ship([self.RED, nf.ci_wait.Merged()])
+        self.assertIsNone(reason)
+        self.assertEqual(n.flow.fix_ci.call_count, 1)
 
     def test_max_fix_tries_must_be_a_whole_number(self):
         for bad in (-1, "2", 1.5, None, True):

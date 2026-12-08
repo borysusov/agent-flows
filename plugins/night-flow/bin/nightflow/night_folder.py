@@ -146,6 +146,15 @@ class NightFolder:
         p = self.path / ALREADY_FAILING
         return p.read_text() if p.is_file() else ""
 
+    def known_failing(self):
+        """The names of the checks already failing on the default branch before the night, as
+        its known failures list them, one "- <name>: <conclusion>" line each (#322)."""
+        return {
+            line[2:].rsplit(": ", 1)[0]
+            for line in self.known_failures().splitlines()
+            if line.startswith("- ") and ": " in line
+        }
+
     def write_known_failures(self, text):
         """Record what already fails; nothing failing leaves no file."""
         p = self.path / ALREADY_FAILING
