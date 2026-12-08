@@ -15,6 +15,7 @@ from .core import (
     LAPTOP_CONFIG,
     LOCKFILES,
     MODEL_SONNET,
+    NODE_LOCKFILES,
     REPO_SETTINGS,
     SOLO,
     SONNET,
@@ -77,25 +78,29 @@ PY_CONFIGS = ("pyproject.toml", "pytest.ini", "setup.cfg", "setup.py", "tox.ini"
 
 
 def root_lockfiles(top):
-    """The lockfiles at the repo's root, in LOCKFILES' order: (install, names) per pattern.
-    Every requirements*.txt there goes into one install, with pytest when it runs the tests
-    (#224)."""
-    found = []
+    """The first lockfile of each kind (Node, Python) at the repo's root, in LOCKFILES' order:
+    (install, names), so the first is `setup`'s. A Python lock and its pyproject.toml are one
+    project: a second install of a kind would fight the first (#360)."""
+    found, kinds = [], set()
     for pattern, cmd in LOCKFILES:
+        kind = "node" if (pattern, cmd) in NODE_LOCKFILES else "python"
         names = sorted(p.name for p in Path(top).glob(pattern) if p.is_file())
-        if names:
+        if names and kind not in kinds:
+            kinds.add(kind)
             found.append((install(pattern, cmd, Path(top), names), ", ".join(names)))
     return found
 
 
 def lockfile_setup(top):
     """`setup` from the first lockfile at the repo's root: (command, lockfile), or None."""
-    return next(iter(root_lockfiles(top)), None)
+    found = root_lockfiles(top)
+    return found[0] if found else None
 
 
 def install(pattern, cmd, folder, names):
     """The install for the lockfiles `names` that match `pattern` in `folder`: LOCKFILES' `cmd`,
-    with each requirements file and the dev tools a Python project leaves out."""
+    with each requirements file and the dev tools a Python project leaves out. Every
+    requirements*.txt goes into one install, with pytest when it runs the tests (#224)."""
     if pattern == "pyproject.toml":
         return pyproject_install(cmd, folder)
     if pattern == "requirements*.txt":
@@ -129,7 +134,7 @@ def lockfiles_below(top):
 ROOT_HEADER = "other lockfiles at the root, for a setup that chains their installs:"
 
 
-def more_lockfiles_lines(top):
+def other_lockfiles_lines(top):
     """`night-flow config`'s lines for the lockfiles `setup` doesn't come from: the root's after
     the first (#360), then lockfiles_below(); no lines for none."""
     root = root_lockfiles(top)[1:]
