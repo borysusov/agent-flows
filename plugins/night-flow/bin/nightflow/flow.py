@@ -25,7 +25,7 @@ from .worktrees import (
     open_worktree,
 )
 
-__all__ = ["NIGHT_RUNS", "FixBudget", "Flow", "FlowParts", "ticket_runs"]
+__all__ = ["FixBudget", "Flow", "FlowParts", "night_runs", "ticket_runs"]
 
 # the parts a night's flow is given: its lines (`say`), its `view`, its ticket records
 # (`tickets`), `github`, its `folder`, its `stops`, the agent `runner`, the `queue`, the
@@ -36,7 +36,13 @@ FlowParts = collections.namedtuple(
 )
 
 
-NIGHT_RUNS = 2  # the night's own agent runs, once a night: its review and its fix
+def night_runs(tries):
+    """The most agent runs the night's own steps take with maxFixTries `tries`, once a night:
+    its review and its fix, then the fix's ship, with a FixBudget of its own like a ticket's:
+    twice `tries` CI fix or rebase runs (#295). Return (the count, the words for them)."""
+    if not tries:
+        return 2, "the night's review and its fix"
+    return 2 + 2 * tries, f"the night's review, its fix and {2 * tries} CI fix or rebase runs"
 
 
 def ticket_runs(tries):
@@ -274,15 +280,14 @@ class Flow:
         partial = self.kept_partial(n, partial, answer)
         found = answer["findings"]
         self.tickets.note(n, review=found)
-        findings = self.located(wt, found, f"#{n} ticket review")
-        if not findings:
+        if not found:
             return None, partial
         if self.of.cfg["maxFixTries"] == 0:
             return Reason(
                 "review",
-                f"the ticket review found (no fix tries with maxFixTries 0): {numbered(findings)}",
+                f"the ticket review found (no fix tries with maxFixTries 0): {numbered(found)}",
             ), partial
-        return self.fix_findings_once(ticket, tests, findings), partial
+        return self.fix_findings_once(ticket, tests, found), partial
 
     def kept_partial(self, n, partial, answer):
         """The build's `partial` claim as the ticket review's `answer` leaves it (#320)."""
@@ -294,10 +299,18 @@ class Flow:
             )
         return kept
 
-    def fix_findings_once(self, ticket, tests, findings):
-        """One fix try of the ticket review's `findings`, then a second review of those. Return
-        a reason to stop the ticket (the findings that still stand), or None to ship."""
+    def fix_findings_once(self, ticket, tests, found):
+        """One fix try of the ticket review's findings that point at real lines, then a second
+        review of all `found`: a dropped one is only left out of the fix's input (#320). Return a
+        reason to stop the ticket (the findings that still stand), or None to ship."""
         n, wt = ticket.number, ticket.worktree
+        findings = self.located(wt, found, f"#{n} ticket review")
+        if not findings:  # nothing a fix could find: they stand as the review said them
+            return Reason(
+                "review",
+                f"the ticket review found (none points at a real line, so no fix ran): "
+                f"{numbered(found)}",
+            )
         (wt / handoff("review-findings")).write_text(findings_md(f"#{n}", findings))
         self.say.note(
             f"#{n} ticket review: {len(findings)} findings, one fix try; worst: "
@@ -308,6 +321,8 @@ class Flow:
         _, reason = self.runner.run_step(steps.review_fix, ticket, tests=tests, trying=what)
         if reason:
             return Reason(reason.kind, f"{what}; {reason}. The review found: {numbered(findings)}")
+        # the second look checks every finding, the ones the fix never read too
+        (wt / handoff("review-findings")).write_text(findings_md(f"#{n}", found))
         still = self.reviewed(ticket)["findings"]
         # kept: a later fix agent (CI, rebase) reads them as context for its own problem
         self.tickets.note(n, reviewAfterFix=still)

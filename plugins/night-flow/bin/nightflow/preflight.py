@@ -382,7 +382,8 @@ def outside_actions(repo, default, cfg, github):
     """A line for each check `default` requires (its rulesets and branch protection) that no
     GitHub Actions job ran on its latest commit and that isn't in `requiredChecks` (#298): a
     night waits only for Actions checks and those, so its PRs would merge without it. A check
-    the latest commit doesn't show, or GitHub that can't be read: no line."""
+    the latest commit doesn't show, or GitHub that can't be read: no line. The command it gives
+    lists every check `default` requires, not only those."""
     try:
         required = set(ruleset_checks(repo, default, github))
         required |= set(protection_checks(repo, default, github))
@@ -391,7 +392,10 @@ def outside_actions(repo, default, cfg, github):
         return []
     have = list(cfg["requiredChecks"] or [])
     outside = sorted(c for c in required if c in apps and apps[c] != ACTIONS and c not in have)
-    command = f"night-flow config set requiredChecks '{json.dumps(have + outside)}'"
+    # a set list is all the CI wait waits for: it names every check `default` requires, the
+    # Actions ones too, or they would stop counting
+    every = have + sorted(c for c in required if c not in have)
+    command = f"night-flow config set requiredChecks '{json.dumps(every)}'"
     return [
         f'{default} requires the check "{c}", which GitHub Actions doesn\'t run, so a night PR '
         f"would merge without waiting for it: add it with `{command}`"
