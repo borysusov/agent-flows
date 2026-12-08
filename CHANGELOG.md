@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.10.21
+
+- Structure only: the CI wait's records are all frozen dataclasses, a look asks the run list and decides again at most once, and `foreign()` and `MergeMethods` moved to the modules that use them. No behaviour change (#369).
+
 ## 0.10.20
 
 - The test writer writes each acceptance test at the fastest level the agents can run locally, and end-to-end only when nothing else covers that interface; the implementer does the same when it writes the tests itself (#359).

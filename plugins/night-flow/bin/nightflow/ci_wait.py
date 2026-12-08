@@ -1,8 +1,6 @@
 """The CI wait: takes a ticket's PR from open to merged, or to the reason it can't be."""
 
-import collections
 import dataclasses
-import threading
 
 from .core import (
     CI_TIMEOUT,
@@ -21,23 +19,39 @@ from .night_log import WAITING_FOR_CI
 from .repo_facts import pr_checks, runs_going
 from .stops import NetworkError, Reason, Stopped
 from .text import clip, names, pr_number, pr_repo, run_ids, who
+from .ticket_branch import foreign
 
-__all__ = ["CiWait", "Gates", "MergeMethods", "Tell", "WaitPr"]
+__all__ = ["CiWait", "Gates", "Tell", "WaitPr"]
+
 
 # -- what it is given ---------------------------------------------------------------
-# the PR: its `url`; `issue`, the ticket's number ("night" for the night's fix); `snapshot`, the
-# hash of the issue's text as the night started (None: nothing to check before the merge)
-WaitPr = collections.namedtuple("WaitPr", "url issue snapshot")
+@dataclasses.dataclass(frozen=True)
+class WaitPr:
+    """The PR the wait is about."""
 
-# what a merge goes by: `required`, the checks a ruleset, branch protection or requiredChecks
-# name, on top of the Actions checks (#382); `no_ci_wait`, seconds a head commit may show no
-# check at all; `methods`, the night's MergeMethods
-Gates = collections.namedtuple("Gates", "required no_ci_wait methods")
+    url: str
+    issue: object  # the ticket's number ("night" for the night's fix)
+    snapshot: str  # the hash of the issue's text as the night started (None: nothing to check)
 
-# where the wait says what happens: `note(text, warn=False, kind=None)`, a log line that shows
-# on the board too; `log(text)`, a log line only; `doing(text)`, the board's line for the ticket
-# now; `outside(checks)`, the checks outside the gate, for the report
-Tell = collections.namedtuple("Tell", "note log doing outside")
+
+@dataclasses.dataclass(frozen=True)
+class Gates:
+    """What a merge goes by. `no_ci_wait` is passed in, not imported from core like the other
+    timings, so a test can shorten it (flow.no_ci_wait)."""
+
+    required: list  # checks a ruleset, protection or requiredChecks name, on top of Actions (#382)
+    no_ci_wait: int  # seconds a head commit may show no check at all
+    methods: object  # the night's MergeMethods
+
+
+@dataclasses.dataclass(frozen=True)
+class Tell:
+    """Where the wait says what happens."""
+
+    note: object  # note(text, warn=False, kind=None): a log line that shows on the board too
+    log: object  # log(text): a log line only
+    doing: object  # doing(text): the board's line for the ticket now
+    outside: object  # outside(checks): the checks outside the gate, for the report
 
 
 # -- what it returns: one of these ---------------------------------------------------
@@ -62,18 +76,35 @@ class Red:
 class Stop:
     """The ticket stops, with `reason` (a Reason)."""
 
-    reason: str
+    reason: Reason
 
 
 # -- what one look decides besides a result (none: look again after a poll) -------------
-Rerun = collections.namedtuple("Rerun", "failed")
-MergeNow = collections.namedtuple("MergeNow", "sha")
-NoCi = collections.namedtuple("NoCi", "sha")
+@dataclasses.dataclass(frozen=True)
+class Rerun:
+    """Re-run the `failed` checks' runs."""
+
+    failed: list
+
+
+@dataclasses.dataclass(frozen=True)
+class MergeNow:
+    """Merge head commit `sha`."""
+
+    sha: str
+
+
+@dataclasses.dataclass(frozen=True)
+class NoCi:
+    """No check showed on head commit `sha` in time."""
+
+    sha: str
 
 
 @dataclasses.dataclass
 class Watch:
-    """What the wait knows between looks at the PR."""
+    """What the wait knows between looks at the PR: not frozen, as a look changes its own copy
+    (copy()) field by field."""
 
     url: str  # the PR
     own: list  # the head commits night-flow pushed (None: any head)
@@ -141,11 +172,16 @@ class CiWait:
         )
         now = self.clock.now()
         after, action = decide(watch, v, now, now - asked, gates)
-        if isinstance(action, Rerun) and self.failed_run_going(pr.url, after.sha, action.failed):
+        # the run list is asked only of a red look to re-run, or a green one
+        held = None
+        if isinstance(action, Rerun):
+            running = self.failed_run_going(pr.url, after.sha, action.failed)
+        else:
+            held = self.still_running(pr.url, after.sha) if after.counted_green else None
+            running = held is not None
+        if running:  # the same look again, with a run still going
             after, action = decide(watch, v, now, now - asked, gates, running=True)
-        held = after.counted_green and self.still_running(pr.url, after.sha)
-        if held:  # the run list is asked only of a green look, or a red one to re-run (above)
-            after, action = decide(watch, v, now, now - asked, gates, running=True)
+        if held:
             after.doing += f" ({held})"
             after.held = held
         if after.outside != watch.outside:  # outside checks: in the report
@@ -286,13 +322,14 @@ class CiWait:
             method = next_method
 
 
-# -- the decision table: one look, no side effect ------------------------------------
+# -- the decision table: one look, no call out -----------------------------------------
 def decide(watch, v, now, took, gates, running=False):
     """One look at the PR (`v`, `gh pr view` at `now`, which took `took` seconds), decided
     by `gates`; `running`: a workflow run the look depends on hasn't finished: on a green look
     any run for the head commit, so it is not green; on a red one a failed check's run, so it
     isn't re-run yet. Return (the watch after it, the action): a result, Rerun, MergeNow, NoCi,
-    or None to look again."""
+    or None to look again. It calls nothing outside and leaves `watch` as it was: its helpers
+    below change only decide()'s own copy of it."""
     s = watch.copy()
     s.counted_green = False
     if took > SLOW_CALL:  # a rate-limit wait: the PR wasn't watched meanwhile
@@ -306,7 +343,7 @@ def decide(watch, v, now, took, gates, running=False):
         s = dataclasses.replace(
             s, sha=head, seen=now, greens=0, merges=0, rerun=False, refused=None
         )
-    gate = gating(s, v, gates)
+    gate, s.outside = gating(s.stale, v, gates)
     failed = [c for c in gate if c["bucket"] in ("fail", "cancel")]
     if failed:
         return s, red(s, failed, running)
@@ -331,13 +368,12 @@ def wait_ended(s, v, now):
     return None
 
 
-def gating(s, v, gates):
-    """The checks that gate the merge: every Actions check, and the required ones whatever
-    app runs them (#382); the others are kept in s.outside."""
-    every = [c for c in pr_checks(v.get("statusCheckRollup")) if c["link"] not in s.stale]
+def gating(stale, v, gates):
+    """(the checks that gate the merge, the others as (name, bucket)): every Actions check,
+    and the required ones whatever app runs them (#382); a `stale` one (re-run) doesn't count."""
+    every = [c for c in pr_checks(v.get("statusCheckRollup")) if c["link"] not in stale]
     gate = [c for c in every if c["actions"] or c["name"] in gates.required]
-    s.outside = [(c["name"], c["bucket"]) for c in every if c not in gate]
-    return gate
+    return gate, [(c["name"], c["bucket"]) for c in every if c not in gate]
 
 
 def red(s, failed, running=False):
@@ -406,47 +442,8 @@ def stalled(url, merge_state, refused):
     )
 
 
-def foreign(url, sha):
-    """A stop for a commit on a ticket's branch that night-flow didn't make (#146)."""
-    return Reason(
-        StopKind.CHANGED_BY_PERSON,
-        f"{url} not merged: its branch has commit {sha[:7]}, which night-flow didn't push",
-    )
-
-
 def timed_out(url, held=None):
     """The CI wait's stop once its CI_TIMEOUT is up; `held`: what held its last look back from
     green (runs still going), if anything."""
     why = f"timed out after {CI_TIMEOUT // 60} min waiting for CI on {url}"
     return Stop(Reason(StopKind.SLOW_CI, why + (f" ({held})" if held else "")))
-
-
-class MergeMethods:
-    """The merge methods the repo allows, the first one in use: shared by every ticket, with
-    its own lock, so two tickets refused at once drop a method only once."""
-
-    def __init__(self, methods):
-        self.methods, self.lock = list(methods), threading.Lock()
-
-    def __getitem__(self, i):
-        with self.lock:
-            return self.methods[i]
-
-    def __len__(self):
-        with self.lock:
-            return len(self.methods)
-
-    def __eq__(self, other):
-        with self.lock:
-            return self.methods == list(other)
-
-    __hash__ = None  # compared by its methods, so never a dict key
-
-    def refused(self, method):
-        """GitHub refused `method` here: the method to try now, or None if none is left."""
-        with self.lock:
-            if self.methods[0] == method:
-                if len(self.methods) == 1:
-                    return None
-                self.methods.pop(0)
-            return self.methods[0]

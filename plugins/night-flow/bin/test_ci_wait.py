@@ -89,7 +89,7 @@ class Wait(unittest.TestCase):
         self.github = FakeGitHub(answers)
         self.clock = kw.pop("clock", FakeClock())
         self.told = Told()
-        self.methods = kw.pop("methods", ci_wait.MergeMethods(nf.MERGE_METHODS))
+        self.methods = kw.pop("methods", nf.MergeMethods(nf.MERGE_METHODS))
         gates = ci_wait.Gates(list(required), kw.pop("no_ci_wait", nf.NO_CI_WAIT), self.methods)
         waiter = ci_wait.CiWait(
             self.github, self.clock, self.told.tell, kw.pop("stopping", lambda: False)
@@ -225,7 +225,7 @@ class MergeAfterGreen(Wait):
         self.assertEqual(self.merges(), [])
 
     def test_rebase_not_allowed_merges_with_the_next_method(self):
-        methods = ci_wait.MergeMethods(
+        methods = nf.MergeMethods(
             nf.merge_methods(
                 {
                     "rebaseMergeAllowed": False,
@@ -260,7 +260,7 @@ class MergeAfterGreen(Wait):
         )
 
     def test_two_tickets_refused_at_once_drop_a_method_once(self):
-        methods = ci_wait.MergeMethods(["rebase", "squash", "merge"])
+        methods = nf.MergeMethods(["rebase", "squash", "merge"])
         both = threading.Barrier(2)
         got = []
 
@@ -276,7 +276,7 @@ class MergeAfterGreen(Wait):
         self.assertEqual(got, ["squash", "squash"])
         self.assertEqual(methods, ["squash", "merge"])
         self.assertEqual(len(methods), 2)
-        self.assertIsNone(ci_wait.MergeMethods(["merge"]).refused("merge"))
+        self.assertIsNone(nf.MergeMethods(["merge"]).refused("merge"))
 
 
 class WaitTable(Wait):
