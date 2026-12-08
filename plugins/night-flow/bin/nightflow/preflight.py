@@ -25,10 +25,16 @@ def claude_signed_in(run_cmd=process.run):
         return False
 
 
-def known_failures(default, github):
-    """The checks that failed in the default branch's latest completed CI run (#254), as the
-    lines every night agent gets, or "" when it passed. That run is every workflow run on the
-    latest commit with a completed run; only a run that didn't pass is opened for its jobs."""
+def known_failures(repo, default, github):
+    """The checks failing on the default branch before tonight, as (name, conclusion) pairs:
+    the jobs that failed in its latest completed CI run (#254), and the commit statuses red on
+    its latest commit, which no Actions job sets (#322, as #298 reads them)."""
+    return failed_jobs(default, github) + failed_statuses(repo, default, github)
+
+
+def failed_jobs(default, github):
+    """The jobs that failed in the default branch's latest completed CI run: every workflow run
+    on the latest commit with a completed run; only a run that didn't pass is opened."""
     runs = github.json(
         "run",
         "list",
@@ -47,14 +53,28 @@ def known_failures(default, github):
         if r["headSha"] != runs[0]["headSha"] or r.get("conclusion") in PASSED:
             continue
         jobs = (github.json("run", "view", str(r["databaseId"]), "--json", "jobs") or {})["jobs"]
-        failed += [j for j in jobs if j.get("conclusion") not in PASSED]
+        failed += [
+            (j["name"], j.get("conclusion")) for j in jobs if j.get("conclusion") not in PASSED
+        ]
+    return failed
+
+
+def failed_statuses(repo, default, github):
+    """The commit statuses red (failure or error) on the default branch's latest commit."""
+    status = github.json("api", f"repos/{repo}/commits/{default}/status?per_page=100") or {}
+    return [
+        (s["context"], s["state"])
+        for s in status.get("statuses") or []
+        if s.get("context") and s.get("state") in ("failure", "error")
+    ]
+
+
+def failures_text(default, failed):
+    """The lines every night agent gets about the `failed` checks, or "" when none failed."""
     if not failed:
         return ""
-    head = (
-        f"Checks that failed in {default}'s last CI run ({runs[0]['headSha'][:7]}), "
-        "already failing before tonight:\n"
-    )
-    return head + "".join(f"- {j['name']}: {j['conclusion']}\n" for j in failed)
+    head = f"Checks failing on {default} before tonight, from its latest CI:\n"
+    return head + "".join(f"- {name}: {conclusion}\n" for name, conclusion in failed)
 
 
 def gh_version_problem(text):

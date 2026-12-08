@@ -83,6 +83,9 @@ class LocatedFindings(unittest.TestCase):
             "the job runs at 12:30 and fails",
             "it calls localhost:3000 in the test",
             "the ratio 16:9 is hard-coded",
+            "it posts to example.com:443 with no timeout",
+            "the client dials api.internal:8080 by hand",
+            "gone.js:1 names no file here, so it is no claim",
         ]
         self.assertEqual(ticket_review.located(self.wt, findings), (findings, []))
 
@@ -98,8 +101,9 @@ class LocatedFindings(unittest.TestCase):
         self.assertEqual(ticket_review.located(self.wt, found), (found, []))
         past = ["sum.js:4 spec: past its end"]
         self.assertEqual(ticket_review.located(self.wt, past), ([], [("sum.js:4", past[0])]))
+        # a name two tracked files share names no one file: no claim to check
         shared = ["util.js:1 standards: two files"]
-        self.assertEqual(ticket_review.located(self.wt, shared), ([], [("util.js:1", shared[0])]))
+        self.assertEqual(ticket_review.located(self.wt, shared), (shared, []))
 
 
 class Skill(unittest.TestCase):

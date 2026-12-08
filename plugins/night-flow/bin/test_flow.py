@@ -661,7 +661,7 @@ class CiTries(unittest.TestCase):
         # already-failing.md records as failing on the default branch before the night
         github = FakeGitHub({"pr create": "https://pr/1"})
         n = fix_night(state=Path(tempfile.mkdtemp()), github=github, **cfg)
-        n.folder.write_known_failures(known)
+        n.folder.write_known_failures(*known if known else ("", []))
         n.flow.rebase = mock.Mock(return_value=None)
         n.flow.wait = mock.Mock(side_effect=results)
         n.flow.fix_ci = mock.Mock(return_value=None)
@@ -694,10 +694,7 @@ class CiTries(unittest.TestCase):
         self.assertIsNone(reason)
         self.assertEqual(n.flow.fix_ci.call_count, 2)
 
-    KNOWN = (
-        "Checks that failed in main's last CI run (abc1234), already failing before tonight:\n"
-        "- test: failure\n"
-    )
+    KNOWN = ("Checks failing on main before tonight:\n- test: failure\n", ["test"])
 
     def test_a_check_already_failing_on_the_default_branch_starts_no_fix_and_stops(self):
         # #322: red before the night, it is not the ticket's; a fix can't turn it green
@@ -712,7 +709,7 @@ class CiTries(unittest.TestCase):
         self.assertNotIn(("api",), [c[:1] for c in n.github.calls])  # nothing more to read
 
     def test_a_check_not_failing_before_the_night_gets_its_fix(self):
-        known = self.KNOWN.replace("- test:", "- lint:")
+        known = (self.KNOWN[0].replace("- test:", "- lint:"), ["lint"])
         n, reason = self.ship([self.RED, nf.ci_wait.Merged()], known=known)
         self.assertIsNone(reason)
         self.assertEqual(n.flow.fix_ci.call_count, 1)
@@ -1294,7 +1291,7 @@ class TicketReview(unittest.TestCase):
 
     def test_a_finding_that_points_at_no_real_line_is_dropped_from_the_fix_and_logged(self):
         nowhere = "sum.js:42 spec: an off-by-one"
-        gone = "gone.js:1 standards: a long line"
+        gone = "lib/gone.js:1 standards: a long line"
         n = build(reviews=([self.F1, nowhere, gone], []))
         self.assertIn(f"1. {self.F1}\n", n.findings_seen[-1])
         self.assertNotIn("sum.js:42", n.findings_seen[-1])
@@ -1303,7 +1300,7 @@ class TicketReview(unittest.TestCase):
             f"#1 ticket review finding dropped, sum.js:42 is no line here: {nowhere}", n.lines
         )
         self.assertIn(
-            f"#1 ticket review finding dropped, gone.js:1 is no line here: {gone}", n.lines
+            f"#1 ticket review finding dropped, lib/gone.js:1 is no line here: {gone}", n.lines
         )
         line = f"#1 ticket review finding dropped, sum.js:42 is no line here: {nowhere}"
         self.assertEqual(n.kinds[line], "claim")  # its own styled line (principle 4)
@@ -1343,14 +1340,22 @@ class TicketReview(unittest.TestCase):
         n.flow.ship.assert_not_called()
         self.assertIn(self.F1, n.tickets.data["1"]["reason"])
 
-    def review_with_no_fix_commit(self, second_look, fix_status="done"):
+    def test_no_fix_tries_still_logs_a_finding_that_points_nowhere(self):
+        # #320: the dropped line is logged whether or not a fix would run
+        nowhere = "sum.js:42 spec: an off-by-one"
+        n = build(reviews=([self.F1, nowhere],), maxFixTries=0)
+        line = f"#1 ticket review finding dropped, sum.js:42 is no line here: {nowhere}"
+        self.assertEqual(n.kinds.get(line), "claim")
+        self.assertIn(nowhere, n.tickets.data["1"]["reason"])
+
+    def review_with_no_fix_commit(self, second_look, fix_status="done", first=None):
         """ticket_review where the fix agent commits nothing (it thinks a finding is wrong)."""
         wt = Path(tempfile.mkdtemp())
         (wt / ".night-flow").mkdir()
         (wt / "sum.js").write_text(TEN_LINES)  # where F1 points
         n = fix_night(state=wt, results={})
         n.flow.reviewed = mock.Mock(
-            side_effect=[{"findings": [self.F1]}, {"findings": second_look}]
+            side_effect=[{"findings": first or [self.F1]}, {"findings": second_look}]
         )
         fake_agents(n, {"status": fix_status, "message": "1 is wrong"})
         with mock.patch.object(
@@ -1371,6 +1376,11 @@ class TicketReview(unittest.TestCase):
         self.assertIn("the fix agent says blocked: 1 is wrong", reason)
         self.assertIn(self.F1, reason)
         n.flow.reviewed.assert_called_once()  # no second look
+
+    def test_a_blocked_fix_agent_names_every_finding_the_dropped_ones_too(self):
+        nowhere = "sum.js:42 spec: an off-by-one"
+        _, reason = self.review_with_no_fix_commit([], "blocked", first=[self.F1, nowhere])
+        self.assertIn(f"2. {nowhere}", reason)
 
     def test_a_review_whose_test_run_rewrites_a_file_is_undone_and_ships(self):
         n = build(dirty=" M __snapshots__/sum.snap")
@@ -1820,6 +1830,26 @@ class DefaultBranch(unittest.TestCase):
         for prompt in prompts:
             self.assertEqual(prompt.count("e2e (chromium)"), 1, prompt)
             self.assertNotIn("lint", prompt.split(nf.NIGHT_RULES)[-1], prompt)
+
+    def test_a_commit_status_red_on_the_default_branch_is_recorded_too(self):
+        # #322, #298's case: CircleCI's status is no Actions job, yet red before the night
+        green = [{"databaseId": 42, "headSha": "abc1234def", "conclusion": "success"}]
+        n = master_queue_night(
+            {
+                "run list": green,
+                "run view": {"jobs": [{"name": "test", "conclusion": "success"}]},
+                "api repos/o/r/commits/master/status": {
+                    "statuses": [
+                        {"context": "ci/circleci", "state": "failure"},
+                        {"context": "codecov", "state": "success"},
+                        {"context": "vercel", "state": "pending"},
+                    ]
+                },
+            }
+        )
+        n.opener.known_failures()
+        self.assertEqual(n.folder.known_failing(), {"ci/circleci"})
+        self.assertIn("- ci/circleci: failure", n.folder.known_failures())
 
     def test_a_green_last_run_lists_nothing(self):
         green = [{"databaseId": 42, "headSha": "abc1234def", "conclusion": "success"}]

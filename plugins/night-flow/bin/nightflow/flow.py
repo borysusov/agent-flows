@@ -282,12 +282,13 @@ class Flow:
         self.tickets.note(n, review=found)
         if not found:
             return None, partial
+        findings = self.located(wt, found, f"#{n} ticket review")  # the fix's input only
         if self.of.cfg["maxFixTries"] == 0:
             return Reason(
                 "review",
                 f"the ticket review found (no fix tries with maxFixTries 0): {numbered(found)}",
             ), partial
-        return self.fix_findings_once(ticket, tests, found), partial
+        return self.fix_findings_once(ticket, tests, found, findings), partial
 
     def kept_partial(self, n, partial, answer):
         """The build's `partial` claim as the ticket review's `answer` leaves it (#320)."""
@@ -300,12 +301,12 @@ class Flow:
             )
         return kept
 
-    def fix_findings_once(self, ticket, tests, found):
-        """One fix try of the ticket review's findings that point at real lines, then a second
-        review of all `found`: a dropped one is only left out of the fix's input (#320). Return a
-        reason to stop the ticket (the findings that still stand), or None to ship."""
+    def fix_findings_once(self, ticket, tests, found, findings):
+        """One fix try of `findings`, the review's findings that point at real lines, then a
+        second review of all it `found`: a dropped one is only left out of the fix's input
+        (#320). Return a reason to stop the ticket (the findings that still stand), or None to
+        ship."""
         n, wt = ticket.number, ticket.worktree
-        findings = self.located(wt, found, f"#{n} ticket review")
         if not findings:  # nothing a fix could find: they stand as the review said them
             return Reason(
                 "review",
@@ -321,7 +322,7 @@ class Flow:
         # the board shows "fix agent running (<what>)"
         _, reason = self.runner.run_step(steps.review_fix, ticket, tests=tests, trying=what)
         if reason:
-            return Reason(reason.kind, f"{what}; {reason}. The review found: {numbered(findings)}")
+            return Reason(reason.kind, f"{what}; {reason}. The review found: {numbered(found)}")
         # the second look checks every finding, the ones the fix never read too
         (wt / handoff("review-findings")).write_text(findings_md(f"#{n}", found))
         still = self.reviewed(ticket)["findings"]
@@ -449,7 +450,7 @@ class Flow:
         if isinstance(result, ci_wait.Stop):
             return result.reason
         if isinstance(result, ci_wait.Red):
-            known = self.folder.known_failing()
+            known = self.folder.known_failing() or set()
             before = [c["name"] for c in result.failed if c["name"] in known]
             if before:  # red before the night: a fix on the ticket's branch can't turn them green
                 were = "was" if len(before) == 1 else "were"
