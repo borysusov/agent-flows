@@ -125,6 +125,17 @@ class RateLimitWait(unittest.TestCase):
         self.assertEqual(self.wait("rate limit", RuntimeError("HTTP 502")), nf.SECONDARY_WAIT)
         self.assertEqual(self.wait("rate limit", "not json"), nf.SECONDARY_WAIT)
 
+    def test_a_malformed_rate_limit_answer_waits_a_minute(self):
+        for limits in (
+            {"resources": ["core"]},
+            {"resources": {"core": "spent"}},
+            {"resources": {"core": {"remaining": 0}}},
+            {"resources": {"core": {"remaining": 0, "reset": "soon"}}},
+            {"resources": {"core": {"remaining": 0, "reset": 10**20}}},
+        ):
+            with self.subTest(limits):
+                self.assertEqual(self.wait("rate limit", limits), nf.SECONDARY_WAIT)
+
 
 class RateLimitRead(unittest.TestCase):
     """The real GitHub reads `gh api rate_limit` once: no retry, no rate-limit wait of its own."""
@@ -176,13 +187,13 @@ class OneSeam(unittest.TestCase):
 
 
 # the calls that run a shell line: a string starting with "gh " passed to one runs gh
-SHELL_RUNNERS = {"run", "try_run", "run_command", "Popen", "check_output", "call", "system"}
+SHELL_CALLS = {"run", "try_run", "run_command", "Popen", "check_output", "call", "system"}
 
 
 def gh_runs(source):
     """The lines of `source` with a call whose command is gh: its first argument, or its
     `args` keyword, is "gh" or a list or tuple (starred or not) starting with "gh", or a shell
-    line starting with "gh " given to a SHELL_RUNNERS call."""
+    line starting with "gh " given to a SHELL_CALLS call."""
 
     def name(call):
         f = call.func
@@ -199,7 +210,7 @@ def gh_runs(source):
 
     def runs_gh(call):
         command = [*call.args[:1], *(k.value for k in call.keywords if k.arg == "args")]
-        return any(is_gh(arg, name(call) in SHELL_RUNNERS) for arg in command)
+        return any(is_gh(arg, name(call) in SHELL_CALLS) for arg in command)
 
     return [
         node.lineno

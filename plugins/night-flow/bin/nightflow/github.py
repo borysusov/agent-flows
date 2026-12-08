@@ -153,15 +153,23 @@ def limit_wait(err, github):
 def github_reset(err, github):
     """When the rate limit named in a gh error resets (local time), asked of `github`, or None
     for a secondary limit, which has none. `gh api rate_limit` does not count against the
-    limit."""
+    limit. None too for an answer it can't read: the wait is then SECONDARY_WAIT."""
+    key = "graphql" if "graphql" in err.lower() else "core"
     try:
         res = github.rate_limit()["resources"]
-    except (RuntimeError, ValueError, KeyError, TypeError):
-        return None
-    spent = {k: v["reset"] for k, v in res.items() if v.get("remaining") == 0}
-    key = "graphql" if "graphql" in err.lower() else "core"
-    reset = spent.get(key) or max(spent.values(), default=None)
-    return datetime.datetime.fromtimestamp(reset) if reset else None
+        spent = {k: v["reset"] for k, v in res.items() if v.get("remaining") == 0}
+        reset = spent.get(key) or max(spent.values(), default=None)
+        return datetime.datetime.fromtimestamp(reset) if reset else None
+    except (
+        RuntimeError,
+        LookupError,
+        AttributeError,
+        TypeError,
+        ValueError,
+        OverflowError,
+        OSError,
+    ):
+        return None  # OverflowError, OSError: a reset fromtimestamp can't place
 
 
 def pr_checks(rollup, only=None):
