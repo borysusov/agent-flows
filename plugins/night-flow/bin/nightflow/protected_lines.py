@@ -124,18 +124,15 @@ def missing(wt, ref, protected, elsewhere=()):
 
 
 def broken(wt, since, protected):
-    """The one test-guard rule, for every step: the test writer's lines (`protected`, {file:
-    [block]}) that were intact at `since` and aren't at HEAD, as one phrase naming their files,
-    or "". A test moved unchanged to another file is intact; every other line, in those files
-    too, any agent may change (#101, #134, #135)."""
+    """The one protected-lines rule, for every step: the files whose test writer's lines
+    (`protected`, {file: [block]}) were intact at `since` and aren't at HEAD; the caller words
+    the problem. A test moved unchanged to another file is intact; every other line, in those
+    files too, any agent may change (#101, #134, #135)."""
     if not protected:
-        return ""
+        return []
     elsewhere = changed_files(wt, since)
     was = set(missing(wt, since, protected, elsewhere))
-    files = [f for f in missing(wt, "HEAD", protected, elsewhere) if f not in was]
-    if not files:
-        return ""
-    return f"{', '.join(files)} (lines the test writer wrote were changed or removed)"
+    return [f for f in missing(wt, "HEAD", protected, elsewhere) if f not in was]
 
 
 def protected_md(protected):

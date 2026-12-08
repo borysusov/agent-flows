@@ -91,7 +91,11 @@ class SharedChecks(unittest.TestCase):
             lambda wt: commit(wt, {"test/a.test.js": "it('adds')\n"}, "build"), tests=tests
         ).problem
         self.assertEqual(problem.kind, "tests-changed")
-        self.assertIn("the test writer changed the acceptance tests: test/a.test.js", str(problem))
+        self.assertEqual(
+            str(problem),
+            "the test writer changed the acceptance tests: test/a.test.js (lines the test writer "
+            "wrote were changed or removed)",
+        )
 
 
 if __name__ == "__main__":

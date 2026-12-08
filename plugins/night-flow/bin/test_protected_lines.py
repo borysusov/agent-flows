@@ -63,7 +63,7 @@ class TestGuard(unittest.TestCase):
 
     def test_an_older_test_tightened_in_the_same_file_carries_on_and_is_listed(self):
         tightened = OLD_TEST.replace("500", "200")
-        self.assertEqual(self.build(tightened + "\n" + NEW_TEST), "")
+        self.assertEqual(self.build(tightened + "\n" + NEW_TEST), [])
         self.assertEqual(
             self.n.files.changed_tests(1, self.wt, self.head, self.protected), [self.FILE]
         )
@@ -72,7 +72,7 @@ class TestGuard(unittest.TestCase):
 
     def test_lines_added_around_and_inside_older_tests_carry_on(self):
         text = "import { sum } from '../app'\n" + OLD_TEST + "\n" + NEW_TEST + "// more\n"
-        self.assertEqual(self.build(text), "")
+        self.assertEqual(self.build(text), [])
 
     def test_a_test_writer_fix_guards_its_lines_where_it_left_them_and_no_older_line(self):
         # #373: the older test above stays unguarded; the fixed line joins its block
@@ -98,16 +98,15 @@ class TestGuard(unittest.TestCase):
 
     def test_a_changed_test_writer_line_stops(self):
         broken = self.build(OLD_TEST + "\n" + NEW_TEST.replace("toBe(3)", "toBeTruthy()"))
-        self.assertIn(self.FILE, broken)
-        self.assertIn("changed or removed", broken)
+        self.assertEqual(broken, [self.FILE])
 
     def test_a_deleted_test_writer_test_stops(self):
-        self.assertIn(self.FILE, self.build(OLD_TEST))
+        self.assertEqual(self.build(OLD_TEST), [self.FILE])
 
     def test_a_deleted_test_file_stops(self):
         git("rm", "-q", self.FILE, cwd=self.wt)
         git("commit", "-qm", "build (#1)", cwd=self.wt)
-        self.assertIn(self.FILE, nf.broken(self.wt, self.head, self.protected))
+        self.assertEqual(nf.broken(self.wt, self.head, self.protected), [self.FILE])
 
     def test_lines_already_changed_before_an_agent_run_are_not_its_doing(self):
         # e.g. a later ticket tightened an earlier one's test: the night's review fix isn't
@@ -116,7 +115,7 @@ class TestGuard(unittest.TestCase):
         self.assertTrue(changed)
         later = git("rev-parse", "HEAD", cwd=self.wt)
         commit(self.wt, {"app.js": "x = 3\n"}, "review fix 1")
-        self.assertEqual(nf.broken(self.wt, later, self.protected), "")
+        self.assertEqual(nf.broken(self.wt, later, self.protected), [])
 
     def test_the_builder_and_fix_agents_are_told_which_lines(self):
         text = nf.protected_md(self.protected)
