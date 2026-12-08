@@ -1,12 +1,52 @@
 # night-flow
 
-A Claude Code plugin that works through your GitHub issues overnight.
+Give Claude your GitHub issues in the evening. In the morning, you get one branch of tested, reviewed work to check.
 
-You pick tonight's tickets in the evening. A deterministic script runs the night:
-it decides which ticket goes next, makes the branches, opens the PRs, merges
-after CI passes and stops when something goes wrong. Claude only writes the
-tests, the code, the fixes and the reviews, one fresh session per step.
-In the morning you review one branch and merge it.
+night-flow is a Claude Code plugin plus a small Python command. It's for people who already use Claude Code on a GitHub repo with CI.
+
+## The idea: a script runs the night, Claude only writes
+
+Most of a night is bookkeeping: pick the next ticket, make a branch, open a PR, wait for CI, merge. None of that needs an AI, and none of it should be left to one. So night-flow splits the work in two:
+
+| A plain script does | Claude does |
+|---|---|
+| picks which ticket goes next | writes failing tests for the ticket |
+| makes the branch and a separate folder for it | writes the code until those tests pass |
+| checks the code didn't change the tests | reviews the ticket, and fixes what the review found |
+| pushes and opens the PR | fixes CI when it's red |
+| waits for CI, re-runs a red check once | fixes a merge conflict |
+| merges once CI is green | reviews the whole night, and fixes what it found |
+| stops a ticket and writes down why | |
+| writes the morning report | |
+
+The script is deterministic: the same input gives the same result, every time. Claude never decides what runs next, whether a test counts, or when something merges. Each Claude step is a fresh `claude -p` run that only sees its own job.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/night-dark.svg">
+  <img alt="One night: open, a queue of tickets in parallel, the night review and fix, cleanup and report, then you merge in the morning. Grey is script, coral is Claude." src="docs/images/night.svg" width="680">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/ticket-dark.svg">
+  <img alt="One ticket: the script sets it up, Claude writes tests and code, the script checks them, Claude reviews, the script pushes, waits for CI and merges. A red CI goes to a Claude CI fix, a conflict to a Claude rebase, and both go back to the push." src="docs/images/ticket.svg" width="680">
+</picture>
+
+## An example
+
+Say your repo has three open issues: "Add CSV export", "Fix the date format on invoices" and "Show a spinner while saving".
+
+1. **Evening.** In Claude, run `/night-flow:prep`. It reads the issues, asks about anything unclear ("which date format?") and labels the three for tonight.
+2. **Before bed.** In a terminal, run `night-flow start`. Leave the laptop open and plugged in.
+3. **Overnight.** Each ticket gets its own branch. Claude writes the tests first, then the code. The script checks that the tests weren't changed, opens a PR into the night branch `night/2026-12-08`, waits for CI and merges.
+4. **Morning.** Run `/night-flow:morning`. You get a report of what happened and the merged work on one branch. You review it and merge it into `main` yourself. If the spinner ticket had an open question, it stopped with the question on its issue, and the other two still got merged.
+
+## What you need
+
+- Python 3.9 or later (no packages).
+- `gh` 2.94 or later and `claude`, both signed in.
+- A GitHub Actions workflow that runs on pull requests into `night/**`. A night merges only what CI checked ([details](plugins/night-flow/README.md#how-a-pr-merges)).
+- A machine that stays awake all night. On a Mac: lid open, charger in.
+- A budget. Each Claude run is capped at `maxBudgetUsd` ($5 by default), but nothing caps a whole night: ten tickets take 30 or more runs. `night-flow cost` shows what your past nights cost.
 
 ## Install
 
@@ -19,25 +59,25 @@ In the evening, in Claude, in your repo:
 
     /night-flow:prep
 
-It reads the open tickets, asks about anything unclear, and agrees tonight's set with you.
+Prep is a chat with Claude. It reads your open tickets, asks about anything unclear, and agrees tonight's set with you.
 
 Then in a terminal:
 
     night-flow start
 
+The script creates the night branch, `night/<date>`: a branch off your default branch that only this night's PRs merge into.
+
 In the morning, in Claude:
 
     /night-flow:morning
 
-If the night is still running, it says to wait; if it was cut off (a crash, a dead battery), it offers `night-flow start --resume`, which continues it.
+It shows the night's report and offers to open the PR from the night branch into your default branch. If the night is still running, it says to wait. If it was cut off (a crash, a dead battery), it offers `night-flow start --resume`, which continues it.
 
-## What a night does
+## What it won't do
 
-- Each ticket gets its own branch and PR into `night/<date>`.
-- One agent writes failing tests, another makes them pass, a third reviews.
-- The script merges a PR only after its checks pass ([how a PR merges](plugins/night-flow/README.md#how-a-pr-merges)).
-- A ticket that can't be done stops, with the reason on the issue. The rest go on.
-- Nothing touches `main`. You merge the night branch yourself.
+- Touch your default branch. You merge the night branch yourself.
+- Let Claude push, merge or edit issues. Only the script does that.
+- Merge anything CI didn't check.
+- Stop the whole night for one bad ticket. That ticket stops with the reason on its issue, and the rest go on.
 
-Needs `gh` and `claude` signed in, and a GitHub Actions workflow that runs on pull requests into `night/**` ([CI on night PRs](plugins/night-flow/README.md#how-a-pr-merges)).
-Settings and stop rules: [reference](plugins/night-flow/README.md).
+Every setting, label, command and stop rule: [reference](plugins/night-flow/README.md).

@@ -2,6 +2,12 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.10.4
+
+Docs only: the same night.
+
+- The READMEs show which parts of a night are the deterministic script and which are Claude: a table and two diagrams (one night, one ticket) in the root README, the ticket diagram in "How a PR merges", and a short "The report" section. The plugin description says one fresh `claude -p` per step, not per ticket (#371).
+
 ## 0.10.3
 
 Structure only: same log lines, stop texts and waits.

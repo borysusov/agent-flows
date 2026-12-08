@@ -5,7 +5,7 @@
     {
       "name": "night-flow",
       "source": "./plugins/night-flow",
-      "description": "Run a reviewed queue of GitHub issues to merged code on a night branch, one fresh claude -p per ticket."
+      "description": "Run a reviewed queue of GitHub issues to merged code on a night branch, one fresh claude -p per step."
     }
   ]
 }

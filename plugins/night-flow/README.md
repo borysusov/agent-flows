@@ -2,15 +2,28 @@
 
 Install and the nightly flow are in the [root README](../../README.md). This page lists every setting, label, command and stop rule.
 
+Two words run through this page. **Script** is the plain Python command: deterministic, so the same input gives the same result every time. **Claude** is one fresh `claude -p` run for one step: the test writer, the implementer, the ticket review and its fix, a rebase on conflict, a CI fix, and the night review and its fix. The script decides everything else: what runs, when, whether a result counts, and when to merge or stop.
+
 ## Setup
 
 None beyond the install. `/night-flow:prep` installs the short `night-flow` command in `~/.local/bin` if it's missing, and `night-flow start` runs on a GitHub repo as it is ([principle 2](PRINCIPLES.md)).
 
 ## How a PR merges
 
+All script: no Claude run decides a merge.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../docs/images/ticket-dark.svg">
+  <img alt="One ticket: grey script steps and coral Claude steps, from the queue to the merge, with a CI fix and a rebase going back to the push." src="../../docs/images/ticket.svg" width="680">
+</picture>
+
 The script merges each night PR itself. It waits for every check that runs on the PR's head commit, plus any check a ruleset or classic branch protection on the night branch requires, and merges once they have all passed on two polls in a row. The merge names that commit (`gh pr merge --match-head-commit`), so a push in between makes it wait again. It uses rebase merging, or squash, then a merge commit, if the repo doesn't allow rebase, and says which in the log. If GitHub refuses the merge (a rule that asks for a review, say), the ticket stops at once with GitHub's reason.
 
-CI on GitHub is required: a night starts only when a GitHub Actions workflow runs on its PRs, one whose `pull_request` trigger covers PRs into `night/**` or whose `push` trigger covers `ticket/**` branches. Without one, `night-flow check` and `start` stop with one line: it names each workflow whose `pull_request` branch filter (`branches:` or `branches-ignore:`) leaves out `night/**` and the one-line edit to it, or else says to add a workflow that runs on pull requests; with one, they name the workflows that count. night-flow runs no tests on this machine to decide a merge: a PR merges when its checks pass. A failing check is re-run once, then gets `maxFixTries` fix runs. While a PR waits on CI its ticket gives up its slot: the next ticket's agents run meanwhile, and the waiting ticket's fix or rebase run waits for a free slot (a solo one for the machine to itself). A PR that shows no check at all for 5 minutes (say the workflow's `paths` filter skips it) never merges: its ticket stops. Nothing merges untested.
+- **CI on GitHub is required.** A night starts only when a GitHub Actions workflow runs on its PRs: one whose `pull_request` trigger covers PRs into `night/**`, or whose `push` trigger covers `ticket/**` branches. Without one, `night-flow check` and `start` stop with one line. It names each workflow whose `pull_request` branch filter (`branches:` or `branches-ignore:`) leaves out `night/**` and the one-line edit to it, or else says to add a workflow that runs on pull requests. With one, they name the workflows that count.
+- **CI decides, not this machine.** night-flow runs no tests on this machine to decide a merge: a PR merges when its checks pass.
+- **A red check** is re-run once (a flaky test turns green), then gets up to `maxFixTries` Claude CI fix runs.
+- **A slot is one of the tickets that run at once** (3 by default). While a PR waits on CI, its ticket gives up its slot, so the next ticket's agents run meanwhile. The waiting ticket's fix or rebase run waits for a free slot (a `night-flow:solo` ticket waits for the machine to itself).
+- **No check at all for 5 minutes** (say the workflow's `paths` filter skips the PR): the PR never merges and its ticket stops. Nothing merges untested.
 
 ## Config
 
@@ -27,7 +40,7 @@ You rarely need any. Each setting comes from the last place that sets it:
 | Key | Default | What it does |
 |---|---|---|
 | `requiredChecks` | every GitHub Actions check on the PR | Checks a PR waits for. Set in the per-repo file, only these count, from any app. From a ruleset or branch protection, they count on top of the Actions checks. Other apps' checks (Codecov, Vercel) are shown on the board and in the report but don't hold a merge or get a fix run |
-| `setup` | `""` | Run once in each new worktree. Found from a lockfile at the repo's root: pnpm, npm or yarn; `uv.lock` (`uv sync`), `poetry.lock` (`poetry install`), `requirements*.txt` or `pyproject.toml` (a venv and `pip install`). A Python setup makes the worktree its own `.venv`, and the agents and tests run with it, never with your own venv. If it fails on a ticket, the night stops; if it runs over 30 minutes, only that ticket stops. It runs with no stdin, and it and the agent runs get `CI=1`, so test tools skip watch modes and prompts |
+| `setup` | `""` | Run once in each new worktree. Found from a lockfile at the repo's root: pnpm, npm or yarn; `uv.lock` (`uv sync`), `poetry.lock` (`poetry install`), `requirements*.txt` or `pyproject.toml` (a venv and `pip install`): a `pyproject.toml` repo installs its `dev` extra (`pip install -e '.[dev]'`), or adds `pytest` when pytest runs its tests, and a `requirements*.txt` repo gets `pytest` added the same way. A Python setup makes the worktree its own `.venv`, and the agents and tests run with it, never with your own venv. If it fails on a ticket, the night stops; if it runs over 30 minutes, only that ticket stops. It runs with no stdin, and it and the agent runs get `CI=1`, so test tools skip watch modes and prompts |
 | `model` | `"claude-opus-5-5"` | Model for every agent. The `night-flow:model-sonnet` label runs one ticket's test writer and implementer on Sonnet |
 | `maxBudgetUsd` | `5` | Cap per agent run. A run that hits it stops its ticket |
 | `maxFixTries` | `2` | Fix runs per kind of problem on a ticket, and twice that in all (its CI, review and rebase fixes together; each rebase for a conflict also counts as a rebase try). `0` stops at the first one |
@@ -61,18 +74,29 @@ Prep proposes these, and adds them once you agree. When a night ends (not after 
 - `night-flow check`: what would stop a night in this repo, or might hurt it, without starting one. Prep runs it. A repo with no CI on night PRs is a `STOP:` line.
 - `night-flow config`: print each setting and its source.
 - `night-flow config set <key> <value>`: set one for this repo, in `~/.night-flow/<owner>-<repo>/config.json`.
-- `night-flow cost`: what this repo's last 3 finished nights cost, one line each (date, the cost of all its agent runs, its ticket count); with none, one line with the most a ticket can cost (`maxBudgetUsd` times the agent runs `maxFixTries` allows), a cap, not an estimate. Prep's likely cost comes from it.
-- `night-flow report [date]`: print a night's report (for a night with no end report yet, its first line says whether it is still running, so the report is partial, or was cut off, and whether `night-flow start --resume` continues it), and write its page `report.html` beside `report.md`: one self-contained file (no JavaScript, nothing loaded from outside, light and dark) with the counts, a card per ticket with each step's time and cost (from `night.log`), a timeline, the night review and its fix, follow-ups, gaps and links to the raw files. `/night-flow:morning` adds its own notes to it. Its `## Follow-ups` section lists what agents found outside their tickets, each title once with the tickets that found it; `/night-flow:morning` offers to file each as an issue.
+- `night-flow cost`: what this repo's last 3 finished nights cost, one line each; with none, the most a ticket can cost (a cap, not an estimate).
+- `night-flow report [date]`: print a night's report and write its page, `report.html` ([the report](#the-report)).
 - `night-flow review [date]`: run the night's review and its fix again.
 - `night-flow setup`: install the short command in `~/.local/bin`. Prep runs it for you.
 
 State, logs and reports go to `~/.night-flow/<owner>-<repo>/<date>/`, never into the repo. Ctrl+C stops every agent; `night-flow start --resume` continues it.
+
+## The report
+
+All script, from the night's files and log; Claude writes none of it. `night-flow report` prints `report.md` and writes `report.html` beside it.
+
+- For a night with no end report yet, the first line says whether it is still running, so the report is partial, or was cut off, and whether `night-flow start --resume` continues it.
+- The page is one self-contained file (no JavaScript, nothing loaded from outside, light and dark). It has the counts, a card per ticket with each step's time and cost (from `night.log`), a timeline, the night review and its fix, follow-ups, gaps and links to the raw files. `/night-flow:morning` adds its own notes to it.
+- `## Follow-ups` lists what agents found outside their tickets, each title once with the tickets that found it. `/night-flow:morning` offers to file each as an issue.
+- `night-flow cost` lists the date, the cost of all agent runs and the ticket count of each of the last 3 nights. With no night yet, it shows `maxBudgetUsd` times the agent runs `maxFixTries` allows. Prep's likely cost comes from it.
 
 ## The night branch
 
 A ticket's issue closes when its PR merges into `night/<id>`, but its code reaches the default branch only when you merge the night branch. Until then the report's first line and the end box say `night/<id> isn't on <default> yet`, with its PR once one is open; `/night-flow:morning` offers to open it, and helps with a rebase when the default branch moved and the PR conflicts. Nothing merges it for you.
 
 ## When a ticket stops
+
+The script decides every stop. A Claude run can only answer that it is blocked, ask a question, or say a test contradicts the ticket; the script reads that answer and stops the ticket.
 
 The rest of the night goes on. A stopped ticket gets a comment (its reason, and the question if an agent asked one) and the `night-flow:stopped` label. When the night ends, the script undoes it: it closes its PR, deletes its `ticket/*` branch and worktree, and unassigns it. The next night then redoes it from the start like any other ticket, and the next prep asks the owner any question it stopped on. A ticket stopped by you (Ctrl+C) is kept for `night-flow start --resume`. A ticket stops when:
 
@@ -94,8 +118,6 @@ The rest of the night goes on. A stopped ticket gets a comment (its reason, and 
 ## Before the night
 
 `night-flow start` runs the same check as `night-flow check` before any agent runs, and doesn't start on a `STOP:` line. Run `night-flow check` to see it: each `STOP:` or `WARNING:` line says what is wrong and what to do.
-
-For a `pyproject.toml` repo, `setup` installs its `dev` extra (`pip install -e '.[dev]'`), or adds `pytest` when pytest runs its tests; a `requirements*.txt` repo gets `pytest` added the same way.
 
 ## When the night stops
 
@@ -133,6 +155,4 @@ The guard hook blocks `gh pr merge --admin`, `git reset --hard`, merging the def
 
 ## Tests
 
-```bash
-python3 -m unittest discover -s plugins/night-flow/bin
-```
+See [AGENTS.md](../../AGENTS.md#tests-and-lint) for the commands. [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) is the source of truth.
