@@ -411,8 +411,9 @@ class WaitTable(Wait):
 
 
 def runs(*statuses):
-    """One answer to the run list for the head commit: a workflow run per status."""
-    return {"workflow_runs": [{"status": s} for s in statuses]}
+    """One answer to the run list for the head commit: a workflow run per status, named
+    after it ("ci queued")."""
+    return {"workflow_runs": [{"name": f"ci {s}", "status": s} for s in statuses]}
 
 
 RUNS = "api repos/o/r/actions/runs"  # the run list for a commit, as the fake GitHub is asked
@@ -454,10 +455,22 @@ class RunsStillGoing(Wait):
         self.assertEqual(result, ci_wait.Merged())
         self.assertIn("waiting for GitHub", self.told.logs[0])
 
-    def test_no_runs_for_the_commit_keeps_the_no_ci_handling(self):
+    def test_the_board_names_the_runs_still_going(self):
+        self.wait(
+            [GREEN, GREEN, GREEN, MERGED],
+            answers={RUNS: in_turn(runs("completed", "queued", "waiting"), runs("completed"))},
+        )
+        self.assertEqual(
+            self.told.board[0], "waiting for CI on PR 7 (still running: ci queued, ci waiting)"
+        )
+        self.assertEqual(self.told.board[1], "merging PR 7")
+
+    def test_no_check_and_no_runs_is_still_no_ci(self):
         result = self.wait([view("aaa")], no_ci_wait=60, answers={RUNS: runs()})
         self.assertEqual(result.reason.kind, "no-ci")
         self.assertEqual(self.github.sent(RUNS), [])  # never green: never asked
+
+    def test_green_with_no_runs_merges_as_before(self):
         result = self.wait([GREEN, GREEN, MERGED], answers={RUNS: runs()})
         self.assertEqual(result, ci_wait.Merged())
         self.assertEqual(len(self.merges()), 1)

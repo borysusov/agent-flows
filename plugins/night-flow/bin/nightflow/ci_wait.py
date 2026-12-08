@@ -18,9 +18,9 @@ from .core import (
 from .issues import body_hash
 from .kinds import StopKind
 from .night_log import WAITING_FOR_CI
-from .repo_facts import pr_checks
+from .repo_facts import pr_checks, runs_going
 from .stops import NetworkError, Reason, Stopped
-from .text import clip, names, pr_number, run_ids, who
+from .text import clip, names, pr_number, pr_repo, run_ids, who
 
 __all__ = ["CiWait", "Gates", "MergeMethods", "Tell", "WaitPr"]
 
@@ -84,7 +84,7 @@ class Watch:
     rerun: bool = False  # its failed checks were re-run once
     stale: dict = dataclasses.field(default_factory=dict)  # re-run links -> names: don't count
     greens: int = 0  # looks in a row it was green
-    green: bool = False  # the last look counted green
+    counted_green: bool = False  # this look counted green (each look sets it anew)
     merges: int = 0  # merge calls on this head commit
     refused: str = None  # GitHub's last reason for refusing a merge
     last: tuple = None  # what the PR looked like, to see a stall
@@ -140,8 +140,10 @@ class CiWait:
         )
         now = self.clock.now()
         after, action = decide(watch, v, now, now - asked, gates)
-        if after.green and self.runs_going(pr.url, after.sha):  # asked only of a green look
+        held = after.counted_green and self.still_running(pr.url, after.sha)
+        if held:  # the run list is asked only of a green look
             after, action = decide(watch, v, now, now - asked, gates, running=True)
+            after.doing += f" ({held})"
         if after.outside != watch.outside:  # outside checks: in the report
             self.tell.outside([f"{c} ({b})" for c, b in after.outside])
         if isinstance(action, Rerun):
@@ -153,23 +155,21 @@ class CiWait:
             return after, self.no_ci(pr, gates.no_ci_wait)
         return after, action
 
-    def runs_going(self, url, sha):
-        """Whether a workflow run for head commit `sha` of the PR at `url` hasn't finished: a
-        job with `needs:` shows its check only once the job it waits on is done (#362). A run
-        list that can't be read counts as going; a NetworkError throws (the look didn't happen)."""
-        repo = "/".join(url.split("/")[3:5])
+    def still_running(self, url, sha):
+        """What holds a green look of the PR at `url` back, for the board, or None: a workflow
+        run for head commit `sha` that hasn't finished (a job with `needs:` shows its check only
+        once the job it waits on is done), or a run list that can't be read (#362). A
+        NetworkError throws: the look didn't happen."""
         try:
-            listed = self.github.json(
-                "api", f"repos/{repo}/actions/runs?head_sha={sha}&per_page=100"
-            )
-            return any(r["status"] in RUN_GOING for r in (listed or {}).get("workflow_runs", []))
+            going = runs_going(pr_repo(url), sha, self.github)
         except NetworkError:
             raise
         except (RuntimeError, ValueError, LookupError, TypeError, AttributeError) as e:
             self.tell.log(
                 f"{url}: can't read the workflow runs, not green yet ({clip(str(e), 120)})"
             )
-            return True
+            return "can't read the workflow runs"
+        return f"still running: {', '.join(going)}" if going else None
 
     def rerun(self, url, failed):
         """Re-run the `failed` checks' runs once."""
@@ -257,10 +257,6 @@ class CiWait:
             method = next_method
 
 
-# a workflow run's status while it hasn't finished (GitHub's `status`; done is "completed")
-RUN_GOING = frozenset({"queued", "in_progress", "waiting", "pending", "requested"})
-
-
 # -- the decision table: one look, no side effect ------------------------------------
 def decide(watch, v, now, took, gates, running=False):
     """One look at the PR (`v`, `gh pr view` at `now`, which took `took` seconds), decided
@@ -268,7 +264,7 @@ def decide(watch, v, now, took, gates, running=False):
     is not green. Return (the watch after it, the action): a result, Rerun, MergeNow, NoCi,
     or None to look again."""
     s = watch.copy()
-    s.green = False
+    s.counted_green = False
     if took > SLOW_CALL:  # a rate-limit wait: the PR wasn't watched meanwhile
         s.last = None
     ended = wait_ended(s, v, now)
@@ -333,7 +329,8 @@ def not_red(s, v, now, gate, gates, running):
     # a required or re-run check that hasn't shown yet is not green
     missing = (set(gates.required) | set(s.stale.values())) - {c["name"] for c in gate}
     green = bool(gate) and not missing and all(c["bucket"] == "pass" for c in gate)
-    green = s.green = green and not running
+    green = green and not running
+    s.counted_green = green
     s.greens = s.greens + 1 if green else 0
     look = (s.sha, v["mergeStateStatus"], sorted(tuple(c.values()) for c in gate))
     if look != s.last:

@@ -12,7 +12,11 @@ __all__ = [
     "pr_checks",
     "protection_checks",
     "ruleset_checks",
+    "runs_going",
 ]
+
+# a workflow run's status while it hasn't finished (GitHub's `status`; done is "completed")
+RUN_GOING = frozenset({"queued", "in_progress", "waiting", "pending", "requested"})
 
 
 def ci_workflows(repo, github):
@@ -25,6 +29,12 @@ def ci_workflows(repo, github):
     return sum(
         w.get("path", "").startswith(".github/workflows/") for w in listed.get("workflows", [])
     )
+
+
+def runs_going(repo, sha, github):
+    """The names of the workflow runs for commit `sha` that haven't finished (#362)."""
+    listed = github.json("api", f"repos/{repo}/actions/runs?head_sha={sha}&per_page=100") or {}
+    return [r["name"] for r in listed.get("workflow_runs", []) if r["status"] in RUN_GOING]
 
 
 def ruleset_checks(repo, base, github):
