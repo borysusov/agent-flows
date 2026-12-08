@@ -26,6 +26,7 @@ class TicketReviewVerify(unittest.TestCase):
 
     def test_a_review_whose_test_run_rewrites_a_snapshot_passes_and_is_undone(self):
         (self.wt / "snap.txt").write_text("new\n")
+        ticket_review.tidy(self.ticket)
         self.assertIsNone(ticket_review.verify(self.ticket, self.before, DONE))
         self.assertEqual((self.wt / "snap.txt").read_text(), "old\n")
 

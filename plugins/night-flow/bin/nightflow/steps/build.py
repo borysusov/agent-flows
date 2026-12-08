@@ -1,10 +1,9 @@
 """The build step: write and commit one ticket's code, on the test writer's tests."""
 
-from ..agent_step import Brief, committed, untouched
+from ..agent_step import Brief, done_means_committed, untouched
 from ..core import STATUS_SCHEMA
-from ..kinds import Reason
 
-ROLE = "build"  # names its run: its run file, its board line, its model
+RUN = "build"  # names its run: its run file, its board line, its model
 NAME = "implementer"  # how a problem names it
 KIND = "question"  # the kind of a stop when its agent says it can't finish
 
@@ -25,9 +24,5 @@ def brief(ticket):
     return Brief(skill="ticket", line="", handoffs={})
 
 
-def verify(ticket, before, answer):
-    """The facts behind the implementer's answer, in the ticket's worktree, where HEAD
-    was at `before`: a problem (a Reason), or None. Done means it committed code."""
-    if not committed(ticket.worktree, before):
-        return Reason("no-change", f"the {NAME} said done but made no commits")
-    return None
+# the facts behind its answer: done means it committed code
+verify = done_means_committed("no-change", NAME)

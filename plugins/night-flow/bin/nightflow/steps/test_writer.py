@@ -7,7 +7,7 @@ from ..kinds import Reason
 from ..process import run
 from ..text import cut
 
-ROLE = "tests"  # names its run: its run file, its board line, its model
+RUN = "tests"  # names its run: its run file, its board line, its model
 NAME = "test writer"  # how a problem names it
 KIND = "question"  # the kind of a stop when its agent says it can't finish
 

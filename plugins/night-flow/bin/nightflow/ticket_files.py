@@ -15,7 +15,7 @@ from .issues import (
 from .kinds import Reason
 from .preflight import ALREADY_FAILING
 from .process import run
-from .protected_lines import TEST_PATH
+from .protected_lines import TEST_PATH, protected_md
 
 
 class TicketFiles:
@@ -41,6 +41,11 @@ class TicketFiles:
         (wt / handoff("tonight")).write_text(tonight_markdown(self.night.snap, n))
         self.give_baseline(wt)
         return None
+
+    def protected_tests(self, wt, tests):
+        """The test writers' lines (`tests`), which no later agent may change, into the
+        worktree `wt` for its agents to read."""
+        (wt / handoff("protected-tests")).write_text(protected_md(tests))
 
     def give_baseline(self, wt):
         """The default branch's failures before tonight, if any, into the worktree `wt`."""

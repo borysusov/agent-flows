@@ -1,10 +1,9 @@
 """The CI fix step: fix the required checks that stayed red on one branch, after their re-run."""
 
-from ..agent_step import Brief, committed, untouched
+from ..agent_step import Brief, done_means_committed, untouched
 from ..core import STATUS_SCHEMA, handoff
-from ..kinds import Reason
 
-ROLE = "fix"  # names its run: its run file, its board line, its model
+RUN = "fix"  # names its run: its run file, its board line, its model
 NAME = "fix agent"  # how a problem names it
 KIND = "ci"  # the kind of a stop when its agent says it can't finish, or commits nothing
 
@@ -26,9 +25,5 @@ def brief(ticket, checks, log):
     )
 
 
-def verify(ticket, before, answer):
-    """The facts behind the fix agent's answer, in the branch's worktree, where HEAD was
-    at `before`: a problem (a Reason), or None. Done means it committed a fix to push."""
-    if not committed(ticket.worktree, before):
-        return Reason(KIND, f"the {NAME} said done but made no commits")
-    return None
+# the facts behind its answer: done means it committed a fix to push
+verify = done_means_committed(KIND, NAME)

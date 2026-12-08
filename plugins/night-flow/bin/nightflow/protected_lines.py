@@ -98,7 +98,7 @@ def missing(wt, ref, protected, elsewhere=()):
 
 
 def broken(wt, since, protected):
-    """The one test-guard rule, for every role: the test writer's lines (`protected`, {file:
+    """The one test-guard rule, for every step: the test writer's lines (`protected`, {file:
     [block]}) that were intact at `since` and aren't at HEAD, as one phrase naming their files,
     or "". A test moved unchanged to another file is intact; every other line, in those files
     too, any agent may change (#101, #134, #135)."""

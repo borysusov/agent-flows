@@ -44,7 +44,7 @@ def run_step(ask, step, ticket, *, cfg=None, tests=None, guard=broken, known="",
         ticket.number,
         wt,
         with_rules(prompt, known),
-        step.ROLE,
+        step.RUN,
         schema=step.SCHEMA,
         **({"cfg": cfg} if cfg else {}),
     )
@@ -57,6 +57,26 @@ def untouched(ticket):
     """The tidy(ticket) of a step whose agent leaves nothing to put back in its worktree.
     Every step has a tidy, run right after its agent, before any check (the rebase's aborts a
     rebase its agent left unfinished)."""
+
+
+def undo_rewrites(ticket):
+    """The tidy(ticket) of a step that only reads the code: what its test run rewrote in the
+    tracked files of its worktree (a snapshot, a lockfile) is undone. A commit stays: its
+    verify sees it."""
+    run("git", "checkout", "--", ".", cwd=ticket.worktree)
+
+
+def done_means_committed(kind, name):
+    """The verify(ticket, before, answer) of a step whose done means it committed in the
+    ticket's worktree since `before`: a problem of `kind`, naming the step's agent `name`, or
+    None."""
+
+    def verify(ticket, before, answer):
+        if not committed(ticket.worktree, before):
+            return Reason(kind, f"the {name} said done but made no commits")
+        return None
+
+    return verify
 
 
 def shared_problem(step, answer, changed):

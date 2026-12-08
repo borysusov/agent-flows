@@ -10,7 +10,7 @@ import threading
 
 from .core import MODEL_SONNET, NIGHT, SOLO, TESTS_OFF, VIEW_EVERY
 from .process import clock
-from .text import elapsed, pr_number, role, usd, who
+from .text import elapsed, pr_number, step_name, usd, who
 from .tickets import BY_YOU
 
 # what a ticket is doing on the board, or waits for, and since when (a clock() time)
@@ -29,7 +29,7 @@ def view_lines(agents, current, waits, now):
     the others. Times in seconds, from clock()."""
     doing = {**waits, **current}
     for a in sorted(agents, key=lambda a: a.start):
-        doing[a.ticket] = Doing(f"{role(a.ticket, a.kind)} agent running", a.start)
+        doing[a.ticket] = Doing(f"{step_name(a.ticket, a.kind)} agent running", a.start)
     keys = sorted(doing, key=lambda k: (0, k, "") if isinstance(k, int) else (1, 0, k))
     return [f"{who(k)} {doing[k].text} ({elapsed(now - doing[k].since)})" for k in keys]
 
@@ -153,7 +153,7 @@ class View:
             notes = {k: tuple(v) for k, v in self.notes.items()}
             warnings = tuple(self.warnings)
         for a in sorted(agents, key=lambda a: a.start):
-            current[a.ticket] = Doing(f"{role(a.ticket, a.kind)} agent running", a.start)
+            current[a.ticket] = Doing(f"{step_name(a.ticket, a.kind)} agent running", a.start)
         snap = snap or {}
         night = results.get(NIGHT, {})
         tickets = []

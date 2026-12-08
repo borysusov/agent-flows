@@ -3,7 +3,7 @@
 from ..agent_step import Brief, untouched
 from ..core import STATUS_SCHEMA, handoff
 
-ROLE = "fix"  # names its run: its run file, its board line, its model
+RUN = "fix"  # names its run: its run file, its board line, its model
 NAME = "fix agent"  # how a problem names it
 KIND = "review"  # the kind of a stop when its agent says it can't finish
 

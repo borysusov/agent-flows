@@ -36,7 +36,7 @@ class SharedRunner(unittest.TestCase):
 
     def test_its_handoff_files_are_written_before_its_agent_runs_with_its_task(self):
         step = types.SimpleNamespace(
-            ROLE="review",
+            RUN="review",
             NAME="reviewer",
             SCHEMA=nf.STATUS_SCHEMA,
             DONE=("done",),
