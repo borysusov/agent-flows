@@ -2707,10 +2707,11 @@ class PastCosts(unittest.TestCase):
 
     def test_the_cap_is_runs_per_ticket_times_the_run_cap(self):
         line = nf.cost_cap({**nf.DEFAULTS, "maxBudgetUsd": 5, "maxFixTries": 2})
-        # test writer, build, review, review fix, its re-review, 2 x 2 CI fix or rebase runs
+        # test writer, build, review, on a test-wrong the test writer's answer and a rebuild
+        # (#373), review fix, its re-review, 2 x 2 CI fix or rebase runs
         self.assertIn("each agent run is capped at $5 (maxBudgetUsd)", line)
-        self.assertIn("a ticket takes at most 9 runs", line)
-        self.assertIn("at most $45 per ticket", line)
+        self.assertIn("a ticket takes at most 11 runs", line)
+        self.assertIn("at most $55 per ticket", line)
         # the night fix ships like a ticket: its own 2 x 2 CI fix or rebase runs count too
         self.assertIn(
             "plus $30 once for the night's review, its fix and 4 CI fix or rebase runs", line
@@ -2719,12 +2720,16 @@ class PastCosts(unittest.TestCase):
 
     def test_the_cap_follows_max_fix_tries_and_max_budget(self):
         line = nf.cost_cap({**nf.DEFAULTS, "maxBudgetUsd": 2.5, "maxFixTries": 1})
-        self.assertIn("at most 7 runs", line)
-        self.assertIn("at most $17.50 per ticket", line)
+        self.assertIn("at most 9 runs", line)
+        self.assertIn("at most $22.50 per ticket", line)
         self.assertIn("plus $10 once", line)
         line = nf.cost_cap({**nf.DEFAULTS, "maxBudgetUsd": 3, "maxFixTries": 0})
-        self.assertIn("at most 3 runs (test writer, build, review)", line)  # no fix runs
-        self.assertIn("at most $9 per ticket", line)
+        self.assertIn(
+            "at most 5 runs (test writer, build, review, on a test-wrong the test writer's "
+            "answer and a rebuild)",
+            line,
+        )  # no fix runs
+        self.assertIn("at most $15 per ticket", line)
         self.assertIn("plus $6 once for the night's review and its fix", line)
 
     def test_each_finished_night_prints_its_cost_and_tickets(self):

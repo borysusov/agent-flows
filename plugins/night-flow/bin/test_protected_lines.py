@@ -115,6 +115,21 @@ class TestGuard(unittest.TestCase):
         text = "import { sum } from '../app'\n" + OLD_TEST + "\n" + NEW_TEST + "// more\n"
         self.assertEqual(self.build(text), "")
 
+    def test_a_test_writer_fix_guards_its_lines_where_it_left_them_and_no_older_line(self):
+        # #373: the older test above stays unguarded; the fixed line joins its block
+        fixed = NEW_TEST.replace("toBe(3)", "toBe(3) // per criterion 1")
+        commit(self.wt, {self.FILE: OLD_TEST + "\n" + fixed}, "test: fix acceptance tests for #1")
+        self.assertEqual(
+            nf.after_fix(self.wt, self.head, self.protected), {self.FILE: [fixed.splitlines()]}
+        )
+
+    def test_a_test_writer_fix_leaves_files_it_did_not_touch_as_they_were(self):
+        commit(self.wt, {"test/b.test.js": "it('b')\n"}, "test: fix acceptance tests for #1")
+        self.assertEqual(
+            nf.after_fix(self.wt, self.head, self.protected),
+            {**self.protected, "test/b.test.js": [["it('b')"]]},
+        )
+
     def test_a_changed_test_writer_line_stops(self):
         broken = self.build(OLD_TEST + "\n" + NEW_TEST.replace("toBe(3)", "toBeTruthy()"))
         self.assertIn(self.FILE, broken)

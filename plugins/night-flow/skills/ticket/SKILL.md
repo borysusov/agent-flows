@@ -37,6 +37,6 @@ Never:
 Stop early, without guessing, and report it:
 - `blocked`: the ticket is impossible, contradicts itself or an existing test, has no acceptance criteria, or needs something you don't have. Say exactly why.
 - `question`: the answer to a question would change the code. Ask it in one or two sentences.
-- `test-wrong`: an acceptance test contradicts the ticket. Change nothing, and name the test and the ticket criterion it contradicts. The ticket stops for the owner, who decides which one is right.
+- `test-wrong`: an acceptance test contradicts the ticket. Change nothing, and name the test and the ticket criterion it contradicts. The test writer then gets one try to fix its test or say why it is right, and you run again: read its answer in `.night-flow/test-answer.md`. A second `test-wrong` stops the ticket for the owner, who decides which one is right.
 
 Finish with status `done` and a one-line summary of what you built. When the ticket or its spec has you build only part of it, leaving the rest for later, also give `partial`: one line on what is left. The script then writes `Part of` instead of `Closes`, and the issue stays open for the rest.

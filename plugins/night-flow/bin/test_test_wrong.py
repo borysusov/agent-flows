@@ -1,0 +1,222 @@
+"""#373: when the implementer answers test-wrong, the test writer gets one try to fix or defend
+its test, and the build runs again; a second test-wrong stops the ticket. Whole tickets in a
+real repo, every agent a fake launch."""
+
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from fakes import FakeGitHub, commit, fake_agents, fix_night, git, identity, nf, ticket_on
+
+FILE = "test/sum.test.js"
+WRONG = "it('sums', () => {\n  expect(sum(1, 2)).toBe(4)\n})\n"
+RIGHT = WRONG.replace("toBe(4)", "toBe(3)")
+TICKET = "# #1 Sum\n\n## Acceptance criteria\n\n- [ ] `sum(1, 2)` returns 3\n"
+COMPLAINT = f"{FILE} 'sums' expects 4; the criterion says 3"
+
+
+def handed(wt, name):
+    """The handoff file `name` in `wt` as an agent sees it, else None."""
+    f = wt / nf.handoff(name)
+    return f.read_text() if f.exists() else None
+
+
+class TestWrongRetry(unittest.TestCase):
+    def setUp(self):
+        identity(self)
+        root = Path(tempfile.mkdtemp())
+        origin, self.top = root / "origin", root / "top"
+        git("init", "-q", "--bare", "-b", "main", str(origin), cwd=root)
+        git("clone", "-q", str(origin), str(self.top), cwd=root)
+        commit(self.top, {"sum.js": "// sum\n"}, "base")
+        git("push", "-q", "origin", "HEAD:refs/heads/night/2026-12-06", cwd=self.top)
+        here = os.getcwd()
+        os.chdir(self.top)
+        self.addCleanup(os.chdir, here)
+        nf.exclude_night_folder()  # as the night's start does
+        self.seen = []  # (run, the test-wrong handoff, the test writer's answer handoff)
+
+    def night(self, answers, labels=()):
+        """Ticket #1 on a fake night, with `labels`: each agent run of a kind takes the next of
+        its `answers`, given as {kind: [function(wt) -> answer]}; the ticket review finds
+        nothing."""
+        left = {k: list(v) for k, v in answers.items()}
+        n = fix_night(state=self.top.parent / "state", results={}, github=FakeGitHub())
+        n.say.warn = lambda *a, **k: None
+
+        def write_ticket(num, wt, snap):
+            (wt / ".night-flow").mkdir()
+            (wt / nf.handoff("ticket")).write_text(TICKET)
+
+        def agent(asked):
+            wt = asked.worktree
+            self.seen.append((asked.kind, handed(wt, "test-wrong"), handed(wt, "test-answer")))
+            if asked.kind == "ticket-review":
+                return {"status": "done", "message": "# Review", "findings": []}
+            return left[asked.kind].pop(0)(wt)
+
+        n.files.write_ticket = write_ticket
+        fake_agents(n, agent)
+        n.flow.to_merged = mock.Mock(return_value=("https://pr/1", None))
+        ticket_on(n, {"number": 1, "title": "Sum", "labels": list(labels)})
+        return n
+
+    # the agents' moves
+    def writes(self, text):
+        def run(wt):
+            commit(wt, {FILE: text}, "test: acceptance tests for #1")
+            return {"status": "done", "message": "sums"}
+
+        return run
+
+    def complains(self, wt):
+        return {"status": nf.TEST_WRONG, "message": COMPLAINT}
+
+    def builds(self, wt):
+        commit(wt, {"sum.js": "sum = (a, b) => a + b\n"}, "build (#1)")
+        return {"status": "done", "message": "adds sum"}
+
+    def test_a_fixed_test_is_guarded_anew_and_the_ticket_goes_on(self):
+        n = self.night(
+            {
+                "tests": [self.writes(WRONG), self.writes(RIGHT)],
+                "build": [self.complains, self.builds],
+            }
+        )
+        record = n.tickets.data["1"]
+        self.assertNotEqual(record.get("status"), "stopped", record)
+        self.assertEqual(
+            [s[0] for s in self.seen], ["tests", "build", "tests", "build", "ticket-review"]
+        )
+        # the test writer's second run reads the complaint; the build's second its answer
+        self.assertIn(COMPLAINT, self.seen[2][1])
+        self.assertIn("sums", self.seen[3][2])
+        # the fixed lines are the guarded ones now, not the wrong ones
+        self.assertEqual(n.flow.to_merged.call_args.args[3], {FILE: [RIGHT.splitlines()]})
+        guarded = handed(n.folder.worktree(1), "protected-tests")
+        self.assertIn("toBe(3)", guarded)
+        self.assertNotIn("toBe(4)", guarded)
+
+    def defends(self, wt):
+        return {"status": nf.test_answer.TEST_RIGHT, "message": "criterion 2 says 4"}
+
+    def test_a_defended_test_stays_guarded_and_the_build_reads_why(self):
+        n = self.night(
+            {"tests": [self.writes(WRONG), self.defends], "build": [self.complains, self.builds]}
+        )
+        record = n.tickets.data["1"]
+        self.assertNotEqual(record.get("status"), "stopped", record)
+        self.assertIn("says its test is right: criterion 2 says 4", self.seen[3][2])
+        self.assertEqual(n.flow.to_merged.call_args.args[3], {FILE: [WRONG.splitlines()]})
+
+    def test_a_second_test_wrong_stops_the_ticket_naming_both_and_the_answer(self):
+        again = {"status": nf.TEST_WRONG, "message": "still 4 against 3"}
+        n = self.night(
+            {
+                "tests": [self.writes(WRONG), self.defends],
+                "build": [self.complains, lambda wt: again],
+            }
+        )
+        record = n.tickets.data["1"]
+        self.assertEqual((record["status"], record["kind"]), ("stopped", "test-wrong"))
+        self.assertEqual(
+            record["reason"],
+            "the implementer says a test is wrong: still 4 against 3, after the test writer's "
+            f"answer: the implementer says a test is wrong: {COMPLAINT}; the test writer says "
+            "its test is right: criterion 2 says 4",
+        )
+        self.assertEqual([s[0] for s in self.seen], ["tests", "build", "tests", "build"])
+
+    def test_the_build_may_not_change_the_fixed_lines(self):
+        def weakens(wt):
+            commit(wt, {FILE: RIGHT.replace("toBe(3)", "toBeTruthy()")}, "build (#1)")
+            return {"status": "done", "message": "adds sum"}
+
+        n = self.night(
+            {"tests": [self.writes(WRONG), self.writes(RIGHT)], "build": [self.complains, weakens]}
+        )
+        self.assertEqual(n.tickets.data["1"]["kind"], "tests-changed")
+
+    def test_a_fix_that_commits_code_stops_the_ticket(self):
+        def stubs(wt):
+            commit(wt, {FILE: RIGHT, "sum.js": "stub\n"}, "test: fix")
+            return {"status": "done", "message": "fixed"}
+
+        n = self.night({"tests": [self.writes(WRONG), stubs], "build": [self.complains]})
+        record = n.tickets.data["1"]
+        self.assertEqual(record["kind"], "tests-changed")
+        self.assertEqual(
+            record["reason"],
+            f"the implementer says a test is wrong: {COMPLAINT}; then the test writer committed "
+            "files that aren't tests: sum.js",
+        )
+
+    def test_a_defence_that_commits_stops_the_ticket(self):
+        def both(wt):
+            commit(wt, {FILE: RIGHT}, "test: fix")
+            return self.defends(wt)
+
+        n = self.night({"tests": [self.writes(WRONG), both], "build": [self.complains]})
+        self.assertIn(
+            f"the test writer said its test is right but committed: {FILE}",
+            n.tickets.data["1"]["reason"],
+        )
+
+    def test_a_fix_with_no_commit_stops_the_ticket(self):
+        def claims(wt):
+            return {"status": "done", "message": "fixed"}
+
+        n = self.night({"tests": [self.writes(WRONG), claims], "build": [self.complains]})
+        self.assertEqual(n.tickets.data["1"]["kind"], "no-change")
+
+    def test_with_tests_off_a_test_wrong_stops_at_once(self):
+        n = self.night({"build": [self.complains]}, labels=[nf.TESTS_OFF])
+        self.assertEqual(n.tickets.data["1"]["kind"], "test-wrong")
+        self.assertEqual([s[0] for s in self.seen], ["build"])
+
+    def test_a_fix_that_adds_a_test_guards_it_and_keeps_the_others(self):
+        other = "it('adds zero', () => {\n  expect(sum(0, 2)).toBe(2)\n})\n"
+        fixed = other + "\n" + RIGHT + "\n" + other.replace("0", "5")
+        n = self.night(
+            {
+                "tests": [self.writes(other + "\n" + WRONG), self.writes(fixed)],
+                "build": [self.complains, self.builds],
+            }
+        )
+        # one block, as the test writer's first commit was one: its lines, fixed, and the new test
+        self.assertEqual(n.flow.to_merged.call_args.args[3], {FILE: [fixed.splitlines()]})
+
+
+class Words(unittest.TestCase):
+    """What the agents are told about the one answer to a test-wrong."""
+
+    SKILLS = Path(__file__).resolve().parent.parent / "skills"
+
+    def test_the_test_writer_skill_has_a_fix_mode(self):
+        text = (self.SKILLS / "tests" / "SKILL.md").read_text()
+        mode = text[text.index("## Fix mode") :]
+        for words in (nf.handoff("test-wrong"), "`done`", f"`{nf.test_answer.TEST_RIGHT}`"):
+            self.assertIn(words, mode)
+
+    def test_the_implementer_reads_the_answer_and_knows_a_second_stops(self):
+        text = (self.SKILLS / "ticket" / "SKILL.md").read_text()
+        line = next(x for x in text.splitlines() if x.startswith("- `test-wrong`"))
+        self.assertIn(nf.handoff("test-answer"), line)
+        self.assertIn("A second `test-wrong` stops the ticket", line)
+
+    def test_its_brief_runs_the_test_writer_in_fix_mode_on_the_complaint(self):
+        brief = nf.test_answer.brief(None, "the implementer says a test is wrong: x")
+        self.assertEqual(
+            (brief.skill, brief.handoffs),
+            ("tests", {"test-wrong": "the implementer says a test is wrong: x\n"}),
+        )
+        self.assertIn("fix mode", brief.line.lower())
+        enum = nf.test_answer.SCHEMA["properties"]["status"]["enum"]
+        self.assertIn(nf.test_answer.TEST_RIGHT, enum)
+        self.assertNotIn(nf.TEST_WRONG, enum)
+
+
+if __name__ == "__main__":
+    unittest.main()

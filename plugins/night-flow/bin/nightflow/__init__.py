@@ -40,6 +40,7 @@ from .steps import night_fix as night_fix
 from .steps import night_review as night_review
 from .steps import rebase as rebase
 from .steps import review_fix as review_fix
+from .steps import test_answer as test_answer
 from .steps import test_writer as test_writer
 from .steps import ticket_review as ticket_review
 from .stops import *  # noqa: F403

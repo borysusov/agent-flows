@@ -26,3 +26,11 @@ Stop early, without guessing, and report it:
 - `question`: the answer to a question would change the tests. Ask it in one or two sentences.
 
 Finish with status `done` and one line: which criterion each test covers.
+
+## Fix mode
+
+When your prompt says fix mode, your tests are already committed, and another agent says one of them contradicts the ticket: its words are in `.night-flow/test-wrong.md`. You get one try. Read the test it names against the ticket criterion it names, then do one of:
+- The test is wrong: fix it so it checks what the ticket says, and commit only test files, message `test: fix acceptance tests for #$ARGUMENTS`. Change only what the complaint is about, and keep every other test as it is. Finish with status `done` and one line: what you changed.
+- The test is right: commit nothing, and finish with status `test-right` and why, naming the ticket's words that back it.
+
+The other agent then runs again with your answer. If it still says the test is wrong, the ticket stops for the owner.
