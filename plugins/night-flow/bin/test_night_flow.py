@@ -7118,6 +7118,7 @@ class PreFlight(unittest.TestCase):
         self.assertNotIn("add 'night/**'", stop)
 
     def test_every_workflow_whose_filter_leaves_out_night_prs_is_named(self):
+        # #291
         main_only = "on:\n  pull_request:\n    branches: [main]\n"
         stop = self.ci_stop([("a.yml", main_only), ("b.yml", main_only)])
         self.assertIn("in a.yml, add 'night/**' to `branches:` under pull_request; in b.yml", stop)

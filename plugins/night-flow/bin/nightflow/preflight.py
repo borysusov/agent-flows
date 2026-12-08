@@ -347,6 +347,7 @@ def stop_lines(repo, base, tag, default, github=PLAIN, run_cmd=None):
     return out
 
 
+NIGHT_BRANCHES = "night/**"  # the pattern that covers every night branch
 ADD_WORKFLOW = "add a workflow that runs on pull requests (`on: pull_request`)"
 NO_WORKFLOW = f"no CI in this repo (no GitHub Actions workflow): {ADD_WORKFLOW}"
 
@@ -370,10 +371,10 @@ def filter_fix(name, text, base):
     only = branch_list(block, "branches")
     if only is None:
         hit = [p for p in branch_list(block, "branches-ignore") or [] if glob_match(p, base)]
-        return f"in {name}, remove {quoted(hit)} from `branches-ignore:` {under}"
+        return f"in {name}, remove {quoted(hit)} from `branches-ignore:` {under}" if hit else None
     out = []
     if not any(glob_match(p, base) for p in only if not p.startswith("!")):
-        out.append(f"add 'night/**' to `branches:` {under}")
+        out.append(f"add {quoted([NIGHT_BRANCHES])} to `branches:` {under}")
     hit = [p for p in only if p.startswith("!") and glob_match(p[1:], base)]
     if hit:
         out.append(f"remove {quoted(hit)} from `branches:` {under}")
