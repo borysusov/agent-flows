@@ -86,7 +86,7 @@ class Cleanup:
             r["pr"] for _, r in self.tickets.items() if r.get("status") == "merged" and r.get("pr")
         ]
         with contextlib.suppress(OSError, ValueError, AttributeError, TypeError):
-            prs.append(self.folder.read_fix()["pr"])
+            prs.append(self.folder.read_fix().get("pr"))  # a stopped fix has none (#434)
         own = set()
         for pr in filter(None, prs):
             try:
