@@ -2,6 +2,13 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.11.2
+
+- A check prep allows for one ticket wins over the agents' rule against servers (#418). Prep writes it in a `## night-flow ticket notes` comment on the ticket as `Allowed check: <command> on <data>; may start <server>`, and the rules every agent gets say that line wins for its check. An agent that can't run a check its ticket needs stops as `blocked`, naming the check.
+- Prep points each ticket's agents at the repo docs it needs, with a `Docs:` line in the same comment, and the agents read them (#421). Prep also flags a triage or agent-brief comment that disagrees with the ticket's acceptance criteria and asks the owner.
+- Prep keeps the test writer on unless no part of a ticket can be tested automatically, and gives the reason when it sets `tests-off` (#422). With no test writer, the implementer adds a unit test for each new helper or piece of logic it writes.
+- Prep asks everything on one screen: findings, then every question numbered with a recommended answer; steps 6 to 9 make one more screen (#423). `night-flow cost` with no finished night says there is no estimate instead of printing a cap, and prep gives no number then. Prep reads "blocked by" with a `--jq` that works whether `gh` returns a list or `{nodes}`.
+
 ## 0.11.1
 
 - An agent no longer loses its ticket by waiting on a background check (#417). Every `claude -p` runs with `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` (Claude Code's documented switch that removes the Bash tool's `run_in_background`) and with `BASH_DEFAULT_TIMEOUT_MS` and `BASH_MAX_TIMEOUT_MS` at 30 minutes, so a slow check runs in the foreground. The rules every agent gets say to run each check in the foreground, wait for it, and never end a turn while a background command runs. A `blocked` answer that `claude -p` forced (its result came from a background command's notification: `origin.kind` `task-notification`, or a `result_index` above 0) is night-flow's own failure: the agent runs once more, logged as an agent-error gap; a second forced one is the answer. The smoke repo's AGENTS.md asks for a check of about 2 minutes before each commit, so a smoke night takes a long check.

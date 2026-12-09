@@ -51,6 +51,11 @@ class BuildVerify(unittest.TestCase):
             build.NO_TEST_WRITER[build.WITH_TESTS_OFF], build.NO_TEST_WRITER[build.ALL_BY_HAND]
         )
 
+    def test_without_a_test_writer_it_still_tests_the_logic_it_adds(self):
+        # #422: a by-hand ticket ended with no tests for the helper it wrote
+        for text in build.NO_TEST_WRITER.values():
+            self.assertIn("a unit test for each new helper or piece of logic you write", text)
+
 
 class BuildThroughRunStep(unittest.TestCase):
     """The shared checks, as they name the build step (moved from the old per-step tests)."""

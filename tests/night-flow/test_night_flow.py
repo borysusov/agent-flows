@@ -2742,7 +2742,8 @@ class TicketRecord(unittest.TestCase):
 
 class PrepSkill(unittest.TestCase):
     """#264: prep decides no `cap`, shows no worst case, and gives the plain start command.
-    #363: fixed ports in the fast tests run alone or share a lane."""
+    #363: fixed ports in the fast tests run alone or share a lane. #418, #421-#423: from a
+    real-project replay."""
 
     def setUp(self):
         self.text = (PLUGIN / "skills" / "prep" / "SKILL.md").read_text()
@@ -2779,6 +2780,63 @@ class PrepSkill(unittest.TestCase):
         )
         self.assertNotIn("give the start command in step 10 with its full path", self.text)
 
+    def test_prep_asks_everything_on_one_screen(self):
+        # #423: the owner replies once; a follow-up only for an answer that opens one
+        self.assertIn("every question numbered, each with your recommended answer", self.text)
+        self.assertIn("`1 B, 2 yes, 3 ok`", self.text)
+        self.assertIn("only about an answer that opens a new question", self.text)
+        self.assertNotIn("one question at a time", self.text)
+        self.assertNotIn("grilling", self.text)
+
+    def test_prep_reads_blocked_by_as_a_list_or_its_nodes(self):
+        # #423: gh returns a list on one version and {nodes} on another
+        jq = '[.blockedBy | if type == "array" then .[] else .nodes[] end | .number]'
+        self.assertIn(f"--json blockedBy --jq '{jq}'", self.text)
+
+    def test_prep_writes_ticket_notes_with_docs_and_allowed_checks(self):
+        # #418, #421: one fixed form the shared agent rules name
+        self.assertIn(f"`{nf.TICKET_NOTES}`", self.text)
+        self.assertIn(f"`{nf.DOCS_LINE}", self.text)
+        self.assertIn(f"`{nf.ALLOWED_CHECK} <command> on <data>; may start <server>`", self.text)
+
+    def test_prep_asks_about_a_brief_that_clashes_with_its_criteria(self):
+        # #421
+        self.assertIn("triage or agent-brief comment", self.text)
+        self.assertIn("disagrees with the ticket's acceptance criteria", self.text)
+
+    def test_prep_keeps_the_test_writer_on_unless_nothing_is_testable(self):
+        # #422: by-hand criteria often still have a testable part
+        self.assertIn("unless no part of the ticket can be tested automatically", self.text)
+        self.assertIn("with one line of why", self.text)
+        self.assertNotIn("every criterion by hand gets `night-flow:tests-off`", self.text)
+
+
+class AgentRulesFromPrep(unittest.TestCase):
+    """#418, #421: the ticket notes prep writes reach every agent, and their allowed check wins
+    over the shared rule on servers."""
+
+    def test_a_ticket_notes_comment_reaches_the_ticket_file(self):
+        notes = f"{nf.TICKET_NOTES}\n{nf.ALLOWED_CHECK} `npm run perf` on a copy of the seed"
+        issue = {
+            "number": 4,
+            "title": "Flaky frame timing",
+            "body": "b",
+            "comments": [{"author": {"login": "o"}, "authorAssociation": "OWNER", "body": notes}],
+        }
+        self.assertIn(notes, nf.ticket_markdown(issue))
+
+    def test_the_rules_let_an_allowed_check_start_its_server(self):
+        self.assertIn(f"`{nf.ALLOWED_CHECK}` line in `.night-flow/ticket.md` wins", nf.NIGHT_RULES)
+        self.assertIn("the server it needs included", nf.NIGHT_RULES)
+
+    def test_a_check_the_ticket_needs_and_the_agent_cannot_run_is_blocked(self):
+        self.assertIn(
+            "A check your ticket needs that you can't run: stop as `blocked`", nf.NIGHT_RULES
+        )
+
+    def test_the_rules_point_at_the_docs_prep_named(self):
+        self.assertIn(f"each doc a `{nf.DOCS_LINE}` line there names", nf.NIGHT_RULES)
+
 
 class PastCosts(unittest.TestCase):
     """#264: `night-flow cost` prints what this repo's last finished nights cost, for prep's
@@ -2809,41 +2867,10 @@ class PastCosts(unittest.TestCase):
             self.assertEqual(nf.main(["night-flow", "cost"]), 0)
         return out.getvalue()
 
-    def test_no_past_nights_prints_the_cap_from_the_settings(self):
-        cfg = {**nf.DEFAULTS, "maxBudgetUsd": 5, "maxFixTries": 2}
-        with (
-            mock.patch.object(nf.settings, "load_config", lambda *a, **k: (cfg, {})),
-            mock.patch.object(nf.nights, "repo_name", lambda github: "o/app"),
-            mock.patch.object(nf.worktrees, "repo_top", lambda: self.root),
-        ):
-            self.assertEqual(self.cost(), nf.cost_cap(cfg) + "\n")
-
-    def test_the_cap_is_runs_per_ticket_times_the_run_cap(self):
-        line = nf.cost_cap({**nf.DEFAULTS, "maxBudgetUsd": 5, "maxFixTries": 2})
-        # test writer, build, review, on a test-wrong the test writer's answer and a rebuild
-        # (#373), review fix, its re-review, 2 x 2 CI fix or rebase runs
-        self.assertIn("each agent run is capped at $5 (maxBudgetUsd)", line)
-        self.assertIn("a ticket takes at most 11 runs", line)
-        self.assertIn("at most $55 per ticket", line)
-        # the night fix ships like a ticket: its own 2 x 2 CI fix or rebase runs count too
-        self.assertIn(
-            "plus $30 once for the night's review, its fix and 4 CI fix or rebase runs", line
-        )
-        self.assertIn("a cap, not an estimate", line)
-
-    def test_the_cap_follows_max_fix_tries_and_max_budget(self):
-        line = nf.cost_cap({**nf.DEFAULTS, "maxBudgetUsd": 2.5, "maxFixTries": 1})
-        self.assertIn("at most 9 runs", line)
-        self.assertIn("at most $22.50 per ticket", line)
-        self.assertIn("plus $10 once", line)
-        line = nf.cost_cap({**nf.DEFAULTS, "maxBudgetUsd": 3, "maxFixTries": 0})
-        self.assertIn(
-            "at most 5 runs (test writer, build, review, on a test-wrong the test writer's "
-            "answer and a rebuild)",
-            line,
-        )  # no fix runs
-        self.assertIn("at most $15 per ticket", line)
-        self.assertIn("plus $6 once for the night's review and its fix", line)
+    def test_no_past_nights_prints_no_estimate(self):
+        # #423: a worst case far above real nights read like an estimate
+        with mock.patch.object(nf.worktrees, "repo_top", lambda: self.root):
+            self.assertEqual(self.cost(), "no finished nights yet, so no estimate\n")
 
     def test_each_finished_night_prints_its_cost_and_tickets(self):
         self.night("2026-12-01", [("1", 1.5), ("2", 2.25), ("review", 0.75)], [1, 2])
@@ -2862,10 +2889,12 @@ class PastCosts(unittest.TestCase):
             ["2026-12-03", "2026-12-04", "2026-12-05"],
         )
 
-    def test_prep_gives_that_cost_or_the_cap(self):
+    def test_prep_gives_that_cost_or_none(self):
         text = (PLUGIN / "skills" / "prep" / "SKILL.md").read_text()
         self.assertIn("`night-flow cost`", text)
-        self.assertIn("per-ticket cap times the set's size", text)  # #295: a first night too
+        self.assertIn("per ticket times the set's size", text)
+        self.assertIn("With no finished nights, give no number", text)  # #423
+        self.assertNotIn("cap, not an estimate", text)
 
 
 class Attribution(unittest.TestCase):

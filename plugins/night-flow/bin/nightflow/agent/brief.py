@@ -31,19 +31,31 @@ class Brief:
     on: object = None  # what the skill runs on: the ticket's number when None, else a night's date
 
 
+# prep's notes on one ticket: a comment on it starting with TICKET_NOTES, which reaches its
+# agents in ticket.md, with a DOCS_LINE (the repo docs it needs, #421) and an ALLOWED_CHECK line
+# per check that may start a server (#418). The prep skill writes this form.
+TICKET_NOTES = "## night-flow ticket notes"
+DOCS_LINE = "Docs:"
+ALLOWED_CHECK = "Allowed check:"
+
+
 # what every night agent shares, added once to each prompt (#208): its skill says the rest
-NIGHT_RULES = """Rules for every night-flow agent:
+NIGHT_RULES = f"""Rules for every night-flow agent:
 - Read the ticket and its context from the files night-flow wrote in `.night-flow/` \
 (`.night-flow/ticket.md`, `.night-flow/spec.md`, `.night-flow/tonight.md`, \
-`.night-flow/notes.md`, `.night-flow/tickets.md`, each if it exists). Don't fetch issues from \
-GitHub.
+`.night-flow/notes.md`, `.night-flow/tickets.md`, each if it exists), and each doc a `{DOCS_LINE}` \
+line there names. Don't fetch issues from GitHub.
 - Follow the repo's checks and coding rules (its AGENTS.md, CLAUDE.md, linters, tests). \
 night-flow claims issues, writes `Closes` and its own attribution line, and publishes, so \
 skip the repo's PR procedure (assets branches, PR monitors, claiming, attribution lines): \
 your PR text ends with your own last line of content.
 - Run fast checks only (lint, types, the unit tests for the files you touched). CI runs e2e and \
 the full suite on the PR and is the judge: never run them yourself, and start no server for \
-them (tickets run at once, and their servers would fight over ports).
+them (tickets run at once, and their servers would fight over ports). An `{ALLOWED_CHECK}` \
+line in `.night-flow/ticket.md` wins over this rule for its check: run it as written, the \
+server it needs included, and stop that server when the check ends.
+- A check your ticket needs that you can't run: stop as `blocked`, naming the check and what \
+it needs.
 - Run every check in the foreground and wait for it to finish, even a slow one: never run it \
 in the background, and never end your turn while a background command is still running. A \
 turn that ends early ends your run, and your work with it.

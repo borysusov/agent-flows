@@ -55,7 +55,7 @@ What used to be settings is fixed:
 - the night's label is `night-flow:tonight`. Prep adds it;
 - every ticket gets a review before its push;
 - every comment and PR body night-flow writes on GitHub says it's from night-flow and ends with `🤖 Written by night-flow, an AI agent workflow`, once;
-- agents start no servers and get no ports of their own: e2e and the full suite run in CI.
+- agents start no servers and get no ports of their own: e2e and the full suite run in CI. A check prep allows for one ticket (an `Allowed check:` line in its `## night-flow ticket notes` comment) may start the server it needs.
 
 ## Ticket labels
 
@@ -66,7 +66,7 @@ Prep proposes these, and adds them once you agree. When a night ends (not after 
 | `lane:<name>` | Tickets in one lane run one after another. A ticket with no `lane:*` label is in a lane of its own |
 | `night-flow:solo` | Runs with nothing beside it: it starts as soon as the tickets in flight finish. For timing tests, a shared database, or a check CI can't run |
 | `night-flow:model-sonnet` | Sonnet for this ticket's test writer, implementer, ticket review and its fix, CI fixes and rebases |
-| `night-flow:tests-off` | No separate test writer for this ticket. Prep sets it when every acceptance criterion is by hand. A repo whose tests sit inside its code files (Rust's `#[cfg(test)]` modules) needs it on every ticket: night-flow tells a test file only by its path |
+| `night-flow:tests-off` | No separate test writer for this ticket. Prep sets it only when no part of the ticket can be tested automatically, and says why; the implementer still adds a unit test for each new helper or piece of logic. A repo whose tests sit inside its code files (Rust's `#[cfg(test)]` modules) needs it on every ticket: night-flow tells a test file only by its path |
 
 ## Commands
 
@@ -75,7 +75,7 @@ Prep proposes these, and adds them once you agree. When a night ends (not after 
 - `night-flow check`: what would stop a night in this repo, or might hurt it, without starting one. Prep runs it. A repo with no CI on night PRs is a `STOP:` line, and so is a gating check red on the default branch (a job of a workflow that runs on night PRs, or a check named in `requiredChecks`): no ticket can merge while it's red.
 - `night-flow config`: print each setting and its source.
 - `night-flow config set <key> <value>`: set one for this repo, in `~/.night-flow/<owner>-<repo>/config.json`.
-- `night-flow cost`: what this repo's last 3 finished nights cost, one line each; with none, the most a ticket can cost (a cap, not an estimate).
+- `night-flow cost`: what this repo's last 3 finished nights cost, one line each; with none, no estimate.
 - `night-flow report [date]`: print a night's report and write its page, `report.html` ([the report](#the-report)).
 - `night-flow review [date]`: run the night's review and its fix again.
 - `night-flow setup`: install the short command in `~/.local/bin`. Prep runs it for you.
@@ -89,7 +89,7 @@ All script, from the night's files and log; Claude writes none of it. `night-flo
 - For a night with no end report yet, the first line says whether it is still running, so the report is partial, or was cut off, and whether `night-flow start --resume` continues it.
 - The page is one self-contained file (no JavaScript, nothing loaded from outside, light and dark). It has the counts, a card per ticket with each step's time and cost (from `night.log`), a timeline, the night review and its fix, follow-ups, gaps and links to the raw files. `/night-flow:morning` adds its own notes to it.
 - `## Follow-ups` lists what agents found outside their tickets, each title once with the tickets that found it. `/night-flow:morning` offers to file each as an issue.
-- `night-flow cost` lists the date, the cost of all agent runs and the ticket count of each of the last 3 nights. With no night yet, it shows `maxBudgetUsd` times the agent runs `maxFixTries` allows. Prep's likely cost comes from it.
+- `night-flow cost` lists the date, the cost of all agent runs and the ticket count of each of the last 3 nights. With no night yet, it says there is no estimate. Prep's likely cost comes from it.
 
 ## The night branch
 

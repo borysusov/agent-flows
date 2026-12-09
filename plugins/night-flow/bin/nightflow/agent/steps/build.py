@@ -19,11 +19,13 @@ STEP = Step(run="build", name="implementer", stops_as=StopKind.QUESTION, schema=
 # why no test writer ran, as its no-test-writer.md tells the implementer: tests off
 # (WITH_TESTS_OFF), or every acceptance criterion by hand (ALL_BY_HAND, #321)
 WITH_TESTS_OFF, ALL_BY_HAND = "tests-off", "by-hand"
+# either way it adds a unit test for each new helper or piece of logic (#422)
+LOGIC_TESTS = "Add a unit test for each new helper or piece of logic you write.\n"
 NO_TEST_WRITER = {
     WITH_TESTS_OFF: "No test writer ran for this ticket: write its acceptance tests yourself "
-    "first.\n",
+    "first. " + LOGIC_TESTS,
     ALL_BY_HAND: "No test writer ran: every acceptance criterion is by hand, so no test can check "
-    "it. Write no acceptance tests.\n",
+    "it. Write no acceptance tests. " + LOGIC_TESTS,
 }
 
 
