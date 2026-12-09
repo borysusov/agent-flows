@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 from fake_launch import BUDGET, CRASH, DONE_OUT, FakeLaunch, claude_out, limited
-from fakes import agent_runs_night, issue, nf
+from fakes import agent_runs_night, fix_night, issue, nf
 
 T0 = datetime.datetime(2026, 12, 7, 3, 0)
 FIVE = int(datetime.datetime(2026, 12, 7, 5, 0).timestamp())
@@ -209,6 +209,13 @@ print(json.dumps({"structured_output": {"status": "done", "message": "ok"}}))
         self.assertEqual(self.n.tickets.data["4"]["tmp"], "removed")
         self.assertFalse(self.n.agent_runs.tmp(4).exists())
         self.assertTrue(all(self.gone(p) for p in self.kids()))
+
+    def test_each_fake_night_has_its_own_run_mark(self):
+        # a night's cleanup stops every process with its mark: two test runs at once must
+        # not stop each other's agents
+        marks = {agent_runs_night().agent_runs.mark(), self.n.agent_runs.mark()}
+        marks.add(fix_night().agent_runs.mark())
+        self.assertEqual(len(marks), 3)
 
     def test_a_resumed_night_removes_what_a_cut_off_start_left(self):
         left = self.n.agent_runs.tmp(5)
