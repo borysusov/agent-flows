@@ -2,6 +2,7 @@
 
 import re
 
+from .core import night_start_tag
 from .follow_ups import follow_up_line, merged_follow_ups
 from .night_files import read_night
 from .preflight import branch_line
@@ -55,7 +56,7 @@ def render_report(folder_path):
     lines += [
         f"Total cost: ${total:.2f} (total_cost_usd; notional on a subscription)",
         "",
-        f"Diff: git diff night-start-{date}..night/{date}",
+        f"Diff: git diff {night_start_tag(date)}..night/{date}",
     ]
     if t.review is not None:
         lines += ["", "## Review", "", t.review.strip()]

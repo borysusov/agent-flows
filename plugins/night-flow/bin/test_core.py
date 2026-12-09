@@ -9,6 +9,10 @@ from fakes import HERE, load, nf
 
 
 class Constants(unittest.TestCase):
+    def test_the_night_start_tag_and_the_refs_night_flow_fetches(self):
+        self.assertEqual(nf.night_start_tag("2026-12-06-2"), "night-start-2026-12-06-2")
+        self.assertEqual(nf.NIGHT_START_REFS, "+refs/tags/night-start-*:refs/tags/night-start-*")
+
     def test_default_poll_is_30_and_env_overrides(self):
         path = HERE / "nightflow" / "core.py"
         with mock.patch.dict(os.environ):

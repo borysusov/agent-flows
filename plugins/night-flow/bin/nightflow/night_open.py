@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 from . import process, worktrees
-from .core import QUEUE_FIELDS, QUEUE_LIMIT, TONIGHT
+from .core import NIGHT_START_REFS, QUEUE_FIELDS, QUEUE_LIMIT, TONIGHT, night_start_tag
 from .issues import body_hash
 from .kinds import StopKind
 from .preflight import LAPTOP, PreflightOf, failures_text, known_failures, run_preflight
@@ -22,7 +22,7 @@ FETCH_NIGHT_REFS = (
     "fetch",
     "origin",
     "+refs/heads/*:refs/remotes/origin/*",
-    "+refs/tags/night-start-*:refs/tags/night-start-*",
+    NIGHT_START_REFS,
 )
 
 
@@ -102,11 +102,11 @@ class NightOpen:
                 "git",
                 "push",
                 "origin",
-                f"{sha}:refs/tags/night-start-{date}",
+                f"{sha}:refs/tags/{night_start_tag(date)}",
                 f"{sha}:refs/heads/{base}",
             )
             self.say.log(
-                f"created {base} and tag night-start-{date} at {sha[:7]}", not self.view.live
+                f"created {base} and tag {night_start_tag(date)} at {sha[:7]}", not self.view.live
             )
         process.run(*FETCH_NIGHT_REFS)
         exclude_night_folder()
@@ -127,7 +127,7 @@ class NightOpen:
     def start_tag(self):
         """A night branch an earlier start made: its night start tag must be there too, or the
         night's review would find out only after every ticket ran (#322). Stop before any."""
-        base, tag = self.of.base, f"night-start-{self.of.date}"
+        base, tag = self.of.base, night_start_tag(self.of.date)
         try:
             process.run("git", "rev-parse", "--verify", f"{tag}^{{commit}}")
         except RuntimeError:

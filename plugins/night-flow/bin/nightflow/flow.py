@@ -7,7 +7,7 @@ import re
 
 from . import ci_wait, process, steps, worktrees
 from .agent_step import Ticket, guard_read
-from .core import NO_CI_WAIT, handoff
+from .core import NIGHT_START_REFS, NO_CI_WAIT, handoff, night_start_tag
 from .findings import fixed, located
 from .git_reads import changed_files
 from .issues import all_by_hand, merged_comment, signed
@@ -684,7 +684,7 @@ class Flow:
             "git",
             "fetch",
             "origin",
-            "+refs/tags/night-start-*:refs/tags/night-start-*",
+            NIGHT_START_REFS,
             self.of.base,
         )
         exclude_night_folder()  # `review` on a clone where `start` never ran
@@ -695,7 +695,7 @@ class Flow:
     def night_start(self, wt):
         """The night start tag, where the review first needs it: the start of the diff it reads.
         Missing, the review stops before its agent (#322)."""
-        tag = f"night-start-{self.of.date}"
+        tag = night_start_tag(self.of.date)
         try:
             process.run("git", "rev-parse", "--verify", f"{tag}^{{commit}}", cwd=wt)
         except RuntimeError:
@@ -761,7 +761,7 @@ class Flow:
         if tests:
             self.files.protected_tests(wt, tests)
         facts = {"date": self.of.date, "base": self.of.base, "findings": findings}
-        ticket = Ticket("night", wt, branch, None, f"night-start-{self.of.date}")
+        ticket = Ticket("night", wt, branch, None, night_start_tag(self.of.date))
         answer, problem = self.agent_runs.step(steps.night_fix, ticket, tests=tests, facts=facts)
         if answer.get("status") == "done":
             save(left={str(x["finding"]): x["why"] for x in answer["left"]})

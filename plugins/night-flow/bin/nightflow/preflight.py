@@ -9,7 +9,7 @@ import shutil
 import sys
 
 from . import process
-from .core import QUEUE_LIMIT, STOP_LABEL, TONIGHT
+from .core import NIGHT_START, QUEUE_LIMIT, STOP_LABEL, TONIGHT, night_start_tag
 from .repo_facts import (
     ACTIONS,
     check_apps,
@@ -154,7 +154,7 @@ def ruleset_stops(repo, base, tag, default, github):
         if blocks:
             out.append(
                 f'the ruleset "{full.get("name", r["id"])}" on {ref.split("/", 2)[2]} blocks '
-                f"{' and '.join(blocks)}; exclude night/** and night-start-* from it, or add "
+                f"{' and '.join(blocks)}; exclude night/** and {NIGHT_START}* from it, or add "
                 "yourself to its bypass list"
             )
     return out
@@ -539,7 +539,7 @@ def run_preflight(of, github, run_cmd=None):
     the stop label, so prep can add them to tickets."""
     repo, day, default, cfg, methods, top, home = of
     base = f"night/{day}"
-    stops = stop_lines(repo, base, f"night-start-{day}", default, github, run_cmd)
+    stops = stop_lines(repo, base, night_start_tag(day), default, github, run_cmd)
     if GH_SIGNED_OUT in stops:  # every check below asks GitHub
         return Preflight(stops, [], 0, [], [])
     process.try_run("git", "fetch", "origin")  # the default branch and the earlier night branches
