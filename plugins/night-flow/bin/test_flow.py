@@ -1040,7 +1040,9 @@ class FixRunsOnTheTicketsSettings(unittest.TestCase):
         red = [{"name": "e2e", "link": "x/runs/5/job/1"}]
         rebased = iter([1, 0, 0])  # the rebase conflicts, the abort, then HEAD is on the base
         with (
-            mock.patch.object(nf.merge_flow, "head", mock.Mock(return_value="abc")),
+            mock.patch.object(
+                nf.merge_flow, "mark", mock.Mock(return_value=nf.Mark("abc", frozenset()))
+            ),
             mock.patch.object(nf.process, "run", mock.Mock(return_value="")),
             mock.patch.object(
                 nf.process,
@@ -1192,7 +1194,9 @@ class FastChecksOnly(unittest.TestCase):
         n.view.thread = mock.Mock()
         n.agent_runs.step = mock.Mock(return_value=nf.Outcome({"status": "done"}, None))
         wt = Path(tempfile.mkdtemp())
-        with mock.patch.object(nf.merge_flow, "head", mock.Mock(return_value="abc")):
+        with mock.patch.object(
+            nf.merge_flow, "mark", mock.Mock(return_value=nf.Mark("abc", frozenset()))
+        ):
             n.flow.merging.fix_ci(
                 nf.Ticket(1, wt, "ticket/1-x", None),
                 [{"name": "e2e", "link": "x/runs/5/job/1"}],

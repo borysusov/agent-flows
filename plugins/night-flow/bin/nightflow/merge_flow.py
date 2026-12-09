@@ -9,7 +9,7 @@ from .kinds import StopKind
 from .process import Clock
 from .stops import Reason, TicketStop
 from .text import names, who
-from .worktrees import head
+from .worktrees import mark
 
 __all__ = ["MergeFlow", "PrDraft", "already_failing"]
 
@@ -46,7 +46,7 @@ class MergeFlow:
         its PR (`draft`, a PrDraft) into the night branch, and the CI wait, which merges it once
         its checks pass. Up to maxFixTries CI fix runs while red, a rebase on conflict; a CI
         fix's test-wrong gets the test writer's one answer, and `tests` follow it (#359).
-        `fixes`: the ticket's TicketFixes; `answer(ticket, fixes, tests, complaint, start)` the
+        `fixes`: the ticket's TicketFixes; `answer(ticket, fixes, tests, complaint, start)` (`start` a Mark) the
         test writer's answer to a test-wrong, None for the night fix, which has no test writer
         of its own. Return the PR once merged; a stop raises a TicketStop."""
         own, conflict = [], False
@@ -167,7 +167,7 @@ class MergeFlow:
         a commit to push; a stop raises a TicketStop."""
         wt, budget = ticket.worktree, fixes.budget
         attempt = budget.attempt("ci")
-        start = head(wt)
+        start = mark(wt)  # what a test-wrong undoes back to
         log = self.ticket_branch.failed_logs(failed)
         what = f"CI red ({names(failed)})"
         self.say.note(f"#{ticket.number} {what}, fix try {attempt}", kind=StopKind.CI)
