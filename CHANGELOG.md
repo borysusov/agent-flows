@@ -2,6 +2,13 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.10.29
+
+- A ticket undone after its PR merged (cut off, or stopped at the night's end) now loses its worktree and local branch too, not only its branch on GitHub. `Cleanup.undo` returns whether the PR had merged, and the branch-and-worktree removal is one `TicketBranch.remove`.
+- `night-flow config` lists one lockfile per kind (Node, Python) in each folder below the root, as at the root: `web/uv.lock` and `web/pyproject.toml` are one project. Root and below-root lockfiles are one `Lockfile` shape, and `config` reads the root once.
+- The README says a CI fix may not change an existing test, Jest snapshots included: a stale snapshot stops the ticket, and you update it.
+- ruff checks line length (E501) in the plugin and its tests. Tests: every test file runs on its own (`python3 tests/night-flow/test_x.py`), each fake night has its own agent-run mark so two test runs at once don't stop each other's processes, and test helpers set no field outside `setUp`.
+
 ## 0.10.28
 
 - Fixes from the builders, before 0.11.0. The ticket review, its review fix and its second look run on the ticket's own settings, its `model-sonnet` label too, as the CI fix and rebase already do. A ticket PR's body shows the ticket review's message (its criteria map, readers and possible smells) folded under the PR text. "Changed existing tests" are the tests that existed where the ticket's work began and its commits changed; after a CI fix's `test-wrong`, the test writer's fix may change one, so the script recomputes them and edits the open PR's body. A defended test leaves the branch as it was: the script pushes no head again and goes straight to the next wait. A stopped night review shows one evidence line in the gaps, not two. The board says "CI fix agent running", as the messages do. The stop and gap for a git diff the script can't read say "protected lines", GLOSSARY.md's word; the stop kind's key stays `test-guard`.
