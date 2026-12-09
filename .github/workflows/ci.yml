@@ -28,7 +28,7 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: pip install coverage==7.10.7
       - name: Tests under coverage
-        run: coverage run -m unittest discover -s plugins/night-flow/bin 2>&1 | tee test.log
+        run: coverage run -m unittest discover -s tests/night-flow 2>&1 | tee test.log
       - name: Check-script tests
         run: python3 -m unittest discover -s .github/scripts
       - name: Bench tests
@@ -61,7 +61,7 @@ jobs:
       - run: ruff check
       - run: ruff format --check
       - name: gh list calls have --limit
-        run: python3 .github/scripts/check_limit.py plugins
+        run: python3 .github/scripts/check_limit.py plugins tests
       - name: night-flow's words and names agree
         run: python3 .github/scripts/check_consistency.py
       - name: Plugin version bumped
