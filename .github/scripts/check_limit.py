@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fail if `gh issue list` / `gh pr list` appears without --limit (gh shows only 30).
 
-Run: python3 .github/scripts/check_limit.py [dir]   (default: plugins)
+Run: python3 .github/scripts/check_limit.py [dir ...]   (default: plugins)
 """
 
 import re
@@ -27,9 +27,9 @@ def unlimited(text):
     return sorted(bad)
 
 
-def scan(root):
+def scan(*roots):
     found = []
-    for path in sorted(Path(root).rglob("*")):
+    for path in (p for root in roots for p in sorted(Path(root).rglob("*"))):  # roots in order
         if path.is_file():  # any file: a .sh or .json can run gh too
             for line in unlimited(path.read_text(errors="ignore")):
                 found.append(f"{path}:{line}")
@@ -37,7 +37,7 @@ def scan(root):
 
 
 if __name__ == "__main__":
-    bad = scan(sys.argv[1] if len(sys.argv) > 1 else "plugins")
+    bad = scan(*(sys.argv[1:] or ["plugins"]))
     for b in bad:
         print(f"{b}: gh issue/pr list without --limit (gh shows only 30)")
     sys.exit(1 if bad else 0)

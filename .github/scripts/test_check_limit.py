@@ -57,6 +57,12 @@ class Unlimited(unittest.TestCase):
             (Path(d) / "b.md").write_text("`gh pr list --limit 3`\n")
             self.assertEqual(check_limit.scan(d), [f"{d}/a.md:2"])
 
+    def test_scan_covers_every_root_given(self):
+        with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b:
+            (Path(a) / "x.md").write_text("`gh pr list`\n")
+            (Path(b) / "y.py").write_text('gh_json("issue", "list")\n')
+            self.assertEqual(check_limit.scan(a, b), [f"{a}/x.md:1", f"{b}/y.py:1"])
+
     def test_ls_alias_is_flagged(self):
         self.assertEqual(check_limit.unlimited("`gh issue ls`\n"), [1])
         self.assertEqual(check_limit.unlimited('gh_json("pr", "ls")\n'), [1])

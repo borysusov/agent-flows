@@ -18,12 +18,14 @@ class PluginOf(unittest.TestCase):
             f"{NF}/skills/prep/SKILL.md",
             f"{NF}/hooks/guard.py",
             f"{NF}/.claude-plugin/plugin.json",
+            f"{NF}/bin/test_x.py",  # a test file inside the plugin ships with it
         ):
             self.assertEqual(check_version_bump.plugin_of(path), NF, path)
 
     def test_not_shipped(self):
         for path in (
-            f"{NF}/bin/test_night_flow.py",
+            "tests/night-flow/test_night_flow.py",
+            "tests/night-flow/fakes.py",
             f"{NF}/README.md",
             "plugins/README.md",
             "README.md",
@@ -46,7 +48,7 @@ class Problems(unittest.TestCase):
         self.git("init", "-q", "-b", "main")
         self.write(f"{NF}/bin/night-flow", "v1\n")
         self.write(f"{NF}/README.md", "docs\n")
-        self.write(f"{NF}/bin/test_night_flow.py", "tests\n")
+        self.write("tests/night-flow/test_night_flow.py", "tests\n")
         self.write_version("0.3.0")
         self.commit("base")
 
@@ -82,7 +84,7 @@ class Problems(unittest.TestCase):
         if readme:
             self.write(f"{NF}/README.md", "more docs\n")
         if tests:
-            self.write(f"{NF}/bin/test_night_flow.py", "more tests\n")
+            self.write("tests/night-flow/test_night_flow.py", "more tests\n")
         if version:
             self.write_version(version)
         self.commit("change")
