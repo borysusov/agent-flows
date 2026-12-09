@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.10.28
+
+- Fixes from the builders, before 0.11.0. The ticket review, its review fix and its second look run on the ticket's own settings, its `model-sonnet` label too, as the CI fix and rebase already do. A ticket PR's body shows the ticket review's message (its criteria map, readers and possible smells) folded under the PR text. "Changed existing tests" are the tests that existed where the ticket's work began and its commits changed; after a CI fix's `test-wrong`, the test writer's fix may change one, so the script recomputes them and edits the open PR's body. A defended test leaves the branch as it was: the script pushes no head again and goes straight to the next wait. A stopped night review shows one evidence line in the gaps, not two. The board says "CI fix agent running", as the messages do. The stop and gap for a git diff the script can't read say "protected lines", GLOSSARY.md's word; the stop kind's key stays `test-guard`.
+
 ## 0.10.27
 
 - Fixes in the CI wait and GitHub reads.
