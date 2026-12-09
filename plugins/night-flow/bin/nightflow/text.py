@@ -17,10 +17,12 @@ def clip(text, limit=300):
 
 
 def names(checks):
+    """The `checks`' names, as one line: "test, lint"."""
     return ", ".join(c["name"] for c in checks)
 
 
 def run_ids(checks):
+    """The Actions run ids in the `checks`' links, sorted, each once."""
     return sorted({m for c in checks for m in re.findall(r"/runs/(\d+)", c["link"])})
 
 
