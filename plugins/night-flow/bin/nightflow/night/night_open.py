@@ -169,9 +169,10 @@ class NightOpen:
     def known_failures(self):
         """What already fails on the default branch, from its latest commit's CI as the
         preflight read it (no tests run here, #262), into the night's folder: each agent's
-        prompt and worktree get it (#254), and the CI wait reads the names (#322). Recorded once, when the night first opens: on a resumed
-        night, a check that went red since is no failure from before it. GitHub not answering
-        lists nothing and records nothing, so a resumed night asks again."""
+        prompt and worktree get it (#254), and the CI wait reads the names (#322). Recorded
+        once, when the night first opens: on a resumed night, a check that went red since is no
+        failure from before it. GitHub not answering lists nothing and records nothing, so a
+        resumed night asks again."""
         if self.folder.read_failing_checks() is not None:
             return
         try:

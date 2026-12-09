@@ -87,7 +87,8 @@ class TicketFiles:
         if review.strip():
             text = (
                 text.strip()
-                + f"\n\n<details><summary>Ticket review, first look: no finding it lists stands, or the PR would not be open</summary>\n\n{cut_body(review.strip())}"
+                + "\n\n<details><summary>Ticket review, first look: no finding it lists stands, "
+                + f"or the PR would not be open</summary>\n\n{cut_body(review.strip())}"
             )
             text += "\n\n</details>"
         return ticket_body(n, self.base, text, images, changed, bool(partial))
