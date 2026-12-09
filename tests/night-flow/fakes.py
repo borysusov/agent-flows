@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 import types
+import uuid
 from pathlib import Path
 from unittest import mock
 
@@ -47,6 +48,13 @@ def night_of(
     )
 
 
+def own_mark(repo="o/app", date="2026-12-06"):
+    """A fake night's RUN_MARK prefix, its own: a night's cleanup stops every process with its
+    mark, so two test runs at once (or a test and what an earlier one left) must not share
+    one."""
+    return f"{nf.mark_of(repo, date)}{uuid.uuid4().hex[:8]}."
+
+
 def parts(state=None, results=None, github=None, launch=None, view=None, **of):
     """The parts of a night (a night_of(**of): of "o/r" on 2026-12-06 by default) as
     build_parts() makes them, with `view` (else one that prints plain lines), `github` (else a
@@ -61,7 +69,10 @@ def parts(state=None, results=None, github=None, launch=None, view=None, **of):
     else:
         tickets = nf.Tickets(results, folder.results, lock)
     view = view or nf.View(live=False)
-    built = nf.build_parts(night_of(**of), folder, view, tickets, github or FakeGitHub(), launch)
+    with mock.patch.object(nf.night, "mark_of", own_mark):
+        built = nf.build_parts(
+            night_of(**of), folder, view, tickets, github or FakeGitHub(), launch
+        )
     return types.SimpleNamespace(**built._asdict())
 
 
@@ -82,7 +93,7 @@ def agent_runs_night(launch=None, view=None):
     k.say = nf.Say(k.view, folder, lock)
     k.say.log = lambda msg, terminal=True, kind=None: k.lines.append(msg)
     of = nf.AgentRunsOf(
-        dict(nf.DEFAULTS), lock, lambda: k.stopping, nf.mark_of("o/app", "2026-12-06")
+        dict(nf.DEFAULTS), lock, lambda: k.stopping, own_mark()
     )
     k.agent_runs = nf.AgentRuns(k.say, k.view, folder, k.tickets, of, launch)
     return k
