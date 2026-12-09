@@ -336,3 +336,13 @@ NETWORK_GIT = ("fetch", "push", "ls-remote")
 
 
 NIGHT = "_night"  # results.json's entry for the night itself, not a ticket
+
+# the tag at the commit a night started from: NIGHT_START and its date; night-flow fetches
+# only its own tags (NIGHT_START_REFS), never all of them (#387)
+NIGHT_START = "night-start-"
+NIGHT_START_REFS = f"+refs/tags/{NIGHT_START}*:refs/tags/{NIGHT_START}*"
+
+
+def night_start_tag(date):
+    """The night start tag of the night `date`: where its review's diff starts."""
+    return f"{NIGHT_START}{date}"

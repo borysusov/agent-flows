@@ -4,7 +4,7 @@ import contextlib
 import datetime
 
 from . import process, worktrees
-from .core import OLD_STOP_LABEL, STOP_LABEL
+from .core import OLD_STOP_LABEL, STOP_LABEL, night_start_tag
 from .issues import merged_comment, signed
 from .kinds import StopKind
 from .settings import made_by_night, night_labels
@@ -102,7 +102,7 @@ class Cleanup:
         the first-parent line every commit GitHub made by merging has GitHub as its committer
         (#146), and a rebase-merged PR's commits keep their author time and subject (#179).
         They are allowed: later tickets rebased onto them."""
-        tag = f"night-start-{self.date}"
+        tag = night_start_tag(self.date)
         if process.try_run("git", "fetch", "origin", self.base).returncode:
             return
         r = process.try_run(
