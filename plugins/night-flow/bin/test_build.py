@@ -43,6 +43,14 @@ class BuildVerify(unittest.TestCase):
     def test_its_brief_runs_the_ticket_skill(self):
         self.assertEqual(build.brief(self.ticket), nf.Brief("ticket", "", {}))
 
+    def test_without_a_test_writer_its_brief_says_why(self):
+        for why in (build.WITH_TESTS_OFF, build.ALL_BY_HAND):
+            handed = build.brief(self.ticket, no_test_writer=why).handoffs
+            self.assertEqual(handed, {"no-test-writer": build.NO_TEST_WRITER[why]})
+        self.assertNotEqual(
+            build.NO_TEST_WRITER[build.WITH_TESTS_OFF], build.NO_TEST_WRITER[build.ALL_BY_HAND]
+        )
+
 
 class BuildThroughRunStep(unittest.TestCase):
     """The shared checks, as they name the build step (moved from the old per-step tests)."""

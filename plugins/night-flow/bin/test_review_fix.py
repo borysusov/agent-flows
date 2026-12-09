@@ -26,6 +26,7 @@ class ReviewFixVerify(unittest.TestCase):
         commit(self.wt, {TEST: OLD_TEST + "\n" + NEW_TEST}, "test: acceptance tests for #1")
         self.tests = nf.added_lines(self.wt, start)
         self.before = git("rev-parse", "HEAD", cwd=self.wt)
+        (self.wt / ".night-flow").mkdir()
 
     def test_a_fix_commit_is_no_problem(self):
         commit(self.wt, {"app.js": "x = 2\n"}, "fix: review findings")
@@ -77,8 +78,9 @@ class ReviewFixVerify(unittest.TestCase):
         self.assertIsNone(review_fix.verify(ticket, before, DONE))
 
     def test_its_brief_names_the_findings_and_the_pr_body(self):
-        brief = review_fix.brief(self.ticket)
-        self.assertEqual((brief.skill, brief.handoffs), ("review-fix", {}))
+        brief = review_fix.brief(self.ticket, ["app.js:1 wrong"])
+        handed = {"review-findings": nf.findings_md("#1", ["app.js:1 wrong"])}
+        self.assertEqual((brief.skill, brief.handoffs), ("review-fix", handed))
         self.assertIn(nf.handoff("review-findings"), brief.line)
         self.assertIn(nf.handoff("pr"), brief.line)
 
@@ -97,7 +99,9 @@ class ReviewFixVerify(unittest.TestCase):
                 edit(wt)
             return answer or DONE
 
-        return nf.run_step(ask, review_fix, self.ticket, tests=self.tests)
+        return nf.run_step(
+            ask, review_fix, self.ticket, tests=self.tests, facts={"findings": ["a"]}
+        )
 
     def test_a_fix_that_stops_is_a_review_problem(self):
         problem = self.run_step(answer={"status": "blocked", "message": "1 is wrong"}).problem

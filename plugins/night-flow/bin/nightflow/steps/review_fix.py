@@ -4,17 +4,19 @@ from ..agent_step import Step, changed_tests
 from ..brief import Brief
 from ..core import handoff
 from ..kinds import StopKind
+from ..report import findings_md
 
 STEP = Step(run="review-fix", name="review fix agent", stops_as=StopKind.REVIEW)
 
 
-def brief(ticket):
-    """The `ticket`'s review fix agent runs its skill on the findings the script wrote, and keeps
-    the PR body true to the code."""
+def brief(ticket, findings):
+    """The `ticket`'s review fix agent runs its skill on the ticket review's `findings` that
+    point at real lines, and keeps the PR body true to the code."""
     return Brief(
         "review-fix",
         line=f"The findings are in {handoff('review-findings')}; the PR body is in "
         f"{handoff('pr')}.",
+        handoffs={"review-findings": findings_md(f"#{ticket.number}", findings)},
     )
 
 

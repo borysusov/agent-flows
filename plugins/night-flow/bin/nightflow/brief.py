@@ -8,11 +8,25 @@ from .core import handoff
 @dataclasses.dataclass(frozen=True)
 class Brief:
     """What a step's agent is given: a step passes only what differs from its skill alone on
-    the ticket."""
+    the ticket.
+
+    Who writes each handoff file (C6): a file only this step's agent reads is in its
+    `handoffs`, written from the facts its brief() takes, so a step's brief shows its inputs.
+    The ticket's own files, which every later agent on it may read, have one owner,
+    TicketFiles: ticket.md, spec.md, notes.md, tonight.md, already-failing.md,
+    protected-tests.md, changed-tests.md and test-answer.md (written from the test writer's
+    answer, after its run, so no brief can). review-findings.md is in the handoffs of the two
+    steps that read it: the review fix's brief writes the findings it may fix, the second
+    ticket review's all of them; the first ticket review's removes it.
+
+    `line` stays: the rebase's names facts its skill reads from the prompt (the branch, what it
+    is rebased onto, the files it stopped on), and the others point at their handoff in one
+    sentence. Moving them to files would change the skills, not only the script."""
 
     skill: str  # the night-flow skill it runs
     line: str = ""  # one more line of instructions after it, if any
-    # {handoff name: text} the script writes in the worktree first
+    # {handoff name: text} the script writes in the worktree first; None removes that file, a
+    # leftover of an earlier run this one must not read
     handoffs: dict = dataclasses.field(default_factory=dict)
     on: object = None  # what the skill runs on: the ticket's number when None, else a night's date
 
@@ -54,7 +68,11 @@ def write_brief(brief, ticket, known=""):
     """Write `brief`'s handoffs into `ticket`'s worktree; return its agent's prompt: the skill
     on what it runs on, its one more line, the rules every night agent shares, and `known`."""
     for name, text in brief.handoffs.items():
-        (ticket.worktree / handoff(name)).write_text(text)
+        path = ticket.worktree / handoff(name)
+        if text is None:
+            path.unlink(missing_ok=True)
+        else:
+            path.write_text(text)
     on = ticket.number if brief.on is None else brief.on
     prompt = f"/night-flow:{brief.skill} {on}" + (f"\n\n{brief.line}" if brief.line else "")
     return with_rules(prompt, known)

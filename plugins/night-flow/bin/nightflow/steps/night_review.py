@@ -16,10 +16,12 @@ STEP = Step(
 )
 
 
-def brief(ticket, date):
+def brief(ticket, date, setup_failed=""):
     """The night review runs its skill on the night of `date`, with the merged tickets and the
-    spec the script already wrote."""
-    return Brief("review", on=date)
+    spec the script already wrote; told when `setup` failed (`setup_failed`), so it reviews by
+    reading the code."""
+    failed = {"setup-failed": f"{setup_failed}\n"} if setup_failed else {}
+    return Brief("review", handoffs=failed, on=date)
 
 
 def verify(ticket, before, answer):

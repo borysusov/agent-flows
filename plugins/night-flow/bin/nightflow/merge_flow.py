@@ -11,10 +11,21 @@ from .stops import Reason, TicketStop
 from .text import names, who
 from .worktrees import head
 
-__all__ = ["MergeFlow", "PrDraft"]
+__all__ = ["MergeFlow", "PrDraft", "already_failing"]
 
 # the PR a branch opens on its first push: its `title` and `body`, and `on_pr(url)` once it is open
 PrDraft = collections.namedtuple("PrDraft", "title body on_pr")
+
+
+def already_failing(checks, default, pr):
+    """Why no fix agent runs for `pr`: its red `checks` already failed on the `default` branch
+    before the night."""
+    one = len(checks) == 1
+    return (
+        f"{', '.join(checks)} {'was' if one else 'were'} already failing on {default} before "
+        f"the night, so {'it is' if one else 'they are'} not this ticket's; no fix agent runs "
+        f"for {pr}"
+    )
 
 
 class MergeFlow:
@@ -100,13 +111,7 @@ class MergeFlow:
             before = [c["name"] for c in result.failed if c["name"] in known]
             if before:  # red before the night: a fix on the ticket's branch can't turn them green
                 raise TicketStop(
-                    Reason(
-                        StopKind.CI,
-                        f"{', '.join(before)} {'was' if len(before) == 1 else 'were'} already "
-                        f"failing on {self.of.default} before the night, so "
-                        f"{'it is' if len(before) == 1 else 'they are'} not this ticket's; no fix "
-                        f"agent runs for {ticket.pr}",
-                    )
+                    Reason(StopKind.CI, already_failing(before, self.of.default, ticket.pr))
                 )
             why = fixes.budget.take("ci")
             if why:

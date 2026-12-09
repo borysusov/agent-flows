@@ -4,6 +4,7 @@ from ..agent_step import Step, read_only, undo_rewrites
 from ..brief import Brief
 from ..core import REVIEW_SCHEMA
 from ..kinds import StopKind
+from ..report import findings_md
 
 # its answer: a status, a message and its findings; what its test run rewrote is undone right
 # after its agent
@@ -16,9 +17,21 @@ STEP = Step(
 )
 
 
-def brief(ticket):
-    """The `ticket`'s review runs its skill on the diff and the ticket files the script wrote."""
-    return Brief("ticket-review")
+def brief(ticket, diff, stale="", partial="", findings=None):
+    """The `ticket`'s review runs its skill on its `diff` and the ticket files the script wrote,
+    with the doc lines that still name what the diff removed (`stale`), the build's claim that
+    the ticket is only `partial`ly done, if any; and on its second look, the `findings` (a
+    list) whose every one it checks again, and only those."""
+    claim = f"The implementer says the ticket is only partly done: {partial}\n"
+    return Brief(
+        "ticket-review",
+        handoffs={
+            "diff": diff + "\n",
+            "stale-docs": stale or None,
+            "partial": claim if partial else None,
+            "review-findings": findings_md(f"#{ticket.number}", findings) if findings else None,
+        },
+    )
 
 
 def verify(ticket, before, answer):
