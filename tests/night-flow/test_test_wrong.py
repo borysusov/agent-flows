@@ -405,6 +405,30 @@ class CiTestWrong(OneTicket):
         self.assertEqual(n.tickets.data["1"]["status"], "merged", n.tickets.data["1"])
         self.assertEqual(n.github.sent("pr edit"), [])
 
+    def test_a_defended_test_pushes_no_head_again(self):
+        # nothing changed after the defence: no push of the same red head, the next wait at once
+        pushed = []
+        real = nf.TicketBranch.push
+
+        def push(branch, ticket):
+            pushed.append(real(branch, ticket))
+            return pushed[-1]
+
+        with mock.patch.object(nf.TicketBranch, "push", push):
+            n = self.night(
+                {
+                    "tests": [self.writes(WRONG), self.defends],
+                    "build": [self.builds],
+                    "ci-fix": [self.ci_complains, self.ci_fixes],
+                },
+                ci=self.ci(RED, RED, nf.ci_wait.Merged()),
+                maxFixTries=1,
+            )
+        self.assertEqual(n.tickets.data["1"]["status"], "merged", n.tickets.data["1"])
+        self.assertEqual(len(pushed), 2, pushed)  # the build's head, then the CI fix's
+        self.assertEqual(len(set(pushed)), 2)
+        self.assertEqual(len(self.at_wait), 3)  # the defended head still had its wait
+
     def test_the_night_fix_has_no_test_writer_so_its_test_wrong_stops(self):
         n = fix_night(state=self.top.parent / "state", github=FakeGitHub())
         fake_agents(n, {"status": nf.TEST_WRONG, "message": COMPLAINT})
