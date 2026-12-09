@@ -29,7 +29,7 @@ class OneTicket(unittest.TestCase):
 
     def setUp(self):
         _, _, self.top = cloned(self, {"sum.js": "// sum\n"})
-        nf.exclude_night_folder()  # as the night's start does
+        nf.exclude_worktree_extras()  # as the night's start does
         self.seen = []  # (run, the test-wrong handoff, the test writer's answer handoff)
 
     def night(self, answers, labels=(), ci=None, **cfg):

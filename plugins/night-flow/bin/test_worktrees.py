@@ -115,7 +115,7 @@ class WorktreeFiles(unittest.TestCase):
         here = os.getcwd()
         os.chdir(self.top)
         self.addCleanup(os.chdir, here)
-        nf.exclude_night_folder()  # as every night does: .night-flow/ and .venv/ stay out of git
+        nf.exclude_worktree_extras()  # as every night does: .night-flow/ and .venv/ stay out of git
         n = self.night()
         n.of.cfg["setup"] = nf.lockfile_setup(self.top)[0]
         with mock.patch.dict(os.environ, mine):
@@ -133,7 +133,7 @@ class WorktreeFiles(unittest.TestCase):
         here = os.getcwd()
         os.chdir(self.top)
         self.addCleanup(os.chdir, here)
-        nf.exclude_night_folder()
+        nf.exclude_worktree_extras()
         (self.wt / "api" / ".venv" / "bin").mkdir(parents=True)
         (self.wt / "api" / ".venv" / "bin" / "python").write_text("")
         self.assertEqual(git("status", "--porcelain", cwd=self.wt), "")

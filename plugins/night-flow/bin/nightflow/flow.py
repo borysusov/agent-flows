@@ -23,7 +23,7 @@ from .tickets import BY_YOU
 from .view import TAGS
 from .worktrees import (
     copy_env_files,
-    exclude_night_folder,
+    exclude_worktree_extras,
     head,
     open_worktree,
 )
@@ -687,7 +687,7 @@ class Flow:
             NIGHT_START_REFS,
             self.of.base,
         )
-        exclude_night_folder()  # `review` on a clone where `start` never ran
+        exclude_worktree_extras()  # `review` on a clone where `start` never ran
         wt = self.folder.worktree("review")
         open_worktree(wt, self.folder.worktrees, "--detach", f"origin/{self.of.base}")
         return wt

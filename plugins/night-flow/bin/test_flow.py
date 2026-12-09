@@ -623,7 +623,7 @@ class TestWriterExtends(unittest.TestCase):
 
     def setUp(self):
         _, _, self.top = cloned(self, {"app.js": "x = 1\n", self.FILE: OLD_TEST})
-        nf.exclude_night_folder()  # as the night's start does
+        nf.exclude_worktree_extras()  # as the night's start does
 
     def night(self, claude):
         n = fix_night(state=self.top.parent / "state", results={}, github=FakeGitHub())
