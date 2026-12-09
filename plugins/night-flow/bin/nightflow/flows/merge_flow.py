@@ -72,8 +72,9 @@ class MergeFlow:
         its checks pass. Up to maxFixTries CI fix runs while red, a rebase on conflict; a CI
         fix's test-wrong gets the test writer's one answer, and `tests` follow it (#359).
         `fixes`: the ticket's TicketFixes; `answer(ticket, fixes, tests, complaint, start)`
-        (`start` a Mark) the test writer's answer to a test-wrong, None for the night fix, which has no test writer
-        of its own. Return the PR once merged; a stop raises a TicketStop."""
+        (`start` a Mark) the test writer's answer to a test-wrong, None for the night fix,
+        which has no test writer of its own. Return the PR once merged; a stop raises a
+        TicketStop."""
         own, conflict = [], False
         while True:
             self.rebase_for(ticket, tests, fixes, conflict)

@@ -404,7 +404,8 @@ def board_head(b, now, st, width=100):
     spin = SPIN[int(now / VIEW_EVERY) % len(SPIN)]
     for key, doing in b.others:
         rows.append(
-            f"{st(spin, 'cyan')} {st(key, 'bold')}  {doing.text}  {st(timer(now - doing.since), 'dim')}"
+            f"{st(spin, 'cyan')} {st(key, 'bold')}  {doing.text}  "
+            f"{st(timer(now - doing.since), 'dim')}"
         )
     rows += [st(f"! {w}", "yellow") for w in b.warnings]
     for s in b.stops:
@@ -464,7 +465,8 @@ def ticket_rows(b, t, now, st, history=True, width=100):
         return [st(f"· {num} {t.title}", "dim")]
     if t.state == "unfinished":
         return [
-            f"{st('?', 'yellow')} {num} {t.title}  {st('left running by an earlier start', 'yellow')}"
+            f"{st('?', 'yellow')} {num} {t.title}  "
+            f"{st('left running by an earlier start', 'yellow')}"
         ]
     meta = " · ".join(x for x in (timer(t.took) if t.took is not None else "", cost) if x)
     # a done ticket's PR as its full URL, never an OSC 8 link: every terminal that makes URLs

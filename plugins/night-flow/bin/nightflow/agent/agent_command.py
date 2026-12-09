@@ -25,8 +25,8 @@ def agent_cmd(cfg, prompt, kind, wt, schema=STATUS_SCHEMA):
         "Bash(gh pr merge:*)",
         "Bash(gh issue:*)",
         "Bash(gh api:*)",
-        # repo settings only, not the machine owner's own skills, hooks and MCP servers. Not --bare: it would
-        # also skip night-flow's guard hook, which --plugin-dir loads.
+        # repo settings only, not the machine owner's own skills, hooks and MCP servers. Not
+        # --bare: it would also skip night-flow's guard hook, which --plugin-dir loads.
         "--setting-sources",
         "project",
         "--strict-mcp-config",

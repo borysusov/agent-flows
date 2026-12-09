@@ -120,7 +120,10 @@ def build_git(n, dirty, empty):
 
 
 # the ticket review's message in a PR body, as build()'s fake review writes it
-REVIEWED = "<details><summary>Ticket review, first look: no finding it lists stands, or the PR would not be open</summary>\n\n# Review\n\n</details>\n\n"
+REVIEWED = (
+    "<details><summary>Ticket review, first look: no finding it lists stands, or the PR would "
+    "not be open</summary>\n\n# Review\n\n</details>\n\n"
+)
 
 TEN_LINES = "".join(f"line {i}\n" for i in range(1, 11))  # a file the review's findings point at
 
@@ -1448,7 +1451,8 @@ class TicketReview(unittest.TestCase):
         n = build()
         body = n.flow.merging.run.call_args.args[1].body
         self.assertIn(
-            "<details><summary>Ticket review, first look: no finding it lists stands, or the PR would not be open</summary>\n\n# Review\n\n</details>",
+            "<details><summary>Ticket review, first look: no finding it lists stands, or the PR "
+            "would not be open</summary>\n\n# Review\n\n</details>",
             body,
         )
         self.assertLess(body.index("Ticket review"), body.index("Opened by night-flow"))
@@ -1459,7 +1463,8 @@ class TicketReview(unittest.TestCase):
         body = n.flow.merging.run.call_args.args[1].body
         self.assertEqual(
             body.count(
-                "<summary>Ticket review, first look: no finding it lists stands, or the PR would not be open</summary>"
+                "<summary>Ticket review, first look: no finding it lists stands, or the PR would "
+                "not be open</summary>"
             ),
             1,
         )

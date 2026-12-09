@@ -29,16 +29,6 @@ max-args = 6         # arguments of one function
     "S",        # the tests' shared helpers: a real git, on purpose
     "PLR0913",  # as in the tests: a fake issue takes many keyword settings
 ]
-# long lines left while open PRs change these files; drop each line once they merge
-"plugins/night-flow/bin/nightflow/agent/agent_command.py" = ["E501"]
-"plugins/night-flow/bin/nightflow/agent/brief.py" = ["E501"]
-"plugins/night-flow/bin/nightflow/agent/steps/build.py" = ["E501"]
-"plugins/night-flow/bin/nightflow/flows/ci_wait.py" = ["E501"]
-"plugins/night-flow/bin/nightflow/flows/merge_flow.py" = ["E501"]
-"plugins/night-flow/bin/nightflow/flows/review_flow.py" = ["E501"]
-"plugins/night-flow/bin/nightflow/flows/ticket_flow.py" = ["E501"]
-"plugins/night-flow/bin/nightflow/report/report.py" = ["E501"]
-"plugins/night-flow/bin/nightflow/report/view.py" = ["E501"]
 # the bench branch owns these; main keeps an older copy
 "bench/setup.py" = ["E501"]
 "bench/test_setup.py" = ["E501"]

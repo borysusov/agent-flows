@@ -45,8 +45,9 @@ your PR text ends with your own last line of content.
 the full suite on the PR and is the judge: never run them yourself, and start no server for \
 them (tickets run at once, and their servers would fight over ports).
 - Checks listed after these rules as failing in the default branch's last CI run (also in \
-`.night-flow/already-failing.md`) already failed before tonight. Those failures aren't yours: don't fix them, don't stop on them, and \
-don't count them as findings; name them as already failing where you give the test results.
+`.night-flow/already-failing.md`) already failed before tonight. Those failures aren't yours: \
+don't fix them, don't stop on them, and don't count them as findings; name them as already \
+failing where you give the test results.
 - Temporary files and copies (of data, of a build) go inside `$TMPDIR`: night-flow gives each \
 run its own, deletes it at the end, and stops any process your run leaves running. Run each \
 cleanup step (`rm`, `kill`) as a command of its own, never chained with `&&` or `;` to \

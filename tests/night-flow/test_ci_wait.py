@@ -77,6 +77,10 @@ class Wait(unittest.TestCase):
     """A CI wait on PR 7 of ticket #1 against a fake GitHub (its `pr view` and `pr merge`
     answers) and a fake clock."""
 
+    def setUp(self):
+        # the latest wait()'s GitHub, clock, Told and merge methods, for its test to check
+        self.github, self.clock, self.told, self.methods = None, None, None, None
+
     def wait(self, views, merges=None, required=(), own=None, **kw):
         """Run one CI wait: `views` answers each `pr view` in turn, `merges` each `pr merge`
         (None: it went through). Return its result; the GitHub, clock and Told are kept."""
