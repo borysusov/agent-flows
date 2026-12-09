@@ -421,7 +421,7 @@ class RunsStillGoing(Wait):
         self.assertEqual(len(self.merges()), 1)
         self.assertEqual(
             self.github.sent(RUNS)[0],
-            ("api", "repos/o/r/actions/runs?head_sha=aaa&per_page=100"),
+            ("api", "repos/o/r/actions/runs?head_sha=aaa&per_page=100&page=1"),
         )
 
     def test_a_run_list_that_cant_be_read_is_not_green(self):

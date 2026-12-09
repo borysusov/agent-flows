@@ -180,11 +180,23 @@ class KnownFailures(unittest.TestCase):
 
     def test_a_resumed_night_keeps_what_failed_when_it_first_opened(self):
         # a check that went red on main after the night began is no failure "before the night"
-        runs = [{"databaseId": 1, "headSha": "abc1234", "conclusion": "failure"}]
+        runs = [
+            {"databaseId": 1, "headSha": "abc1234", "status": "completed", "conclusion": "failure"}
+        ]
         o = opener(FakeGitHub({"run list": runs, "run view": {"jobs": [{"name": "e2e"}]}}))
         o.folder.write_failing("", [])  # the first open: nothing failed
         o.known_failures()
         self.assertEqual(o.folder.read_failing_checks(), set())
+        self.assertEqual(o.github.calls, [])
+
+    def test_the_preflight_s_read_is_used_not_read_again(self):
+        # `start` read the default branch's CI in its preflight: once is enough
+        o = opener(FakeGitHub({"run list": RuntimeError("read twice")}))
+        found = nf.Preflight([], [], 1, [], [], known=[("e2e", "failure")])
+        with mock.patch.object(nf.night_open, "run_preflight", lambda *a: found):
+            o.preflight()
+        o.known_failures()
+        self.assertEqual(o.folder.read_failing_checks(), {"e2e"})
         self.assertEqual(o.github.calls, [])
 
     def test_github_not_answering_lists_nothing(self):

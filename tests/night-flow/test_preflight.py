@@ -491,7 +491,9 @@ class PreFlight(unittest.TestCase):
     def test_a_gating_check_red_on_the_default_branch_stops_check_and_start(self):
         # #381: every ticket would run, then stop at the CI wait with nothing merged
         answers = {
-            "run list": [{"databaseId": 9, "headSha": "abc", "conclusion": "failure"}],
+            "run list": [
+                {"databaseId": 9, "headSha": "abc", "status": "completed", "conclusion": "failure"}
+            ],
             "run view 9": {
                 "jobs": [
                     {"name": "test", "conclusion": "failure"},
@@ -509,6 +511,41 @@ class PreFlight(unittest.TestCase):
         self.assertIn("master", stop)
         self.assertIn("no ticket can merge while it's red", stop)
         self.assertNotIn("lint", stop)
+
+    def test_a_red_run_on_an_older_commit_doesnt_stop_the_night(self):
+        # the latest commit's run still goes: the red one is an older commit's, maybe fixed
+        answers = {
+            "run list": [
+                {"databaseId": 2, "headSha": "new", "status": "in_progress", "conclusion": ""},
+                {"databaseId": 1, "headSha": "old", "status": "completed", "conclusion": "failure"},
+            ],
+            "run view 1": {"jobs": [{"name": "test", "conclusion": "failure"}]},
+            "run view 2": {"jobs": [{"name": "test", "conclusion": None}]},
+        }
+        case = self.same_repo(answers, False)
+        self.assertEqual([x for x in self.check_lines(*case) if x.startswith("STOP: ")], [])
+        (args,) = case[2].sent("run list")
+        self.assertNotIn("--status", args)  # the latest commit's runs, done or not
+
+    def test_the_preflight_gives_what_fails_on_the_default_branch_from_one_read(self):
+        answers = {
+            "run list": [
+                {
+                    "databaseId": 9,
+                    "headSha": "abc",
+                    "status": "completed",
+                    "conclusion": "failure",
+                    "workflowName": "Deploy",
+                }
+            ],
+            "run view 9": {"jobs": [{"name": "ship", "conclusion": "failure"}]},
+        }
+        top, home, github, cfg = self.same_repo(answers, False)
+        of = nf.PreflightOf("o/app", "2026-12-06", "master", cfg, ["rebase"], top, home)
+        with mock.patch.object(nf.process, "try_run", lambda *c, **k: None):
+            found = nf.run_preflight(of, github, signed_in)
+        self.assertEqual(found.known, [("ship", "failure")])
+        self.assertEqual(len(github.sent("run list")), 1)
 
     def test_a_red_status_outside_the_gate_doesnt_stop_the_night(self):
         # #381: a red commit status nothing waits for (Codecov) holds no merge; one in
@@ -539,7 +576,13 @@ class PreFlight(unittest.TestCase):
                 ]
             },
             "run list": [
-                {"databaseId": i, "headSha": "abc", "conclusion": c, "workflowName": w}
+                {
+                    "databaseId": i,
+                    "headSha": "abc",
+                    "status": "completed",
+                    "conclusion": c,
+                    "workflowName": w,
+                }
                 for i, (w, c, _) in enumerate(runs)
             ],
             **{

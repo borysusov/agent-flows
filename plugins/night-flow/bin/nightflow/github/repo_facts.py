@@ -11,6 +11,7 @@ __all__ = [
     "MergeMethods",
     "check_apps",
     "ci_workflow_files",
+    "listed",
     "merge_methods",
     "pr_checks",
     "protection_checks",
@@ -24,6 +25,23 @@ __all__ = [
 RUN_GOING = frozenset({"queued", "in_progress", "pending", "requested"})
 
 
+PER_PAGE = 100  # the most GitHub lists a page
+MAX_PAGES = 10  # a list read no further: 1000 is more than any commit's runs or checks
+
+
+def listed(path, key, github):
+    """Every item under `key` that GitHub's list at API `path` (with its `?`) gives, page by
+    page: a page shorter than PER_PAGE is the last."""
+    out = []
+    for page in range(1, MAX_PAGES + 1):
+        answer = github.json("api", f"{path}per_page={PER_PAGE}&page={page}") or {}
+        items = answer.get(key) or []
+        out += items
+        if len(items) < PER_PAGE:
+            break
+    return out
+
+
 def ci_workflow_files(repo, github):
     """{file name: workflow name (None if not given)} for the repo's workflows that are files
     under .github/workflows/; their count is how many workflows count as CI.
@@ -31,11 +49,10 @@ def ci_workflow_files(repo, github):
     The API also lists GitHub's own (Dependabot updates, Pages, Copilot review), which never
     run a PR's checks, so they don't count as CI (#180).
     """
-    listed = github.json("api", f"repos/{repo}/actions/workflows?per_page=100") or {}
     folder = ".github/workflows/"
     return {
         w["path"][len(folder) :]: w.get("name")
-        for w in listed.get("workflows", [])
+        for w in listed(f"repos/{repo}/actions/workflows?", "workflows", github)
         if w.get("path", "").startswith(folder)
     }
 
@@ -43,8 +60,8 @@ def ci_workflow_files(repo, github):
 def runs_going(repo, sha, github):
     """The workflow runs for commit `sha` that haven't finished (#362), as GitHub gives them
     (`id`, `name`, ...)."""
-    listed = github.json("api", f"repos/{repo}/actions/runs?head_sha={sha}&per_page=100") or {}
-    return [r for r in listed.get("workflow_runs", []) if r["status"] in RUN_GOING]
+    runs = listed(f"repos/{repo}/actions/runs?head_sha={sha}&", "workflow_runs", github)
+    return [r for r in runs if r["status"] in RUN_GOING]
 
 
 def ruleset_checks(repo, base, github):
@@ -91,10 +108,10 @@ def check_apps(repo, ref, github):
 
     A check run's app slug, or "status" for a commit status, which no Actions job sets.
     """
-    runs = github.json("api", f"repos/{repo}/commits/{ref}/check-runs?per_page=100") or {}
+    runs = listed(f"repos/{repo}/commits/{ref}/check-runs?", "check_runs", github)
     status = github.json("api", f"repos/{repo}/commits/{ref}/status?per_page=100") or {}
     out = {s["context"]: "status" for s in status.get("statuses") or [] if s.get("context")}
-    for r in runs.get("check_runs") or []:
+    for r in runs:
         out[r["name"]] = (r.get("app") or {}).get("slug")
     return out
 
