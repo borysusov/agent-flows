@@ -1,5 +1,5 @@
 {
   "name": "night-flow",
-  "version": "0.10.27",
+  "version": "0.10.28",
   "description": "Run a reviewed queue of GitHub issues to merged code on a night branch, one fresh claude -p per step."
 }
