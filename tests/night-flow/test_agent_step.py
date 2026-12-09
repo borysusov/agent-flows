@@ -162,8 +162,12 @@ class SharedVerifies(unittest.TestCase):
         with self.assertRaises(nf.TicketStop) as stop:
             nf.run_step(ask, step, self.ticket)
         reason = nf.stop_of(stop.exception)
-        self.assertEqual(reason.kind, nf.StopKind.TEST_GUARD)
-        self.assertIn("the test guard can't read", reason)
+        # its key stays "test-guard", so old nights still read; the words say protected lines
+        self.assertEqual(reason.kind, "test-guard")
+        self.assertTrue(str(reason).startswith("can't read the protected lines: "), reason)
+        gap = nf.GAPS[nf.StopKind.TEST_GUARD]
+        self.assertNotIn("test guard", " ".join(gap).lower())
+        self.assertIn("protected lines", gap[0])
 
 
 class StepCards(unittest.TestCase):

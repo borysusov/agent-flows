@@ -74,13 +74,15 @@ def checked(step, ticket, before, answer, tests):
 
 
 def guard_read(read):
-    """`read()`: what reads the test guard's git diffs, a step's checks or the flow's reads of
-    the test writer's commits. A git diff that fails stops this ticket only: without it the
-    guard can't tell which lines to protect (#368)."""
+    """`read()`: what reads the git diffs behind the protected lines, a step's checks or the
+    flow's reads of the test writer's commits. A git diff that fails stops this ticket only:
+    without it the script can't tell which lines to protect (#368). Its stop's kind keeps its
+    key, test-guard, so old nights still read."""
     try:
         return read()
     except DiffFailed as e:  # this ticket's git trouble, not the night's
-        raise TicketStop(Reason(StopKind.TEST_GUARD, f"the test guard can't read: {e}")) from e
+        reason = Reason(StopKind.TEST_GUARD, f"can't read the protected lines: {e}")
+        raise TicketStop(reason) from e
 
 
 def start_of(wt):

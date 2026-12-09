@@ -164,10 +164,10 @@ GAPS = {  # StopKind -> Gap, in the order the report lists them
         "night-flow: acceptance tests that contradict their ticket",
     ),
     StopKind.TEST_GUARD: Gap(
-        "The test guard couldn't read a ticket's diff",
+        "night-flow couldn't read a ticket's protected lines",
         "Read git's error in the stop: run the same `git diff` in the ticket's worktree. Without "
         "it the script can't tell which test lines to protect, so it stops the ticket.",
-        "night-flow: git diffs the test guard can't read",
+        "night-flow: git diffs that hide a ticket's protected lines",
     ),
     StopKind.NO_CHANGE: Gap(
         "An agent said done but committed nothing",
