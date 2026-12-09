@@ -87,6 +87,7 @@ class LaptopConfig(unittest.TestCase):
             "default < detected (ruleset, lockfile) < per-repo ~/.night-flow/o-app/config.json",
             lines[0],
         )
+        self.assertIn("requiredChecks from all of them", lines[0])  # they add up
         self.assertNotIn(".night-flow.json", lines[0])
         body = {line.split()[0]: line for line in lines[1:]}
         self.assertEqual(  # #263: the settings left

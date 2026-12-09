@@ -229,7 +229,8 @@ def settings_lines(cfg, sources, repo=None):
     width = max(map(len, DEFAULTS))
     mine = f"~/{HOME_DIR}/{repo.replace('/', '-') if repo else '<owner>-<repo>'}/{REPO_SETTINGS}"
     return [
-        f"settings, each from the last of: default < detected (ruleset, lockfile) < per-repo {mine}",
+        f"settings, each from the last of: default < detected (ruleset, lockfile) < per-repo {mine}"
+        "; requiredChecks from all of them",
         *(f"  {k:<{width}}  {json.dumps(cfg[k])}  ({sources[k]})" for k in DEFAULTS),
     ]
 
