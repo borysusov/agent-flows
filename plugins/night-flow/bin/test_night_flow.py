@@ -2247,6 +2247,15 @@ class Resume(RepoAndHome):
         self.assertEqual(len(self.calls()), 1)  # only `gh repo view`: no ruleset read
         self.assertEqual(nf.night_names(self.home / ".night-flow" / "o-app"), ["2026-12-06"])
 
+    def test_opening_a_running_night_raises_night_running(self):
+        self.night_folder()
+        running = mock.patch.object(nf.nights, "night_running", lambda results: 4242)
+        with running, self.assertRaises(nf.NightRunning) as e:
+            nf.Night.open("o/app", "2026-12-06", dict(nf.DEFAULTS), {}, ["squash"])
+        self.assertEqual(
+            str(e.exception), "night-flow: the night of 2026-12-06 is still running (pid 4242)"
+        )
+
     def test_the_tickets_in_flight_run_again_from_the_start(self):
         pr2, pr5 = self.PR + "2", self.PR + "5"
         results = {

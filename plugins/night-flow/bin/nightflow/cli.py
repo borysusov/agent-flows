@@ -71,16 +71,22 @@ def start_night(github, date=None, cap=None, resume=False):
     nothing from the network. `date`: that night (`review`). Else a fresh night with its own
     id, or with `resume` the latest night that was cut off, after midnight too. Exit if the
     latest night still runs: it is not cut off, and a second night would take its tickets."""
+    try:
+        return open_night(github, date, cap, resume)
+    except nights.NightRunning as e:
+        sys.exit(str(e))
+
+
+def open_night(github, date, cap, resume):
+    """start_night() without its exit: raise NightRunning when the latest night still runs."""
     top = worktrees.repo_top()
     os.chdir(top)
     info = github.json("repo", "view", "--json", REPO_FIELDS)
     repo = info["nameWithOwner"]
     root = repo_dir(Path.home(), repo)
-    unfinished = None if date else unfinished_night(root)
-    pid = unfinished and nights.night_running(nights.results_of(root / unfinished))
-    if pid:  # not cut off: a second night would build the same tickets (#384)
-        sys.exit(f"night-flow: the night of {unfinished} is still running (pid {pid})")
-    cut = unfinished
+    cut = None if date else unfinished_night(root)
+    if cut:  # not cut off: a second night would build the same tickets (#384)
+        nights.check_not_running(nights.results_of(root / cut), cut)
     continued = None
     if resume:
         if not cut:
