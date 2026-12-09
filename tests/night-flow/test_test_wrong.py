@@ -37,7 +37,14 @@ class OneTicket(unittest.TestCase):
         nothing. With `ci`, the CI waits' results in turn, the ticket goes to its PR for real;
         else its to_merged merges at once."""
         left = {k: list(v) for k, v in answers.items()}
-        github = FakeGitHub({"pr create": "https://pr/1"})
+        github = FakeGitHub(
+            {
+                "pr create": "https://pr/1",
+                # the red jobs' logs: job 1 runs the protected test, job 2 the linter
+                "run view --job 1": f"FAIL {FILE} sums",
+                "run view --job 2": "sum.js:1 E501 line too long",
+            }
+        )
         n = fix_night(state=self.top.parent / "state", results={}, github=github, **cfg)
         n.say.warn = lambda *a, **k: None
 
@@ -326,6 +333,30 @@ class CiTestWrong(OneTicket):
         )
         # the second CI fix read the test writer's answer
         self.assertIn("criterion 2 says 4", self.seen[-1][2])
+
+    def test_other_checks_red_skip_the_test_writer_and_stop(self):
+        # lint is red too, and its log names no protected test: the test writer's answer
+        # can't turn CI green, so the script doesn't run it
+        red = nf.ci_wait.Red(
+            [
+                {"name": "e2e", "link": "x/actions/runs/5/job/1"},
+                {"name": "lint", "link": "x/actions/runs/5/job/2"},
+            ]
+        )
+        n = self.night(
+            {
+                "tests": [self.writes(WRONG)],
+                "build": [self.builds],
+                "ci-fix": [self.ci_complains],
+            },
+            ci=self.ci(red),
+            maxFixTries=1,
+        )
+        record = n.tickets.data["1"]
+        self.assertEqual((record["status"], record["kind"]), ("stopped", "ci"), record)
+        self.assertEqual([s[0] for s in self.seen], ["tests", "build", "ticket-review", "ci-fix"])
+        self.assertIn("lint is red too", record["reason"])
+        self.assertEqual(git("status", "--porcelain", cwd=n.folder.worktree(1)), "")  # undone
 
     def test_the_night_fix_has_no_test_writer_so_its_test_wrong_stops(self):
         n = fix_night(state=self.top.parent / "state", github=FakeGitHub())

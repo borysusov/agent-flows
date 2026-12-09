@@ -174,7 +174,8 @@ class CiWait:
         after, action = decide(watch, v, now, now - asked, gates)
         # the run list is asked only of a red look to re-run, or a green one
         held = None
-        if isinstance(action, Rerun):
+        # a Red before any re-run: a check with no run to re-run (#383)
+        if isinstance(action, Rerun) or (isinstance(action, Red) and not after.rerun):
             running = self.failed_run_going(pr.url, after.sha, action.failed)
         else:
             held = self.still_running(pr.url, after.sha) if after.counted_green else None
@@ -217,12 +218,16 @@ class CiWait:
 
     def failed_run_going(self, url, sha, failed):
         """Whether a run of the `failed` checks on head commit `sha` hasn't finished: GitHub
-        refuses to re-run it until then (#380). A run list that can't be read is no answer,
-        so the re-run is tried. A NetworkError throws: the look didn't happen."""
+        refuses to re-run it until then (#380). With a failed check that has no run (a status,
+        another app's), any run for `sha` going counts: the CI fix waits for its log. A run
+        list that can't be read is no answer, so the checks go on as red. A NetworkError
+        throws: the look didn't happen."""
         going, error = self.read_runs(url, sha)
         if error:
-            self.tell.log(f"{url}: can't read the workflow runs, re-running ({error})")
+            self.tell.log(f"{url}: can't read the workflow runs, not waiting for them ({error})")
             return False
+        if any(not run_ids([c]) for c in failed):
+            return bool(going)
         return bool({str(r["id"]) for r in going} & set(run_ids(failed)))
 
     def rerun(self, url, failed):
@@ -379,13 +384,18 @@ def gating(stale, v, gates):
 def red(s, failed, running=False):
     """Failed checks: re-run them once their runs have finished (not `running`: #380), and
     red after that. One with no Actions run to re-run (a commit status, another app's check)
-    is red at once: no re-run would change it (#383)."""
-    if s.rerun or any(not run_ids([c]) for c in failed):
+    is red with no re-run, since none would change it (#383), once no workflow run for the
+    commit is `running`: the CI fix then has every Actions log."""
+    if s.rerun:
         return Red(failed)
+    no_run = any(not run_ids([c]) for c in failed)
     if running:
         s.greens = 0
-        s.doing = f"{WAITING_FOR_CI} {pr_number(s.url)} ({names(failed)} red, its run still going)"
+        going = "a workflow run" if no_run else "its run"
+        s.doing = f"{WAITING_FOR_CI} {pr_number(s.url)} ({names(failed)} red, {going} still going)"
         return None
+    if no_run:
+        return Red(failed)
     s.rerun = True
     s.stale.update({c["link"]: c["name"] for c in failed})
     s.greens = 0

@@ -5,7 +5,7 @@ import collections
 
 from ..agent import steps
 from ..core import NO_CI_WAIT
-from ..git.worktrees import mark
+from ..git.worktrees import mark, undo_to
 from ..kinds import StopKind
 from ..process import Clock
 from ..stops import Reason, TicketStop
@@ -26,6 +26,29 @@ def already_failing(checks, default, pr):
         f"{', '.join(checks)} {'was' if one else 'were'} already failing on {default} before "
         f"the night, so {'it is' if one else 'they are'} not this ticket's; no fix agent runs "
         f"for {pr}"
+    )
+
+
+def log_text(logs):
+    """The CI fix's log: each red check's failed log under its name."""
+    return "\n".join(f"== {name} ==\n{log}" for name, log in logs.items())
+
+
+def not_the_tests(logs, tests):
+    """The red checks whose failed log (`logs`, {check name: log}) names none of the test
+    writer's files in `tests`: something else is red there. A check with no log to read is
+    none of them: nothing says what is red in it."""
+    files = {f for name in tests for f in (name, name.rsplit("/", 1)[-1])}
+    return [c for c, log in logs.items() if log and not any(f in log for f in files)]
+
+
+def red_too(others):
+    """Why no test writer answers a CI fix's test-wrong: the `others` checks are red too."""
+    one = len(others) == 1
+    return (
+        f"but {', '.join(others)} {'is' if one else 'are'} red too, and {'its' if one else 'their'} "
+        "log names no test writer's test, so the test writer's answer can't turn CI green: "
+        "no test writer runs"
     )
 
 
@@ -169,11 +192,11 @@ class MergeFlow:
         wt, budget = ticket.worktree, fixes.budget
         attempt = budget.attempt("ci")
         start = mark(wt)  # what a test-wrong undoes back to
-        log = self.ticket_branch.failed_logs(failed)
+        logs = self.ticket_branch.failed_logs(failed)
         what = f"CI red ({names(failed)})"
         self.say.note(f"#{ticket.number} {what}, fix try {attempt}", kind=StopKind.CI)
         trying = f"{attempt}: {what}"  # the board: "ci fix agent running (...)"
-        facts = {"checks": names(failed), "log": log}
+        facts = {"checks": names(failed), "log": log_text(logs)}
         _, problem = self.agent_runs.step(
             steps.ci_fix, ticket, cfg=fixes.cfg, tests=tests, facts=facts, trying=trying
         )
@@ -181,6 +204,10 @@ class MergeFlow:
             return tests
         # the night fix has no test writer of its own to answer: no `answer`
         if problem.kind == StopKind.TEST_WRONG and tests and answer:
+            others = not_the_tests(logs, tests)
+            if others:  # the test writer's answer can't turn those green: it doesn't run
+                undo_to(wt, start)
+                raise TicketStop(Reason(StopKind.CI, f"{what}; {problem}; {red_too(others)}"))
             budget.give_back("ci")
             return answer(ticket, fixes, tests, problem, start)
         raise TicketStop(Reason(problem.kind, f"{what}; {problem}"))

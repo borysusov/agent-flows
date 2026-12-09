@@ -35,3 +35,19 @@ class MergeMethods(unittest.TestCase):
             nf.merge_methods({"rebaseMergeAllowed": False, "squashMergeAllowed": False}),
             ["merge"],
         )
+
+
+class RollupChecks(unittest.TestCase):
+    """Which checks in a PR's rollup are GitHub Actions checks."""
+
+    def run_check(self, **fields):
+        return {"__typename": "CheckRun", "name": "x", "status": "COMPLETED", **fields}
+
+    def test_a_check_run_with_no_link_and_no_workflow_is_not_actions(self):
+        # an app's check that sets no details URL: no Actions run to read a log from
+        (c,) = nf.pr_checks([self.run_check(conclusion="FAILURE")])
+        self.assertFalse(c["actions"])
+
+    def test_a_check_run_of_a_workflow_is_actions_even_with_no_link_yet(self):
+        (c,) = nf.pr_checks([self.run_check(conclusion="FAILURE", workflowName="ci")])
+        self.assertTrue(c["actions"])

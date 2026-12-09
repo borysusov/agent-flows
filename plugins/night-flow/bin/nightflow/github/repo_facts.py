@@ -180,8 +180,9 @@ def rollup_check(c):
         done = c.get("status") == "COMPLETED"
         bucket = done and CONCLUSION_BUCKETS.get(c.get("conclusion"), "fail")
         link = c.get("detailsUrl")
-        # an app's check (Codecov, Vercel) links to its own site; Actions links to its run
-        actions = bool(c.get("workflowName")) or not link or "/actions/runs/" in link
+        # an app's check (Codecov, Vercel) links to its own site, or nowhere; Actions links
+        # to its run
+        actions = bool(c.get("workflowName")) or "/actions/runs/" in (link or "")
     return {
         "name": rollup_name(c),
         "bucket": bucket or "pending",
