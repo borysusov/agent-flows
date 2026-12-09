@@ -67,7 +67,7 @@ One `claude -p` for a step's agent, from its command line to its answer: the usa
 _Avoid_: claude call, agent call, Runner
 
 **Protected lines**:
-The lines the test writer's commits added to a ticket's tests, which no other agent may change: after every step the script checks they are still there, unchanged, and stops the ticket if not. In code, `protected_lines.py`; its stop and gap say "test guard".
+The lines the test writer's commits added to a ticket's tests, which no other agent may change: after every step the script checks they are still there, unchanged, and stops the ticket if not. In code, `git/protected_lines.py`; its stop and gap say "test guard".
 _Avoid_: guarded tests, locked tests
 
 **Handoff**:

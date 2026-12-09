@@ -29,3 +29,6 @@ max-args = 6         # arguments of one function
     "S",        # the tests' shared helpers: a real git, on purpose
     "PLR0913",  # as in the tests: a fake issue takes many keyword settings
 ]
+"plugins/night-flow/bin/nightflow/__init__.py" = [
+    "F401", "F403",  # it gathers every module, and every module's names, for nf.<name>
+]

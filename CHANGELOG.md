@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.10.26
+
+- `bin/nightflow/` is grouped into layered subpackages (#379): the basics at the top (`core`, `text`, `kinds`, `stops`, `process`, `settings`, `cli`), then `folder/`, `git/`, `github/`, `agent/` (with `agent/steps/`), `report/`, `flows/`, `night/`. Each imports only the basics and the layers below it; `tests/night-flow/test_layers.py` checks it, and CODING-STANDARDS.md names the layers. `findings_md` and `numbered` moved from `report.py` to `findings.py`. No behaviour change.
+
 ## 0.10.25
 
 - The tests and their fakes moved out of the plugin, to `tests/night-flow/` in this repo, so they no longer install with it (#370). No behaviour change.
