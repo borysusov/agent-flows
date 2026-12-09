@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from fake_launch import BUDGET, CRASH, DONE_OUT, FakeLaunch, claude_out, limited
+from fake_launch import BUDGET, CRASH, DONE_OUT, FORCED_BLOCKED, FakeLaunch, claude_out, limited
 from fakes import agent_runs_night, fix_night, issue, nf
 
 T0 = datetime.datetime(2026, 12, 7, 3, 0)
@@ -118,6 +118,31 @@ class AgentRun(unittest.TestCase):
         self.assertEqual(reason.kind, "agent-error")
         self.assertIn("build agent run failed twice", reason)
         self.assertIn("API Error: 500", reason)
+
+    def test_a_forced_blocked_answer_runs_the_agent_once_more(self):
+        # #417: blocked only because claude -p forced its answer is night-flow's own failure
+        out = self.ask(claude_out(FORCED_BLOCKED), claude_out(DONE_OUT))
+        self.assertEqual(out["status"], "done")
+        self.assertEqual(len(self.launch.calls), 2)
+        self.assertIn(
+            "#1 build run's answer was forced while a background command ran", self.n.lines[2]
+        )
+
+    def test_a_second_forced_blocked_answer_is_the_answer(self):
+        out = self.ask(claude_out(FORCED_BLOCKED))
+        self.assertEqual(out["status"], "blocked")
+        self.assertEqual(len(self.launch.calls), 2)
+
+    def test_a_blocked_answer_of_its_own_runs_once(self):
+        for evidence in ({}, {"origin": {"kind": "human"}, "result_index": 0}):
+            blocked = {**FORCED_BLOCKED, "origin": None, "result_index": 0, **evidence}
+            self.assertEqual(self.ask(claude_out(blocked))["status"], "blocked")
+            self.assertEqual(len(self.launch.calls), 1)
+
+    def test_a_forced_done_answer_stands(self):
+        done = {**FORCED_BLOCKED, "structured_output": DONE_OUT["structured_output"]}
+        self.assertEqual(self.ask(claude_out(done))["status"], "done")
+        self.assertEqual(len(self.launch.calls), 1)
 
     def test_signed_out_still_stops_the_night(self):
         self.signed_in = False
@@ -248,6 +273,22 @@ print(json.dumps({"structured_output": {"status": "done", "message": "ok"}}))
         self.assertEqual((wt / "env.txt").read_text(), "")
         self.assertEqual(self.n.agent_runs.env(wt)["CI"], "1")
         self.assertNotIn("PORT", self.n.agent_runs.env(wt, setup=True))
+
+    def test_an_agent_run_waits_for_long_checks_in_the_foreground(self):
+        # #417: no background commands, and a foreground check may run up to 30 minutes
+        wt = Path(tempfile.mkdtemp())
+        self.n.agent_runs.open_tmp(1)
+        names = (
+            "BASH_DEFAULT_TIMEOUT_MS",
+            "BASH_MAX_TIMEOUT_MS",
+            "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS",
+        )
+        code = (
+            f"import os, json; json.dump([os.environ.get(k) for k in {names!r}], "
+            "open('env.txt', 'w'))"
+        )
+        self.launch(1, code, wt)
+        self.assertEqual(json.loads((wt / "env.txt").read_text()), ["1800000", "1800000", "1"])
 
     def test_no_agent_starts_after_ctrl_c(self):
         self.n.stopping = True  # Ctrl+C

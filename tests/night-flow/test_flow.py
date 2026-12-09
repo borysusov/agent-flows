@@ -1248,6 +1248,16 @@ class FastChecksOnly(unittest.TestCase):
         for prompt in prompts:
             self.assertEqual(prompt.count(rule), 1, prompt)
 
+    def test_every_agent_prompt_says_to_wait_for_its_checks_in_the_foreground(self):
+        # #417: a turn that ends while a background check runs gets a forced answer
+        rule = "Run every check in the foreground and wait for it to finish"
+        self.assertIn(
+            "never end your turn while a background command is still running", nf.NIGHT_RULES
+        )
+        prompts, _ = self.agent_texts()
+        for prompt in prompts:
+            self.assertEqual(prompt.count(rule), 1, prompt)
+
     def test_no_agent_is_asked_to_run_e2e_or_the_full_suite(self):
         _, texts = self.agent_texts()
         for text in texts:

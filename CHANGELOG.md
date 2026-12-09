@@ -2,6 +2,11 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.11.1
+
+- An agent no longer loses its ticket by waiting on a background check (#417). Every `claude -p` runs with `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` (Claude Code's documented switch that removes the Bash tool's `run_in_background`) and with `BASH_DEFAULT_TIMEOUT_MS` and `BASH_MAX_TIMEOUT_MS` at 30 minutes, so a slow check runs in the foreground. The rules every agent gets say to run each check in the foreground, wait for it, and never end a turn while a background command runs. A `blocked` answer that `claude -p` forced (its result came from a background command's notification: `origin.kind` `task-notification`, or a `result_index` above 0) is night-flow's own failure: the agent runs once more, logged as an agent-error gap; a second forced one is the answer. The smoke repo's AGENTS.md asks for a check of about 2 minutes before each commit, so a smoke night takes a long check.
+- Local env files are no longer copied into worktrees by default (#419): one may hold real secrets or point at real data. The new `envFiles` setting names the git-ignored files to copy, as paths from the repo's root; night.log names each one copied, and each named file that isn't copied (missing, or not ignored by git). Prep warns when the clone has env files and asks the owner before it names one.
+
 ## 0.11.0
 
 Sums up 0.10.1–0.10.30; each line's details are in its own entry below.

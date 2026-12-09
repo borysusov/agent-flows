@@ -37,15 +37,39 @@ class WorktreeFiles(unittest.TestCase):
         self.addCleanup(top.stop)
         return n
 
-    def test_git_ignored_env_files_are_in_a_new_worktree_and_nothing_else_is(self):
-        # #263: no copyFiles setting; every git-ignored .env* file in the checkout is copied
-        n = self.night()
+    def run_setup(self, **cfg):
+        n = self.night(**cfg)
+        logged = []
+        n.agent_runs.say.log = lambda msg, *a, **k: logged.append(msg)
         self.assertIsNone(nf.run_setup(self.wt, n.of, n.view, n.agent_runs, n.stops))
-        self.assertEqual((self.wt / ".env.local").read_text(), "TOKEN=test\n")
-        self.assertEqual((self.wt / "web" / ".env").read_text(), "WEB=1\n")
-        self.assertFalse((self.wt / "local.json").exists())  # ignored, but no .env file
-        self.assertFalse((self.wt / ".env.example").exists())  # not ignored: it could be committed
         self.assertEqual(git("status", "--porcelain", cwd=self.wt), "")  # nothing to commit
+        return logged
+
+    def test_a_new_worktree_gets_no_local_env_file_by_default(self):
+        # #419: a local env file may hold real secrets or point at real data
+        self.assertEqual(nf.DEFAULTS["envFiles"], [])
+        self.assertEqual(self.run_setup(), [])
+        for name in (".env.local", "web/.env", "local.json", ".env.example"):
+            self.assertFalse((self.wt / name).exists(), name)
+
+    def test_a_named_env_file_is_copied_and_logged(self):
+        # #263, #419: the repo names the git-ignored env files its tests need
+        logged = self.run_setup(envFiles=["web/.env"])
+        self.assertEqual((self.wt / "web" / ".env").read_text(), "WEB=1\n")
+        self.assertFalse((self.wt / ".env.local").exists())
+        self.assertEqual(logged, ["copied web/.env into the worktree (envFiles)"])
+
+    def test_a_named_file_git_does_not_ignore_or_that_is_missing_is_not_copied(self):
+        # not ignored: it could be committed
+        logged = self.run_setup(envFiles=[".env.example", ".env.missing"])
+        self.assertFalse((self.wt / ".env.example").exists())
+        self.assertEqual(
+            logged,
+            [
+                "envFiles names .env.example, not a git-ignored file in the checkout: not copied",
+                "envFiles names .env.missing, not a git-ignored file in the checkout: not copied",
+            ],
+        )
 
     def test_python_setup_from_its_lockfile(self):
         venv = "python3 -m venv .venv && .venv/bin/pip install"

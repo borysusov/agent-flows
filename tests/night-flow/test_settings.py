@@ -92,7 +92,8 @@ class LaptopConfig(unittest.TestCase):
         self.assertNotIn(".night-flow.json", lines[0])
         body = {line.split()[0]: line for line in lines[1:]}
         self.assertEqual(  # #263: the settings left
-            list(body), ["model", "maxBudgetUsd", "maxFixTries", "requiredChecks", "setup"]
+            list(body),
+            ["model", "maxBudgetUsd", "maxFixTries", "requiredChecks", "setup", "envFiles"],
         )
         self.assertTrue(body["model"].endswith('"m"  (per-repo)'), body["model"])
         self.assertTrue(body["setup"].endswith('"npm ci"  (package-lock.json)'), body["setup"])
@@ -243,7 +244,7 @@ class LaptopConfig(unittest.TestCase):
         ("label", "night-flow:tonight"),
         ("portEnv", "agents start no servers"),
         ("ticketReview", "every ticket is reviewed"),
-        ("copyFiles", ".env"),
+        ("copyFiles", "envFiles"),
         ("deadline", "running ones finish"),
         ("cap", "--cap"),
     )
@@ -450,6 +451,19 @@ class LockfilesBelowTheRoot(ARepoToTrackIn):
                 "  web: package-lock.json -> npm ci",
             ],
         )
+
+
+class EnvFiles(unittest.TestCase):
+    """#419: envFiles names the git-ignored files copied into each worktree, inside the repo."""
+
+    def test_it_is_a_list_of_paths_inside_the_repo(self):
+        for good in ([], [".env.test"], ["web/.env", ".env.local"]):
+            self.assertIsNone(nf.config_error({**nf.DEFAULTS, "envFiles": good}), good)
+        for bad in (".env", [""], [1], None, ["/etc/passwd"], ["../.env"], ["web/../../.env"]):
+            self.assertIsNotNone(nf.config_error({**nf.DEFAULTS, "envFiles": bad}), bad)
+
+    def test_the_dropped_copy_files_points_at_it(self):
+        self.assertIn('"envFiles"', nf.dropped_error("copyFiles"))
 
 
 if __name__ == "__main__":

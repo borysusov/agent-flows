@@ -5,6 +5,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -393,6 +394,50 @@ class Gate(unittest.TestCase):
     def test_other_branches_pass(self):
         self.git("checkout", "-q", "-b", "review-fix/2026-12-06-0700")
         self.assertEqual(self.gate().returncode, 0)
+
+
+class SlowCheck(unittest.TestCase):
+    """#417: the smoke repo asks for a check of about 2 minutes before each commit, so a smoke
+    night shows its agents wait for a long check in the foreground."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = Path(tmp.name)
+        shutil.copytree(setup.SEED / "src", self.repo / "src")
+        for path, text in smoke.FILES.items():
+            (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / path).write_text(text)
+
+    def check(self, seconds="0"):
+        return subprocess.run(
+            ["sh", smoke.SLOW_CHECK],
+            cwd=self.repo,
+            capture_output=True,
+            text=True,
+            check=False,
+            env={**os.environ, "SLOW_CHECK_SECONDS": seconds},
+        )
+
+    def test_the_repo_s_agents_md_asks_for_it_before_each_commit(self):
+        agents = smoke.FILES["AGENTS.md"]
+        self.assertTrue(agents.startswith((setup.SEED / "AGENTS.md").read_text()))
+        self.assertIn(f"`sh {smoke.SLOW_CHECK}`", agents)
+        self.assertIn("about 2 minutes", agents)
+
+    def test_it_takes_about_2_minutes(self):
+        self.assertIn("${SLOW_CHECK_SECONDS:-120}", smoke.FILES[smoke.SLOW_CHECK])
+
+    def test_it_passes_on_the_seed(self):
+        r = self.check()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("slow check: ok", r.stdout)
+
+    def test_it_fails_on_a_file_that_does_not_parse(self):
+        (self.repo / "src" / "broken.js").write_text("export const = ;\n")
+        r = self.check()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("slow check: ok", r.stdout)
 
 
 if __name__ == "__main__":

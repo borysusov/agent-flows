@@ -52,20 +52,26 @@ def setup_env(wt):
     return {**worktree_env(wt), "POETRY_VIRTUALENVS_IN_PROJECT": "true"}
 
 
-def copy_env_files(top, wt):
-    """Copy every git-ignored .env* file in the checkout `top` into the worktree `wt`, where
-    the tests may need them (#263). A file git doesn't ignore isn't copied: it could be
+def copy_env_files(top, wt, names):
+    """Copy the git-ignored files `names` (paths from the root, the envFiles setting) from the
+    checkout `top` into the worktree `wt`, where the tests may need them (#263). None by
+    default: a local env file may hold real secrets or point at real data (#419). Return the
+    names copied and the names skipped: missing, or not ignored by git, so they could be
     committed."""
+    if not names:
+        return [], []
     found = process.run(
         *("git", "ls-files", "-z", "--others", "--ignored", "--exclude-standard"),
-        *("--", ":(glob)**/.env*"),
+        *("--", *(f":(literal){rel}" for rel in names)),
         cwd=top,
     )
-    for rel in filter(None, found.split("\0")):
-        src, dest = Path(top) / rel, Path(wt) / rel
-        if src.is_file():
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dest)
+    ignored = set(filter(None, found.split("\0")))
+    copied = [rel for rel in names if rel in ignored and (Path(top) / rel).is_file()]
+    for rel in copied:
+        dest = Path(wt) / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(Path(top) / rel, dest)
+    return copied, [rel for rel in names if rel not in copied]
 
 
 def exclude_worktree_extras():

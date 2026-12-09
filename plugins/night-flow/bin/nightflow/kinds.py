@@ -122,7 +122,7 @@ GAPS = {  # StopKind -> Gap, in the order the report lists them
         "night-flow: what to do with CI slower than an hour",
     ),
     StopKind.AGENT_ERROR: Gap(
-        "A claude -p run failed (a crash, the network, an API error)",
+        "A claude -p run failed (a crash, the network, an API error, an answer it forced)",
         "Find the run's `failed` line in night.log and its run file under runs/: a failure twice "
         "in a row stopped its ticket.",
         "night-flow: claude -p runs that fail",

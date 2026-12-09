@@ -34,10 +34,10 @@ Built = collections.namedtuple("Built", "answer partial tests")
 
 
 def run_setup(wt, of, view, agent_runs, stops):
-    """Copy the git-ignored .env* files into a new worktree `wt` and run the night's `setup`
+    """Copy the env files `envFiles` names into a new worktree `wt` and run the night's `setup`
     (of `of`, a NightOf) there; return why it failed, or None. One that runs over raises a
     TicketStop: it stops this ticket (or the night's review) only (#223)."""
-    copy_env_files(worktrees.repo_top(), wt)
+    copy_named_env_files(wt, of.cfg["envFiles"], agent_runs.say)
     setup = of.cfg["setup"]
     if not setup:
         return None
@@ -50,6 +50,16 @@ def run_setup(wt, of, view, agent_runs, stops):
     if not code:
         return None
     return Reason(StopKind.SETUP, f"setup failed: {output[-1000:]}")
+
+
+def copy_named_env_files(wt, names, say):
+    """Copy the env files `names` into the worktree `wt`, each copy and each skip in night.log
+    (#419)."""
+    copied, skipped = copy_env_files(worktrees.repo_top(), wt, names)
+    for rel in copied:
+        say.log(f"copied {rel} into the worktree (envFiles)")
+    for rel in skipped:
+        say.log(f"envFiles names {rel}, not a git-ignored file in the checkout: not copied")
 
 
 def kept_findings(say, wt, findings, lead):
