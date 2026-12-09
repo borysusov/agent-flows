@@ -273,6 +273,13 @@ class Terminal(unittest.TestCase):
                 p.stderr, f"Run night-flow {cmd} from the root of the repo you want to build\n"
             )
 
+    def test_the_next_line_names_resume_then_the_report(self):
+        self.assertEqual(
+            nf.next_line(" once GitHub answers"),
+            "Next: `night-flow start --resume` continues this night once GitHub answers; "
+            "`night-flow report` shows the night so far.",
+        )
+
     def test_the_first_lines_say_where_the_log_and_state_are_and_how_to_stop(self):
         n = agent_night(())
         nf.Night(n).run()

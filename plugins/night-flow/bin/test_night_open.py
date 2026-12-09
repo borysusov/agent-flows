@@ -106,7 +106,10 @@ class OpenTheNight(unittest.TestCase):
     def test_a_started_night_whose_snapshot_is_gone_stops_instead_of_reading_a_new_queue(self):
         # its night branch, or its ticket records, say it started: tonight's queue is lost, not new
         records = '{"1": {"status": "running"}}'
-        started = {"reused branch": (git_with(), None), "results": (git_with(branch=False), records)}
+        started = {
+            "reused branch": (git_with(), None),
+            "results": (git_with(branch=False), records),
+        }
         for case, (run, results) in started.items():
             with self.assertRaises(SystemExit) as e:
                 self.open(run, results=results)

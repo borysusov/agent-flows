@@ -27,6 +27,18 @@ def cut_off():
     raise AssertionError("no write was cut off")
 
 
+class DropReport(unittest.TestCase):
+    """An earlier start's report and page go when the night starts again: it is not done."""
+
+    def test_the_report_and_its_page_go_and_nothing_else(self):
+        folder = nf.NightFolder(Path(tempfile.mkdtemp()))
+        for path in (folder.report, folder.page, folder.results):
+            path.write_text("x")
+        folder.drop_report()
+        folder.drop_report()  # with none left, nothing to do
+        self.assertEqual([x.name for x in folder.path.iterdir()], ["results.json"])
+
+
 class Records(unittest.TestCase):
     """The folder's record files, read and written whole."""
 
