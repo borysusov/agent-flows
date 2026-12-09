@@ -1,7 +1,6 @@
 """A night, start to end: built from its parts, it runs its flow and ends cleanly on Ctrl+C, a lost network or a crash."""
 
 import collections
-import contextlib
 import signal
 import threading
 import traceback
@@ -26,7 +25,7 @@ from .night_stops import NightStops
 from .process import too_late
 from .repo_facts import MergeMethods
 from .say import Say
-from .settings import repo_dir, settings_lines
+from .settings import repo_dir
 from .stops import NetworkError, Stopped, crash
 from .text import clip
 from .ticket_branch import TicketBranch
@@ -109,6 +108,14 @@ def build_parts(of, folder, view, tickets, github=None, launch=None):
     )
 
 
+def next_line(how=""):
+    """What to do after a night that ended before its end report: `how` the resume goes on."""
+    return (
+        f"Next: `night-flow start --resume` continues this night{how}; "
+        "`night-flow report` shows the night so far."
+    )
+
+
 class Night:
     """One night: it builds its parts (build_parts()), runs its flow, and ends it cleanly on
     Ctrl+C, a lost network or a crash."""
@@ -139,26 +146,8 @@ class Night:
 
     def run(self):
         """Run tonight's queue, then the review and the report. Ctrl+C stops it cleanly."""
-        say, of, folder = self.parts.say, self.parts.of, self.folder
-        # on a terminal one line, then the live board, whose header has the rest; night.log
-        # and piped output get every line
-        plain = not self.view.live
-        say.log(f"log: {folder.log}; state and report in {folder.path}", plain)
-        say.log("Ctrl+C stops the night", plain)
-        for line in settings_lines(of.cfg, of.sources, of.repo):
-            say.log(line, plain)
-        if not plain:
-            self.view.print(
-                f"log and report: {folder.path} · settings: `night-flow config` · "
-                "Ctrl+C stops the night"
-            )
-        for path in (folder.report, folder.page):  # an earlier start's: not done
-            with contextlib.suppress(FileNotFoundError):
-                path.unlink()
-        if self.continued:
-            snap = folder.read_snapshot()
-            merged = len(self.tickets.numbers("merged"))
-            say.warn(f"continuing the night of {of.date} ({merged}/{len(snap['tickets'])} merged)")
+        merged = len(self.tickets.numbers("merged"))
+        self.parts.opener.greet(merged if self.continued else None)
         done = threading.Event()
         beat = threading.Thread(target=self.parts.board.heartbeat, args=(done,), daemon=True)
         beat.start()
@@ -181,10 +170,7 @@ class Night:
         self.halt()
         self.view.close()
         self.parts.say.log(f"NIGHT CUT OFF: network error: {e}", kind=StopKind.GITHUB)
-        self.view.print(
-            "Next: `night-flow start --resume` continues this night once GitHub answers; "
-            "`night-flow report` shows the night so far."
-        )
+        self.view.print(next_line(" once GitHub answers"))
         return 1
 
     def crashed(self, e):
@@ -241,11 +227,7 @@ class Night:
                 r = self.tickets.data.get(str(n), {})
                 pr = r.get("pr")
                 lines.append(f"- #{n} {r.get('title', '')}" + (f" (PR {pr} is open)" if pr else ""))
-        lines.append(
-            "Next: `night-flow start --resume` continues this night"
-            + (", and runs them again from the start" if flight else "")
-            + "; `night-flow report` shows the night so far."
-        )
+        lines.append(next_line(", and runs them again from the start" if flight else ""))
         if any(a.ticket == "night" for a in agents):
             lines.append(
                 "The night's review or its fix was running: `night-flow review` runs both again."

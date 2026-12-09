@@ -118,6 +118,12 @@ class NightFolder:
     def page(self):
         return self.path / PAGE
 
+    def drop_report(self):
+        """Delete the report and its page, if any: an earlier start's, of a night not done."""
+        for path in (self.report, self.page):
+            with contextlib.suppress(FileNotFoundError):
+                path.unlink()
+
     @property
     def snapshot(self):
         """Where the queue as the night started is kept."""

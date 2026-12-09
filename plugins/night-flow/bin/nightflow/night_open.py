@@ -11,6 +11,7 @@ from .kinds import StopKind
 from .preflight import LAPTOP, PreflightOf, failures_text, known_failures, run_preflight
 from .queue import lane
 from .repo_facts import protection_checks
+from .settings import settings_lines
 from .tickets import Tickets
 from .worktrees import exclude_night_folder
 
@@ -33,6 +34,28 @@ class NightOpen:
     def __init__(self, say, view, github, folder, of):
         self.say, self.view, self.github, self.folder, self.of = say, view, github, folder, of
         self.snap = None  # the queue as the night started (open()): its tickets and texts
+
+    def greet(self, merged=None):
+        """The night's first lines: where its log and report are, how to stop it, its settings;
+        with `merged` (a count, not None) it continues a cut-off night. An earlier start's report
+        goes: that night is not done."""
+        of, folder, say = self.of, self.folder, self.say
+        # on a terminal one line, then the live board, whose header has the rest; night.log
+        # and piped output get every line
+        plain = not self.view.live
+        say.log(f"log: {folder.log}; state and report in {folder.path}", plain)
+        say.log("Ctrl+C stops the night", plain)
+        for line in settings_lines(of.cfg, of.sources, of.repo):
+            say.log(line, plain)
+        if not plain:
+            self.view.print(
+                f"log and report: {folder.path} · settings: `night-flow config` · "
+                "Ctrl+C stops the night"
+            )
+        folder.drop_report()
+        if merged is not None:
+            snap = folder.read_snapshot()
+            say.warn(f"continuing the night of {of.date} ({merged}/{len(snap['tickets'])} merged)")
 
     def preflight(self):
         """Before any agent runs: stop the night if it can't work, one line each; warn about

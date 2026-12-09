@@ -2255,7 +2255,9 @@ class Resume(RepoAndHome):
         self.answers(
             {"stdout": '{"nameWithOwner": "o/app", "defaultBranchRef": {"name": "main"}}'},
         )
-        running = mock.patch.object(nf.nights, "night_running", lambda r: r.get("_night", {}).get("pid"))
+        running = mock.patch.object(
+            nf.nights, "night_running", lambda r: r.get("_night", {}).get("pid")
+        )
         with running, self.assertRaises(SystemExit) as e:
             nf.start_night(self.github)
         self.assertEqual(
