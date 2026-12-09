@@ -329,19 +329,20 @@ class Config(unittest.TestCase):
     def test_tickets_run_side_by_side_until_the_blocked_one(self):
         """T2 and T3 start together (so one must rebase), T10 waits for T2."""
         issues = [
-            {
-                "number": n,
-                "state": "OPEN",
-                "labels": [smoke.LABEL, *t["labels"]],
-                "assignees": [],
-                "has_branch": False,
-                "blockedBy": [{"number": 2, "state": "OPEN"}] if t["blockedBy"] else [],
-                "body": "",
-                "title": key,
-            }
+            nf.Candidate(
+                number=n,
+                title=key,
+                state="OPEN",
+                labels=(smoke.LABEL, *t["labels"]),
+                assignees=(),
+                blockers=(2,) if t["blockedBy"] else (),
+                has_branch=False,
+                sub_issues=0,
+            )
             for n, (key, t) in enumerate(smoke.TICKETS.items(), 2)
         ]
-        self.assertEqual(nf.pick(issues, {}, nf.CAP, smoke.LABEL), [2, 3])
+        starts = nf.plan(issues, {}, nf.CAP, smoke.LABEL).starts
+        self.assertEqual([c.number for c in starts], [2, 3])
 
 
 class Gate(unittest.TestCase):
