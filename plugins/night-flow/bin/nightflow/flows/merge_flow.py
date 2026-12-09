@@ -46,8 +46,9 @@ def red_too(others):
     """Why no test writer answers a CI fix's test-wrong: the `others` checks are red too."""
     one = len(others) == 1
     return (
-        f"but {', '.join(others)} {'is' if one else 'are'} red too, and {'its' if one else 'their'} "
-        "log names no test writer's test, so the test writer's answer can't turn CI green: "
+        f"but {', '.join(others)} {'is' if one else 'are'} red too, and "
+        f"{'its' if one else 'their'} log names no test writer's test, so the test writer's "
+        "answer can't turn CI green: "
         "no test writer runs"
     )
 
