@@ -1,0 +1,244 @@
+"""The night's queue: starting tickets, a ticket's thread, and the machine slot a ticket gives up while its PR waits on CI."""
+
+import collections
+import contextlib
+import re
+import threading
+
+from .. import process
+from ..core import ISSUE_POLL, POLL, QUEUE_LIMIT, READY_FIELDS, SOLO, TONIGHT
+from ..kinds import StopKind
+from ..stops import NetworkError, NightStop, Reason, Stopped, TicketStop, stop_of
+from .queue_rules import Candidate, fits, not_ready, plan
+
+# what the queue reads besides its parts: its `agent_runs` (their usage-limit pause, each
+# ticket's temp folder), the night's `cap` (tickets at once on the machine) and its `lock`
+QueueOf = collections.namedtuple("QueueOf", "agent_runs cap lock")
+
+
+class Queue:
+    """The loop that starts tonight's tickets by queue_rules.py, each on its own thread, and
+    keeps the slot and lane each one holds."""
+
+    def __init__(self, say, view, tickets, github, stops, of):
+        self.say, self.view, self.tickets, self.github = say, view, tickets, github
+        self.stops = stops  # the night's stops: no ticket starts once it has one; Ctrl+C
+        self.agent_runs, self.cap, self.lock = of  # a QueueOf
+        self.running = {}  # number -> its Candidate's slot: its lane, or SOLO
+        self.lanes = {}  # number -> its Candidate's lane: a parked solo ticket still holds it
+        self.parked = set()  # tickets whose PR waits on CI: their machine slot is free (#115)
+        self.wanting = set()  # parked tickets waiting to take their slot back: they go first
+        self.wake = threading.Event()  # a ticket thread ended: the loop need not sleep out its poll
+        self.me = None  # the signed-in GitHub user, once asked (login)
+
+    def candidates(self, tickets):
+        """The `tickets` (numbers) not yet started tonight, each a Candidate as GitHub has it now."""
+        branches = process.run("git", "ls-remote", "--heads", "origin", "ticket/*")
+        taken = {int(m) for m in re.findall(r"refs/heads/ticket/(\d+)-", branches)}
+        return [
+            Candidate.read(
+                self.github.json("issue", "view", str(n), "--json", READY_FIELDS),
+                taken,
+                self.login(),
+            )
+            for n in tickets
+            if str(n) not in self.tickets.data and n not in self.running
+        ]
+
+    def login(self):
+        """The signed-in GitHub user, asked once."""
+        if not self.me:
+            self.me = self.github.gh("api", "user", "--jq", ".login")
+        return self.me
+
+    def run_queue(self, snap, ticket):
+        """Start each ticket of `snap` (the queue as the night started) once it is ready and
+        fits, each on its own thread running `ticket(candidate)`, until none runs and none can
+        start."""
+        woke = True
+        checked = {}  # clock() of the last new-issue check and queue read: both cost GitHub calls
+        while True:
+            self.wake.clear()  # before reading state, so an end after this point is not missed
+            may_start = self.show_pause()
+            # idle before the queue read: a ticket that ends during it may free a waiting one
+            # (a solo ticket), so the night ends only if nothing ran while the queue was read
+            with self.lock:
+                idle = not self.running
+            started = self.try_start(snap, woke, checked, ticket, idle) if may_start else []
+            if idle and not started and not (may_start and self.agent_runs.paused()):
+                break
+            woke = self.wake.wait(POLL)
+
+    def show_pause(self):
+        """Show on the board why no ticket starts now, if one may not. Return whether tickets
+        may start (no night stop); a usage-limit pause still lets the night wait for it."""
+        may_start = not self.stops.reasons
+        if not may_start:
+            self.view.queue({})  # nothing more starts: no ticket is waiting for a slot
+        if may_start and self.agent_runs.paused():
+            self.view.doing(
+                f"usage limit: no ticket starts before {self.agent_runs.paused_until:%H:%M}"
+            )
+        else:
+            self.view.done()
+        return may_start
+
+    def try_start(self, snap, woke, checked, ticket, idle):
+        """start_ready() unless a usage limit pauses agents. A rate limit that resets too late
+        stops the night; a network error with a ticket still `idle` is tried again later.
+        Return the started numbers."""
+        if self.agent_runs.paused():
+            return []
+        try:
+            return self.start_ready(snap, woke, checked, ticket)
+        except NightStop as e:  # GitHub's rate limit resets too late
+            self.stops.stop_night(stop_of(e))
+        except NetworkError as e:  # #237: with nothing running the night is cut off
+            if idle:
+                raise
+            self.say.log(f"queue read failed, trying again later: {e}", kind=StopKind.GITHUB)
+        return []
+
+    def due(self, checked, key):
+        """True once every ISSUE_POLL seconds per key, and the first time."""
+        t = process.clock()
+        if key in checked and t - checked[key] < ISSUE_POLL:
+            return False
+        checked[key] = t
+        return True
+
+    def start_ready(self, snap, woke, checked, ticket):
+        """Check for new issues every ISSUE_POLL, then start the ready tickets that fit. The queue
+        is read only with a free slot, and then when a ticket just ended (`woke`), nothing runs,
+        or every ISSUE_POLL (an owner may unblock one by hand). Return the started numbers."""
+        if self.due(checked, "issues"):
+            new = self.github.json(
+                "issue",
+                "list",
+                "--state",
+                "all",
+                "--search",
+                f"created:>{snap['started']}",
+                "--json",
+                "number,title,labels",
+                "--limit",
+                str(QUEUE_LIMIT),
+            )
+            # only a new issue with the night's label stops it (#114); a new sub-issue or
+            # blocker of a queued ticket keeps that ticket from starting anyway (not_ready)
+            ours = [i for i in new if TONIGHT in [x["name"] for x in i.get("labels") or []]]
+            others = {str(i["number"]): i.get("title", "") for i in new if i not in ours}
+            if others and others != self.tickets.night.get("openedDuringNight"):
+                self.tickets.note_night(openedDuringNight=others)
+            if ours:
+                self.stops.stop_night(
+                    Reason(
+                        StopKind.NEW_ISSUES,
+                        f"new issue(s) with the night's label {TONIGHT}, review them "
+                        "first: " + ", ".join(f"#{i['number']}" for i in ours),
+                    )
+                )
+                return []
+        with self.lock:
+            active, held = self.on_machine()
+            # a running solo ticket leaves no free slot, so the queue isn't read for nothing;
+            # a ticket back from its CI wait goes before any new one
+            free = len(active) < self.cap and SOLO not in active.values() and not self.wanting
+            idle = not self.running
+        if not free or not (woke or idle or self.due(checked, "queue")):
+            return []
+        checked["queue"] = process.clock()
+        cands = self.candidates(snap["tickets"])
+        # why the others can't start: the report lists a ticket that never did, and why
+        waiting = {str(c.number): not_ready(c, {}, TONIGHT) for c in cands}
+        self.tickets.note_night(notReady={k: v for k, v in waiting.items() if v})
+        with self.lock:
+            active, held = self.on_machine()
+            starts, waits = plan(cands, active, self.cap, TONIGHT, held)
+            for c in starts:
+                self.running[c.number] = c.slot
+                self.lanes[c.number] = c.lane
+        self.view.queue(waits)
+        for c in starts:
+            self.say.events.started(c.number, c.title, c.tags)
+            threading.Thread(target=self.work, args=(c, ticket), daemon=True).start()
+        return [c.number for c in starts]
+
+    def on_machine(self):
+        """Under the lock: ({number: slot} of the tickets on the machine, the lanes of those
+        whose PR waits on CI)."""
+        parked = self.parked
+        active = {k: v for k, v in self.running.items() if k not in parked}
+        return active, {self.lanes.get(k, self.running[k]) for k in parked if k in self.running}
+
+    # -- one ticket ----------------------------------------------------------
+    def work(self, issue, ticket):
+        """Ticket `issue` (a Candidate) on its own thread: `ticket(issue)`, then any ending
+        recorded as a stop, and its slot freed."""
+        n = issue.number
+        with self.view.owner(n):
+            try:
+                self.agent_runs.open_tmp(n)
+                ticket(issue)
+            except Stopped:
+                pass  # Ctrl+C: stopped_by_you reports it
+            except Exception as e:  # any ending is a stop, a surprise too: never silently skipped
+                self.stop(n, e)
+            finally:
+                self.agent_runs.close_tmp(n)
+                with self.lock:
+                    self.running.pop(n, None)
+                    self.parked.discard(n)
+                self.wake.set()
+
+    def stop(self, n, e):
+        """Ticket `n` ended with `e`. A TicketStop, or a network error that outlasted its tries
+        (#237), stops this ticket only; a NightStop or any surprise stops the night."""
+        reason = stop_of(e, self.stops.stopping())
+        if reason is None:
+            return
+        if isinstance(e, (TicketStop, NetworkError)):
+            self.stops.stop_ticket(n, reason)
+        elif isinstance(e, NightStop):
+            self.stops.stop_night(reason, n)
+        else:  # a surprise names its ticket
+            self.stops.stop_night(Reason(reason.kind, f"#{n} {reason}"), n)
+
+    @contextlib.contextmanager
+    def parked_while(self, n):
+        """While a ticket's PR waits on CI its machine slot is free: the next ticket's agents
+        run (#115). It stays parked after: only a fix or a rebase takes a slot back (take_slot);
+        a merge or a stop is recorded at once, with no wait for the machine (#246)."""
+        if not isinstance(n, int):
+            yield
+            return
+        with self.lock:
+            self.parked.add(n)
+        self.wake.set()  # the queue may start a ticket in the freed slot
+        try:
+            yield
+        except BaseException:  # it ends here: no slot to take back
+            with self.lock:
+                self.parked.discard(n)
+            raise
+
+    def take_slot(self, n):
+        """Wait until ticket `n`, parked, fits on the machine again as the queue would start it,
+        keeping the solo rule; then it holds its slot. It goes ahead of any ticket not started
+        yet. A ticket that isn't parked (the night's review fix) holds its place already."""
+        if n not in self.parked:
+            return
+        with self.lock:
+            self.wanting.add(n)
+        try:
+            while True:
+                with self.lock:
+                    if fits(n, self.running, self.parked, self.cap):
+                        self.parked.discard(n)
+                        return
+                if self.stops.stopping():
+                    raise Stopped
+                self.wake.wait(1)
+        finally:
+            with self.lock:
+                self.wanting.discard(n)
