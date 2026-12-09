@@ -279,6 +279,10 @@ class CiTestWrong(OneTicket):
         (wt / "sum.js").write_text("tried\n")  # undone: a test-wrong changes nothing
         return {"status": nf.TEST_WRONG, "message": COMPLAINT}
 
+    def ci_fixes(self, wt):
+        commit(wt, {"sum.js": "sum = (a, b) => b + a\n"}, "fix CI (#1)")
+        return {"status": "done", "message": "fixed CI"}
+
     def ci(self, *results):
         """The CI waits' `results` in turn; each wait keeps the test file on the pushed branch
         in self.at_wait."""
@@ -357,6 +361,49 @@ class CiTestWrong(OneTicket):
         self.assertEqual([s[0] for s in self.seen], ["tests", "build", "ticket-review", "ci-fix"])
         self.assertIn("lint is red too", record["reason"])
         self.assertEqual(git("status", "--porcelain", cwd=n.folder.worktree(1)), "")  # undone
+
+    def test_a_fix_that_changes_an_older_test_updates_the_pr_body(self):
+        # the PR is open when the CI fix complains: its "Changed existing tests" line follows
+        # the test writer's fix, as does the report's record
+        older = "test/old.test.js"
+        commit(self.top, {older: "it('old')\n"}, "an older test")
+        git("push", "-q", "origin", "HEAD:refs/heads/night/2026-12-06", cwd=self.top)
+
+        def fixes_both(wt):
+            commit(wt, {FILE: RIGHT, older: "it('old', 1)\n"}, "test: fix acceptance tests")
+            return {"status": "done", "message": "fixed"}
+
+        n = self.night(
+            {
+                "tests": [self.writes(WRONG), fixes_both],
+                "build": [self.builds],
+                "ci-fix": [self.ci_complains],
+            },
+            ci=self.ci(RED, nf.ci_wait.Merged()),
+            maxFixTries=1,
+        )
+        record = n.tickets.data["1"]
+        self.assertEqual((record["status"], record["changedTests"]), ("merged", [older]))
+        first = n.github.sent("pr create")[0]
+        self.assertNotIn("Changed existing tests", first[first.index("--body") + 1])
+        edit = n.github.sent("pr edit https://pr/1")
+        self.assertEqual(len(edit), 1, n.github.calls)
+        body = edit[0][edit[0].index("--body") + 1]
+        self.assertIn(f"Changed existing tests: {older} (", body)
+        self.assertIn("Closes #1", body)
+
+    def test_a_defended_test_leaves_the_pr_body_alone(self):
+        n = self.night(
+            {
+                "tests": [self.writes(WRONG), self.defends],
+                "build": [self.builds],
+                "ci-fix": [self.ci_complains, self.ci_fixes],
+            },
+            ci=self.ci(RED, RED, nf.ci_wait.Merged()),
+            maxFixTries=1,
+        )
+        self.assertEqual(n.tickets.data["1"]["status"], "merged", n.tickets.data["1"])
+        self.assertEqual(n.github.sent("pr edit"), [])
 
     def test_the_night_fix_has_no_test_writer_so_its_test_wrong_stops(self):
         n = fix_night(state=self.top.parent / "state", github=FakeGitHub())

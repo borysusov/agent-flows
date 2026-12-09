@@ -75,6 +75,10 @@ class TicketBranch:
             safe_to_repeat=False,
         )
 
+    def edit_body(self, ticket, body):
+        """Replace the body of `ticket`'s open PR with `body`."""
+        self.github.gh("pr", "edit", ticket.pr, "--body", signed(body))
+
     def merged(self, ticket):
         """`ticket`'s PR merged: its branch on GitHub, its worktree and its local branch go.
         A branch on GitHub would keep a partial or reopened ticket from running again (#385);

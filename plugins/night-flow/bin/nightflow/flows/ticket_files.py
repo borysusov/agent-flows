@@ -82,7 +82,10 @@ class TicketFiles:
         images = self.keep_images(n, wt)
         text = cut_body(pr.read_text() if pr.is_file() else summary)
         if review.strip():
-            text = text.strip() + f"\n\n<details><summary>Ticket review</summary>\n\n{cut_body(review.strip())}"
+            text = (
+                text.strip()
+                + f"\n\n<details><summary>Ticket review</summary>\n\n{cut_body(review.strip())}"
+            )
             text += "\n\n</details>"
         return ticket_body(n, self.base, text, images, changed, bool(partial))
 
@@ -103,16 +106,14 @@ class TicketFiles:
                 shutil.copyfile(f, kept / f.name)
         return [f.name for f in files]
 
-    def changed_tests(self, n, wt, since, protected, start=None):
-        """Existing tests this ticket changed: those the test writer extended (`start..since`,
-        #253) and those the build changed since `since` (none of the test writer's lines:
-        broken() checked). Recorded for the report, written for the ticket review, and
-        returned for the PR body. A test file is one the test writer wrote in, or one whose
-        path says so."""
-
-        extended = edited_tests(wt, start, since, protected) if start and start != since else []
-        later = edited_tests(wt, since, "HEAD", protected)
-        files = extended + [f for f in later if f not in extended]
+    def changed_tests(self, n, wt, start, protected):
+        """Existing tests this ticket changed: the test files (by path, or named in the test
+        writer's lines `protected`) that held tests at `start`, where the ticket's work began,
+        and its commits since changed or deleted, by any agent: the test writer extending them
+        (#253) or fixing its test (#373), the build (none of the test writer's lines: broken()
+        checked). A test file the ticket added is none. Recorded for the report, written for
+        the ticket review, and returned for the PR body."""
+        files = edited_tests(wt, start, "HEAD", protected)
         if files and files != self.tickets.data.get(str(n), {}).get("changedTests"):
             self.say.note(f"#{n} changed existing tests: {', '.join(files)}")
         self.tickets.note(n, changedTests=files)
