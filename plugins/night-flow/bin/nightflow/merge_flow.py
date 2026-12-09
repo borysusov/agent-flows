@@ -142,7 +142,7 @@ class MergeFlow:
             trying = f"{attempt}: conflict with {self.of.base}"
             facts = {"onto": onto, "conflicts": conflicts}
             _, problem = self.agent_runs.step(
-                steps.rebase, ticket, tests=tests, facts=facts, trying=trying
+                steps.rebase, ticket, cfg=fixes.cfg, tests=tests, facts=facts, trying=trying
             )
             if problem:
                 return Reason(problem.kind, f"rebase conflict; {problem}")
@@ -166,7 +166,7 @@ class MergeFlow:
         trying = f"{attempt}: {what}"  # the board: "ci fix agent running (...)"
         facts = {"checks": names(failed), "log": log}
         _, problem = self.agent_runs.step(
-            steps.ci_fix, ticket, tests=tests, facts=facts, trying=trying
+            steps.ci_fix, ticket, cfg=fixes.cfg, tests=tests, facts=facts, trying=trying
         )
         if problem is None:
             return None, tests
