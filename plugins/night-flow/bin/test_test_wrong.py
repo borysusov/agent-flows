@@ -167,21 +167,29 @@ class TestWrongRetry(OneTicket):
 
     def test_what_the_build_did_before_its_test_wrong_is_undone(self):
         # it should change nothing: its commits and edits would blame the test writer
+        def builds_after(wt):  # what the second build finds in its worktree
+            self.untracked_after_reset = git(
+                "ls-files", "--others", "--exclude-standard", cwd=wt
+            ).splitlines()
+            return self.builds(wt)
+
         def half_then_complains(wt):
             commit(wt, {"sum.js": "half\n"}, "half (#1)")
             (wt / FILE).write_text("edited\n")
+            (wt / "scratch.js").write_text("left behind\n")  # untracked: it goes too
             return self.complains(wt)
 
         n = self.night(
             {
                 "tests": [self.writes(WRONG), self.writes(RIGHT)],
-                "build": [half_then_complains, self.builds],
+                "build": [half_then_complains, builds_after],
             }
         )
         record = n.tickets.data["1"]
         self.assertNotEqual(record.get("status"), "stopped", record)
         log = git("log", "--format=%s", cwd=n.folder.worktree(1)).splitlines()
         self.assertNotIn("half (#1)", log)
+        self.assertEqual(self.untracked_after_reset, [])
 
     def test_a_failed_diff_after_the_answer_stops_the_ticket_as_test_guard(self):
         # #368: the guard can't read the fix, so it can't tell which lines to protect
