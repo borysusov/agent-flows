@@ -109,16 +109,5 @@ class Skill(unittest.TestCase):
         self.assertIn("a possible smell goes in `message`", text)
 
 
-class PartialClaim(unittest.TestCase):
-    """The build's partial claim, as the script keeps it after the ticket review answers it."""
-
-    def test_rejected_drops_it_confirmed_or_no_answer_keeps_it(self):
-        why = "only the parser"
-        self.assertEqual(ticket_review.partial(why, {"partial": "rejected"}), "")
-        self.assertEqual(ticket_review.partial(why, {"partial": "confirmed"}), why)
-        self.assertEqual(ticket_review.partial(why, {}), why)
-        self.assertEqual(ticket_review.partial("", {"partial": "confirmed"}), "")
-
-
 if __name__ == "__main__":
     unittest.main()

@@ -24,7 +24,7 @@ from .tickets import BY_YOU
 from .view import TAGS
 from .worktrees import copy_env_files, head, open_worktree
 
-__all__ = ["Built", "TicketFlow", "kept_findings", "resolve_follow_ups", "run_setup"]
+__all__ = ["Built", "TicketFlow", "kept_claim", "kept_findings", "resolve_follow_ups", "run_setup"]
 
 # what a ticket's build leaves: its agent's `answer`, why the ticket is only partly done or ""
 # (`partial`), the test writer's lines as they stand (`tests`) and the commit its last run
@@ -58,6 +58,13 @@ def kept_findings(say, wt, findings, lead):
     for pointer, f in dropped:
         say.log(f"{lead} finding dropped, {pointer} is no line here: {f}", kind=StopKind.CLAIM)
     return kept
+
+
+def kept_claim(claim, answer):
+    """Why the ticket is only partly done, as the script keeps it: the build's `claim`, unless
+    the ticket review's `answer` rejects it (#320). A review that doesn't say keeps the claim,
+    so the issue stays open."""
+    return "" if answer.get("partial") == "rejected" else claim
 
 
 def resolve_follow_ups(tickets, folder, n):
@@ -264,7 +271,7 @@ class TicketFlow:
 
     def kept_partial(self, n, partial, answer):
         """The build's `partial` claim as the ticket review's `answer` leaves it (#320)."""
-        kept = steps.ticket_review.partial(partial, answer)
+        kept = kept_claim(partial, answer)
         if partial and not kept:
             self.tickets.note(n, partial="")
             self.say.log(
