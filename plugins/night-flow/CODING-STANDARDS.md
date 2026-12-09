@@ -10,6 +10,20 @@ How night-flow's code is shaped, so a person can read it like a story. The words
 4. **No mixins.** An object holds its parts as plain objects it was given or built, so a reader can see where each field comes from.
 5. **Each module's fields are set in its constructor.** No field appears later, and no code asks `hasattr` or `getattr` whether a field exists yet.
 
+## Layout (a test checks this)
+
+`bin/nightflow/` is in layers. Each layer imports only the basics and the layers below it, never one beside it or above it; `tests/night-flow/test_layers.py` names any import that does.
+
+1. **Basics**, at the top of the package: `core`, `text`, `kinds`, `stops`, `process`, `settings`.
+2. **`folder/`** (the night folder and its files), **`git/`** (the repo through git: worktrees, test files, protected lines), **`github/`** (every `gh` call, issue text, the repo's CI facts, preflight).
+3. **`agent/`**: one agent run, from its command to its answer, and the step cards in `agent/steps/`.
+4. **`report/`**: what the owner sees: the board and view, the report, its page and gaps.
+5. **`flows/`**: a ticket's way to merged, and the night review's.
+6. **`night/`**: the night itself: its open, queue, stops and cleanup, and the nights on disk.
+7. **`cli`**, at the top of the package, runs it all.
+
+A new module goes in the lowest layer whose modules it needs. `nightflow/__init__.py` gathers every module and its names as `nf.<name>` for the tests.
+
 ## Mechanical rules (ruff checks these)
 
 `ruff.toml` holds these rules and their caps:
