@@ -14,8 +14,9 @@ from ..folder.night_log import WAITING_FOR_CI, doing_line
 from ..folder.tickets import BY_YOU
 from ..text import pr_number, step_name, usd
 
-# what a ticket is doing on the board, or waits for, and since when (a clock() time)
-Doing = collections.namedtuple("Doing", "text since")
+# what a ticket is doing on the board, or waits for, and since when (a clock() time); for a
+# running agent, the last command it started (#425)
+Doing = collections.namedtuple("Doing", "text since command", defaults=(None,))
 
 
 def on_tty(out):
@@ -30,7 +31,7 @@ def view_lines(agents, current, waits, now):
     the others. Times in seconds, from clock()."""
     doing = {**waits, **current}
     for a in sorted(agents, key=lambda a: a.start):
-        doing[a.ticket] = Doing(f"{step_name(a.ticket, a.kind)} agent running", a.start)
+        doing[a.ticket] = Doing(f"{step_name(a.ticket, a.kind)} running", a.start)
     keys = sorted(doing, key=lambda k: (0, k, "") if isinstance(k, int) else (1, 0, k))
     return [doing_line(k, doing[k].text, now - doing[k].since) for k in keys]
 
@@ -236,9 +237,8 @@ TAGS = {MODEL_SONNET: "sonnet", TESTS_OFF: "tests-off", SOLO: "solo"}
 
 
 SHORT_NAMES = (  # a Doing's text -> its short name in the view
-    (re.compile(r"^((ticket|night) )?review agent running$"), "review"),
-    (re.compile(r"^(\w+) agent running$"), r"\1"),
-    (re.compile(r"^(\w+) agent running \((.*)\)$"), r"\1 \2"),
+    (re.compile(r"^(.+ agent) running$"), r"\1"),
+    (re.compile(r"^(.+ agent) running \((.*)\)$"), r"\1 \2"),
     (re.compile(r"^rebasing onto "), "rebase"),
     (re.compile(rf"^{WAITING_FOR_CI} .*"), "waiting for CI"),
     (re.compile(r"^merging PR .*"), "merging"),
@@ -403,9 +403,10 @@ def board_head(b, now, st, width=100):
         rows.insert(1, st(b.settings, "dim"))
     spin = SPIN[int(now / VIEW_EVERY) % len(SPIN)]
     for key, doing in b.others:
-        rows.append(
-            f"{st(spin, 'cyan')} {st(key, 'bold')}  {doing.text}  "
-            f"{st(timer(now - doing.since), 'dim')}"
+        command = st(f"  $ {doing.command}", "dim") if doing.command else ""
+        rows.append(  # "night review agent", not "night  night review agent"
+            f"{st(spin, 'cyan')} {st(key, 'bold')}  {doing.text.removeprefix(f'{key} ')}  "
+            f"{st(timer(now - doing.since), 'dim')}{command}"
         )
     rows += [st(f"! {w}", "yellow") for w in b.warnings]
     for s in b.stops:
@@ -429,6 +430,25 @@ def note_rows(t, st, width, warn_only=False):
     ]
 
 
+def running_rows(t, now, st, history):
+    """A running ticket's steps: what it finished (with `history`), what it does now, and the
+    command its agent started last (#425), which board_rows() cuts to the terminal's width."""
+    rows = []
+    if history:
+        done = [d for d in t.done if not d[0].startswith("checking the ")][-DONE_SHOWN:]
+        for text, took in done:
+            rows.append(f"    {st('✓', 'green')} {short_name(text):<28} {st(timer(took), 'dim')}")
+    if t.doing:
+        spin = SPIN[int(now / VIEW_EVERY) % len(SPIN)]
+        rows.append(
+            f"    {st(spin, 'cyan')} {st(f'{short_name(t.doing.text):<28}', 'cyan')}"
+            f" {timer(now - t.doing.since)}"
+        )
+        if t.doing.command:
+            rows.append(st(f"      $ {t.doing.command}", "dim"))
+    return rows
+
+
 def ticket_rows(b, t, now, st, history=True, width=100):
     """One ticket's block: a line, and for a running one what it does and its latest notes, for a
     stopped one why in full and what happens next, for a queued one why it won't run."""
@@ -438,23 +458,9 @@ def ticket_rows(b, t, now, st, history=True, width=100):
     if t.state == "running":
         took = timer(now - t.started) if t.started is not None else ""
         meta = [x for x in (" · ".join(t.tags), pr, took, cost) if x]
-        rows = [
-            f"{st('▶', 'cyan', 'bold')} {num} {st(t.title, 'bold')}"
-            + (f"  {st(' · '.join(meta), 'dim')}" if meta else "")
-        ]
-        if history:
-            done = [d for d in t.done if not d[0].startswith("checking the ")][-DONE_SHOWN:]
-            for text, took in done:
-                rows.append(
-                    f"    {st('✓', 'green')} {short_name(text):<28} {st(timer(took), 'dim')}"
-                )
-        if t.doing:
-            spin = SPIN[int(now / VIEW_EVERY) % len(SPIN)]
-            rows.append(
-                f"    {st(spin, 'cyan')} {st(f'{short_name(t.doing.text):<28}', 'cyan')}"
-                f" {timer(now - t.doing.since)}"
-            )
-        return rows + note_rows(t, st, width)
+        head = f"{st('▶', 'cyan', 'bold')} {num} {st(t.title, 'bold')}"
+        head += f"  {st(' · '.join(meta), 'dim')}" if meta else ""
+        return [head, *running_rows(t, now, st, history), *note_rows(t, st, width)]
     if t.state == "waiting":
         wait = t.wait.text if t.wait else "waiting"
         since = f"  {st(timer(now - t.wait.since), 'dim')}" if t.wait else ""

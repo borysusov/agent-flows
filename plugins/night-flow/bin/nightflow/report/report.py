@@ -8,7 +8,7 @@ from ..folder.night_files import read_night
 from ..folder.tickets import BY_YOU
 from ..github.preflight import branch_line
 from ..settings import setup_text
-from ..text import cut, elapsed
+from ..text import cut, elapsed, step_name
 from .report_gaps import gap_lines, gaps
 
 
@@ -82,7 +82,7 @@ def ticket_sections(t, costs):
 
 def ticket_line(t, k, v, runs):
     """One ticket's line in the report: its title, PR, runs, time, setup and notes."""
-    runs_text = ", ".join(f"{kind} ${c:.2f}" for kind, c in runs)
+    runs_text = ", ".join(f"{step_name(k, kind)} ${c:.2f}" for kind, c in runs)
     if k in t.took:
         runs_text += f"; {elapsed(t.took[k])}"
     if v.get("tmp"):

@@ -306,10 +306,10 @@ def fake_board(others=(), stops=()):
             started=100.0,
             done=(
                 ("running setup", 41),
-                ("checking the tests agent's work", 2),
-                ("tests agent running", 220),
+                ("checking the test agent's work", 2),
+                ("test agent running", 220),
             ),
-            doing=S("build agent running", 655.0),
+            doing=S("code agent running", 655.0),
         ),
         T(11, "Login page", "merged", pr=PR + "31", took=840, cost=2.1),
         T(15, "Dark mode", "waiting", wait=S("waiting for a lane (lane:ui)", 300.0)),

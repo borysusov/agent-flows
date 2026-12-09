@@ -11,14 +11,26 @@ import time
 from .. import process
 from ..git.worktrees import setup_env, worktree_env
 from ..stops import Stopped
-from ..text import who
+from ..text import whose
 from .agent_output import Ran
 from .agent_processes import RUN_MARK, stop_agent, stop_marked
 
 # one running claude -p: `ticket` is its number, or "night" for the review and its fix;
 # `kind` its step's run name (tests, build, ticket-review, review-fix, ci-fix, rebase, night-review,
-# night-fix); `start` a clock() time
-Agent = collections.namedtuple("Agent", "ticket kind start process")
+# night-fix); `start` a clock() time; `now` the file its Bash hook keeps its command in (#425)
+Agent = collections.namedtuple("Agent", "ticket kind start process now", defaults=(None,))
+
+
+NOW = "NIGHT_FLOW_NOW"  # hooks/now.py writes each Bash command the agent starts to this file
+
+
+def running_command(agent):
+    """The last command `agent` (an Agent) started, on one line; None before its first."""
+    try:
+        text = agent.now.read_text() if agent.now else ""
+    except OSError:
+        return None
+    return " ".join(text.split()) or None
 
 
 # what every claude -p runs with (#417): no background commands, whose wait would end the turn
@@ -71,6 +83,8 @@ class ClaudeLaunch:
         # its output goes to files, not pipes: a server the run leaves behind would hold a
         # pipe open, and the wait for the run's end would never end
         out, err = tmp / f".{kind}-{stamp}.out", tmp / f".{kind}-{stamp}.err"
+        now = tmp / f".{kind}-{stamp}.now"
+        env[NOW] = str(now)
         with self.of.lock, open(out, "w+") as fo, open(err, "w+") as fe:
             if self.of.stopping():  # with the check, so Ctrl+C sees every agent that starts
                 raise Stopped
@@ -79,7 +93,7 @@ class ClaudeLaunch:
             p = subprocess.Popen(  # noqa: S603
                 cmd.argv, cwd=wt, stdout=fo, stderr=fe, text=True, start_new_session=True, env=env
             )
-            self.agents[p.pid] = Agent(n, kind, process.clock(), p)
+            self.agents[p.pid] = Agent(n, kind, process.clock(), p, now)
         # Ctrl+C here (the review runs on the main thread) leaves it in self.agents, so
         # stopped_by_you stops it
         p.wait()
@@ -87,13 +101,14 @@ class ClaudeLaunch:
         stdout, stderr = (f.read_text(errors="replace") for f in (out, err))
         for f in (out, err):
             f.unlink()
+        now.unlink(missing_ok=True)
         with self.of.lock:
             self.agents.pop(p.pid, None)
         # what the run left running: anything with its mark, then its process group (#109)
         left = stop_marked(mark)
         stop_agent(p)
         if left:
-            self.say.note(f"{who(n)} {kind} run left {left} process(es) running: stopped them")
+            self.say.note(f"{whose(n, kind)} run left {left} process(es) running: stopped them")
         if self.of.stopping():
             raise Stopped
         return Ran(stdout, stderr, p.returncode, wall_ms)

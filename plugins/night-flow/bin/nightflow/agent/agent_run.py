@@ -14,7 +14,7 @@ from ..github.preflight import claude_signed_in
 from ..kinds import StopKind
 from ..process import too_late
 from ..stops import NightStop, Reason, Stopped, TicketStop
-from ..text import cut, step_name, who
+from ..text import cut, step_name, who, whose
 from .agent_command import AgentCommand, agent_cmd
 from .agent_launch import ClaudeLaunch, agent_env, run_mark
 from .agent_output import forced, hit_budget, hit_usage_limit, run_text, usage_reset, with_wall_time
@@ -69,7 +69,7 @@ class AgentRuns:
           more; a second one is the answer."""
         n, wt = ticket.number, ticket.worktree
         cmd = AgentCommand(agent_cmd(cfg or self.of.cfg, prompt, kind, wt, schema), n, kind)
-        label = f"{who(n)} {kind}"
+        label = whose(n, kind)
         waits, failed, rerun = 0, False, False
         while waits < USAGE_WAITS:
             read = self.read(n, kind, self.run(cmd, wt, trying))
@@ -102,10 +102,10 @@ class AgentRuns:
         n, kind = cmd.ticket, cmd.kind
         self.say.events.run_started(n, kind)  # the report times each run from the log (#110)
         # the view's history keeps its time; a fix or rebase run says which try, for what
-        self.view.doing(f"{step_name(n, kind)} agent running" + (f" ({trying})" if trying else ""))
+        self.view.doing(f"{step_name(n, kind)} running" + (f" ({trying})" if trying else ""))
         stamp = datetime.datetime.now().strftime("%H%M%S")
         r = self.launch(cmd, wt)
-        self.view.doing(f"checking the {step_name(n, kind)} agent's work")
+        self.view.doing(f"checking the {step_name(n, kind)}'s work")
         self.folder.run_file(n, kind, stamp).write_text(
             with_wall_time(r.stdout or r.stderr, r.wall_ms)
         )
@@ -130,7 +130,7 @@ class AgentRuns:
             raise TicketStop(
                 Reason(
                     StopKind.BUDGET,
-                    f"{kind} agent run hit maxBudgetUsd (${self.of.cfg['maxBudgetUsd']})",
+                    f"{step_name(n, kind)} run hit maxBudgetUsd (${self.of.cfg['maxBudgetUsd']})",
                 )
             )
         failed = f"claude -p failed: {run_text(data).strip()[-500:]}"
@@ -141,14 +141,16 @@ class AgentRuns:
         too, stop the ticket; signed out, the night."""
         if not before:
             self.say.log(
-                f"#{n} {kind} run failed, running it again in {AGENT_RETRY}s: {cut(error, 200)}",
+                f"{whose(n, kind)} run failed, running it again in {AGENT_RETRY}s: "
+                f"{cut(error, 200)}",
                 kind=StopKind.AGENT_ERROR,
             )
             process.pause(AGENT_RETRY)
             return
         if not claude_signed_in():
             raise NightStop(signed_out(error))
-        raise TicketStop(Reason(StopKind.AGENT_ERROR, f"{kind} agent run failed twice: {error}"))
+        failed = f"{step_name(n, kind)} run failed twice: {error}"
+        raise TicketStop(Reason(StopKind.AGENT_ERROR, failed))
 
     def wait_for_usage(self, label, at):
         """A run hit the subscription's usage limit: wait for the reset (no new ticket starts

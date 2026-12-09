@@ -381,7 +381,7 @@ class Terminal(unittest.TestCase):
         ]
         self.assertEqual(
             nf.view_lines(agents, {}, {}, 640.0),
-            ["#3 build agent running (9 min)", "night review agent running (4 min)"],
+            ["#3 code agent running (9 min)", "night review agent running (4 min)"],
         )
 
     def test_a_heartbeat_while_an_agent_runs(self):
@@ -392,7 +392,7 @@ class Terminal(unittest.TestCase):
             mock.patch.object(nf.board, "HEARTBEAT", 0.1),
         ):
             nf.Night(n).run()
-        beats = [x for x in n.lines if x.startswith("#1 build agent running (0 s)")]
+        beats = [x for x in n.lines if x.startswith("#1 code agent running (0 s)")]
         self.assertGreaterEqual(len(beats), 2)
         self.assertEqual(n.agent_runs.launch.agents, {})
 
@@ -483,8 +483,8 @@ class BudgetCap(unittest.TestCase):
         with mock.patch.object(nf.agent_run, "agent_cmd", agent_printing(BUDGET)):
             n.flow.run()
         self.assertEqual(n.tickets.data["1"]["status"], "stopped")
-        self.assertEqual(n.tickets.data["1"]["reason"], "build agent run hit maxBudgetUsd ($5)")
-        self.assertIn("TICKET STOPPED: #1 build agent run hit maxBudgetUsd ($5)", n.lines)
+        self.assertEqual(n.tickets.data["1"]["reason"], "code agent run hit maxBudgetUsd ($5)")
+        self.assertIn("TICKET STOPPED: #1 code agent run hit maxBudgetUsd ($5)", n.lines)
         self.assertEqual(n.tickets.data["2"]["status"], "merged")
         self.assertEqual(n.stops.reasons, [])
         self.assertIn(("issue", "edit", "1", "--add-label", nf.STOP_LABEL), n.github.calls)
@@ -587,7 +587,7 @@ class UsageLimit(unittest.TestCase):
             out = n.agent_runs.ask(nf.Ticket(1, n.wt, None, None), "x", "build")
         self.assertEqual(out["status"], "done")
         self.assertIn(
-            "#1 build: usage limit, retrying at 05:00; no new ticket starts before", n.lines
+            "#1 code agent: usage limit, retrying at 05:00; no new ticket starts before", n.lines
         )
         self.assertGreaterEqual(self.clock[0], datetime.datetime(2026, 12, 7, 5, 0))
         self.assertEqual(n.agent_runs.paused_until, datetime.datetime(2026, 12, 7, 5, 0))

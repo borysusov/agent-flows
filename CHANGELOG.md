@@ -2,6 +2,11 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.11.4
+
+- The board, night.log and the report name each agent by what it does (#425). The implementer's step shows as "code agent", not "build", which read as compiling; the test writer's as "test agent", and the others as "ticket review agent", "review fix agent", "CI fix agent", "rebase agent", "night review agent" and "night fix agent". Run files and night.log's timing lines keep their run names (`build`, `tests`), so past nights still read.
+- A running agent's row on the board shows the last command it started (#425), cut to the terminal's width: `$ npx playwright test`. A new Bash hook, `hooks/now.py`, writes each command to a file night-flow names in the agent's environment (`NIGHT_FLOW_NOW`); the board reads it on each redraw. The hook never blocks a command and does nothing outside a night's agent run.
+
 ## 0.11.3
 
 - The ticket review gets the script's red flags: places where the change may have lowered the bar to pass (#420). Before the review, the script scans the ticket's diff for a changed lint, type-check, test or CI config; a new disable comment (`@ts-ignore`, `@ts-expect-error`, `eslint-disable`, `# noqa`, `# type: ignore`, `.skip(`, `.only(` and the like; one the diff only moves is none); and a deleted existing test file, or removed or changed lines of one. The review gets them numbered in `red-flags.md` and answers each in `redFlags`: a finding, or why it is right. A red flag its answer leaves without a reason stops the ticket, naming the flag.

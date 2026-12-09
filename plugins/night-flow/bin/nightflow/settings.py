@@ -343,6 +343,6 @@ def ticket_setup(cfg, labels):
 
 
 def setup_text(setup):
-    """A ticket_setup() for the report, e.g. "no test writer, build claude-sonnet-5-5"."""
-    tests = f"tests {setup['tests']}" if setup["tests"] else "no test writer"
-    return f"{tests}, build {setup['build']}"
+    """A ticket_setup() for the report, e.g. "no test agent, code agent claude-sonnet-5-5"."""
+    tests = f"test agent {setup['tests']}" if setup["tests"] else "no test agent"
+    return f"{tests}, code agent {setup['build']}"

@@ -34,13 +34,36 @@ class Clip(unittest.TestCase):
 
 
 class StepName(unittest.TestCase):
-    """A step's name on the board says it as the agent's messages do."""
+    """#425: each agent's step by what it is, as the board, night.log and the report name it."""
 
-    def test_the_ci_fix_keeps_ci_in_capitals(self):
-        self.assertEqual(nf.step_name(1, "ci-fix"), "CI fix")
-        self.assertEqual(nf.step_name("night", "ci-fix"), "CI fix")
-        self.assertEqual(nf.step_name(1, "review-fix"), "review fix")
-        self.assertEqual(nf.step_name(1, "review"), "ticket review")
+    def test_the_code_agent_is_never_build(self):
+        self.assertEqual(nf.step_name(1, "build"), "code agent")
+        self.assertEqual(nf.step_name("1", "build"), "code agent")  # a report's key
+
+    def test_every_step_reads_the_same_way(self):
+        names = {
+            k: nf.step_name(1, k)
+            for k in ("tests", "build", "ticket-review", "review-fix", "ci-fix", "rebase")
+        }
+        self.assertEqual(
+            names,
+            {
+                "tests": "test agent",
+                "build": "code agent",
+                "ticket-review": "ticket review agent",
+                "review-fix": "review fix agent",
+                "ci-fix": "CI fix agent",
+                "rebase": "rebase agent",
+            },
+        )
+        self.assertEqual(nf.step_name("night", "night-review"), "night review agent")
+        self.assertEqual(nf.step_name("night", "night-fix"), "night fix agent")
+
+    def test_a_run_from_an_older_version_keeps_reading(self):
+        self.assertEqual(nf.step_name(1, "review"), "ticket review agent")
+        self.assertEqual(nf.step_name("1", "review"), "ticket review agent")
+        self.assertEqual(nf.step_name("night", "review"), "night review agent")
+        self.assertEqual(nf.step_name(1, "fix"), "fix agent")
 
 
 if __name__ == "__main__":

@@ -2,7 +2,9 @@
 
 import contextlib
 import io
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from fakes import PR, fake_board, fix_night, nf, queue_night
@@ -22,8 +24,8 @@ class Board(unittest.TestCase):
                 "",
                 "▶ #14 Search  sonnet · tests-off · 10m 20s · $1.20",
                 "    ✓ setup                        41s",
-                "    ✓ tests                        3m 40s",
-                "    ⠋ build                        1m 05s",
+                "    ✓ test agent                   3m 40s",
+                "    ⠋ code agent                   1m 05s",
                 f"▶ #17 Export  {PR}41 · 12m 00s",
                 "    ⠋ merging                      30s",
                 "",
@@ -39,7 +41,7 @@ class Board(unittest.TestCase):
 
     def test_the_night_review_and_a_night_stop_show_under_the_header(self):
         b = fake_board(
-            others=(("night", nf.Doing("review agent running", 690.0)),),
+            others=(("night", nf.Doing("night review agent running", 690.0)),),
             stops=("new issue(s) created during the night: #20",),
         )
         rows = nf.board_rows(b, 720.0, nf.Style(), 100)
@@ -175,7 +177,7 @@ class Board(unittest.TestCase):
             with n.view.owner(3):
                 n.view.doing("running setup")
                 t[0] = 40.0
-                n.view.doing("tests agent running")
+                n.view.doing("test agent running")
                 n.view.spend(3, 1.5)
                 n.view.spend(3, "n/a")
                 t[0] = 100.0
@@ -188,9 +190,31 @@ class Board(unittest.TestCase):
         three = b.tickets[2]
         self.assertEqual(
             (three.doing, three.done, three.cost, three.started),
-            (nf.Doing("build agent running", 50.0), (("running setup", 40.0),), 1.5, 0.0),
+            (nf.Doing("code agent running", 50.0), (("running setup", 40.0),), 1.5, 0.0),
         )
         self.assertEqual((b.tickets[0].title, b.cost, b.took, b.total), ("One", 1.5, 100.0, 6))
+
+    def test_a_running_agent_shows_the_command_it_started(self):
+        # #425: "code agent 8m" alone hid an 8-minute browser check
+        now = Path(tempfile.mkdtemp()) / "now"
+        now.write_text("npx playwright test --project=chromium")
+        with mock.patch.object(nf.process, "clock", lambda: 100.0):
+            n = queue_night([3])
+            n.opener.snap = {"tickets": [3], "titles": {"3": "Search"}}
+            n.queue.running[3] = "default"
+            n.agent_runs.launch.agents = {
+                7: nf.Agent(3, "build", 50.0, None, now),
+                8: nf.Agent("night", "night-review", 90.0, None, now),
+            }
+            b = n.board.board()
+        self.assertEqual(
+            b.tickets[0].doing,
+            nf.Doing("code agent running", 50.0, "npx playwright test --project=chromium"),
+        )
+        rows = nf.board_rows(b, 100.0, nf.Style(), 60)
+        self.assertIn("    ⠋ code agent                   50s", rows)
+        self.assertIn("      $ npx playwright test --project=chromium", rows)
+        self.assertIn("⠋ night  review agent running  10s  $ npx playwright test -…", rows)
 
     def test_step_names_in_the_view(self):
         self.assertEqual(
@@ -198,8 +222,10 @@ class Board(unittest.TestCase):
                 nf.short_name(x)
                 for x in (
                     "ticket review agent running",
-                    "review agent running",
-                    "fix agent running",
+                    "night review agent running",
+                    "code agent running",
+                    "test agent running",
+                    "CI fix agent running (1/2: CI red (lint))",
                     "rebasing onto night/2026-12-06",
                     "waiting for CI on PR 9",
                     "pushing and opening its PR",
@@ -207,9 +233,11 @@ class Board(unittest.TestCase):
                 )
             ],
             [
-                "review",
-                "review",
-                "fix",
+                "ticket review agent",
+                "night review agent",
+                "code agent",
+                "test agent",
+                "CI fix agent 1/2: CI red (lint)",
                 "rebase",
                 "waiting for CI",
                 "push",
@@ -273,7 +301,7 @@ class EveryStateOnTheBoard(unittest.TestCase):
         self.assertIn("⊘ #16 Goals  won't run tonight: #12 stopped", self.board((t,)))
 
     def test_waits_fix_tries_and_notes_under_a_running_ticket(self):
-        step = nf.Doing("fix agent running (1/2: CI red (e2e))", 700.0)
+        step = nf.Doing("CI fix agent running (1/2: CI red (e2e))", 700.0)
         notes = (
             ("ticket review: 3 findings, one fix try; worst: sum.js:3 off by one", False),
             ("CI red (e2e), fix try 1/2", False),
@@ -281,7 +309,7 @@ class EveryStateOnTheBoard(unittest.TestCase):
         )
         t = nf.BoardTicket(14, "Search", "running", started=0.0, doing=step, notes=notes)
         rows = self.board((t,))
-        self.assertIn("    ⠋ fix 1/2: CI red (e2e)        20s", rows)
+        self.assertIn("    ⠋ CI fix agent 1/2: CI red (e2e) 20s", rows)
         self.assertEqual(
             rows[-2:],
             ["    · CI red (e2e), fix try 1/2", "    ! merge refused: Required approving review"],

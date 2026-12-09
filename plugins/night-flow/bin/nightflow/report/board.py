@@ -5,6 +5,7 @@ import re
 import shutil
 
 from .. import process
+from ..agent.agent_launch import running_command
 from ..core import HEARTBEAT, NIGHT, VIEW_EVERY
 from ..settings import settings_short
 from ..text import step_name
@@ -51,7 +52,8 @@ class Board:
         now = self.view.now()
         current = dict(now.current)
         for a in sorted(agents, key=lambda a: a.start):
-            current[a.ticket] = Doing(f"{step_name(a.ticket, a.kind)} agent running", a.start)
+            text = f"{step_name(a.ticket, a.kind)} running"
+            current[a.ticket] = Doing(text, a.start, running_command(a))
         now = now._replace(current=current)
         snap = p.opener.snap or {}
         tickets = tuple(

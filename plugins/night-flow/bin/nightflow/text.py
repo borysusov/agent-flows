@@ -42,13 +42,24 @@ def who(key):
     return f"#{key}" if isinstance(key, int) else key
 
 
+STEP_NAMES = {"tests": "test", "build": "code"}  # run names the owner would misread (#425)
+
+
 def step_name(ticket, kind):
-    """An agent's step for the terminal, from its run name `kind`: "ticket review" and
-    "night review" by their own names (a run from an older version says just "review"), and
-    "CI fix" as its agent's messages say it."""
+    """An agent's step as the board, night.log and the report name it, from its run name `kind`:
+    "code agent" (run "build", never "build": it reads as compiling, #425), "test agent",
+    "ticket review agent", "CI fix agent". A run from an older version says just "review"."""
     if kind == "review":
-        return "ticket review" if isinstance(ticket, int) else kind
-    return re.sub(r"^ci\b", "CI", kind.replace("-", " "))
+        kind = "night-review" if ticket == "night" else "ticket-review"
+    kind = STEP_NAMES.get(kind, kind)
+    return re.sub(r"^ci\b", "CI", kind.replace("-", " ")) + " agent"
+
+
+def whose(ticket, kind):
+    """A ticket's agent for a line: "#3 code agent", and "night review agent" (not "night night
+    review agent") for the night's."""
+    name = step_name(ticket, kind)
+    return name if name.startswith(f"{who(ticket)} ") else f"{who(ticket)} {name}"
 
 
 def usd(x):
