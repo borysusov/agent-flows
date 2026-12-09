@@ -1,18 +1,18 @@
 """The build step: write and commit one ticket's code, on the test writer's tests."""
 
 from ... import process
-from ...core import STATUS_SCHEMA
+from ...core import INT, STR, objects, with_fields
 from ...kinds import StopKind
 from ...stops import Reason
 from ..agent_step import Step, made_commits
 from ..brief import Brief
 
 # its answer: a status and a message, and maybe why the ticket is only partly done: its PR then
-# closes nothing and the issue stays open after the merge (#251)
-SCHEMA = {
-    **STATUS_SCHEMA,
-    "properties": {**STATUS_SCHEMA["properties"], "partial": {"type": "string"}},
-}
+# closes nothing and the issue stays open after the merge (#251); and its check record: each
+# check it ran, its exit code and the tail of its output, which the ticket review reads instead
+# of running them again (#424)
+SCHEMA = with_fields(checks=objects(command=STR, exit=INT, tail=STR))
+SCHEMA["properties"]["partial"] = {"type": "string"}
 
 STEP = Step(run="build", name="implementer", stops_as=StopKind.QUESTION, schema=SCHEMA)
 
@@ -35,6 +35,14 @@ def brief(ticket, no_test_writer=None):
     if not no_test_writer:
         return Brief("ticket")
     return Brief("ticket", handoffs={"no-test-writer": NO_TEST_WRITER[no_test_writer]})
+
+
+def check_record(answer):
+    """The check record in the build's `answer` (#424): its checks that name a command."""
+    checks = answer.get("checks")
+    if not isinstance(checks, list):
+        return []
+    return [c for c in checks if isinstance(c, dict) and str(c.get("command", "")).strip()]
 
 
 def verify(ticket, before, answer):

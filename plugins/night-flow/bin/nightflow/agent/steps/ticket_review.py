@@ -1,6 +1,7 @@
 """The ticket review step: find the problems in one ticket's change, before its push."""
 
 from ...core import REVIEW_SCHEMA
+from ...git.red_flags import red_flags, red_flags_md
 from ...kinds import StopKind
 from ..agent_step import Step, read_only, undo_rewrites
 from ..brief import Brief
@@ -17,11 +18,16 @@ STEP = Step(
 )
 
 
-def brief(ticket, diff, stale="", partial="", findings=None):
+# how much of a check's output the record keeps: its last lines say how it ended
+TAIL = 600
+
+
+def brief(ticket, diff, stale="", partial="", findings=None, checks=()):
     """The `ticket`'s review runs its skill on its `diff` and the ticket files the script wrote,
     with the doc lines that still name what the diff removed (`stale`), the build's claim that
-    the ticket is only `partial`ly done, if any; and on its second look, the `findings` (a
-    list) whose every one it checks again, and only those."""
+    the ticket is only `partial`ly done, if any, the diff's red flags (#420) and the `checks`
+    the implementer ran (#424); and on its second look, the `findings` (a list) whose every one
+    it checks again, and only those."""
     claim = f"The implementer says the ticket is only partly done: {partial}\n"
     return Brief(
         "ticket-review",
@@ -30,8 +36,33 @@ def brief(ticket, diff, stale="", partial="", findings=None):
             "stale-docs": stale or None,
             "partial": claim if partial else None,
             "review-findings": findings_md(f"#{ticket.number}", findings) if findings else None,
+            "red-flags": red_flags_md(red_flags(diff)),
+            "checks": checks_md(checks),
         },
     )
+
+
+def checks_md(checks):
+    """The handoff text of the implementer's check record (#424): each check's command, exit
+    code and output tail; None when it recorded none."""
+    if not checks:
+        return None
+    return "# Checks the implementer ran\n\n" + "".join(
+        f"## `{c.get('command', '?')}`: exit {c.get('exit', '?')}\n\n```\n"
+        f"{str(c.get('tail', '')).strip()[-TAIL:]}\n```\n\n"
+        for c in checks
+    )
+
+
+def unexplained(flags, answer):
+    """The red `flags` (#420) the review's `answer` gives no reason for in its redFlags: a flag
+    it skipped, or one whose why is blank."""
+    said = {
+        x.get("flag")
+        for x in answer.get("redFlags") or []
+        if isinstance(x, dict) and str(x.get("why", "")).strip()
+    }
+    return [flag for i, flag in enumerate(flags, 1) if i not in said]
 
 
 def verify(ticket, before, answer):

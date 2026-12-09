@@ -60,7 +60,14 @@ class TicketReviewVerify(unittest.TestCase):
         self.assertEqual(brief.skill, "ticket-review")
         self.assertEqual(
             brief.handoffs,
-            {"diff": "+x = 2\n", "stale-docs": None, "partial": None, "review-findings": None},
+            {
+                "diff": "+x = 2\n",
+                "stale-docs": None,
+                "partial": None,
+                "review-findings": None,
+                "red-flags": None,
+                "checks": None,
+            },
         )
 
     def test_its_first_look_reads_the_partial_claim_its_second_the_findings(self):
@@ -89,6 +96,27 @@ class TicketReviewVerify(unittest.TestCase):
         )
 
 
+class RedFlags(unittest.TestCase):
+    """#420: the review gets the script's red flags and must explain each one."""
+
+    def test_its_brief_hands_over_the_red_flags_numbered(self):
+        diff = "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n+// @ts-ignore"
+        brief = ticket_review.brief(None, diff)
+        self.assertIn("1. `a.ts`: adds `// @ts-ignore`\n", brief.handoffs["red-flags"])
+
+    def test_its_schema_offers_red_flags_with_why(self):
+        props = nf.REVIEW_SCHEMA["properties"]["redFlags"]["items"]
+        self.assertEqual(props["required"], ["flag", "why"])
+        self.assertNotIn("redFlags", nf.REVIEW_SCHEMA["required"])
+
+    def test_a_flag_the_answer_leaves_out_or_blank_is_unexplained(self):
+        flags = ["`a`: x", "`b`: y", "`c`: z"]
+        answer = {"redFlags": [{"flag": 1, "why": "the ticket asks"}, {"flag": 3, "why": " "}]}
+        self.assertEqual(ticket_review.unexplained(flags, answer), ["`b`: y", "`c`: z"])
+        self.assertEqual(ticket_review.unexplained([], {}), [])
+        self.assertEqual(ticket_review.unexplained(["`a`: x"], {}), ["`a`: x"])
+
+
 class Skill(unittest.TestCase):
     SKILL = PLUGIN / "skills" / "ticket-review" / "SKILL.md"
     SMELLS = (
@@ -105,6 +133,18 @@ class Skill(unittest.TestCase):
         "Middle Man",
         "Refused Bequest",
     )
+
+    def test_it_handles_each_red_flag(self):
+        text = self.SKILL.read_text()
+        self.assertIn(f"`{nf.handoff('red-flags')}`", text)
+        self.assertIn("`redFlags`", text)
+
+    def test_it_reads_the_check_record_and_leaves_heavy_checks_to_ci(self):
+        # #424: the implementer's checks are not run twice
+        text = self.SKILL.read_text()
+        self.assertIn(f"`{nf.handoff('checks')}`", text)
+        self.assertIn("Leave heavy checks (e2e, the full suite, a long script) to the CI run", text)
+        self.assertNotIn("Otherwise, run the fast checks", text)
 
     def test_it_leaves_an_empty_diff_to_the_script(self):
         # #322: the build's verify stops a change with no file (no-change) before the review

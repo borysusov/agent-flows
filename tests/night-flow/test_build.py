@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from fake_repo import NEW_TEST, OLD_TEST, commit, git, identity
-from fakes import nf, night_state
+from fakes import PLUGIN, nf, night_state
 
 build = nf.build
 
@@ -55,6 +55,20 @@ class BuildVerify(unittest.TestCase):
         # #422: a by-hand ticket ended with no tests for the helper it wrote
         for text in build.NO_TEST_WRITER.values():
             self.assertIn("a unit test for each new helper or piece of logic you write", text)
+
+
+class CheckRecordRule(unittest.TestCase):
+    def test_the_ticket_skill_asks_for_the_check_record(self):
+        # #424: the ticket review reads it instead of running the checks again
+        text = PLUGIN.joinpath("skills", "ticket", "SKILL.md").read_text()
+        self.assertIn("Give `checks` on every answer", text)
+        self.assertIn("`{command, exit, tail}`", text)
+
+    def test_the_record_keeps_only_checks_that_name_a_command(self):
+        answer = {"checks": [{"command": "make lint", "exit": 0, "tail": ""}, {"exit": 1}, "x"]}
+        self.assertEqual(build.check_record(answer), [answer["checks"][0]])
+        self.assertEqual(build.check_record({"checks": "none"}), [])
+        self.assertEqual(build.check_record({}), [])
 
 
 class BuildThroughRunStep(unittest.TestCase):

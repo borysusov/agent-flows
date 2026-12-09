@@ -61,9 +61,10 @@ from .folder.night_folder import *
 from .folder.night_log import *
 from .folder.tickets import *
 from .folder.timeline import *
-from .git import git_reads, protected_lines, stale_docs, which_tests, worktrees
+from .git import git_reads, protected_lines, red_flags, stale_docs, which_tests, worktrees
 from .git.git_reads import *
 from .git.protected_lines import *
+from .git.red_flags import *
 from .git.stale_docs import *
 from .git.which_tests import *
 from .git.worktrees import *

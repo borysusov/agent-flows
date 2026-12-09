@@ -923,6 +923,44 @@ class ResolvedFollowUps(unittest.TestCase):
         self.assertEqual(self.open_titles(n), ["Add a lint step"])
 
 
+class CheckRecord(unittest.TestCase):
+    """#424: the implementer's record of the checks it ran is kept with the ticket and handed
+    to the ticket review, which then needn't run them again."""
+
+    CHECKS = ({"command": "npm run lint", "exit": 0, "tail": "0 problems"},)
+
+    def run_ticket(self, checks):
+        def agent(num, wt, prompt, kind, **kw):
+            out = {"status": "done", "message": "ok"}
+            return {**out, "checks": checks} if kind == "build" else out
+
+        return build(claude=agent)
+
+    def test_the_record_is_kept_and_reaches_the_ticket_review(self):
+        n = self.run_ticket(list(self.CHECKS))
+        self.assertEqual(n.tickets.data["1"]["checks"], list(self.CHECKS))
+        seen = (n.folder.worktree(1) / nf.handoff("checks")).read_text()
+        self.assertIn("## `npm run lint`: exit 0", seen)
+        self.assertIn("0 problems", seen)
+
+    def test_a_long_output_keeps_only_its_tail(self):
+        n = self.run_ticket([{"command": "pytest", "exit": 1, "tail": "x" * 5000 + "END"}])
+        seen = (n.folder.worktree(1) / nf.handoff("checks")).read_text()
+        self.assertIn("END", seen)
+        self.assertLess(len(seen), 1000)
+
+    def test_no_record_no_handoff(self):
+        n = self.run_ticket([])
+        self.assertFalse((n.folder.worktree(1) / nf.handoff("checks")).exists())
+
+    def test_the_build_s_schema_asks_for_the_record(self):
+        schema = nf.build.SCHEMA
+        self.assertIn("checks", schema["required"])
+        item = schema["properties"]["checks"]["items"]
+        self.assertEqual(item["required"], ["command", "exit", "tail"])
+        self.assertEqual(item["properties"]["exit"], {"type": "integer"})
+
+
 class PartialTicket(unittest.TestCase):
     """#251: the build agent marks a ticket partial; its PR closes nothing, its issue stays
     open after the merge, and the report says why."""

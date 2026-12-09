@@ -1,0 +1,107 @@
+"""The red flags in a ticket's diff (#420): what the script lists for the ticket review, from
+small fixture diffs, one kind at a time."""
+
+import unittest
+
+from fakes import nf
+
+red_flags = nf.red_flags
+
+
+def changed(path, *lines, new=False, deleted=False):
+    """A one-file diff of `path` with these `lines` ("+..." added, "-..." removed)."""
+    mode = "new file mode 100644\n" if new else "deleted file mode 100644\n" if deleted else ""
+    return (
+        f"diff --git a/{path} b/{path}\n{mode}--- a/{path}\n+++ b/{path}\n@@ -1 +1 @@\n"
+        + "".join(f"{line}\n" for line in lines)
+    )
+
+
+class Configs(unittest.TestCase):
+    def test_a_changed_lint_config_is_a_red_flag(self):
+        diff = changed(".eslintrc.json", '-  "ban-ts-comment": "error"', '+  "x": "off"')
+        self.assertEqual(
+            red_flags(diff), ["`.eslintrc.json`: changes a lint, type-check, test or CI config"]
+        )
+
+    def test_each_kind_of_check_config_is_one(self):
+        for path in (
+            "eslint.config.mjs",
+            "web/tsconfig.json",
+            "tsconfig.base.json",
+            "ruff.toml",
+            "mypy.ini",
+            "setup.cfg",
+            ".flake8",
+            "pytest.ini",
+            "jest.config.js",
+            "vitest.config.ts",
+            "playwright.config.ts",
+            ".github/workflows/ci.yml",
+            ".pre-commit-config.yaml",
+            "biome.json",
+        ):
+            with self.subTest(path):
+                self.assertEqual(len(red_flags(changed(path, "+x"))), 1)
+
+    def test_code_and_docs_are_not(self):
+        self.assertEqual(
+            red_flags(changed("src/app.ts", "+x = 1") + changed("README.md", "+a")), []
+        )
+
+
+class DisableComments(unittest.TestCase):
+    def test_each_new_disable_comment_is_a_red_flag_naming_its_line(self):
+        for line in (
+            "// @ts-ignore",
+            "// @ts-expect-error",
+            "// @ts-nocheck",
+            "/* eslint-disable no-console */",
+            "x = 1  # noqa: E501",
+            "y = f()  # type: ignore",
+            "it.skip('works', () => {})",
+            "test.only('works', () => {})",
+            "describe.skip('suite', () => {})",
+            "@pytest.mark.skip",
+            "@unittest.skip('later')",
+        ):
+            with self.subTest(line):
+                flags = red_flags(changed("src/a.ts", "+" + line))
+                self.assertEqual(flags, [f"`src/a.ts`: adds `{line}`"])
+
+    def test_a_disable_comment_the_diff_only_moves_is_not(self):
+        diff = changed("src/a.ts", "-  // @ts-ignore", "+// @ts-ignore")
+        self.assertEqual(red_flags(diff), [])
+
+    def test_a_removed_disable_comment_is_not(self):
+        self.assertEqual(red_flags(changed("src/a.ts", "-// @ts-ignore")), [])
+
+
+class WeakenedTests(unittest.TestCase):
+    def test_a_deleted_existing_test_file_is_a_red_flag(self):
+        diff = changed("tests/test_app.py", "-def test_x(): pass", deleted=True)
+        self.assertEqual(red_flags(diff), ["`tests/test_app.py`: deletes an existing test file"])
+
+    def test_removed_or_changed_lines_of_an_existing_test_are_one(self):
+        diff = changed("src/app.test.ts", "-  expect(x).toBe(2)", "+  expect(x).toBeTruthy()")
+        self.assertEqual(
+            red_flags(diff), ["`src/app.test.ts`: removes or changes 1 line of an existing test"]
+        )
+
+    def test_lines_only_added_to_an_existing_test_are_not(self):
+        self.assertEqual(red_flags(changed("src/app.test.ts", "+  expect(y).toBe(3)")), [])
+
+    def test_a_new_test_file_is_not(self):
+        self.assertEqual(
+            red_flags(changed("tests/test_new.py", "+def test_y(): pass", new=True)), []
+        )
+
+
+class Handoff(unittest.TestCase):
+    def test_the_review_gets_them_numbered_with_what_to_do(self):
+        text = nf.red_flags_md(["`a`: x", "`b`: y"])
+        self.assertIn("1. `a`: x\n2. `b`: y\n", text)
+        self.assertIn("redFlags", text)
+
+    def test_no_flags_no_handoff(self):
+        self.assertIsNone(nf.red_flags_md([]))

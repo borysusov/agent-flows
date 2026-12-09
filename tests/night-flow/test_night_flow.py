@@ -492,6 +492,47 @@ class StaleDocs(unittest.TestCase):
         self.assertIn("each line in it is a spec finding", text)
 
 
+class RedFlagsReachTheReview(unittest.TestCase):
+    """#420: a ticket whose change adds a disable comment; the ticket review gets it as a red
+    flag, and one its answer leaves unexplained stops the ticket."""
+
+    def setUp(self):
+        _, _, self.wt = cloned(self, {"app.py": "x = 1\n"}, name="wt", chdir=False)
+        git("fetch", "-q", "origin", cwd=self.wt)
+        git("switch", "-qc", "ticket/1-x", cwd=self.wt)
+        (self.wt / ".night-flow").mkdir()
+        commit(self.wt, {"app.py": "x = 1\ny = f()  # type: ignore\n"}, "build (#1)")
+
+    def review(self, answer):
+        """The ticket review answers `answer` (besides done and no findings); return the
+        red-flags handoff it saw."""
+        n = fix_night()
+        seen = []
+
+        def agent(asked):
+            seen.append((asked.worktree / nf.handoff("red-flags")).read_text())
+            return {"status": "done", "message": "ok", "findings": [], **answer}
+
+        fake_agents(n, agent)
+        n.flow.ticket_flow.reviewed(nf.Ticket(1, self.wt, "ticket/1-x", None), n.of.cfg)
+        return seen[0]
+
+    def test_a_red_flag_the_review_explains_lets_the_ticket_go_on(self):
+        seen = self.review({"redFlags": [{"flag": 1, "why": "f has no stubs; the ticket says so"}]})
+        self.assertIn("1. `app.py`: adds `y = f()  # type: ignore`", seen)
+
+    def test_a_red_flag_left_unexplained_stops_the_ticket_with_it(self):
+        with self.assertRaises(nf.TicketStop) as stop:
+            self.review({})
+        reason = stop.exception.args[0]
+        self.assertEqual(reason.kind, "review")
+        self.assertEqual(
+            str(reason),
+            "the ticket review left red flags unexplained: "
+            "`app.py`: adds `y = f()  # type: ignore`",
+        )
+
+
 class Launcher(unittest.TestCase):
     """`night-flow setup` against a fake plugin cache and a fake home, never the real ones."""
 

@@ -149,6 +149,10 @@ def objects(**fields):
 
 STR, INT = {"type": "string"}, {"type": "integer"}
 
+# the ticket review's word on each red flag the script handed it, by its number: why it is right,
+# or that it is a finding (#420)
+REVIEW_SCHEMA["properties"]["redFlags"] = objects(flag=INT, why=STR)
+
 
 # the fix agent's answer: the findings it fixed (with the file and the test that shows it), the
 # ones it left and why, the checks it ran, and what could go wrong; the script renders the PR
@@ -226,6 +230,8 @@ HANDOFF = {
     "setup-failed": "setup-failed.md",  # tells /night-flow:review to review by reading
     "diff": "diff.patch",  # the ticket's own change, for /night-flow:ticket-review
     "stale-docs": "stale-docs.md",  # doc lines naming what the diff removed, for the review
+    "red-flags": "red-flags.md",  # where the diff may lower the bar (#420), for the review
+    "checks": "checks.md",  # the checks the implementer ran (#424), for the review
     # review_fix.brief writes them; the second ticket-review brief too
     "review-findings": "review-findings.md",
     "protected-tests": "protected-tests.md",  # the test writer's lines, for the later agents
