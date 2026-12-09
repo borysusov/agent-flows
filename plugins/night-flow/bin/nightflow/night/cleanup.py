@@ -27,8 +27,9 @@ class Cleanup:
     """The chores that leave the repo tidy around a night: tickets an earlier start left in
     flight or this night stopped undone, worktrees and labels cleared, a person's commits noted."""
 
-    def __init__(self, say, github, folder, tickets, of):
+    def __init__(self, say, github, folder, tickets, of, ticket_branch):
         self.say, self.github, self.folder, self.tickets = say, github, folder, tickets
+        self.ticket_branch = ticket_branch  # a TicketBranch: removes a branch and worktree
         self.base, self.date = of.base, of.date  # of a NightOf
 
     def retry_cut_off(self):
@@ -37,7 +38,7 @@ class Cleanup:
         result dropped so the report counts them once. One whose PR merged meanwhile is merged."""
         for k, r in self.tickets.cut_off():
             n = int(k)
-            if self.undo(k, r) == "MERGED":
+            if self.undo(k, r):
                 # a comment that may have gone through is not sent twice; a partial ticket's
                 # issue stays open (#251)
                 comment = signed(merged_comment(self.base, r["pr"], r.get("partial")))
@@ -60,24 +61,21 @@ class Cleanup:
             self.say.warn(f"#{n} was cut off: running it again from the start")
 
     def undo(self, k, r):
-        """Undo a ticket's run so a night can start it afresh: its PR closed, its branch and
-        worktree removed, unassigned. Return "MERGED" if its PR merged, with only its branch on
-        GitHub gone, so a partial or reopened ticket can run again (#385)."""
-        pr, branch = r.get("pr"), r.get("branch")
+        """Undo a ticket's run so a night can start it afresh: its open PR closed, its branches
+        (on GitHub and local) and worktree removed, unassigned. Return whether its PR had
+        merged: then it stays assigned, and its branches and worktree still go, so a partial or
+        reopened ticket can run again (#385)."""
+        pr = r.get("pr")
         state = self.github.json("pr", "view", pr, "--json", "state")["state"] if pr else None
         if state == "OPEN":
             # no --delete-branch: gh would delete the local branch too, which fails while the
             # ticket's worktree still has it checked out (#179); the branch goes below
             self.github.try_gh("pr", "close", pr)
-        if branch:
-            process.try_run("git", "push", "origin", "--delete", branch)
+        self.ticket_branch.remove(r.get("branch"), self.folder.worktree(k))
         if state == "MERGED":
-            return state
-        worktrees.close_worktree(self.folder.worktree(k), self.folder.worktrees)
-        if branch:
-            process.try_run("git", "branch", "-D", branch)
+            return True
         self.github.try_gh("issue", "edit", k, "--remove-assignee", "@me")
-        return state
+        return False
 
     def own_commits(self):
         """(author time, full subject) of each commit in the night's merged PRs (every merged ticket,
@@ -135,8 +133,8 @@ class Cleanup:
         for k, r in self.tickets.stopped_items():
             if r.get("reason") == BY_YOU or r.get("cleaned"):
                 continue
-            if self.undo(k, r) == "MERGED":
-                self.say.log(f"#{k} stopped, but its PR merged: only its branch on GitHub goes")
+            if self.undo(k, r):
+                self.say.log(f"#{k} stopped, but its PR merged: only its branches and worktree go")
                 continue
             self.tickets.note(int(k), cleaned=True)
             self.say.log(

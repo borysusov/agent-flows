@@ -83,9 +83,17 @@ class TicketBranch:
         """`ticket`'s PR merged: its branch on GitHub, its worktree and its local branch go.
         A branch on GitHub would keep a partial or reopened ticket from running again (#385);
         one already gone (a repo that deletes head branches itself) is no matter."""
-        process.try_run("git", "push", "origin", "--delete", ticket.branch)
-        worktrees.close_worktree(ticket.worktree, self.folder.worktrees)
-        process.try_run("git", "branch", "-D", ticket.branch)
+        self.remove(ticket.branch, ticket.worktree)
+
+    def remove(self, branch, worktree):
+        """`branch` on GitHub, then `worktree`, then the local `branch` go: in that order, as
+        git won't delete a branch a worktree has checked out (#179). One already gone is no
+        matter; no `branch` (a ticket stopped before it had one) leaves only the worktree."""
+        if branch:
+            process.try_run("git", "push", "origin", "--delete", branch)
+        worktrees.close_worktree(worktree, self.folder.worktrees)
+        if branch:
+            process.try_run("git", "branch", "-D", branch)
 
     def failed_logs(self, failed):
         """(check name, the end of its failed log) for each of the `failed` checks, in order
