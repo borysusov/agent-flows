@@ -17,7 +17,7 @@ from fakes import (
     bare,
     fix_night,
     gaps_of,
-    issue,
+    issue_json,
     logged,
     nf,
     night_state,
@@ -90,7 +90,7 @@ def build(
         mock.patch.object(nf.process, "try_run", mock.Mock()),
         mock.patch.object(nf.flow, "added_lines", lambda wt, since: dict(PROTECTED)),
     ):
-        ticket_on(n, {"number": 1, "title": "Sum", "labels": list(labels)})
+        ticket_on(n, nf.Candidate(1, "Sum", labels=tuple(labels)))
     n.steps_run = n.agent_runs.step.call_args_list
     return n
 
@@ -619,7 +619,7 @@ class TestWriterExtends(unittest.TestCase):
         n.files.write_ticket = write_ticket
         fake_agents(n, answering(claude))
         n.flow.to_merged = mock.Mock(return_value=("https://pr/1", None))
-        ticket_on(n, {"number": 1, "title": "Size cap", "labels": []})
+        ticket_on(n, nf.Candidate(1, "Size cap"))
         return n
 
     def extend(self, num, wt, prompt, kind, **kw):
@@ -673,7 +673,7 @@ class TestWriterExtends(unittest.TestCase):
 
         with mock.patch.object(nf.process, "run", run):
             n = self.night(writes_tests)
-            ticket_on(n, {"number": 2, "title": "Two", "labels": []})
+            ticket_on(n, nf.Candidate(2, "Two"))
         one = n.tickets.data["1"]
         self.assertEqual((one["status"], one["kind"]), ("stopped", "test-guard"))
         self.assertIn("test/t1.test.js", one["reason"])
@@ -1856,8 +1856,7 @@ class MergedBranchGoes(unittest.TestCase):
     def test_a_merged_tickets_branch_goes_and_the_ticket_is_ready_again(self):
         self.merged(5, "ticket/5-x")
         self.assertNotIn("ticket/5-x", self.on_github())
-        found = dict(issue(5), labels=[{"name": "night-flow:tonight"}], blockedBy=None)
-        self.n.github.answers["issue view 5"] = found
+        self.n.github.answers["issue view 5"] = issue_json(5)
         (c,) = self.n.queue.candidates([5])
         self.assertIsNone(nf.not_ready(c, {}, "night-flow:tonight"))
 

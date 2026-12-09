@@ -118,15 +118,29 @@ def issue(
         + (["spec"] if spec else [])
         + (["night-flow:solo"] if solo else [])
     )
+    return nf.Candidate(
+        number=n,
+        title=f"t{n}",
+        state=state,
+        labels=tuple(labels),
+        assignees=tuple(assignees),
+        blockers=tuple(b for b, s in blocked_by if s != "CLOSED"),
+        has_branch=has_branch,
+        sub_issues=sub_issues,
+    )
+
+
+def issue_json(n, assignees=(), **kw):
+    """Ticket `n` as `gh issue view --json READY_FIELDS` gives it: issue(n, **kw)'s fields."""
+    c = issue(n, **kw)
     return {
-        "number": n,
-        "title": f"t{n}",
-        "state": state,
-        "labels": labels,
-        "subIssuesSummary": {"total": sub_issues},
+        "number": c.number,
+        "title": c.title,
+        "state": c.state,
+        "labels": [{"name": x} for x in c.labels],
         "assignees": [{"login": a} for a in assignees],
-        "has_branch": has_branch,
-        "blockedBy": [{"number": b, "state": s} for b, s in blocked_by],
+        "blockedBy": {"nodes": [{"number": b, "state": "OPEN"} for b in c.blockers]},
+        "subIssuesSummary": {"total": c.sub_issues},
     }
 
 
@@ -150,9 +164,9 @@ def queue_night(tickets, cfg=None, sources=None, **kw):
         return [issue(t) for t in ts if str(t) not in results and t not in n.queue.running]
 
     def build_ticket(i):
-        n.started[i["number"]] = time.time()
+        n.started[i.number] = time.time()
         time.sleep(0.2)
-        results[str(i["number"])] = {"status": "merged"}
+        results[str(i.number)] = {"status": "merged"}
 
     n.queue.candidates, n.flow.ticket = candidates, build_ticket
     n.flow.night_review = lambda: n.reviewed.append(time.time())
@@ -206,8 +220,8 @@ def agent_night(tickets=(1,), **kw):
     n.wt = Path(tempfile.mkdtemp())
 
     def build_ticket(i):
-        n.agent_runs.ask(nf.Ticket(i["number"], n.wt, None, None), "x", "build")
-        merged_now(n, i["number"])
+        n.agent_runs.ask(nf.Ticket(i.number, n.wt, None, None), "x", "build")
+        merged_now(n, i.number)
 
     n.flow.ticket = build_ticket
     return n
@@ -218,7 +232,7 @@ def ticket_on(n, issue):
     try:
         n.flow.ticket(issue)
     except Exception as e:
-        n.queue.stop(issue["number"], e)
+        n.queue.stop(issue.number, e)
 
 
 def night_stops(state, github=None):
@@ -313,7 +327,7 @@ def most_at_once(cap):
         with n.tickets.lock:
             seen.append(len(n.queue.running))
         time.sleep(0.1)
-        results[str(i["number"])] = {"status": "merged"}
+        results[str(i.number)] = {"status": "merged"}
 
     n.flow.ticket = build_ticket
     with (

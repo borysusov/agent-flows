@@ -195,7 +195,7 @@ print(json.dumps({"structured_output": {"status": "done", "message": "ok"}}))
         wt = Path(tempfile.mkdtemp())
 
         def build_ticket(i):
-            self.launch(i["number"], self.AGENT, wt)
+            self.launch(i.number, self.AGENT, wt)
             raise nf.TicketStop("gate `lint` failed")
 
         stops = mock.Mock()

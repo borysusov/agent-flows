@@ -19,7 +19,8 @@ class LogLines(unittest.TestCase):
 
     def test_each_writer_writes_the_line_past_nights_have(self):
         def write(log):
-            log.started(3, "Add a button", "default, solo")
+            log.started(3, "Add a button", "solo")
+            log.started(5, "Fix a typo", "")  # no lane label, not solo: no tag
             log.run_started(3, "build")
             log.run_cost(3, "build", 1.234)
             log.merged(3)
@@ -33,7 +34,8 @@ class LogLines(unittest.TestCase):
         self.assertEqual(
             written(write),
             [
-                "start #3 Add a button [default, solo]",
+                "start #3 Add a button [solo]",
+                "start #5 Fix a typo",
                 "#3 build run started",
                 "#3 build run: $1.23",
                 "#3 merged",
@@ -58,7 +60,7 @@ class ReadBack(unittest.TestCase):
             at("22:05:01").run_cost(1, "build", 0.5)
             at("22:05:02").note(nf.doing_line(1, f"{nf.WAITING_FOR_CI} 7", 0))
             at("22:09:00").merged(1)
-            at("22:10:00").started(2, "b", "default")
+            at("22:10:00").started(2, "b", "")
             at("22:12:00").stopped(2, nf.Reason(nf.StopKind.CI, "CI still red\nafter 2 tries"))
             at("22:13:00").night_stopped(nf.Reason(nf.StopKind.USAGE, "usage limit"))
 
@@ -71,7 +73,7 @@ class ReadBack(unittest.TestCase):
             [
                 nf.StartLine("1", "lane:ui, solo"),
                 nf.MergedLine("1"),
-                nf.StartLine("2", "default"),
+                nf.StartLine("2", None),
                 nf.StopLine("2", "CI still red\nafter 2 tries"),
                 nf.NightStopLine("usage limit"),
             ],
@@ -81,7 +83,7 @@ class ReadBack(unittest.TestCase):
     def test_the_report_reads_spans_labels_stops_and_the_timeline(self):
         log = self.night()
         self.assertEqual(nf.spans(log), {"1": 540, "2": 120})
-        self.assertEqual(nf.labels_of(log), {"1": "lane:ui, solo", "2": "default"})
+        self.assertEqual(nf.labels_of(log), {"1": "lane:ui, solo"})
         self.assertEqual(nf.stop_line(log, ticket="2").time, "22:12:00")
         self.assertEqual(nf.stop_line(log, night="usage").time, "22:13:00")
         self.assertIsNone(nf.stop_line(log, ticket="1"))
@@ -93,8 +95,8 @@ class ReadBack(unittest.TestCase):
 
     def test_a_ticket_run_again_is_timed_from_its_last_start(self):
         def log(at):
-            at("22:00:00").started(2, "b", "default")
-            at("22:10:00").started(2, "b", "default")
+            at("22:00:00").started(2, "b", "")
+            at("22:10:00").started(2, "b", "")
             at("22:15:00").merged(2)
 
         self.assertEqual(

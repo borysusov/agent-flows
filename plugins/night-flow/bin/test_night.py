@@ -71,7 +71,7 @@ class SoloTicket(unittest.TestCase):
             with n.tickets.lock:
                 seen.append(sorted(n.queue.running))
             time.sleep(0.05)
-            n.tickets.data[str(i["number"])] = {"status": "merged"}
+            n.tickets.data[str(i.number)] = {"status": "merged"}
 
         n.flow.ticket = build_ticket
         with (
@@ -99,7 +99,7 @@ class SoloTicket(unittest.TestCase):
         def build_ticket(i):
             running5.set()
             time.sleep(0.05)
-            n.tickets.data[str(i["number"])] = {"status": "merged"}
+            n.tickets.data[str(i.number)] = {"status": "merged"}
 
         n.flow.ticket = build_ticket
         queue = n.view.queue
@@ -131,7 +131,7 @@ class NotReady(unittest.TestCase):
         n = queue_night([1, 2])
         candidates = n.queue.candidates
         n.queue.candidates = lambda ts: [
-            issue(2, blocked_by=[(9, "OPEN")]) if c["number"] == 2 else c for c in candidates(ts)
+            issue(2, blocked_by=[(9, "OPEN")]) if c.number == 2 else c for c in candidates(ts)
         ]
         with (
             mock.patch.object(nf.night_queue, "POLL", 0.05),
@@ -171,7 +171,7 @@ class MergeBesideSolo(unittest.TestCase):
         github.answers.update({"pr create": "https://pr/1", "issue close": close})
 
         def build_ticket(i):
-            if i["number"] == 2:  # the solo ticket builds until #1's merge is recorded (or 3 s)
+            if i.number == 2:  # the solo ticket builds until #1's merge is recorded (or 3 s)
                 solo_builds.set()
                 recorded.wait(3)
                 n.tickets.merged(2)
@@ -472,7 +472,7 @@ class BudgetCap(unittest.TestCase):
     def test_a_ticket_over_budget_stops_alone_and_the_night_goes_on(self):
         n = agent_night((1, 2))
         build = n.flow.ticket
-        n.flow.ticket = lambda i: build(i) if i["number"] == 1 else merged_now(n, 2)
+        n.flow.ticket = lambda i: build(i) if i.number == 1 else merged_now(n, 2)
         with mock.patch.object(nf.agent_run, "agent_cmd", agent_printing(BUDGET)):
             n.flow.run()
         self.assertEqual(n.tickets.data["1"]["status"], "stopped")
@@ -504,8 +504,8 @@ class BudgetCap(unittest.TestCase):
         build = n.flow.ticket
 
         def build_ticket(i):  # the real one records the ticket as started before any agent runs
-            started.append(i["number"])
-            n.tickets.start(i["number"])
+            started.append(i.number)
+            n.tickets.start(i.number)
             build(i)
 
         n.flow.ticket = build_ticket
@@ -609,13 +609,13 @@ class UsageLimit(unittest.TestCase):
         n = queue_night([1, 2])  # cap 1: #2 starts when #1 ends, once the pause is over
 
         def build_ticket(i):
-            n.started[i["number"]] = time.time()
-            if i["number"] == 1:
+            n.started[i.number] = time.time()
+            if i.number == 1:
                 n.agent_runs.paused_until = datetime.datetime.now() + datetime.timedelta(
                     seconds=0.4
                 )
                 time.sleep(0.1)
-            n.tickets.data[str(i["number"])] = {"status": "merged"}
+            n.tickets.data[str(i.number)] = {"status": "merged"}
 
         n.flow.ticket = build_ticket
         with mock.patch.object(nf.night_queue, "POLL", 0.02):

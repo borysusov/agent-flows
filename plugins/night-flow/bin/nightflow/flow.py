@@ -185,7 +185,7 @@ class Flow:
             raise TicketStop(problem)
         changed = files.changed_tests(n, wt, built.start, tests, start)
         body = files.pr_body(n, wt, built.answer["message"], changed, partial)
-        pr, reason = self.to_merged(ticket, f"{issue['title']} (#{n})", body, tests, on_pr)
+        pr, reason = self.to_merged(ticket, f"{issue.title} (#{n})", body, tests, on_pr)
         if reason:
             raise TicketStop(reason)
         self.close(n, pr, partial)
@@ -193,21 +193,21 @@ class Flow:
     def open_ticket(self, issue):
         """Record the ticket as started, assign it, open its worktree on a new branch from the
         night branch. Return (its Ticket, its settings, its setup)."""
-        n = issue["number"]
-        slug = re.sub(r"[^a-z0-9]+", "-", issue["title"].lower()).strip("-")[:40]
+        n = issue.number
+        slug = re.sub(r"[^a-z0-9]+", "-", issue.title.lower()).strip("-")[:40]
         wt, branch = self.folder.worktree(n), f"ticket/{n}-{slug}"
         ticket = Ticket(n, wt, branch, None, f"origin/{self.of.base}")
-        cfg = ticket_cfg(self.of.cfg, issue["labels"])
-        setup = ticket_setup(cfg, issue["labels"])
+        cfg = ticket_cfg(self.of.cfg, issue.labels)
+        setup = ticket_setup(cfg, issue.labels)
         self.cfgs[wt] = cfg
         # recorded before it's assigned: a crash in between leaves a trace a resumed night clears
-        self.tickets.start(n, title=issue["title"], branch=ticket.branch, setup=setup)
+        self.tickets.start(n, title=issue.title, branch=ticket.branch, setup=setup)
         self.view.doing("setting up its worktree")
         self.github.gh("issue", "edit", str(n), "--add-assignee", "@me")
         process.run("git", "fetch", "origin", self.of.base)
         base = f"origin/{self.of.base}"
         open_worktree(ticket.worktree, self.folder.worktrees, "-B", ticket.branch, base)
-        unknown = unknown_labels(issue["labels"])
+        unknown = unknown_labels(issue.labels)
         if unknown:
             self.say.note(
                 f"#{n} ignoring unknown label(s): {', '.join(unknown)}",
@@ -215,7 +215,7 @@ class Flow:
                 kind=StopKind.CONFIG,
             )
         with self.view.lock:
-            self.view.tags[n] = [TAGS[x] for x in issue["labels"] if x in TAGS]
+            self.view.tags[n] = [TAGS[x] for x in issue.labels if x in TAGS]
         self.say.log(f"#{n} {setup_text(setup)}")
         return ticket, cfg, setup
 

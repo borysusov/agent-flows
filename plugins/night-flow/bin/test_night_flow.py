@@ -29,6 +29,7 @@ from fakes import (  # noqa: E402
     fix_night,
     gaps_of,
     issue,
+    issue_json,
     load,
     most_at_once,
     nf,
@@ -42,9 +43,50 @@ from fakes import (  # noqa: E402
 guard = load("guard", HERE.parent / "hooks" / "guard.py")
 
 
+def starts(cands, running, cap, held=()):
+    """The numbers plan() starts now."""
+    return [c.number for c in nf.plan(cands, running, cap, "night-flow:tonight", held).starts]
+
+
+class Candidates(unittest.TestCase):
+    """A queue read's ticket, built in one place from what gh gives."""
+
+    def test_it_reads_what_holds_a_ticket_back_from_gh_s_answer(self):
+        found = {
+            "number": 4,
+            "title": "Add search",
+            "state": "OPEN",
+            "labels": [{"name": "night-flow:tonight"}, {"name": "lane:api"}],
+            "assignees": [{"login": "me"}, {"login": "x"}],  # the signed-in user's own: none
+            "blockedBy": {
+                "nodes": [{"number": 2, "state": "CLOSED"}, {"number": 3, "state": "OPEN"}]
+            },
+            "subIssuesSummary": None,
+        }
+        c = nf.Candidate.read(found, {4}, "me")
+        self.assertEqual(
+            c,
+            nf.Candidate(
+                4,
+                "Add search",
+                labels=("night-flow:tonight", "lane:api"),
+                assignees=("x",),
+                blockers=(3,),
+                has_branch=True,
+            ),
+        )
+        self.assertEqual(nf.not_ready(c, {}, "night-flow:tonight"), "assigned to x")
+
+    def test_its_tags_show_a_lane_label_and_solo_only(self):
+        self.assertEqual(issue(1, "ui", solo=True).tags, "lane:ui, solo")
+        self.assertEqual(issue(2, solo=True).tags, "solo")
+        self.assertEqual(issue(3).tags, "")  # its own lane: no tag
+        self.assertEqual((issue(3).lane, issue(3).slot), ("#3", "#3"))
+
+
 class Pick(unittest.TestCase):
     def pick(self, cands, running=None, cap=2, held=()):
-        return nf.pick(cands, running or {}, cap, "night-flow:tonight", held)
+        return starts(cands, running or {}, cap, held)
 
     def test_different_lanes_run_together_up_to_cap(self):
         cands = [issue(1, "text"), issue(2, "math"), issue(3, "ui")]
@@ -56,8 +98,8 @@ class Pick(unittest.TestCase):
 
     def test_a_ticket_with_no_lane_label_is_in_a_lane_of_its_own(self):
         self.assertEqual(self.pick([issue(1), issue(2)]), [1, 2])
-        self.assertEqual(self.pick([issue(2)], running={1: nf.slot(issue(1))}), [2])
-        self.assertEqual(self.pick([issue(2), issue(3)], held={nf.lane(issue(1))}), [2, 3])
+        self.assertEqual(self.pick([issue(2)], running={1: issue(1).slot}), [2])
+        self.assertEqual(self.pick([issue(2), issue(3)], held={issue(1).lane}), [2, 3])
 
     def test_open_blocker_skips_closed_blocker_allows(self):
         cands = [issue(2, "a", blocked_by=[(1, "OPEN")]), issue(3, "b", blocked_by=[(1, "CLOSED")])]
@@ -127,6 +169,12 @@ class SpecAndTonight(unittest.TestCase):
             nf.parent_number({"parent": None, "body": "## Parent\n\n#7\n\n## What"}), 7
         )
         self.assertIsNone(nf.parent_number({"parent": None, "body": "no parent"}))
+
+    def test_a_ticket_with_no_lane_label_shows_no_lane_tag(self):
+        snap = {"tickets": [2, 3], "titles": {"2": "Delete", "3": "Search"}, "lanes": {"2": ""}}
+        md = nf.tonight_markdown(snap, 2)
+        self.assertIn("- #2 Delete  <- this ticket\n", md)
+        self.assertIn("- #3 Search\n", md)  # an older snapshot without its lane: none either
 
     def test_tonight_lists_every_ticket_and_marks_this_one(self):
         snap = {
@@ -258,7 +306,7 @@ class SoloStartsAtOnce(unittest.TestCase):
             mock.patch.object(os, "getloadavg") as load,
             mock.patch.object(nf.process, "try_run", mock.Mock()) as tried,
         ):
-            n.queue.work({"number": 3, "title": "t", "labels": ["night-flow:solo"]}, n.flow.ticket)
+            n.queue.work(nf.Candidate(3, "t", labels=("night-flow:solo",)), n.flow.ticket)
         n.flow.ticket.assert_called_once()
         self.assertFalse(load.called)
         self.assertNotIn(("pmset", "-g", "therm"), [c.args for c in tried.call_args_list])
@@ -569,8 +617,8 @@ class LiveView(unittest.TestCase):
 
     def test_what_a_ready_ticket_that_did_not_start_waits_for(self):
         def waits(cands, running, cap=2):
-            picks = nf.pick(cands, running, cap, "night-flow:tonight")
-            return picks, nf.queue_waits(cands, running, picks, "night-flow:tonight")
+            starts, waits = nf.plan(cands, running, cap, "night-flow:tonight")
+            return [c.number for c in starts], waits
 
         self.assertEqual(
             waits([issue(1, "math"), issue(2, "math"), issue(3, "ui"), issue(4, "db")], {}),
@@ -1359,9 +1407,7 @@ class Gaps(unittest.TestCase):
         found = {"assignees": ["me"]}
         github = mock.Mock()
         github.gh = mock.Mock(return_value="me")
-        github.json = lambda *a: dict(
-            issue(1, **found), labels=[{"name": "night-flow:tonight"}], blockedBy=None
-        )
+        github.json = lambda *a: issue_json(1, **found)
         n = fix_night(github=github)
         with mock.patch.object(nf.process, "run", lambda *a, **k: ""):
             (c,) = n.queue.candidates([1])
@@ -1530,9 +1576,9 @@ class MachineWhileCi(unittest.TestCase):
     def test_the_next_ticket_builds_while_a_solo_ticket_waits_on_ci(self):
         b = issue(2)
         # cap 1, solo #1 parked: nothing on the machine, its lane held
-        self.assertEqual(nf.pick([b], {}, 1, "night-flow:tonight", held={"lane:x"}), [2])
+        self.assertEqual(starts([b], {}, 1, held={"lane:x"}), [2])
         same_lane = issue(3, lane="x")
-        self.assertEqual(nf.pick([same_lane], {}, 1, "night-flow:tonight", held={"lane:x"}), [])
+        self.assertEqual(starts([same_lane], {}, 1, held={"lane:x"}), [])
 
     def test_its_fix_waits_and_never_runs_beside_a_solo_one(self):
         running = {1: nf.SOLO, 2: "#2"}
