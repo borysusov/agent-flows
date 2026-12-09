@@ -73,15 +73,17 @@ class TicketFiles:
         if notes:
             (wt / handoff("notes")).write_text(notes[-1].strip() + "\n")
 
-    def pr_body(self, n, wt, summary, changed=(), partial=""):
+    def pr_body(self, n, wt, summary, changed=(), partial="", review=""):
         """The PR body from the agent's pr.md, or without one from its done summary, listing
         its images, which stay in the night folder. `changed`: existing tests it changed;
-        `partial`: why the ticket is only partly done, if it is."""
+        `partial`: why the ticket is only partly done, if it is; `review`: the ticket review's
+        message, folded under the text."""
         pr = wt / handoff("pr")
         images = self.keep_images(n, wt)
-        text = pr.read_text() if pr.is_file() else summary
-        if len(text) > MAX_BODY:
-            text = text[:MAX_BODY] + f"\n\n(cut at {MAX_BODY} characters)"
+        text = cut_body(pr.read_text() if pr.is_file() else summary)
+        if review.strip():
+            text = text.strip() + f"\n\n<details><summary>Ticket review</summary>\n\n{cut_body(review.strip())}"
+            text += "\n\n</details>"
         return ticket_body(n, self.base, text, images, changed, bool(partial))
 
     def keep_images(self, n, wt):
@@ -142,3 +144,10 @@ class TicketFiles:
         # a night that spans specs is rare, and the review reads every ticket anyway
         for spec in sorted({parent_number(t) for t in tickets} - {None})[:1]:
             self.write_spec(wt, spec)
+
+
+def cut_body(text):
+    """`text` for a PR body: cut at MAX_BODY characters, saying so."""
+    if len(text) > MAX_BODY:
+        return text[:MAX_BODY] + f"\n\n(cut at {MAX_BODY} characters)"
+    return text

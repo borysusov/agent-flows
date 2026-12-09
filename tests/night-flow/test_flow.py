@@ -119,6 +119,9 @@ def build_git(n, dirty, empty):
     return fake_run
 
 
+# the ticket review's message in a PR body, as build()'s fake review writes it
+REVIEWED = "<details><summary>Ticket review</summary>\n\n# Review\n\n</details>\n\n"
+
 TEN_LINES = "".join(f"line {i}\n" for i in range(1, 11))  # a file the review's findings point at
 
 TESTABLE_TICKET = "# #1 Sum\n\n## Acceptance criteria\n\n- [ ] `sum(1, 2)` returns 3\n"
@@ -811,7 +814,7 @@ class TestWriterSwitch(unittest.TestCase):
         # no pr.md: the body carries the implementer's done summary
         self.assertEqual(
             n.flow.merging.run.call_args.args[1].body,
-            "Closes #1\n\nok\n\nOpened by night-flow for night/2026-12-06.",
+            f"Closes #1\n\nok\n\n{REVIEWED}Opened by night-flow for night/2026-12-06.",
         )
 
     def test_the_body_is_the_implementers_pr_md(self):
@@ -823,7 +826,8 @@ class TestWriterSwitch(unittest.TestCase):
         n = self.build(claude=implementer)
         self.assertEqual(
             n.flow.merging.run.call_args.args[1].body,
-            "Closes #1\n\n## Summary\n\nAdds sum.\n\nOpened by night-flow for night/2026-12-06.",
+            "Closes #1\n\n## Summary\n\nAdds sum.\n\n"
+            f"{REVIEWED}Opened by night-flow for night/2026-12-06.",
         )
 
     def test_a_ticket_review_fix_s_updated_pr_md_is_the_published_body(self):
@@ -839,7 +843,8 @@ class TestWriterSwitch(unittest.TestCase):
         n = build(reviews=(["sum.js:3 (spec): off by one"], []), claude=agent)
         self.assertEqual(
             n.flow.merging.run.call_args.args[1].body,
-            "Closes #1\n\n## Summary\n\nAdds sum.\n\nOpened by night-flow for night/2026-12-06.",
+            "Closes #1\n\n## Summary\n\nAdds sum.\n\n"
+            f"{REVIEWED}Opened by night-flow for night/2026-12-06.",
         )
 
     def test_the_test_writer_always_runs_and_the_night_records_no_switch(self):
@@ -1436,6 +1441,19 @@ class TicketReview(unittest.TestCase):
         self.assertEqual(n.tickets.data["1"]["status"], "merged")
         n.flow.merging.run.assert_called_once()
 
+    def test_the_pr_body_shows_the_review_message_folded(self):
+        # its criteria map, readers and possible smells reach the PR's reader, not run files only
+        n = build()
+        body = n.flow.merging.run.call_args.args[1].body
+        self.assertIn("<details><summary>Ticket review</summary>\n\n# Review\n\n</details>", body)
+        self.assertLess(body.index("Ticket review"), body.index("Opened by night-flow"))
+
+    def test_after_a_fix_the_pr_body_shows_the_first_looks_full_review(self):
+        # the second look checks only the findings: the first look holds the criteria map
+        n = build(reviews=([self.F1], []))
+        body = n.flow.merging.run.call_args.args[1].body
+        self.assertEqual(body.count("<summary>Ticket review</summary>"), 1)
+
     def test_findings_get_one_fix_try_then_a_second_look_then_ship(self):
         n = build(reviews=([self.F1, self.F2], []))
         runs = agent_runs(n)
@@ -1514,7 +1532,10 @@ class TicketReview(unittest.TestCase):
         (wt / "sum.js").write_text(TEN_LINES)  # where F1 points
         n = fix_night(state=wt, results={})
         n.flow.ticket_flow.reviewed = mock.Mock(
-            side_effect=[{"findings": first or [self.F1]}, {"findings": second_look}]
+            side_effect=[
+                {"message": "# Review", "findings": first or [self.F1]},
+                {"message": "# Review", "findings": second_look},
+            ]
         )
         fake_agents(n, {"status": fix_status, "message": "1 is wrong"})
         with mock.patch.object(

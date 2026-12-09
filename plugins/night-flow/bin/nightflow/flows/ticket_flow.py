@@ -108,9 +108,9 @@ class TicketFlow:
         built = self.build(ticket, fixes, tests, without)
         tests = built.tests
         files.changed_tests(n, wt, built.start, tests, start)  # for the ticket review
-        partial = self.review(ticket, cfg, tests, built.partial)
+        partial, review = self.review(ticket, cfg, tests, built.partial)
         changed = files.changed_tests(n, wt, built.start, tests, start)
-        body = files.pr_body(n, wt, built.answer["message"], changed, partial)
+        body = files.pr_body(n, wt, built.answer["message"], changed, partial, review)
         draft = PrDraft(f"{issue.title} (#{n})", body, lambda pr: self.tickets.note(n, pr=pr))
         pr = self.merging.run(ticket, draft, tests, fixes, self.answer_test_wrong)
         self.close(n, pr, partial)
@@ -239,8 +239,9 @@ class TicketFlow:
         """A fresh ticket review reads only this ticket's change, and answers the build's
         `partial` claim, if any; it and its fix run on the ticket's settings `cfg`, as the CI
         fix and rebase do. Its findings get one fix try (none with maxFixTries 0), then a
-        second review of those findings. Return why the ticket is partly done, as the script
-        keeps it, to take it to merged; findings that still stand raise a TicketStop."""
+        second review of those findings. Return (why the ticket is partly done, as the script
+        keeps it, and the first look's message, for the PR body), to take it to merged;
+        findings that still stand raise a TicketStop."""
         n, wt = ticket.number, ticket.worktree
         answer = self.reviewed(ticket, cfg, partial=partial)
         # the claim is the first look's only: no agent after it reads it
@@ -249,7 +250,7 @@ class TicketFlow:
         found = answer["findings"]
         self.tickets.note(n, review=found)
         if not found:
-            return partial
+            return partial, answer["message"]
         findings = kept_findings(self.say, wt, found, f"#{n} ticket review")  # the fix's input only
         if self.of.cfg["maxFixTries"] == 0:
             raise TicketStop(
@@ -259,7 +260,7 @@ class TicketFlow:
                 )
             )
         self.fix_findings_once(ticket, cfg, tests, found, findings)
-        return partial
+        return partial, answer["message"]
 
     def kept_partial(self, n, partial, answer):
         """The build's `partial` claim as the ticket review's `answer` leaves it (#320)."""

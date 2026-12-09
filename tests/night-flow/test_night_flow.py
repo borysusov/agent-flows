@@ -412,6 +412,12 @@ class PrBody(unittest.TestCase):
             body = self.night().files.pr_body(7, self.wt, "summary")
         self.assertIn("x" * 40 + "\n\n(cut at 40 characters)", body)
 
+    def test_a_long_ticket_review_is_cut_in_the_body_too(self):
+        self.agent_wrote("Sums.", {})
+        with mock.patch.object(nf.ticket_files, "MAX_BODY", 40):
+            body = self.night().files.pr_body(7, self.wt, "summary", review="r" * 50)
+        self.assertIn("r" * 40 + "\n\n(cut at 40 characters)\n\n</details>", body)
+
     def test_no_pr_md_the_done_summary_still_lists_the_images(self):
         self.agent_wrote(None, {"a.png": b"x"})
         body = self.night().files.pr_body(7, self.wt, "Adds sum.")
