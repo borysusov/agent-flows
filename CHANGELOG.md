@@ -2,6 +2,11 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.11.3
+
+- The ticket review gets the script's red flags: places where the change may have lowered the bar to pass (#420). Before the review, the script scans the ticket's diff for a changed lint, type-check, test or CI config; a new disable comment (`@ts-ignore`, `@ts-expect-error`, `eslint-disable`, `# noqa`, `# type: ignore`, `.skip(`, `.only(` and the like; one the diff only moves is none); and a deleted existing test file, or removed or changed lines of one. The review gets them numbered in `red-flags.md` and answers each in `redFlags`: a finding, or why it is right. A red flag its answer leaves without a reason stops the ticket, naming the flag.
+- The ticket review no longer runs the implementer's checks again (#424). The implementer's answer carries its check record (`checks`: each command, its exit code and the tail of its output); the script keeps it with the ticket and hands it to the first review in `checks.md`. The review starts from the record, runs only a quick check it doubts or one the record lacks, and leaves heavy checks (e2e, the full suite, long scripts) to CI.
+
 ## 0.11.2
 
 - A check prep allows for one ticket wins over the agents' rule against servers (#418). Prep writes it in a `## night-flow ticket notes` comment on the ticket as `Allowed check: <command> on <data>; may start <server>`, and the rules every agent gets say that line wins for its check. An agent that can't run a check its ticket needs stops as `blocked`, naming the check.

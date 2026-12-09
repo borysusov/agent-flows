@@ -70,6 +70,14 @@ _Avoid_: claude call, agent call, Runner
 The lines the test writer's commits added to a ticket's tests, which no other agent may change: after every step the script checks they are still there, unchanged, and stops the ticket if not. In code, `git/protected_lines.py`; its stop and gap say "protected lines" (the stop kind's key stays `test-guard`, so old nights still read).
 _Avoid_: guarded tests, locked tests
 
+**Check record**:
+The checks the implementer ran, in its answer: each command, its exit code and the tail of its output. The script keeps it with the ticket, and the ticket review starts from it instead of running those checks again.
+_Avoid_: check log
+
+**Red flag**:
+A place in a ticket's diff where the change may have lowered the bar to pass: a changed lint, type-check, test or CI config, a new disable comment, a deleted or weakened existing test. The script finds them by a rule; the ticket review makes each a finding or says why it is right, and one left without a reason stops the ticket. In code, `git/red_flags.py`.
+_Avoid_: smell (a smell is the review's judgement call)
+
 **Handoff**:
 The files passed between the script and a step's agent: the brief going in and the answer coming back.
 _Avoid_: context, payload
