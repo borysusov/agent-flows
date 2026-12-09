@@ -434,9 +434,9 @@ class SlowCheck(unittest.TestCase):
         self.assertIn("slow check: ok", r.stdout)
 
     def test_it_fails_on_a_file_that_does_not_parse(self):
-        (self.repo / "src" / "broken.js").write_text("export const = ;\n")
+        (self.repo / "src" / "broken.js").write_text("if (\n")
         r = self.check()
-        self.assertNotEqual(r.returncode, 0)
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertNotIn("slow check: ok", r.stdout)
 
 

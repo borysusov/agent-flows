@@ -88,7 +88,7 @@ SLOW_CHECK = "scripts/slow-check.sh"
 SLOW_CHECK_SH = """#!/bin/sh
 # Every source file parses, then a pause that stands for a slow suite: about 2 minutes.
 set -e
-for f in src/*.js; do node --check "$f"; done
+for f in src/*.js; do node --check "$f" || exit 1; done
 sleep "${SLOW_CHECK_SECONDS:-120}"
 echo "slow check: ok"
 """
