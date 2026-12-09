@@ -311,6 +311,8 @@ class Flow:
         anew."""
         n, wt = ticket.number, ticket.worktree
         process.run("git", "reset", "-q", "--hard", start, cwd=wt)
+        # its new files too; the ignored ones stay (.night-flow/, .env*, dependencies)
+        process.run("git", "clean", "-q", "-d", "--force", cwd=wt)
         answered = self.test_answers.get(wt)  # the first complaint and its answer, as one text
         if answered:
             raise TicketStop(
