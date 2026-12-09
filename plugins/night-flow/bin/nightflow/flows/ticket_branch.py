@@ -84,11 +84,12 @@ class TicketBranch:
         process.try_run("git", "branch", "-D", ticket.branch)
 
     def failed_logs(self, failed):
-        """{check name: the end of its failed log} for the `failed` checks: each Actions job's
+        """(check name, the end of its failed log) for each of the `failed` checks, in order
+        (two workflows may each have a job of the same name): each Actions job's
         own log, found by the job id in its link, since a matrix or reusable workflow's check
         is named unlike its job; a link with a run and no job, the run's failed log; another
         app's check or a status, "" (no Actions log)."""
-        out = {}
+        out = []
         for c in failed:
             job = re.search(r"/actions/runs/\d+/job/(\d+)", c["link"])
             if job:
@@ -96,9 +97,9 @@ class TicketBranch:
             elif run_ids([c]):
                 args = ("run", "view", run_ids([c])[0], "--log-failed")
             else:
-                out[c["name"]] = ""
+                out.append((c["name"], ""))
                 continue
-            out[c["name"]] = self.github.try_gh(*args)[-LOG_END:]
+            out.append((c["name"], self.github.try_gh(*args)[-LOG_END:]))
         return out
 
 
