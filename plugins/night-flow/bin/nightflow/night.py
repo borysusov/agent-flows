@@ -3,7 +3,6 @@
 import collections
 import contextlib
 import signal
-import sys
 import threading
 import traceback
 from pathlib import Path
@@ -124,7 +123,8 @@ class Night:
     @classmethod
     def open(cls, repo, date, cfg, sources, methods, start=None):
         """A night of `repo` from facts start_night() read, with its parts built: no network
-        here. `start` (a NightStart) says how this start of it goes."""
+        here. `start` (a NightStart) says how this start of it goes. Raise NightRunning when
+        another night-flow still runs this night."""
         continued, default, cap = start or NightStart()
         # the script merges each PR itself once its checks pass: no auto-merge, no ruleset
         of = NightOf(repo, date, f"night/{date}", default, cap, cfg, sources, MergeMethods(methods))
@@ -134,9 +134,7 @@ class Night:
         for r in folder.read_runs():  # an earlier start of this night's runs
             view.spend(int(r.key) if r.key.isdigit() else r.key, r.cost)
         tickets = Tickets.read(folder.results, threading.Lock())
-        pid = nights.night_running(tickets.data)
-        if pid:
-            sys.exit(f"night-flow: the night of {date} is still running (pid {pid})")
+        nights.check_not_running(tickets.data, date)  # raises NightRunning
         return cls(build_parts(of, folder, view, tickets), continued)
 
     def run(self):

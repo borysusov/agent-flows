@@ -76,6 +76,22 @@ def night_running(results):
     return pid if "night-flow" in r.stdout else None  # not a reused pid
 
 
+class NightRunning(RuntimeError):
+    """A night-flow still runs this night (another terminal): a second one would take its
+    tickets. Its text is the line the CLI prints as it exits."""
+
+    def __init__(self, date, pid):
+        super().__init__(f"night-flow: the night of {date} is still running (pid {pid})")
+        self.date, self.pid = date, pid
+
+
+def check_not_running(results, date):
+    """Raise NightRunning when the night `date`, whose results.json is `results`, still runs."""
+    pid = night_running(results)
+    if pid:
+        raise NightRunning(date, pid)
+
+
 def unfinished_line(folder_path):
     """`night-flow report`'s first line for a night with no end report (#225): it still runs,
     or it was cut off and `--resume` continues it. None for a finished night."""
@@ -83,10 +99,7 @@ def unfinished_line(folder_path):
         return None
     pid = night_running(results_of(folder_path))
     if pid:
-        return (
-            f"night-flow: the night of {folder_path.name} is still running (pid {pid}); this report "
-            "is partial: wait for it to end."
-        )
+        return f"{NightRunning(folder_path.name, pid)}; this report is partial: wait for it to end."
     if unfinished_night(folder_path.parent) != folder_path.name:
         return (
             f"night-flow: the night of {folder_path.name} was cut off before its end and can't be "
