@@ -50,9 +50,9 @@ def night_of(
 def parts(state=None, results=None, github=None, launch=None, view=None, **of):
     """The parts of a night (a night_of(**of): of "o/r" on 2026-12-06 by default) as
     build_parts() makes them, with `view` (else one that prints plain lines), `github` (else a
-    FakeGitHub) and `launch` (else the real claude -p): no network. `state`: its folder (else a new one),
-    whose results.json the records read unless `results` are given. A namespace, so a test may
-    keep its own fields on it."""
+    FakeGitHub) and `launch` (else the real claude -p): no network. `state`: its folder (else a
+    new one), whose results.json the records read unless `results` are given. A namespace, so a
+    test may keep its own fields on it."""
     folder = nf.NightFolder(state or Path(tempfile.mkdtemp()) / "2026-12-06")
     folder.runs.mkdir(parents=True, exist_ok=True)
     lock = threading.Lock()

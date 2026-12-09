@@ -321,7 +321,8 @@ class Terminal(unittest.TestCase):
         self.assertEqual(
             before,
             [
-                f"log and report: {n.folder.path} · settings: `night-flow config` · Ctrl+C stops the night"
+                f"log and report: {n.folder.path} · settings: `night-flow config` · "
+                "Ctrl+C stops the night"
             ],
         )
         log = (n.folder.path / "night.log").read_text()

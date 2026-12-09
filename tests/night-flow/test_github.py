@@ -1,4 +1,5 @@
-"""The GitHub seam: the in-memory adapter tests use, the rate-limit wait, and that only GitHub runs gh."""
+"""The GitHub seam: the in-memory adapter tests use, the rate-limit wait, and that only GitHub
+runs gh."""
 
 import ast
 import datetime

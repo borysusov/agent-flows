@@ -62,7 +62,10 @@ class AvoidWords(unittest.TestCase):
 
 class RemovedModules(unittest.TestCase):
     def test_imports_of_a_removed_module_are_found(self):
-        text = "from .agents import x\nfrom . import (\n    core,\n    errors,\n)\nimport nightflow.shipping\n"
+        text = (
+            "from .agents import x\nfrom . import (\n    core,\n    errors,\n)\n"
+            "import nightflow.shipping\n"
+        )
         self.assertEqual(
             cc.removed_hits(text, python=True), [(1, "agents"), (2, "errors"), (6, "shipping")]
         )
@@ -72,7 +75,10 @@ class RemovedModules(unittest.TestCase):
         self.assertEqual(cc.removed_hits(text, python=True), [])
 
     def test_a_module_path_in_any_text_is_found(self):
-        text = 'patch("nightflow.night_agents.go")\nsee `nightflow/errors.py`\nand shipping.py\n# was from .agents import x\n'
+        text = (
+            'patch("nightflow.night_agents.go")\nsee `nightflow/errors.py`\nand shipping.py\n'
+            "# was from .agents import x\n"
+        )
         self.assertEqual(
             cc.removed_hits(text, python=False),
             [(1, "night_agents"), (2, "errors"), (3, "shipping"), (4, "agents")],
@@ -165,7 +171,8 @@ class Scan(unittest.TestCase):
                 cc.scan(d, known={}),
                 [
                     "plugins/night-flow/README.md:1: removed-module: nightfiles",
-                    "plugins/night-flow/bin/nightflow/a.py:1: avoid-word: batch (the glossary says Night)",
+                    "plugins/night-flow/bin/nightflow/a.py:1: avoid-word: batch "
+                    "(the glossary says Night)",
                     "plugins/night-flow/bin/nightflow/steps/b.py:1: constant-twice: LIMIT also at"
                     " plugins/night-flow/bin/nightflow/a.py:2",
                     "plugins/night-flow/skills/prep/SKILL.md:1: avoid-word: state folder"

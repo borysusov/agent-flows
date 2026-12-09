@@ -1,4 +1,5 @@
-"""This repo's settings: the per-repo file under ~/.night-flow, its defaults, and `night-flow config`."""
+"""This repo's settings: the per-repo file under ~/.night-flow, its defaults, and `night-flow
+config`."""
 
 import contextlib
 import io

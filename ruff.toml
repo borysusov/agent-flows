@@ -3,12 +3,12 @@ extend-include = ["plugins/night-flow/bin/night-flow"]  # a .py file without the
 target-version = "py39"  # README: "Python 3, no packages"; macOS ships 3.9
 
 [lint]
-# E/F basics, B bugbear, UP old syntax, SIM simplify, I imports, S security, RUF, PLW warnings.
+# E/F basics (E501: no line past line-length), B bugbear, UP old syntax, SIM simplify, I imports, S security, RUF, PLW warnings.
 # Readability (plugins/night-flow/CODING-STANDARDS.md): D100 every module says what it's for;
 # C901 and PLR09xx cap a function's size, branches and arguments. No function is excused:
 # one over a cap is split.
 select = [
-    "E4", "E7", "E9", "F", "B", "UP", "SIM", "I", "S", "RUF", "PLW",
+    "E4", "E501", "E7", "E9", "F", "B", "UP", "SIM", "I", "S", "RUF", "PLW",
     "D100", "C901", "PLR0912", "PLR0913", "PLR0915",
 ]
 
@@ -29,6 +29,19 @@ max-args = 6         # arguments of one function
     "S",        # the tests' shared helpers: a real git, on purpose
     "PLR0913",  # as in the tests: a fake issue takes many keyword settings
 ]
+# long lines left while open PRs change these files; drop each line once they merge
+"plugins/night-flow/bin/nightflow/agent/agent_command.py" = ["E501"]
+"plugins/night-flow/bin/nightflow/agent/brief.py" = ["E501"]
+"plugins/night-flow/bin/nightflow/agent/steps/build.py" = ["E501"]
+"plugins/night-flow/bin/nightflow/flows/ci_wait.py" = ["E501"]
+"plugins/night-flow/bin/nightflow/flows/merge_flow.py" = ["E501"]
+"plugins/night-flow/bin/nightflow/flows/review_flow.py" = ["E501"]
+"plugins/night-flow/bin/nightflow/flows/ticket_flow.py" = ["E501"]
+"plugins/night-flow/bin/nightflow/report/report.py" = ["E501"]
+"plugins/night-flow/bin/nightflow/report/view.py" = ["E501"]
+# the bench branch owns these; main keeps an older copy
+"bench/setup.py" = ["E501"]
+"bench/test_setup.py" = ["E501"]
 "plugins/night-flow/bin/nightflow/__init__.py" = [
     "F401", "F403",  # it gathers every module, and every module's names, for nf.<name>
 ]

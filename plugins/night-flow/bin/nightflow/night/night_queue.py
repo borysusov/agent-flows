@@ -1,4 +1,5 @@
-"""The night's queue: starting tickets, a ticket's thread, and the machine slot a ticket gives up while its PR waits on CI."""
+"""The night's queue: starting tickets, a ticket's thread, and the machine slot a ticket gives up
+while its PR waits on CI."""
 
 import collections
 import contextlib
@@ -32,7 +33,8 @@ class Queue:
         self.me = None  # the signed-in GitHub user, once asked (login)
 
     def candidates(self, tickets):
-        """The `tickets` (numbers) not yet started tonight, each a Candidate as GitHub has it now."""
+        """The `tickets` (numbers) not yet started tonight, each a Candidate as GitHub has it
+        now."""
         branches = process.run("git", "ls-remote", "--heads", "origin", "ticket/*")
         taken = {int(m) for m in re.findall(r"refs/heads/ticket/(\d+)-", branches)}
         return [

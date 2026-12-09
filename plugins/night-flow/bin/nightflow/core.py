@@ -1,4 +1,5 @@
-"""The constants every module shares: settings defaults, limits, labels, patterns, answer schemas and the handoff files."""
+"""The constants every module shares: settings defaults, limits, labels, patterns, answer
+schemas and the handoff files."""
 
 import collections
 import datetime
@@ -223,14 +224,16 @@ HANDOFF = {
     "setup-failed": "setup-failed.md",  # tells /night-flow:review to review by reading
     "diff": "diff.patch",  # the ticket's own change, for /night-flow:ticket-review
     "stale-docs": "stale-docs.md",  # doc lines naming what the diff removed, for the review
-    "review-findings": "review-findings.md",  # review_fix.brief writes them; the second ticket-review brief too
+    # review_fix.brief writes them; the second ticket-review brief too
+    "review-findings": "review-findings.md",
     "protected-tests": "protected-tests.md",  # the test writer's lines, for the later agents
     "changed-tests": "changed-tests.md",  # existing tests the builder changed, for the review
     "ci-log": "ci.log",  # failed CI logs, for the fix agent
     "follow-ups": "follow-ups.md",  # tonight's open follow-ups, for the agent to resolve
     "partial": "partial.md",  # the build's claim the ticket is only partly done, for the review
     "test-wrong": "test-wrong.md",  # an agent's word that a test is wrong, for the test writer
-    "test-answer": "test-answer.md",  # TicketFiles.test_answer writes it once; every later agent reads it
+    # TicketFiles.test_answer writes it once; every later agent reads it
+    "test-answer": "test-answer.md",
 }
 
 

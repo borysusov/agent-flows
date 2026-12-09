@@ -227,7 +227,8 @@ class Smoke(unittest.TestCase):
         version = json.loads(smoke.PLUGIN_JSON.read_text())["version"]
         self.assertIn(f"The night runs night-flow {version} at abc1234.", out)
         self.assertIn(
-            f"gh repo clone me/nf-smoke ~/bench/nf-smoke && cd ~/bench/nf-smoke && {smoke.NIGHT_FLOW} start",
+            "gh repo clone me/nf-smoke ~/bench/nf-smoke && "
+            f"cd ~/bench/nf-smoke && {smoke.NIGHT_FLOW} start",
             out,
         )
         self.assertIn(f"cd ~/bench/nf-smoke && {smoke.NIGHT_FLOW} report", out)

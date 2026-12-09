@@ -1,4 +1,5 @@
-"""The chores that leave the repo tidy around a night: tickets undone, worktrees and labels cleared, a person's commits noted."""
+"""The chores that leave the repo tidy around a night: tickets undone, worktrees and labels
+cleared, a person's commits noted."""
 
 import contextlib
 import datetime
@@ -78,8 +79,9 @@ class Cleanup:
         return False
 
     def own_commits(self):
-        """(author time, full subject) of each commit in the night's merged PRs (every merged ticket,
-        and the review's fix): a rebase merge keeps both, with the merging user as committer."""
+        """(author time, full subject) of each commit in the night's merged PRs (every merged
+        ticket, and the review's fix): a rebase merge keeps both, with the merging user as
+        committer."""
         prs = [
             r["pr"] for _, r in self.tickets.items() if r.get("status") == "merged" and r.get("pr")
         ]
@@ -184,7 +186,8 @@ class Cleanup:
         self.tickets.note_night(labels={"tickets": tickets, "deleted": deleted})
         if tickets:
             self.say.log(
-                f"the night's labels removed from {len(tickets)} tickets; deleted {len(deleted)} from the repo"
+                f"the night's labels removed from {len(tickets)} tickets; "
+                f"deleted {len(deleted)} from the repo"
             )
 
     def move_old_stop_label(self):
@@ -216,8 +219,9 @@ class Cleanup:
 
     def clear_worktrees(self):
         """The night is over: remove every worktree in wt/ but a ticket's stopped by you (kept
-        for `start --resume`), so the night folder holds logs and reports, not checkouts and node_modules.
-        A merged ticket's branch is on GitHub; removing a worktree keeps its local branch."""
+        for `start --resume`), so the night folder holds logs and reports, not checkouts and
+        node_modules. A merged ticket's branch is on GitHub; removing a worktree keeps its local
+        branch."""
         folder = self.folder.worktrees
         if not folder.is_dir():
             return
