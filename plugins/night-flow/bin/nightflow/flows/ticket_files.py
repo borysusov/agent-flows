@@ -3,6 +3,7 @@ for a PR."""
 
 import shutil
 
+from .. import process
 from ..core import MAX_BODY, SPEC_FIELDS, TICKET_FIELDS, handoff
 from ..git.protected_lines import protected_md
 from ..git.which_tests import edited_tests
@@ -86,7 +87,7 @@ class TicketFiles:
         if review.strip():
             text = (
                 text.strip()
-                + f"\n\n<details><summary>Ticket review</summary>\n\n{cut_body(review.strip())}"
+                + f"\n\n<details><summary>Ticket review, first look: no finding it lists stands, or the PR would not be open</summary>\n\n{cut_body(review.strip())}"
             )
             text += "\n\n</details>"
         return ticket_body(n, self.base, text, images, changed, bool(partial))
@@ -110,12 +111,17 @@ class TicketFiles:
 
     def changed_tests(self, n, wt, start, protected):
         """Existing tests this ticket changed: the test files (by path, or named in the test
-        writer's lines `protected`) that held tests at `start`, where the ticket's work began,
-        and its commits since changed or deleted, by any agent: the test writer extending them
-        (#253) or fixing its test (#373), the build (none of the test writer's lines: broken()
-        checked). A test file the ticket added is none. Recorded for the report, written for
-        the ticket review, and returned for the PR body."""
-        files = edited_tests(wt, start, "HEAD", protected)
+        writer's lines `protected`) that held tests where the ticket's own commits begin, and
+        those commits changed or deleted, by any agent: the test writer extending them (#253)
+        or fixing its test (#373), the build (none of the test writer's lines: broken()
+        checked). A test file the ticket added is none. Its commits begin where the branch
+        meets the night branch, after a rebase too (another ticket's change isn't its own),
+        else at `start`, where its work began. Recorded for the report, written for the
+        ticket review, and returned for the PR body."""
+        meet = process.try_run("git", "merge-base", "HEAD", f"origin/{self.base}", cwd=wt)
+        files = edited_tests(
+            wt, meet.stdout.strip() if meet.returncode == 0 else start, "HEAD", protected
+        )
         if files and files != self.tickets.data.get(str(n), {}).get("changedTests"):
             self.say.note(f"#{n} changed existing tests: {', '.join(files)}")
         self.tickets.note(n, changedTests=files)
