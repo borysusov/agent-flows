@@ -104,13 +104,19 @@ class OpenTheNight(unittest.TestCase):
         self.assertNotIn("--verify", [c[2] for c in run.calls if len(c) > 2])
 
     def test_a_started_night_whose_snapshot_is_gone_stops_instead_of_reading_a_new_queue(self):
-        # its night branch, or its results, say it started: tonight's queue is lost, not new
-        started = {"reused branch": (git_with(), None), "results": (git_with(branch=False), "{}")}
+        # its night branch, or its ticket records, say it started: tonight's queue is lost, not new
+        records = '{"1": {"status": "running"}}'
+        started = {"reused branch": (git_with(), None), "results": (git_with(branch=False), records)}
         for case, (run, results) in started.items():
             with self.assertRaises(SystemExit) as e:
                 self.open(run, results=results)
             self.assertIn("snapshot.json) is missing", str(e.exception.code), case)
             self.assertIn("`night-flow start` starts a new night", str(e.exception.code), case)
+
+    def test_a_new_night_with_only_its_pid_recorded_reads_its_queue(self):
+        # the pid is written before the preflight: it is no ticket record
+        _, snap = self.open(git_with(tag=False, branch=False), results='{"_night": {"pid": 1}}')
+        self.assertEqual(snap["tickets"], [])
 
     def test_a_queue_snapshot_that_cant_be_read_stops_before_any_ticket(self):
         # e.g. a crash while it was written: an empty queue would end the night with nothing

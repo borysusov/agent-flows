@@ -993,6 +993,20 @@ class TicketStart(unittest.TestCase):
         self.assertEqual(starts, {f"origin/{n.of.base}"})
 
 
+class NightPid(unittest.TestCase):
+    """A night is seen as running from its start: its pid is written before the preflight, so a
+    second `start` during the preflight or the queue read doesn't open a night `<date>-2`."""
+
+    def test_the_pid_is_written_before_the_preflight(self):
+        n = fix_night(results={})
+        seen = []
+        n.opener.preflight = lambda: seen.append(dict(n.tickets.night))
+        n.opener.open = mock.Mock(side_effect=SystemExit("STOP"))
+        with self.assertRaises(SystemExit):
+            n.flow.open_night()
+        self.assertEqual(seen, [{"pid": os.getpid(), "repo": n.of.repo}])
+
+
 class FixedE2ePorts(unittest.TestCase):
     """#263: agents start no servers, so a port in the e2e config is no concern of the night's:
     a taken one neither stops a ticket nor warns (#226 is gone)."""

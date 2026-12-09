@@ -70,7 +70,8 @@ def start_night(github, date=None, cap=None, resume=False):
     """Read what a night needs from git and GitHub, then build it: the Night itself reads
     nothing from the network. `date`: that night (`review`). Else a fresh night with its own
     id, or with `resume` the latest night that was cut off, after midnight too. Exit if the
-    latest night still runs: it is not cut off, and a second night would take its tickets."""
+    latest night still runs, from its preflight on: it is not cut off, and a second night would
+    take its tickets."""
     try:
         return open_night(github, date, cap, resume)
     except nights.NightRunning as e:
@@ -84,9 +85,10 @@ def open_night(github, date, cap, resume):
     info = github.json("repo", "view", "--json", REPO_FIELDS)
     repo = info["nameWithOwner"]
     root = repo_dir(Path.home(), repo)
+    if not date:  # not cut off, even before its snapshot: a second night would build the same tickets (#384)
+        for latest in night_names(root)[-1:]:
+            nights.check_not_running(nights.results_of(root / latest), latest)
     cut = None if date else unfinished_night(root)
-    if cut:  # not cut off: a second night would build the same tickets (#384)
-        nights.check_not_running(nights.results_of(root / cut), cut)
     continued = None
     if resume:
         if not cut:

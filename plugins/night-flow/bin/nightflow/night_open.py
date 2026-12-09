@@ -11,6 +11,7 @@ from .kinds import StopKind
 from .preflight import LAPTOP, PreflightOf, failures_text, known_failures, run_preflight
 from .queue import lane
 from .repo_facts import protection_checks
+from .tickets import Tickets
 from .worktrees import exclude_night_folder
 
 # origin's branches and night-flow's own tags: never all tags, since a tag the owner moved on
@@ -86,8 +87,10 @@ class NightOpen:
             )
         process.run(*FETCH_NIGHT_REFS)
         exclude_night_folder()
-        # a night that started (its branch, its records) had its queue: one read now is another
-        if not self.folder.started() and not reused and not self.folder.results.exists():
+        # a night that started (its branch, its ticket records) had its queue: one read now is
+        # another. Its pid alone is no record: it is written before the preflight
+        recorded = Tickets.read(self.folder.results).items()
+        if not self.folder.started() and not reused and not recorded:
             self.folder.write_snapshot(self.queue_snapshot())
         self.snap = self.folder.strict_snapshot()
         if self.snap is None:

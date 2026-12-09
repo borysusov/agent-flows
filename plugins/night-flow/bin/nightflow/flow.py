@@ -129,14 +129,15 @@ class Flow:
     def open_night(self):
         """Before the first ticket: the preflight, the night branch and its queue, and what an
         earlier start of this night left behind. Return the queue as the night started."""
+        # the pid first: it tells a second `start` this night runs, from its preflight on, and
+        # a later report whether a ticket still `running` lost its night
+        self.tickets.note_night(pid=os.getpid(), repo=self.of.repo)
         self.opener.preflight()
         snap = self.opener.open()
         self.opener.protection()
         self.agent_runs.clear_tmp()
         self.cleanup.retry_cut_off()
         self.opener.known_failures()
-        # the pid tells a later report whether a ticket still `running` lost its night
-        self.tickets.note_night(pid=os.getpid(), repo=self.of.repo)
         self.say.log(
             f"queue: {snap['tickets']}, cap {self.of.cap}, model {self.of.cfg['model']}",
             not self.view.live,

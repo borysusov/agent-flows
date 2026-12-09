@@ -2247,6 +2247,22 @@ class Resume(RepoAndHome):
         self.assertEqual(len(self.calls()), 1)  # only `gh repo view`: no ruleset read
         self.assertEqual(nf.night_names(self.home / ".night-flow" / "o-app"), ["2026-12-06"])
 
+    def test_a_night_still_opening_is_seen_as_running(self):
+        # its pid is written before the preflight: no snapshot yet, still not a second night
+        folder = self.home / ".night-flow" / "o-app" / "2026-12-06"
+        folder.mkdir(parents=True)
+        (folder / "results.json").write_text(json.dumps({"_night": {"pid": 4242}}))
+        self.answers(
+            {"stdout": '{"nameWithOwner": "o/app", "defaultBranchRef": {"name": "main"}}'},
+        )
+        running = mock.patch.object(nf.nights, "night_running", lambda r: r.get("_night", {}).get("pid"))
+        with running, self.assertRaises(SystemExit) as e:
+            nf.start_night(self.github)
+        self.assertEqual(
+            str(e.exception.code), "night-flow: the night of 2026-12-06 is still running (pid 4242)"
+        )
+        self.assertEqual(nf.night_names(self.home / ".night-flow" / "o-app"), ["2026-12-06"])
+
     def test_opening_a_running_night_raises_night_running(self):
         self.night_folder()
         running = mock.patch.object(nf.nights, "night_running", lambda results: 4242)
