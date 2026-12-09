@@ -31,18 +31,20 @@ class FailedLogs(unittest.TestCase):
                 failed("caller / lint", "https://github.com/o/r/actions/runs/5/job/12"),
             ]
         )
-        self.assertEqual(logs, {"test (3.9)": "py39 assert failed", "caller / lint": "lint E501"})
+        self.assertEqual(
+            logs, [("test (3.9)", "py39 assert failed"), ("caller / lint", "lint E501")]
+        )
         self.assertEqual(github.sent("run view 5"), [])  # never the whole run's log
 
     def test_a_link_with_a_run_and_no_job_reads_the_runs_failed_log(self):
         github = FakeGitHub({"run view 5 --log-failed": "boom"})
         logs = branch(github).failed_logs([failed("test", "https://github.com/o/r/actions/runs/5")])
-        self.assertEqual(logs, {"test": "boom"})
+        self.assertEqual(logs, [("test", "boom")])
 
     def test_a_check_with_no_actions_run_has_no_log(self):
         github = FakeGitHub()
         logs = branch(github).failed_logs([failed("vercel", "https://vercel.com/x")])
-        self.assertEqual(logs, {"vercel": ""})
+        self.assertEqual(logs, [("vercel", "")])
         self.assertEqual(github.calls, [])
 
     def test_a_long_log_keeps_its_end(self):
@@ -50,5 +52,17 @@ class FailedLogs(unittest.TestCase):
         logs = branch(github).failed_logs(
             [failed("test", "https://github.com/o/r/actions/runs/5/job/11")]
         )
-        self.assertEqual(len(logs["test"]), 20000)
-        self.assertTrue(logs["test"].endswith("END"))
+        ((_, log),) = logs
+        self.assertEqual(len(log), 20000)
+        self.assertTrue(log.endswith("END"))
+
+    def test_two_jobs_of_the_same_name_keep_both_logs(self):
+        # two workflows may each have a job named "test"
+        github = FakeGitHub({"run view --job 11": "unit failed", "run view --job 21": "e2e failed"})
+        logs = branch(github).failed_logs(
+            [
+                failed("test", "https://github.com/o/r/actions/runs/5/job/11"),
+                failed("test", "https://github.com/o/r/actions/runs/6/job/21"),
+            ]
+        )
+        self.assertEqual(logs, [("test", "unit failed"), ("test", "e2e failed")])

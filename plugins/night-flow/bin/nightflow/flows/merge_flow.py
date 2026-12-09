@@ -31,15 +31,15 @@ def already_failing(checks, default, pr):
 
 def log_text(logs):
     """The CI fix's log: each red check's failed log under its name."""
-    return "\n".join(f"== {name} ==\n{log}" for name, log in logs.items())
+    return "\n".join(f"== {name} ==\n{log}" for name, log in logs)
 
 
 def not_the_tests(logs, tests):
-    """The red checks whose failed log (`logs`, {check name: log}) names none of the test
+    """The red checks whose failed log (`logs`, (check name, log) pairs) names none of the test
     writer's files in `tests`: something else is red there. A check with no log to read is
     none of them: nothing says what is red in it."""
     files = {f for name in tests for f in (name, name.rsplit("/", 1)[-1])}
-    return [c for c, log in logs.items() if log and not any(f in log for f in files)]
+    return [c for c, log in logs if log and not any(f in log for f in files)]
 
 
 def red_too(others):
