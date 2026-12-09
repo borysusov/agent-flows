@@ -77,6 +77,24 @@ class TestGuard(unittest.TestCase):
         self.assertEqual(self.n.tickets.data["1"]["changedTests"], [self.FILE])
         self.assertIn(self.FILE, (self.wt / nf.handoff("changed-tests")).read_text())
 
+    def test_after_a_rebase_another_tickets_test_change_is_not_this_tickets(self):
+        # the night branch moved on with #2's change to an older test; #1 rebased onto it
+        other = "test/b.test.js"
+        git("checkout", "-q", "-b", "night", self.start, cwd=self.wt)
+        commit(self.wt, {other: "it('b')\n"}, "#2 adds b")
+        git("checkout", "-q", "-", cwd=self.wt)
+        git("rebase", "-q", "night", cwd=self.wt)  # #1 on top, before #2 changes b
+        git("checkout", "-q", "night", cwd=self.wt)
+        commit(self.wt, {other: "it('b', 2)\n"}, "#2 changes b")
+        git("checkout", "-q", "-", cwd=self.wt)
+        start = git("rev-parse", "HEAD", cwd=self.wt)  # #1's tests, on the night as it was
+        git("rebase", "-q", "night", cwd=self.wt)
+        ref = f"refs/remotes/origin/{self.n.files.base}"
+        git("update-ref", ref, git("rev-parse", "night", cwd=self.wt), cwd=self.wt)
+        tightened = OLD_TEST.replace("500", "200") + "\n" + NEW_TEST
+        commit(self.wt, {self.FILE: tightened}, "build (#1)")
+        self.assertEqual(self.n.files.changed_tests(1, self.wt, start, self.protected), [self.FILE])
+
     def test_lines_added_around_and_inside_older_tests_carry_on(self):
         text = "import { sum } from '../app'\n" + OLD_TEST + "\n" + NEW_TEST + "// more\n"
         self.assertEqual(self.build(text), [])

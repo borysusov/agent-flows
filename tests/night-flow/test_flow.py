@@ -120,7 +120,7 @@ def build_git(n, dirty, empty):
 
 
 # the ticket review's message in a PR body, as build()'s fake review writes it
-REVIEWED = "<details><summary>Ticket review</summary>\n\n# Review\n\n</details>\n\n"
+REVIEWED = "<details><summary>Ticket review, first look: no finding it lists stands, or the PR would not be open</summary>\n\n# Review\n\n</details>\n\n"
 
 TEN_LINES = "".join(f"line {i}\n" for i in range(1, 11))  # a file the review's findings point at
 
@@ -1445,14 +1445,22 @@ class TicketReview(unittest.TestCase):
         # its criteria map, readers and possible smells reach the PR's reader, not run files only
         n = build()
         body = n.flow.merging.run.call_args.args[1].body
-        self.assertIn("<details><summary>Ticket review</summary>\n\n# Review\n\n</details>", body)
+        self.assertIn(
+            "<details><summary>Ticket review, first look: no finding it lists stands, or the PR would not be open</summary>\n\n# Review\n\n</details>",
+            body,
+        )
         self.assertLess(body.index("Ticket review"), body.index("Opened by night-flow"))
 
     def test_after_a_fix_the_pr_body_shows_the_first_looks_full_review(self):
         # the second look checks only the findings: the first look holds the criteria map
         n = build(reviews=([self.F1], []))
         body = n.flow.merging.run.call_args.args[1].body
-        self.assertEqual(body.count("<summary>Ticket review</summary>"), 1)
+        self.assertEqual(
+            body.count(
+                "<summary>Ticket review, first look: no finding it lists stands, or the PR would not be open</summary>"
+            ),
+            1,
+        )
 
     def test_findings_get_one_fix_try_then_a_second_look_then_ship(self):
         n = build(reviews=([self.F1, self.F2], []))
