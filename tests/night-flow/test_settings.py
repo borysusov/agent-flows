@@ -12,8 +12,6 @@ from fake_github import FakeGitHub
 from fake_repo import git
 from fakes import nf, queue_night
 
-HERE = Path(__file__).resolve().parent
-
 
 class LaptopConfig(unittest.TestCase):
     """#203: settings come from the defaults, what night-flow detects and this repo's file under

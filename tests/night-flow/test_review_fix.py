@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from fake_repo import GO_DJANGO_JEST_TEST_PATHS, NEW_TEST, OLD_TEST, commit, git, identity
-from fakes import nf
+from fakes import PLUGIN, nf
 
 review_fix = nf.review_fix
 
@@ -85,7 +85,7 @@ class ReviewFixVerify(unittest.TestCase):
         self.assertIn(nf.handoff("pr"), brief.line)
 
     def test_its_skill_leaves_the_shared_rules_and_the_full_suite_to_others(self):
-        text = (Path(__file__).parent.parent / "skills" / "review-fix" / "SKILL.md").read_text()
+        text = (PLUGIN / "skills" / "review-fix" / "SKILL.md").read_text()
         self.assertIn("a second review decides", text)
         for repeated in ("followUps", "$TMPDIR", "already-failing.md", "full suite", "e2e"):
             self.assertNotIn(repeated, text)

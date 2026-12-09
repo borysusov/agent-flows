@@ -14,6 +14,7 @@ from fake_github import FakeGitHub, in_turn
 from fake_launch import fake_agents
 from fake_repo import NEW_TEST, OLD_TEST, cloned, commit, git, identity
 from fakes import (
+    PLUGIN,
     bare,
     fix_night,
     gaps_of,
@@ -27,8 +28,6 @@ from fakes import (
     stopped_on,
     ticket_on,
 )
-
-HERE = Path(__file__).resolve().parent
 
 
 def build(
@@ -480,7 +479,7 @@ class ReviewFix(unittest.TestCase):
         )
 
     def test_the_night_review_skill_asks_the_proof_line_of_each_covered_item(self):
-        text = (HERE.parent / "skills" / "review" / "SKILL.md").read_text()
+        text = (PLUGIN / "skills" / "review" / "SKILL.md").read_text()
         self.assertIn(
             "`covered`: each reader you marked covered and each finding you call fixed", text
         )
@@ -710,7 +709,7 @@ class TestWriterExtends(unittest.TestCase):
         self.assertEqual(n.flow.merging.run.call_count, 1)
 
     def test_the_test_writer_skill_says_to_extend_an_existing_test(self):
-        text = (HERE.parent / "skills" / "tests" / "SKILL.md").read_text()
+        text = (PLUGIN / "skills" / "tests" / "SKILL.md").read_text()
         self.assertIn("extend that test", text)
         self.assertIn("Changed existing tests", text)
         self.assertNotIn("change, skip or delete an existing test", text)
@@ -957,7 +956,7 @@ class PartialTicket(unittest.TestCase):
         self.assertNotIn("partial", nf.REVIEW_SCHEMA["required"])
 
     def test_the_ticket_review_skill_names_the_partial_claim(self):
-        text = (HERE.parent / "skills" / "ticket-review" / "SKILL.md").read_text()
+        text = (PLUGIN / "skills" / "ticket-review" / "SKILL.md").read_text()
         self.assertIn(nf.handoff("partial"), text)
         self.assertIn("`partial`: `confirmed`", text)
 
@@ -999,7 +998,7 @@ class PartialTicket(unittest.TestCase):
         self.assertEqual(n.tickets.data["1"]["status"], "merged")
 
     def test_the_ticket_skill_names_the_partial_field(self):
-        text = (HERE.parent / "skills" / "ticket" / "SKILL.md").read_text()
+        text = (PLUGIN / "skills" / "ticket" / "SKILL.md").read_text()
         self.assertIn("`partial`", text)
 
 
@@ -1012,7 +1011,7 @@ class ReviewFixOutsideBudget(unittest.TestCase):
         self.assertIn("review-fix", [c.args[0].STEP.run for c in n.steps_run])
         budget = n.flow.merging.run.call_args.args[3].budget  # its TicketFixes
         self.assertEqual((budget.agents, dict(budget.used)), (0, {}))
-        readme = (HERE.parent / "README.md").read_text()
+        readme = (PLUGIN / "README.md").read_text()
         self.assertIn("The ticket review's findings get one fix try of their own, outside", readme)
 
 
@@ -1174,7 +1173,7 @@ class SharedRules(unittest.TestCase):
         ):
             self.assertIn(part, nf.NIGHT_RULES)
         for name in self.SKILLS:
-            text = (HERE.parent / "skills" / name / "SKILL.md").read_text()
+            text = (PLUGIN / "skills" / name / "SKILL.md").read_text()
             for repeated in ("followUps", "$TMPDIR", "already-failing.md", "Don't fetch issues"):
                 self.assertNotIn(repeated, text, f"{name}: {repeated}")
 
@@ -1227,7 +1226,7 @@ class FastChecksOnly(unittest.TestCase):
         r = ReviewFix()
         review = r.review(list(r.FINDINGS), fix_review=False)
         prompts = [c.prompt for c in n.agent_runs.launch.calls] + review.prompts
-        skills = [(HERE.parent / "skills" / s / "SKILL.md").read_text() for s in self.SKILLS]
+        skills = [(PLUGIN / "skills" / s / "SKILL.md").read_text() for s in self.SKILLS]
         return prompts, prompts + self.fix_prompts() + skills
 
     def test_every_agent_prompt_carries_the_rule(self):
@@ -1247,7 +1246,7 @@ class FastChecksOnly(unittest.TestCase):
                     self.assertIn("CI run", sentence, sentence)  # only CI runs them
 
     def test_the_test_writer_only_writes_its_tests(self):
-        text = (HERE.parent / "skills" / "tests" / "SKILL.md").read_text()
+        text = (PLUGIN / "skills" / "tests" / "SKILL.md").read_text()
         self.assertIn("Don't run, fix or judge them", text)
         self.assertNotRegex(text, r"(?i)\brun the (suite|tests)\b")
 
@@ -2103,7 +2102,7 @@ class DefaultBranch(unittest.TestCase):
             self.assertTrue(prompt.endswith(nf.NIGHT_RULES), prompt)
 
     def test_every_agent_and_review_is_told_those_failures_are_not_theirs(self):
-        skills = HERE.parent / "skills"
+        skills = PLUGIN / "skills"
         # every agent's prompt carries the rule (#208); each review says what it means there
         self.assertIn(".night-flow/already-failing.md", nf.NIGHT_RULES)
         self.assertIn("don't count them as findings", nf.NIGHT_RULES)
