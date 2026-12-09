@@ -2059,7 +2059,9 @@ class DefaultBranch(unittest.TestCase):
         )
         return [c.prompt for c in n.agent_runs.launch.calls] + review.prompts
 
-    RED_RUN = ({"databaseId": 41, "headSha": "abc1234def", "conclusion": "failure"},)
+    RED_RUN = (
+        {"databaseId": 41, "headSha": "abc1234def", "status": "completed", "conclusion": "failure"},
+    )
     RED_JOBS = (
         {"name": "lint", "conclusion": "success"},
         {"name": "e2e (chromium)", "conclusion": "failure"},
@@ -2076,7 +2078,14 @@ class DefaultBranch(unittest.TestCase):
 
     def test_a_commit_status_red_on_the_default_branch_is_recorded_too(self):
         # #322, #298's case: CircleCI's status is no Actions job, yet red before the night
-        green = [{"databaseId": 42, "headSha": "abc1234def", "conclusion": "success"}]
+        green = [
+            {
+                "databaseId": 42,
+                "headSha": "abc1234def",
+                "status": "completed",
+                "conclusion": "success",
+            }
+        ]
         n = master_queue_night(
             {
                 "run list": green,
@@ -2095,7 +2104,14 @@ class DefaultBranch(unittest.TestCase):
         self.assertIn("- ci/circleci: failure", n.folder.read_failing_note())
 
     def test_a_green_last_run_lists_nothing(self):
-        green = [{"databaseId": 42, "headSha": "abc1234def", "conclusion": "success"}]
+        green = [
+            {
+                "databaseId": 42,
+                "headSha": "abc1234def",
+                "status": "completed",
+                "conclusion": "success",
+            }
+        ]
         n = self.known_night(green, [{"name": "e2e (chromium)", "conclusion": "success"}])
         self.assertFalse((n.folder.path / "already-failing.md").exists())
         for prompt in self.prompts(n.folder.path):

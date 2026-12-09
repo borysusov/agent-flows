@@ -11,7 +11,14 @@ import sys
 from .. import process
 from ..core import NIGHT_START, QUEUE_LIMIT, STOP_LABEL, TONIGHT, night_start_tag
 from ..settings import ignored_files
-from .repo_facts import ACTIONS, check_apps, ci_workflow_files, protection_checks, ruleset_checks
+from .repo_facts import (
+    ACTIONS,
+    check_apps,
+    ci_workflow_files,
+    listed,
+    protection_checks,
+    ruleset_checks,
+)
 
 MIN_GH = (2, 94, 0)  # the issue fields blockedBy, parent, subIssuesSummary in --json came in 2.94.0
 PASSED = ("success", "skipped", "neutral")  # a check's conclusion that is no failure
@@ -25,39 +32,58 @@ def claude_signed_in(run_cmd=process.run):
         return False
 
 
-def known_failures(repo, default, github):
-    """The checks failing on the default branch before tonight, as (name, conclusion) pairs:
-    the jobs that failed in its latest completed CI run (#254), and the commit statuses red on
-    its latest commit, which no Actions job sets (#322, as #298 reads them)."""
-    return failed_jobs(default, github) + failed_statuses(repo, default, github)
+# what failed on the default branch's latest commit, read once (#254, #381): `jobs` the failed
+# jobs of its completed runs as (name, conclusion, workflow name), `statuses` its red commit
+# statuses and `app_runs` other apps' failed check runs, as (name, conclusion)
+DefaultCi = collections.namedtuple("DefaultCi", "jobs statuses app_runs")
+
+RUN_LIMIT = 100  # the default branch's latest runs read: its latest commit's are among them
 
 
-def failed_jobs(default, github, workflows=None):
-    """The jobs that failed in the default branch's latest completed CI run: every workflow run
-    on the latest commit with a completed run; only a run that didn't pass is opened.
-    `workflows`: only the runs of these workflow names (None: every run)."""
+def read_default_ci(repo, default, github):
+    """The DefaultCi of `default`'s latest commit. Raises RuntimeError when GitHub can't be
+    read."""
+    return DefaultCi(
+        failed_jobs(default, github),
+        failed_statuses(repo, default, github),
+        failed_app_runs(repo, default, github),
+    )
+
+
+def known_failures(ci):
+    """The checks failing on the default branch before tonight, from its DefaultCi `ci`, as
+    (name, conclusion) pairs: its failed jobs (#254) and its red commit statuses, which no
+    Actions job sets (#322, as #298 reads them)."""
+    return [(name, conclusion) for name, conclusion, _ in ci.jobs] + ci.statuses
+
+
+def failed_jobs(default, github):
+    """The jobs that failed on the default branch's latest commit with a run, as (name,
+    conclusion, workflow name): only its completed runs that didn't pass are opened. A run
+    still going on it says nothing yet, and an older commit's red run is no matter: the latest
+    commit may have fixed it."""
     runs = github.json(
         "run",
         "list",
         "--branch",
         default,
-        "--status",
-        "completed",
         "--limit",
-        "20",
+        str(RUN_LIMIT),
         "--json",
-        "databaseId,headSha,conclusion,workflowName",
+        "databaseId,headSha,status,conclusion,workflowName",
     )
     runs = runs or []
     failed = []
     for r in runs:
-        if r["headSha"] != runs[0]["headSha"] or r.get("conclusion") in PASSED:
+        if r["headSha"] != runs[0]["headSha"] or r.get("status") != "completed":
             continue
-        if workflows is not None and r.get("workflowName") not in workflows:
+        if r.get("conclusion") in PASSED:
             continue
         jobs = (github.json("run", "view", str(r["databaseId"]), "--json", "jobs") or {})["jobs"]
         failed += [
-            (j["name"], j.get("conclusion")) for j in jobs if j.get("conclusion") not in PASSED
+            (j["name"], j.get("conclusion"), r.get("workflowName"))
+            for j in jobs
+            if j.get("conclusion") not in PASSED
         ]
     return failed
 
@@ -425,20 +451,18 @@ def outside_actions(repo, default, cfg, github):
     ]
 
 
-def red_gate_stops(repo, default, cfg, ci, github):
-    """A line for each gating check red on `default` (#381): a failed job of its latest CI
-    run in a workflow that runs on night PRs (`ci`, their names; None: any workflow), or
-    another app's check run or a commit status named in `requiredChecks`. The CI wait holds
-    every ticket's merge on it, and no fix on a ticket's branch is for it, so each ticket would
-    run and then stop. A cancelled run says nothing about the code, and GitHub that can't be
-    read: no line."""
-    named = cfg["requiredChecks"] or []
-    try:
-        failed = failed_jobs(default, github, ci)
-        failed += [(n, c) for n, c in failed_statuses(repo, default, github) if n in named]
-        failed += [(n, c) for n, c in failed_app_runs(repo, default, github) if n in named]
-    except RuntimeError:
+def red_gate_stops(default, cfg, workflows, ci):
+    """A line for each gating check red on `default` (#381), from its DefaultCi `ci`: a failed
+    job of its latest commit in a workflow that runs on night PRs (`workflows`, their names;
+    None: any workflow), or another app's check run or a commit status named in
+    `requiredChecks`. The CI wait holds every ticket's merge on it, and no fix on a ticket's
+    branch is for it, so each ticket would run and then stop. A cancelled run says nothing
+    about the code, and GitHub that couldn't be read (`ci` None): no line."""
+    if ci is None:
         return []
+    named = cfg["requiredChecks"] or []
+    failed = [(n, c) for n, c, w in ci.jobs if workflows is None or w in workflows]
+    failed += [(n, c) for n, c in ci.statuses + ci.app_runs if n in named]
     return [
         f'"{name}" is red ({conclusion}) on {default}\'s latest commit, and it gates every '
         f"night PR, so no ticket can merge while it's red: make it pass on {default} first"
@@ -450,10 +474,10 @@ def red_gate_stops(repo, default, cfg, ci, github):
 def failed_app_runs(repo, default, github):
     """The check runs of apps other than Actions (CircleCI, Jenkins) that failed on the
     default branch's latest commit, as (name, conclusion) pairs."""
-    runs = github.json("api", f"repos/{repo}/commits/{default}/check-runs?per_page=100") or {}
+    runs = listed(f"repos/{repo}/commits/{default}/check-runs?", "check_runs", github)
     return [
         (r["name"], r.get("conclusion"))
-        for r in runs.get("check_runs") or []
+        for r in runs
         if (r.get("app") or {}).get("slug") != ACTIONS
         and r.get("status") == "completed"
         and r.get("conclusion") not in PASSED
@@ -516,7 +540,11 @@ def night_pr_ci(workflows, files, base, default):
     return workflows, names, NO_WORKFLOW
 
 
-Preflight = collections.namedtuple("Preflight", "stops warnings workflows machine ci_names")
+# `known`: what fails on the default branch before tonight (known_failures), None when GitHub
+# couldn't be read: the night records it without reading it again
+Preflight = collections.namedtuple(
+    "Preflight", "stops warnings workflows machine ci_names known", defaults=(None,)
+)
 
 
 # what the preflight checks: the `repo` and its night of `day`, starting from its `default`
@@ -544,7 +572,8 @@ def run_preflight(of, github, run_cmd=None):
     stop = no_ci_stop(workflows, cfg, why)
     stops += [stop] if stop else []
     ci = [listed.get(n) for n in ci_names]
-    stops += red_gate_stops(repo, default, cfg, ci if ci and all(ci) else None, github)
+    default_ci = read_default_ci_or_none(repo, default, github)
+    stops += red_gate_stops(default, cfg, ci if ci and all(ci) else None, default_ci)
     warnings = warning_lines(run_cmd) + paths_warnings(files, base)
     warnings += outside_actions(repo, default, cfg, github)
     warnings += unmerged_nights(default, base, github, run_cmd)
@@ -578,7 +607,17 @@ def run_preflight(of, github, run_cmd=None):
     machine += filter(None, [token_line()])
     if not stops:
         night_labels(github)
-    return Preflight(stops, warnings, workflows, machine, ci_names)
+    known = known_failures(default_ci) if default_ci else None
+    return Preflight(stops, warnings, workflows, machine, ci_names, known)
+
+
+def read_default_ci_or_none(repo, default, github):
+    """read_default_ci, or None when GitHub can't be read: a stop never comes from a GitHub
+    error (#381)."""
+    try:
+        return read_default_ci(repo, default, github)
+    except RuntimeError:
+        return None
 
 
 def night_labels(github):

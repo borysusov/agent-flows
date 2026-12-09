@@ -10,7 +10,14 @@ from ..folder.tickets import Tickets
 from ..git import worktrees
 from ..git.worktrees import exclude_worktree_extras
 from ..github.issues import body_hash
-from ..github.preflight import LAPTOP, PreflightOf, failures_text, known_failures, run_preflight
+from ..github.preflight import (
+    LAPTOP,
+    PreflightOf,
+    failures_text,
+    known_failures,
+    read_default_ci,
+    run_preflight,
+)
 from ..github.repo_facts import protection_checks
 from ..kinds import StopKind
 from ..settings import add_checks, settings_lines
@@ -35,6 +42,7 @@ class NightOpen:
     def __init__(self, say, view, github, folder, of):
         self.say, self.view, self.github, self.folder, self.of = say, view, github, folder, of
         self.snap = None  # the queue as the night started (open()): its tickets and texts
+        self.known = None  # what fails on the default branch, as the preflight read it
 
     def greet(self, merged=None):
         """The night's first lines: where its log and report are, how to stop it, its settings;
@@ -72,6 +80,7 @@ class NightOpen:
             sys.exit("\n".join(f"STOP: {line}" for line in found.stops))
         if found.ci_names:
             self.say.log(f"CI: {', '.join(found.ci_names)}")
+        self.known = found.known
 
     def protection(self):
         """Add the checks classic branch protection requires on the night branch, once it
@@ -157,15 +166,17 @@ class NightOpen:
         }
 
     def known_failures(self):
-        """What already fails on the default branch, from its latest CI (no tests run here,
-        #262), into the night's folder: each agent's prompt and worktree get it (#254), and the
-        CI wait reads the names (#322). Recorded once, when the night first opens: on a resumed
+        """What already fails on the default branch, from its latest commit's CI as the
+        preflight read it (no tests run here, #262), into the night's folder: each agent's
+        prompt and worktree get it (#254), and the CI wait reads the names (#322). Recorded once, when the night first opens: on a resumed
         night, a check that went red since is no failure from before it. GitHub not answering
         lists nothing and records nothing, so a resumed night asks again."""
         if self.folder.read_failing_checks() is not None:
             return
         try:
-            failed = known_failures(self.of.repo, self.of.default, self.github)
+            failed = self.known
+            if failed is None:  # the preflight couldn't read it: ask again
+                failed = known_failures(read_default_ci(self.of.repo, self.of.default, self.github))
         except RuntimeError as e:
             self.say.log(
                 f"the last CI run on {self.of.default} is unknown: {e}", kind=StopKind.GITHUB

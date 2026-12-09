@@ -51,3 +51,28 @@ class RollupChecks(unittest.TestCase):
     def test_a_check_run_of_a_workflow_is_actions_even_with_no_link_yet(self):
         (c,) = nf.pr_checks([self.run_check(conclusion="FAILURE", workflowName="ci")])
         self.assertTrue(c["actions"])
+
+
+class Pages(unittest.TestCase):
+    """GitHub lists 100 at most a page: a commit's runs and check runs are read past it."""
+
+    def test_a_run_going_on_the_second_page_is_found(self):
+        done = [{"id": i, "name": f"ci {i}", "status": "completed"} for i in range(100)]
+        going = [{"id": 100, "name": "e2e", "status": "in_progress"}]
+        path = "api repos/o/r/actions/runs?head_sha=aaa&per_page=100"
+        github = FakeGitHub(
+            {f"{path}&page=1": {"workflow_runs": done}, f"{path}&page=2": {"workflow_runs": going}}
+        )
+        self.assertEqual(nf.runs_going("o/r", "aaa", github), going)
+        self.assertEqual(len(github.calls), 2)  # a short page is the last
+
+    def test_check_runs_on_the_second_page_count(self):
+        first = [{"name": f"job {i}", "app": {"slug": "github-actions"}} for i in range(100)]
+        path = "api repos/o/r/commits/main/check-runs?per_page=100"
+        github = FakeGitHub(
+            {
+                f"{path}&page=1": {"check_runs": first},
+                f"{path}&page=2": {"check_runs": [{"name": "circle", "app": {"slug": "circleci"}}]},
+            }
+        )
+        self.assertEqual(nf.check_apps("o/r", "main", github)["circle"], "circleci")
