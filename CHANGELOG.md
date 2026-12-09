@@ -2,6 +2,17 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.10.27
+
+- Fixes in the CI wait and GitHub reads.
+  - The CI fix gets each failed job's own log, read by the job id in its check's link: a matrix job ("test (3.9)") or a reusable workflow's ("caller / job") is no longer missed or mixed with its run's other jobs. The log is headed by each check's name.
+  - A red commit status or other app's check waits for a workflow run of the same commit still going before the CI fix starts, so the fix gets the Actions logs too.
+  - A check run with no link and no workflow is no longer counted as a GitHub Actions check.
+  - The run list, the workflow list and a commit's check runs read every page, not the first 100.
+  - The red-gate stop and the known failures go by the default branch's latest commit: a red run on an older commit no longer stops a night, and `night-flow start` reads the default branch's CI once, in its preflight.
+  - `requiredChecks` from the per-repo file and from branch protection add to a ruleset's, since GitHub refuses a merge without those anyway; `night-flow config` says so.
+  - A CI fix's `test-wrong` while another red check's log names no test writer's test stops the ticket with no test writer run, which couldn't turn CI green.
+
 ## 0.10.26
 
 - `bin/nightflow/` is grouped into layered subpackages (#379): the basics at the top (`core`, `text`, `kinds`, `stops`, `process`, `settings`, `cli`), then `folder/`, `git/`, `github/`, `agent/` (with `agent/steps/`), `report/`, `flows/`, `night/`. Each imports only the basics and the layers below it; `tests/night-flow/test_layers.py` checks it, and CODING-STANDARDS.md names the layers. `findings_md` and `numbered` moved from `report.py` to `findings.py`. No behaviour change.
