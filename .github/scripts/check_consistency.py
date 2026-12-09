@@ -9,7 +9,7 @@ Three rules, each one function below, each hit printed as `file:line: rule: text
   covered: the word itself, +s/es/ies, +ed/d, +ing, +ion (validated, staging, categories).
   Skipped: a word with a qualifier, like "agent (when meaning the step)", and the NOISY words.
 - removed-module: a night-flow module or helper that no longer exists, named anywhere in the
-  plugin but its CHANGELOG. A name that is also an English word (agents, errors, shipping)
+  plugin but its CHANGELOG, or in its tests (tests/night-flow). A name that is also an English word (agents, errors, shipping)
   counts only as a module: an import, nightflow.x, nightflow/x, from .x, x.py. So prose like
   "the shipping module" is not found: the trade-off for not flagging every "agents".
 - constant-twice: an UPPER_CASE module constant set in two modules, or twice in one.
@@ -23,6 +23,7 @@ import sys
 from pathlib import Path
 
 PLUGIN = "plugins/night-flow"
+TESTS = "tests/night-flow"
 NIGHTFLOW = f"{PLUGIN}/bin/nightflow"
 
 # Hits on main that wait on other work: {(path, word or name): (how many lines hit, issue)}.
@@ -190,8 +191,8 @@ def removed_hits(text, python):
 
 def removed_module_rule(root):
     """Removed-module hits anywhere in the plugin but its CHANGELOG (a removed name there is
-    history)."""
-    for path, text in files(root, "**/*"):
+    history), and in its tests."""
+    for path, text in [*files(root, "**/*"), *files(root, "**/*", TESTS)]:
         if not Path(path).name.startswith("CHANGELOG"):
             python = path.endswith((".py", "/night-flow"))  # bin/night-flow: Python, no ending
             for line, name in removed_hits(text, python):
@@ -249,9 +250,10 @@ TEXT = (".py", ".md", ".json", ".sh", "")  # "": bin/night-flow, a Python file w
 RULES = (avoid_word_rule, removed_module_rule, constant_rule)
 
 
-def files(root, pattern):
-    """The files under the plugin matching `pattern`, as (path from `root`, text), in order."""
-    for path in sorted(Path(root, PLUGIN).glob(pattern)):
+def files(root, pattern, folder=PLUGIN):
+    """The files under `folder` (the plugin) matching `pattern`, as (path from `root`, text),
+    in order."""
+    for path in sorted(Path(root, folder).glob(pattern)):
         if path.is_file() and "__pycache__" not in path.parts and path.suffix in TEXT:
             yield path.relative_to(root).as_posix(), path.read_text(errors="ignore")
 

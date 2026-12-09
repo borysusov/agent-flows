@@ -131,13 +131,17 @@ class Constants(unittest.TestCase):
         self.assertEqual(cc.constant_hits(sources), [("b.py", 1, "B", "a.py", 1)])
 
 
-def tree(root, files):
-    """Write `files` ({path under plugins/night-flow: text}) under `root`, with the glossary."""
-    files = {"GLOSSARY.md": GLOSSARY, **files}
-    for name, text in files.items():
-        path = Path(root, "plugins/night-flow", name)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
+def tree(root, files, tests=None):
+    """Write `files` ({path under plugins/night-flow: text}) under `root`, with the glossary,
+    and `tests` ({path under tests/night-flow: text})."""
+    for folder, named in (
+        ("plugins/night-flow", {"GLOSSARY.md": GLOSSARY, **files}),
+        ("tests/night-flow", tests or {}),
+    ):
+        for name, text in named.items():
+            path = Path(root, folder, name)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
 
 
 class Scan(unittest.TestCase):
@@ -149,10 +153,12 @@ class Scan(unittest.TestCase):
                     "bin/nightflow/a.py": '"""The batch maker."""\nLIMIT = 3\n',
                     "bin/nightflow/steps/b.py": "LIMIT = 4\n",
                     "skills/prep/SKILL.md": "Keep the state folder.\n",
-                    "bin/test_a.py": "from nightflow import agents\n",
                     "README.md": "see nightfiles\n",
                     "CHANGELOG.md": "removed nightfiles\n",
-                    "bin/test_b.py": "batch = 1  # tests may say any word\n",
+                },
+                tests={
+                    "test_a.py": "from nightflow import agents\n",
+                    "test_b.py": "batch = 1  # tests may say any word\n",
                 },
             )
             self.assertEqual(
@@ -162,9 +168,9 @@ class Scan(unittest.TestCase):
                     "plugins/night-flow/bin/nightflow/a.py:1: avoid-word: batch (the glossary says Night)",
                     "plugins/night-flow/bin/nightflow/steps/b.py:1: constant-twice: LIMIT also at"
                     " plugins/night-flow/bin/nightflow/a.py:2",
-                    "plugins/night-flow/bin/test_a.py:1: removed-module: agents",
                     "plugins/night-flow/skills/prep/SKILL.md:1: avoid-word: state folder"
                     " (the glossary says Night folder)",
+                    "tests/night-flow/test_a.py:1: removed-module: agents",
                 ],
             )
 

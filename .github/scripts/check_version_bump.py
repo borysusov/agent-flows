@@ -23,13 +23,13 @@ def git(repo, *args):
 def plugin_of(path):
     """The plugin folder ("plugins/<name>") a shipped file belongs to, or None.
 
-    Not shipped: files outside plugins/<name>/, tests (test_*.py) and the plugin's
-    README.md, which changes nothing in the installed plugin.
+    Not shipped: files outside plugins/<name>/ (tests live in tests/<name>/) and the
+    plugin's README.md, which changes nothing in the installed plugin.
     """
     p = PurePosixPath(path)
     if len(p.parts) < 3 or p.parts[0] != "plugins":
         return None
-    if (p.name.startswith("test_") and p.suffix == ".py") or p.parts[2:] == ("README.md",):
+    if p.parts[2:] == ("README.md",):
         return None
     return "/".join(p.parts[:2])
 
@@ -56,7 +56,7 @@ def problems(base, repo="."):
             found.append(
                 f"{plugin} changed, but {plugin}/{MANIFEST} is still version {old}. "
                 "Bump its version, or `claude plugin update` keeps the old copy. "
-                "(Tests and the plugin's README.md alone don't need a bump.)"
+                "(The plugin's README.md alone doesn't need one; tests live outside plugins/.)"
             )
     return found
 
