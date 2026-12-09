@@ -1342,7 +1342,7 @@ class TicketLabels(unittest.TestCase):
 
     build = TestWriterSwitch.build
 
-    REVIEW = ("ticket-review", nf.DEFAULTS["model"])  # the ticket review keeps the night's model
+    REVIEW = ("ticket-review", nf.SONNET)  # the ticket review runs on the ticket's model too
 
     def models(self, n):
         """(kind, model) of each agent run, from the --model it got; a run without its own cfg
@@ -1362,6 +1362,20 @@ class TicketLabels(unittest.TestCase):
         self.assertEqual(self.models(n), [("tests", nf.SONNET), ("build", nf.SONNET), self.REVIEW])
         self.assertEqual(n.tickets.data["1"]["setup"], {"tests": nf.SONNET, "build": nf.SONNET})
 
+    def test_the_review_fix_and_its_second_look_run_on_the_tickets_model(self):
+        # as #377 made the CI fix and rebase: a ticket's model-sonnet label holds for its review
+        n = build(labels=["night-flow:model-sonnet"], reviews=([TicketReview.F1], []), model="m")
+        self.assertEqual(
+            self.models(n),
+            [
+                ("tests", nf.SONNET),
+                ("build", nf.SONNET),
+                ("ticket-review", nf.SONNET),
+                ("review-fix", nf.SONNET),
+                ("ticket-review", nf.SONNET),
+            ],
+        )
+
     def test_tests_off_label_skips_the_test_writer(self):
         n = self.build(labels=["night-flow:tests-off"])
         self.assertEqual([c.kind for c in n.agent_runs.launch.calls], ["build", "ticket-review"])
@@ -1373,14 +1387,14 @@ class TicketLabels(unittest.TestCase):
         n = self.build(labels=["night-flow:model-sonnet", "night-flow:tests-off"])
         self.assertEqual(n.of.cfg["model"], nf.DEFAULTS["model"])
         self.assertEqual(nf.ticket_cfg(n.of.cfg, ["night-flow:model-sonnet"])["model"], nf.SONNET)
-        self.assertEqual(self.models(n)[-1], self.REVIEW)  # the review runs on the night's
+        self.assertEqual(self.models(n)[-1], self.REVIEW)  # the review runs on the ticket's
         self.assertEqual(self.build().tickets.data["1"]["setup"]["tests"], nf.DEFAULTS["model"])
 
     def test_an_unknown_night_flow_label_is_ignored_with_a_log_line(self):
         n = self.build(labels=["night-flow:tonight", "night-flow:model-sonet", "lane:a", "bug"])
         self.assertEqual(
             self.models(n),
-            [("tests", nf.DEFAULTS["model"]), ("build", nf.DEFAULTS["model"]), self.REVIEW],
+            [(k, nf.DEFAULTS["model"]) for k in ("tests", "build", "ticket-review")],
         )
         self.assertIn("#1 ignoring unknown label(s): night-flow:model-sonet", n.lines)
         self.assertEqual(
@@ -1507,7 +1521,7 @@ class TicketReview(unittest.TestCase):
             nf.process, "run", lambda *c, cwd=None: "0" if "rev-list" in c else ""
         ):
             ticket = nf.Ticket(1, wt, "ticket/1-x", None)
-            return n, raised(lambda: n.flow.ticket_flow.review(ticket, {"t.js": [["x"]]}))
+            return n, raised(lambda: n.flow.ticket_flow.review(ticket, n.of.cfg, {"t.js": [["x"]]}))
 
     def test_a_fix_agent_may_decline_a_wrong_finding_and_the_second_look_decides(self):
         n, reason = self.review_with_no_fix_commit(second_look=[])
@@ -1545,7 +1559,7 @@ class TicketReview(unittest.TestCase):
             return next(heads) if c[1] == "rev-parse" else ""
 
         with mock.patch.object(nf.process, "run", fake_run), self.assertRaises(nf.TicketStop) as e:
-            n.flow.ticket_flow.reviewed(nf.Ticket(1, wt, "ticket/1-x", None))
+            n.flow.ticket_flow.reviewed(nf.Ticket(1, wt, "ticket/1-x", None), n.of.cfg)
         self.assertIn("the ticket review committed; it may only read the code", str(e.exception))
 
     def test_a_tree_already_dirty_before_the_review_is_not_its_doing(self):
@@ -1559,7 +1573,10 @@ class TicketReview(unittest.TestCase):
 
         with mock.patch.object(nf.process, "run", dirty):
             self.assertEqual(
-                n.flow.ticket_flow.reviewed(nf.Ticket(1, wt, "ticket/1-x", None))["findings"], []
+                n.flow.ticket_flow.reviewed(nf.Ticket(1, wt, "ticket/1-x", None), n.of.cfg)[
+                    "findings"
+                ],
+                [],
             )
 
     def test_a_blocked_review_stops_the_ticket(self):
@@ -1571,7 +1588,7 @@ class TicketReview(unittest.TestCase):
             mock.patch.object(nf.process, "run", lambda *c, cwd=None: "x"),
             self.assertRaises(nf.TicketStop) as e,
         ):
-            n.flow.ticket_flow.reviewed(nf.Ticket(1, wt, "ticket/1-x", None))
+            n.flow.ticket_flow.reviewed(nf.Ticket(1, wt, "ticket/1-x", None), n.of.cfg)
         self.assertIn("ticket review says blocked: empty diff", str(e.exception))
 
 

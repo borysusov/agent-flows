@@ -463,7 +463,7 @@ class StaleDocs(unittest.TestCase):
             return {"status": "done", "message": "ok", "findings": []}
 
         fake_agents(n, agent)
-        n.flow.ticket_flow.reviewed(nf.Ticket(1, self.wt, "ticket/1-x", None))
+        n.flow.ticket_flow.reviewed(nf.Ticket(1, self.wt, "ticket/1-x", None), n.of.cfg)
         return seen[0]
 
     def test_a_removed_field_still_named_in_a_doc_is_a_finding_naming_the_line(self):
@@ -2884,7 +2884,7 @@ class Attribution(unittest.TestCase):
         wt = Path(tempfile.mkdtemp())
         (wt / ".night-flow").mkdir()
         with mock.patch.object(nf.process, "run", lambda *c, cwd=None: ""):
-            answer = n.flow.ticket_flow.reviewed(nf.Ticket(3, wt, "ticket/3-x", None))
+            answer = n.flow.ticket_flow.reviewed(nf.Ticket(3, wt, "ticket/3-x", None), n.of.cfg)
         self.assertEqual(answer["findings"], [finding])
         prompt = bare(launch.calls[-1].prompt)
         self.assertEqual(prompt, "/night-flow:ticket-review 3")  # the skill above is its prompt
