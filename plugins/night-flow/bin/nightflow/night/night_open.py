@@ -13,7 +13,7 @@ from ..github.issues import body_hash
 from ..github.preflight import LAPTOP, PreflightOf, failures_text, known_failures, run_preflight
 from ..github.repo_facts import protection_checks
 from ..kinds import StopKind
-from ..settings import settings_lines
+from ..settings import add_checks, settings_lines
 from .queue_rules import lane_label
 
 # origin's branches and night-flow's own tags: never all tags, since a tag the owner moved on
@@ -75,18 +75,12 @@ class NightOpen:
 
     def protection(self):
         """Add the checks classic branch protection requires on the night branch, once it
-        exists, to those a ruleset requires: the night waits for each before it merges (#106).
-        `requiredChecks` from the per-repo file is the owner's list: it stays as it is."""
-        cfg, sources, base = self.of.cfg, self.of.sources, self.of.base
+        exists, to those a ruleset and the per-repo file name: the night waits for each before
+        it merges (#106)."""
+        base = self.of.base
         found = protection_checks(self.of.repo, base, self.github)
-        if not found or sources["requiredChecks"] == "per-repo":
-            return
-        have = set(cfg["requiredChecks"] or [])
-        if set(found) <= have:
-            return
-        cfg["requiredChecks"] = sorted(have | set(found))
-        sources["requiredChecks"] = "ruleset, branch protection" if have else "branch protection"
-        self.say.log(f"branch protection on {base} requires: {', '.join(found)}")
+        if add_checks(self.of.cfg, self.of.sources, found, "branch protection"):
+            self.say.log(f"branch protection on {base} requires: {', '.join(found)}")
 
     def open(self):
         """The night branch, made from the default branch unless an earlier start made it, and

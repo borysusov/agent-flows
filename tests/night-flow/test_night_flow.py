@@ -2080,11 +2080,11 @@ class BranchProtection(GhClock):
         self.assertEqual(n.flow.merging.wait(pr_ticket(self.PR)), nf.ci_wait.Merged())
         self.assertEqual(self.calls().index(self.merges()[0]), 8)
 
-    def test_a_list_from_a_config_file_stays_the_owners(self):
+    def test_a_list_from_a_config_file_gets_them_too(self):
         n = self.night(requiredChecks=["test"], sources=self.sources("per-repo"))
         self.answers_by({PROTECTION: {"stdout": json.dumps({"contexts": ["e2e"]})}})
         n.opener.protection()
-        self.assertEqual(n.of.cfg["requiredChecks"], ["test"])
+        self.assertEqual(n.of.cfg["requiredChecks"], ["e2e", "test"])
 
     def sources(self, checks):
         """Where each setting came from: requiredChecks from `checks`, the rest defaults."""

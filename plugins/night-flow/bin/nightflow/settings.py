@@ -186,7 +186,8 @@ def ignored_files(top, home, repo):
 def load_config(top, home, repo=None, ruleset=()):
     """The settings a night runs on, and where each came from: the default, then what
     night-flow detects (the checks a ruleset requires, `setup` from the lockfile), then this
-    repo's file under ~/.night-flow. Exit with one line on a wrong file."""
+    repo's file under ~/.night-flow. `requiredChecks` from each adds to the others'. Exit with
+    one line on a wrong file."""
     layers = {}
     if ruleset:
         layers["ruleset"] = {"requiredChecks": sorted(ruleset)}
@@ -202,9 +203,25 @@ def load_config(top, home, repo=None, ruleset=()):
     cfg, sources = dict(DEFAULTS), dict.fromkeys(DEFAULTS, "default")
     for name, layer in layers.items():
         known = {k: v for k, v in layer.items() if k in DEFAULTS}  # an unknown key is ignored
+        checks = known.pop("requiredChecks", None)
         cfg.update(known)
         sources.update(dict.fromkeys(known, name))
+        if checks:
+            add_checks(cfg, sources, checks, name)
     return cfg, sources
+
+
+def add_checks(cfg, sources, checks, source):
+    """Add `checks` from `source` to `cfg`'s requiredChecks: each layer's join the others',
+    since GitHub refuses a merge without a ruleset's or protection's checks, whatever the
+    per-repo file names. `sources` names every layer that added one."""
+    have = cfg["requiredChecks"] or []
+    if set(checks) <= set(have):
+        return False
+    known = sources["requiredChecks"]
+    cfg["requiredChecks"] = sorted(set(have) | set(checks))
+    sources["requiredChecks"] = source if known == "default" else f"{known}, {source}"
+    return True
 
 
 def settings_lines(cfg, sources, repo=None):

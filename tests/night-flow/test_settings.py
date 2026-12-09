@@ -171,7 +171,7 @@ class LaptopConfig(unittest.TestCase):
         self.assertIn(str(self.mine), line)
         self.assertIn('"requiredChecks" must be a list', line)
 
-    def test_required_checks_from_the_ruleset_unless_a_file_names_them(self):
+    def test_required_checks_from_the_ruleset_and_the_file_together(self):
         cfg, sources = self.load(ruleset=["test", "lint"])
         self.assertEqual(
             (cfg["requiredChecks"], sources["requiredChecks"]), (["lint", "test"], "ruleset")
@@ -179,8 +179,18 @@ class LaptopConfig(unittest.TestCase):
         cfg, sources = self.load()
         self.assertEqual((cfg["requiredChecks"], sources["requiredChecks"]), (None, "default"))
         self.write(mine={"requiredChecks": ["test"]})
-        cfg, sources = self.load(ruleset=["test", "lint"])
+        cfg, sources = self.load()
         self.assertEqual((cfg["requiredChecks"], sources["requiredChecks"]), (["test"], "per-repo"))
+        # GitHub refuses a merge without the ruleset's checks: the file's list adds to them
+        self.write(mine={"requiredChecks": ["e2e", "test"]})
+        cfg, sources = self.load(ruleset=["test", "lint"])
+        self.assertEqual(
+            (cfg["requiredChecks"], sources["requiredChecks"]),
+            (["e2e", "lint", "test"], "ruleset, per-repo"),
+        )
+        self.write(mine={"requiredChecks": None})
+        cfg, sources = self.load(ruleset=["lint"])
+        self.assertEqual((cfg["requiredChecks"], sources["requiredChecks"]), (["lint"], "ruleset"))
 
     def test_setup_from_the_lockfile(self):
         self.assertEqual(self.load()[0]["setup"], "")
