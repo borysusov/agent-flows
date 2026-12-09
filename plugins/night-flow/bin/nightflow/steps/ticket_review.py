@@ -26,10 +26,3 @@ def verify(ticket, before, answer):
     `before`: a problem (a Reason), or None. A review only reads the code, so a commit is a
     problem (what its test run rewrote, its tidy undid)."""
     return read_only(ticket, before, STEP)
-
-
-def partial(claim, answer):
-    """Why the ticket is only partly done, as the script keeps it: the build's `claim`, unless
-    the review's answer rejects it (#320). A review that doesn't say keeps the claim, so the
-    issue stays open."""
-    return "" if answer.get("partial") == "rejected" else claim

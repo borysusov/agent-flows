@@ -1047,6 +1047,17 @@ class FixRunsOnTheTicketsSettings(unittest.TestCase):
         self.assertEqual([c.kwargs["cfg"]["model"] for c in runs], [nf.SONNET, nf.SONNET])
 
 
+class PartialClaim(unittest.TestCase):
+    """The build's partial claim, as the script keeps it after the ticket review answers it."""
+
+    def test_rejected_drops_it_confirmed_or_no_answer_keeps_it(self):
+        why = "only the parser"
+        self.assertEqual(nf.kept_claim(why, {"partial": "rejected"}), "")
+        self.assertEqual(nf.kept_claim(why, {"partial": "confirmed"}), why)
+        self.assertEqual(nf.kept_claim(why, {}), why)
+        self.assertEqual(nf.kept_claim("", {"partial": "confirmed"}), "")
+
+
 class NightPid(unittest.TestCase):
     """A night is seen as running from its start: its pid is written before the preflight, so a
     second `start` during the preflight or the queue read doesn't open a night `<date>-2`."""
