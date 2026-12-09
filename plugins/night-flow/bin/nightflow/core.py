@@ -207,7 +207,8 @@ TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}  # comment authors with write acce
 
 # The files the script and the agents hand each other, in each worktree's .night-flow/ (kept
 # out of git via info/exclude). Every prompt the script builds names them from here, and a test
-# checks that each one a skill names is here.
+# checks that each one a skill names is here. Each step's brief writes the files only its agent
+# reads; TicketFiles writes the ones several agents read (see Brief).
 HANDOFF = {
     "ticket": "ticket.md",  # the ticket, for every agent on it
     "spec": "spec.md",  # the spec the ticket belongs to
@@ -222,14 +223,14 @@ HANDOFF = {
     "setup-failed": "setup-failed.md",  # tells /night-flow:review to review by reading
     "diff": "diff.patch",  # the ticket's own change, for /night-flow:ticket-review
     "stale-docs": "stale-docs.md",  # doc lines naming what the diff removed, for the review
-    "review-findings": "review-findings.md",  # the ticket review's findings, for the fix
+    "review-findings": "review-findings.md",  # review_fix.brief writes them; the second ticket-review brief too
     "protected-tests": "protected-tests.md",  # the test writer's lines, for the later agents
     "changed-tests": "changed-tests.md",  # existing tests the builder changed, for the review
     "ci-log": "ci.log",  # failed CI logs, for the fix agent
     "follow-ups": "follow-ups.md",  # tonight's open follow-ups, for the agent to resolve
     "partial": "partial.md",  # the build's claim the ticket is only partly done, for the review
     "test-wrong": "test-wrong.md",  # an agent's word that a test is wrong, for the test writer
-    "test-answer": "test-answer.md",  # the test writer's answer to it, for the agents after
+    "test-answer": "test-answer.md",  # TicketFiles.test_answer writes it once; every later agent reads it
 }
 
 

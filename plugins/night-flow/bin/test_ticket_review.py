@@ -13,6 +13,9 @@ ticket_review = nf.ticket_review
 DONE = {"status": "done", "message": "ok", "findings": []}
 
 
+DIFF = {"diff": "+x = 2"}  # the facts a ticket review's brief takes
+
+
 class TicketReviewVerify(unittest.TestCase):
     def setUp(self):
         identity(self)
@@ -21,6 +24,7 @@ class TicketReviewVerify(unittest.TestCase):
         git("init", "-q", cwd=self.wt)
         commit(self.wt, {"app.js": "x = 1\n", "snap.txt": "old\n"}, "base")
         self.before = git("rev-parse", "HEAD", cwd=self.wt)
+        (self.wt / ".night-flow").mkdir()
 
     def test_a_review_that_only_read_the_code_is_no_problem(self):
         self.assertIsNone(ticket_review.verify(self.ticket, self.before, DONE))
@@ -30,12 +34,16 @@ class TicketReviewVerify(unittest.TestCase):
             (ticket.worktree / "snap.txt").write_text("new\n")
             return DONE
 
-        self.assertEqual(nf.run_step(ask, ticket_review, self.ticket), nf.Outcome(DONE, None))
+        self.assertEqual(
+            nf.run_step(ask, ticket_review, self.ticket, facts=DIFF), nf.Outcome(DONE, None)
+        )
         self.assertEqual((self.wt / "snap.txt").read_text(), "old\n")
 
     def test_only_done_is_done_for_a_review_so_no_tests_stops_it_as_a_review(self):
         no_tests = {"status": nf.test_writer.NO_TESTS, "message": "nothing to test"}
-        problem = nf.run_step(lambda *a, **k: no_tests, ticket_review, self.ticket).problem
+        problem = nf.run_step(
+            lambda *a, **k: no_tests, ticket_review, self.ticket, facts=DIFF
+        ).problem
         self.assertEqual(
             (problem.kind, str(problem)),
             ("review", "the ticket review says no-tests: nothing to test"),
@@ -47,15 +55,35 @@ class TicketReviewVerify(unittest.TestCase):
         self.assertEqual(problem.kind, "review")
         self.assertEqual(str(problem), "the ticket review committed; it may only read the code")
 
-    def test_its_brief_runs_the_ticket_review_skill(self):
-        self.assertEqual(ticket_review.brief(self.ticket), nf.Brief("ticket-review", "", {}))
+    def test_its_brief_hands_over_the_diff_and_clears_what_this_look_must_not_read(self):
+        brief = ticket_review.brief(self.ticket, "+x = 2")
+        self.assertEqual(brief.skill, "ticket-review")
+        self.assertEqual(
+            brief.handoffs,
+            {"diff": "+x = 2\n", "stale-docs": None, "partial": None, "review-findings": None},
+        )
+
+    def test_its_first_look_reads_the_partial_claim_its_second_the_findings(self):
+        first = ticket_review.brief(
+            self.ticket, "+x", stale="- README.md:3 names x\n", partial="only the parser"
+        )
+        self.assertEqual(first.handoffs["stale-docs"], "- README.md:3 names x\n")
+        self.assertEqual(
+            first.handoffs["partial"],
+            "The implementer says the ticket is only partly done: only the parser\n",
+        )
+        second = ticket_review.brief(self.ticket, "+x", findings=["app.js:1 wrong"])
+        self.assertEqual(
+            second.handoffs["review-findings"], nf.findings_md("#1", ["app.js:1 wrong"])
+        )
+        self.assertIsNone(second.handoffs["partial"])
 
     def test_a_review_that_stops_is_a_review_problem(self):
         def ask(ticket, prompt, kind, schema=None):
             self.assertEqual((kind, schema), ("ticket-review", nf.REVIEW_SCHEMA))
             return {"status": "blocked", "message": "empty diff"}
 
-        problem = nf.run_step(ask, ticket_review, self.ticket).problem
+        problem = nf.run_step(ask, ticket_review, self.ticket, facts=DIFF).problem
         self.assertEqual(
             (problem.kind, str(problem)), ("review", "the ticket review says blocked: empty diff")
         )

@@ -15,7 +15,7 @@ from .kinds import StopKind
 from .merge_flow import PrDraft
 from .process import ran_over
 from .protected_lines import added_lines, after_fix
-from .report import findings_md, numbered
+from .report import numbered
 from .settings import setup_text, ticket_cfg, ticket_setup, unknown_labels
 from .stale_docs import stale_docs
 from .stops import NightStop, Reason, TicketStop
@@ -102,8 +102,8 @@ class TicketFlow:
         if problem:  # a failed setup stops the night
             raise NightStop(Reason(problem.kind, f"#{n} {problem}"))
         start = head(wt)
-        tests = self.acceptance_tests(ticket, cfg, setup, start)
-        built = self.build(ticket, fixes, tests)
+        tests, without = self.acceptance_tests(ticket, cfg, setup, start)
+        built = self.build(ticket, fixes, tests, without)
         tests = built.tests
         files.changed_tests(n, wt, built.start, tests, start)  # for the ticket review
         partial = self.review(ticket, tests, built.partial)
@@ -144,15 +144,16 @@ class TicketFlow:
     def acceptance_tests(self, ticket, cfg, setup, start):
         """The ticket's acceptance tests, before any code (HEAD at `start`): the test writer's,
         unless the ticket's tests are off, or the ticket file marks every criterion by hand
-        and the script skips it (#321). Return the lines no later agent may change."""
-        if not setup["tests"]:
-            return self.no_tests(ticket.worktree)
+        and the script skips it (#321). Return (the lines no later agent may change, and why no
+        test writer ran: None when one did, else build.WITH_TESTS_OFF or build.ALL_BY_HAND)."""
+        if not setup["tests"]:  # the build writes the acceptance tests itself: none guarded
+            return {}, steps.build.WITH_TESTS_OFF
         if all_by_hand((ticket.worktree / handoff("ticket")).read_text()):
             self.say.log(
                 f"#{ticket.number} test writer skipped: every acceptance criterion is by hand"
             )
-            return self.by_hand(ticket)
-        return self.test_writer(ticket, cfg, start)
+            return self.by_hand(ticket), steps.build.ALL_BY_HAND
+        return self.test_writer(ticket, cfg, start), None
 
     def test_writer(self, ticket, cfg, start):
         """The test writer commits failing acceptance tests from the ticket alone, before any
@@ -177,26 +178,19 @@ class TicketFlow:
         n = ticket.number
         self.say.note(f"#{n} no automated tests: criteria are by hand")
         self.tickets.note(n, noTests=True)
-        (ticket.worktree / handoff("no-test-writer")).write_text(
-            "No test writer ran: every acceptance criterion is by hand, so no test can check "
-            "it. Write no acceptance tests.\n"
-        )
         return {}
 
-    def no_tests(self, wt):
-        """Tests off: the build writes the acceptance tests itself, so none are guarded."""
-        (wt / handoff("no-test-writer")).write_text(
-            "No test writer ran for this ticket: write its acceptance tests yourself first.\n"
-        )
-        return {}
-
-    def build(self, ticket, fixes, tests):
-        """The build makes the tests pass, and may not touch the test writer's lines `tests`.
-        When it says a test writer's test is wrong, the test writer answers once and the build
-        runs again (#373). Return what it leaves: a Built."""
+    def build(self, ticket, fixes, tests, without=None):
+        """The build makes the tests pass, and may not touch the test writer's lines `tests`;
+        `without`: why no test writer ran, if none did. When it says a test writer's test is
+        wrong, the test writer answers once and the build runs again (#373). Return what it
+        leaves: a Built."""
+        facts = {"no_test_writer": without}
         while True:
             start = head(ticket.worktree)
-            answer, problem = self.agent_runs.step(steps.build, ticket, cfg=fixes.cfg, tests=tests)
+            answer, problem = self.agent_runs.step(
+                steps.build, ticket, cfg=fixes.cfg, tests=tests, facts=facts
+            )
             if problem is None:
                 break
             if problem.kind != StopKind.TEST_WRONG or not tests:  # no test writer's to answer
@@ -236,7 +230,7 @@ class TicketFlow:
         said = "fixed its test" if answer["status"] == "done" else "says its test is right"
         reply = f"the test writer {said}: {answer['message']}"
         fixes.test_answer = f"{complaint}; {reply}"
-        (wt / handoff("test-answer")).write_text(f"{complaint}\n\n{reply[0].upper()}{reply[1:]}\n")
+        self.files.test_answer(wt, complaint, reply)
         files, tests = guard_read(lambda: (changed_files(wt, before), after_fix(wt, before, tests)))
         files = list(dict.fromkeys(self.tickets.get(n).get("tests", []) + files))
         return self.guard(n, wt, files, tests)
@@ -247,11 +241,7 @@ class TicketFlow:
         second review of those findings. Return why the ticket is partly done, as the script
         keeps it, to take it to merged; findings that still stand raise a TicketStop."""
         n, wt = ticket.number, ticket.worktree
-        claim = wt / handoff("partial")
-        if partial:
-            claim.write_text(f"The implementer says the ticket is only partly done: {partial}\n")
-        answer = self.reviewed(ticket)
-        claim.unlink(missing_ok=True)  # the second look checks the findings only
+        answer = self.reviewed(ticket, partial=partial)
         partial = self.kept_partial(n, partial, answer)
         found = answer["findings"]
         self.tickets.note(n, review=found)
@@ -283,7 +273,7 @@ class TicketFlow:
         """One fix try of `findings`, the review's findings that point at real lines, then a
         second review of all it `found`: a dropped one is only left out of the fix's input
         (#320). Findings that still stand raise a TicketStop; else the ticket goes on to merged."""
-        n, wt = ticket.number, ticket.worktree
+        n = ticket.number
         if not findings:  # nothing a fix could find: they stand as the review said them
             raise TicketStop(
                 Reason(
@@ -292,21 +282,22 @@ class TicketFlow:
                     f"{numbered(found)}",
                 )
             )
-        (wt / handoff("review-findings")).write_text(findings_md(f"#{n}", findings))
         self.say.note(
             f"#{n} ticket review: {len(findings)} findings, one fix try; worst: "
             f"{cut(findings[0], 100)}"
         )
         what = "ticket review findings"
         # the board shows "review fix agent running (<what>)"
-        _, reason = self.agent_runs.step(steps.review_fix, ticket, tests=tests, trying=what)
+        facts = {"findings": findings}
+        _, reason = self.agent_runs.step(
+            steps.review_fix, ticket, tests=tests, facts=facts, trying=what
+        )
         if reason:
             raise TicketStop(
                 Reason(reason.kind, f"{what}; {reason}. The review found: {numbered(found)}")
             )
         # the second look checks every finding, the ones the fix never read too
-        (wt / handoff("review-findings")).write_text(findings_md(f"#{n}", found))
-        still = self.reviewed(ticket)["findings"]
+        still = self.reviewed(ticket, findings=found)["findings"]
         # kept: a later fix agent (CI, rebase) reads them as context for its own problem
         self.tickets.note(n, reviewAfterFix=still)
         if still:
@@ -317,18 +308,16 @@ class TicketFlow:
                 )
             )
 
-    def reviewed(self, ticket):
-        """One ticket review of this ticket's diff; return its answer. With
-        handoff("review-findings") in the worktree, it checks only whether those still stand."""
+    def reviewed(self, ticket, partial="", findings=None):
+        """One ticket review of this ticket's diff, answering the build's `partial` claim if
+        any; return its answer. With `findings`, the second look: it checks only whether those
+        still stand."""
         wt = ticket.worktree
         diff = process.run("git", "diff", f"origin/{self.of.base}...HEAD", cwd=wt)
-        (wt / handoff("diff")).write_text(diff + "\n")
-        stale, found = wt / handoff("stale-docs"), stale_docs(wt, diff)
-        if found:
-            stale.write_text(found)
-        elif stale.exists():
-            stale.unlink()
-        answer, problem = self.agent_runs.step(steps.ticket_review, ticket)
+        facts = {"diff": diff, "stale": stale_docs(wt, diff), "partial": partial}
+        answer, problem = self.agent_runs.step(
+            steps.ticket_review, ticket, facts={**facts, "findings": findings}
+        )
         if problem:
             raise TicketStop(problem)
         return answer

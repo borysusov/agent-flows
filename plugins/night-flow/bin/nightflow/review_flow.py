@@ -5,7 +5,7 @@ import datetime
 
 from . import process, steps, worktrees
 from .agent_step import Ticket
-from .core import NIGHT_START_REFS, handoff, night_start_tag
+from .core import NIGHT_START_REFS, night_start_tag
 from .findings import fixed
 from .fix_budget import TicketFixes
 from .kinds import StopKind
@@ -17,7 +17,12 @@ from .ticket_flow import kept_findings, resolve_follow_ups, run_setup
 from .tickets import BY_YOU
 from .worktrees import exclude_worktree_extras, head, open_worktree
 
-__all__ = ["ReviewFlow"]
+__all__ = ["ReviewFlow", "read_only_note"]
+
+
+def read_only_note(setup_failed):
+    """review.md's first line when `setup` failed (`setup_failed`) and the review only read."""
+    return f"The review read the code without running the tests: {setup_failed}\n\n"
 
 
 class ReviewFlow:
@@ -45,18 +50,15 @@ class ReviewFlow:
                         f"review: {setup_error}; reviewing by reading only",
                         kind=StopKind.REVIEW_RUN,
                     )
-                    (wt / handoff("setup-failed")).write_text(setup_error + "\n")
-                    note = f"The review read the code without running the tests: {setup_error}\n\n"
+                    note = read_only_note(setup_error)
                 self.say.events.reviewing(self.of.base, len(self.tickets.numbers("merged")))
                 self.night_start(wt)
-                found = self.review_night(wt, note)
+                found = self.review_night(wt, note, setup_error)
                 findings = kept_findings(self.say, wt, found, "night review")
                 if findings:
                     self.fix_review(wt, findings, setup_error)
-            except (
-                TicketStop,
-                NightStop,
-            ) as e:  # the cap, a usage limit that resets too late, a setup that ran over
+            # the cap, a usage limit that resets too late, a setup that ran over
+            except (TicketStop, NightStop) as e:
                 self.review_stop(e, note)
             except RuntimeError as e:  # a failed review must not lose the night's report
                 self.say.log(f"review failed: {e}", kind=StopKind.REVIEW_RUN)
@@ -121,11 +123,12 @@ class ReviewFlow:
                 )
             ) from None
 
-    def review_night(self, wt, note):
-        """The night review on the night branch, detached in `wt`: its review.md written,
-        led by `note`. Return its findings that hold."""
+    def review_night(self, wt, note, setup_failed=None):
+        """The night review on the night branch, detached in `wt`, told why `setup` failed, if
+        it did (`setup_failed`): its review.md written, led by `note`. Return its findings that
+        hold."""
         ticket = Ticket("night", wt, None, None)
-        facts = {"date": self.of.date}
+        facts = {"date": self.of.date, "setup_failed": setup_failed or ""}
         answer, problem = self.agent_runs.step(steps.night_review, ticket, facts=facts)
         findings, covered = proved(answer) if problem is None else ([], "")
         if problem is None:

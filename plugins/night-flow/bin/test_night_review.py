@@ -49,6 +49,10 @@ class NightReviewVerify(unittest.TestCase):
             nf.Brief("review", "", {}, on="2026-12-05"),
         )
 
+    def test_after_a_failed_setup_its_brief_says_so(self):
+        brief = night_review.brief(self.ticket, date="2026-12-05", setup_failed="npm ci failed")
+        self.assertEqual(brief.handoffs, {"setup-failed": "npm ci failed\n"})
+
     def run_step(self, answer):
         def ask(ticket, prompt, kind, schema=None):
             n = ticket.number

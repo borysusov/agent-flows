@@ -59,6 +59,14 @@ class SharedChecks(unittest.TestCase):
         prompt = nf.write_brief(nf.Brief("ticket"), self.ticket)
         self.assertEqual(prompt, f"/night-flow:ticket 1\n\n{nf.NIGHT_RULES}")
 
+    def test_a_handoff_given_as_none_is_gone_before_the_agent_runs(self):
+        (self.wt / nf.handoff("partial")).write_text("an earlier claim\n")
+        brief = nf.Brief("ticket-review", handoffs={"diff": "+x\n", "partial": None})
+        nf.write_brief(brief, self.ticket)
+        self.assertEqual((self.wt / nf.handoff("diff")).read_text(), "+x\n")
+        self.assertFalse((self.wt / nf.handoff("partial")).exists())
+        nf.write_brief(brief, self.ticket)  # with none there, nothing to remove
+
     def test_its_work_passes_the_shared_checks_then_its_verify(self):
         out = self.run_step(lambda wt: commit(wt, {"t.test.js": "it()\n"}, "test"))
         self.assertEqual(out, nf.Outcome({"status": "done", "message": "ok"}, None))

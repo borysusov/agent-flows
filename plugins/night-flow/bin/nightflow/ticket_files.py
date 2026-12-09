@@ -19,9 +19,11 @@ from .which_tests import edited_tests
 
 
 class TicketFiles:
-    """The handoff files of a worktree: what the script writes there for its agents (the ticket,
-    its spec, tonight's queue, the failures before tonight, the night's merged tickets), and
-    what it reads back for a PR (its body, its images, the existing tests it changed)."""
+    """The handoff files of a worktree that every later agent on it may read, each written here
+    only (the ticket, its spec, tonight's queue, the failures before tonight, the night's merged
+    tickets, the test writer's lines and its answer to a test-wrong, the existing tests it
+    changed), and what it reads back for a PR (its body, its images). A file only one step reads
+    is that step's brief's (brief.Brief)."""
 
     def __init__(self, say, github, folder, tickets, base):
         self.say, self.github, self.folder, self.tickets = say, github, folder, tickets
@@ -47,6 +49,11 @@ class TicketFiles:
         """The test writers' lines (`tests`), which no later agent may change, into the
         worktree `wt` for its agents to read."""
         (wt / handoff("protected-tests")).write_text(protected_md(tests))
+
+    def test_answer(self, wt, complaint, reply):
+        """The test writer's `reply` to an agent's `complaint` that its test is wrong, once a
+        ticket: every agent after it reads it (#373)."""
+        (wt / handoff("test-answer")).write_text(f"{complaint}\n\n{reply[0].upper()}{reply[1:]}\n")
 
     def give_baseline(self, wt):
         """The default branch's failures before tonight, if any, into the worktree `wt`."""
