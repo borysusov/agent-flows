@@ -76,3 +76,7 @@ class Pages(unittest.TestCase):
             }
         )
         self.assertEqual(nf.check_apps("o/r", "main", github)["circle"], "circleci")
+
+
+if __name__ == "__main__":
+    unittest.main()

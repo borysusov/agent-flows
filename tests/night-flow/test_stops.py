@@ -354,3 +354,7 @@ class OldFixJson(unittest.TestCase):
             "night: review fix stopped: fix agent run hit maxBudgetUsd ($5) (fix.json)",
             gaps_of(report)[nf.GAPS["review-run"].what],
         )
+
+
+if __name__ == "__main__":
+    unittest.main()

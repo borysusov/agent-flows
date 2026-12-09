@@ -38,3 +38,7 @@ class Lanes(unittest.TestCase):
             n.flow.run()  # each ticket 0.2 s
         # one after another, the second would start once the first's 0.2 s build ended
         self.assertLess(abs(n.started[1] - n.started[2]), 0.2)
+
+
+if __name__ == "__main__":
+    unittest.main()

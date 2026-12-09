@@ -177,3 +177,7 @@ class ReviewCommand(unittest.TestCase):
         step = next(line for line in skill.splitlines() if line.startswith("2. "))
         self.assertIn("nothing merged has no `## Review`", step)
         self.assertIn("If something merged and it is missing, run `night-flow review", step)
+
+
+if __name__ == "__main__":
+    unittest.main()

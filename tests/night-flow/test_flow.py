@@ -719,6 +719,9 @@ class TestWriterExtends(unittest.TestCase):
 
 
 class CiTries(unittest.TestCase):
+    def setUp(self):
+        self.tried = mock.Mock()  # every try_run: git commands that may fail
+
     def to_merged(self, results, known="", **cfg):
         # its wt/ in a new folder: "." below is not in it, so nothing goes; `known`: what
         # already-failing.md records as failing on the default branch before the night
@@ -732,7 +735,6 @@ class CiTries(unittest.TestCase):
         def run(*c, cwd=None):
             return "https://pr/1"
 
-        self.tried = mock.Mock()  # every try_run: git commands that may fail
         with (
             mock.patch.object(nf.process, "run", run),
             mock.patch.object(nf.process, "try_run", self.tried),
@@ -1631,6 +1633,7 @@ class RebaseTries(unittest.TestCase):
     def setUp(self):
         identity(self)  # every git call here commits, the fake agent's and the script's too
         self.prompts = []  # each rebase agent's prompt
+        self.launch = None  # the fake agents of the latest rebase()
         root = Path(tempfile.mkdtemp())
         self.origin, self.wt = root / "origin", root / "wt"
         self.origin.mkdir()
@@ -2171,3 +2174,7 @@ class DefaultBranch(unittest.TestCase):
         for name in ("ticket-review", "review"):
             text = (skills / name / "SKILL.md").read_text()
             self.assertIn("unless it already failed before tonight", text, name)
+
+
+if __name__ == "__main__":
+    unittest.main()

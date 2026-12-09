@@ -27,6 +27,7 @@ class AgentRun(unittest.TestCase):
         self.n = agent_runs_night()
         self.wt = Path(tempfile.mkdtemp())
         self.clock, self.paused = [T0], []
+        self.launch = None  # the FakeLaunch of the latest ask()
 
         def pause(seconds):
             self.paused.append(seconds)

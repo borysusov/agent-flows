@@ -144,3 +144,7 @@ class PastNights(unittest.TestCase):
         log = nf.read_log(nf.NightFolder(state).log)
         self.assertEqual([(x.at, x.kind) for x in log], [(86340, "github"), (86460, None)])
         self.assertEqual(log[0].msg, "gh failed (connection reset\nby peer)")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -41,3 +41,7 @@ class StepName(unittest.TestCase):
         self.assertEqual(nf.step_name("night", "ci-fix"), "CI fix")
         self.assertEqual(nf.step_name(1, "review-fix"), "review fix")
         self.assertEqual(nf.step_name(1, "review"), "ticket review")
+
+
+if __name__ == "__main__":
+    unittest.main()

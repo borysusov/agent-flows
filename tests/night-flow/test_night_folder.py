@@ -141,3 +141,7 @@ class Records(unittest.TestCase):
     def test_a_run_file_without_its_time_or_kind_still_reads(self):
         folder = nf.NightFolder(night_state({}, runs={"3-build.json": {}, "4.json": {}}))
         self.assertEqual([(r.key, r.kind) for r in folder.read_runs()], [("3", "build"), ("4", "")])
+
+
+if __name__ == "__main__":
+    unittest.main()

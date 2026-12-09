@@ -88,6 +88,10 @@ class OneTicket(unittest.TestCase):
 
 
 class TestWrongRetry(OneTicket):
+    def setUp(self):
+        super().setUp()
+        self.untracked_after_reset = None  # what the second build finds untracked
+
     def test_a_fixed_test_is_guarded_anew_and_the_ticket_goes_on(self):
         n = self.night(
             {

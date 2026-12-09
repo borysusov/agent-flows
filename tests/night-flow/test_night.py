@@ -537,6 +537,9 @@ class UsageLimit(unittest.TestCase):
 
     T0 = datetime.datetime(2026, 12, 7, 3, 0)
 
+    def setUp(self):
+        self.clock = [self.T0]  # now(): the night's waits move it on
+
     def test_the_reset_time_from_rate_limit_info_or_the_text(self):
         at = self.T0
         five = datetime.datetime(2026, 12, 7, 5, 0)
@@ -564,7 +567,6 @@ class UsageLimit(unittest.TestCase):
 
     def night(self):
         n = agent_night()
-        self.clock = [self.T0]
 
         def pause(seconds):
             self.clock[0] += datetime.timedelta(seconds=seconds)
@@ -693,3 +695,7 @@ class TicketRecordInANight(unittest.TestCase):
         self.assertFalse(n.tickets.merged(1))
         saved = json.loads((n.state / "results.json").read_text())["1"]
         self.assertEqual((saved["status"], saved["reason"]), ("stopped", nf.BY_YOU))
+
+
+if __name__ == "__main__":
+    unittest.main()

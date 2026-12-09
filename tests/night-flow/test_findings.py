@@ -84,3 +84,7 @@ class FixedFindings(unittest.TestCase):
         answer = {**DONE, "fixed": [{"finding": 1, "file": "app.js:1"}, {"finding": 2}]}
         findings = [*FINDINGS, "db.js:9 a leak"]
         self.assertEqual(nf.fixed(self.ticket, self.before, answer, findings), [1])
+
+
+if __name__ == "__main__":
+    unittest.main()
