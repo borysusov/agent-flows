@@ -72,7 +72,7 @@ class TestGuard(unittest.TestCase):
         tightened = OLD_TEST.replace("500", "200")
         self.assertEqual(self.build(tightened + "\n" + NEW_TEST), [])
         self.assertEqual(
-            self.n.files.changed_tests(1, self.wt, self.head, self.protected), [self.FILE]
+            self.n.files.changed_tests(1, self.wt, self.start, self.protected), [self.FILE]
         )
         self.assertEqual(self.n.tickets.data["1"]["changedTests"], [self.FILE])
         self.assertIn(self.FILE, (self.wt / nf.handoff("changed-tests")).read_text())

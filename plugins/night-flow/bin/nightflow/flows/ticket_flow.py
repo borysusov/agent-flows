@@ -29,9 +29,8 @@ from .merge_flow import PrDraft
 __all__ = ["Built", "TicketFlow", "kept_claim", "kept_findings", "resolve_follow_ups", "run_setup"]
 
 # what a ticket's build leaves: its agent's `answer`, why the ticket is only partly done or ""
-# (`partial`), the test writer's lines as they stand (`tests`) and the commit its last run
-# started from (`start`)
-Built = collections.namedtuple("Built", "answer partial tests start")
+# (`partial`) and the test writer's lines as they stand (`tests`)
+Built = collections.namedtuple("Built", "answer partial tests")
 
 
 def run_setup(wt, of, view, agent_runs, stops):
@@ -86,6 +85,7 @@ class TicketFlow:
         self.say, self.view, self.tickets = parts.say, parts.view, parts.tickets
         self.github, self.folder, self.stops = parts.github, parts.folder, parts.stops
         self.agent_runs, self.files, self.opener = parts.agent_runs, parts.files, parts.opener
+        self.ticket_branch = parts.ticket_branch
         self.of = of  # the night's settings: a NightOf
         self.merging = merging  # a MergeFlow: the ticket's branch to merged
 
@@ -107,12 +107,24 @@ class TicketFlow:
         tests, without = self.acceptance_tests(ticket, cfg, setup, start)
         built = self.build(ticket, fixes, tests, without)
         tests = built.tests
-        files.changed_tests(n, wt, built.start, tests, start)  # for the ticket review
+        files.changed_tests(n, wt, start, tests)  # for the ticket review
         partial, review = self.review(ticket, cfg, tests, built.partial)
-        changed = files.changed_tests(n, wt, built.start, tests, start)
-        body = files.pr_body(n, wt, built.answer["message"], changed, partial, review)
-        draft = PrDraft(f"{issue.title} (#{n})", body, lambda pr: self.tickets.note(n, pr=pr))
-        pr = self.merging.run(ticket, draft, tests, fixes, self.answer_test_wrong)
+        changed = files.changed_tests(n, wt, start, tests)
+
+        def body(changed):
+            return files.pr_body(n, wt, built.answer["message"], changed, partial, review)
+
+        def answer(ticket, fixes, tests, complaint, at):  # a CI fix's test-wrong, PR open
+            tests = self.answer_test_wrong(ticket, fixes, tests, complaint, at)
+            now = files.changed_tests(n, wt, start, tests)
+            if now != changed:  # the PR body's "Changed existing tests" line follows the fix
+                self.ticket_branch.edit_body(ticket, body(now))
+            return tests
+
+        draft = PrDraft(
+            f"{issue.title} (#{n})", body(changed), lambda pr: self.tickets.note(n, pr=pr)
+        )
+        pr = self.merging.run(ticket, draft, tests, fixes, answer)
         self.close(n, pr, partial)
 
     def open_ticket(self, issue):
@@ -201,7 +213,7 @@ class TicketFlow:
         partial = (answer.get("partial") or "").strip()
         if partial:
             self.tickets.note(ticket.number, partial=partial)
-        return Built(answer, partial, tests, start.commit)
+        return Built(answer, partial, tests)
 
     def answer_test_wrong(self, ticket, fixes, tests, complaint, start):
         """An agent that started at `start` (a Mark) says a test writer's test is wrong
