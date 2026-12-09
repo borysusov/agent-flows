@@ -90,10 +90,10 @@ class TicketFlow:
         self.merging = merging  # a MergeFlow: the ticket's branch to merged
 
     def run(self, issue):
-        """Ticket `issue` (a Candidate), on its own thread: open it, the test writer (unless the ticket's tests
-        are off), the build, the ticket review and one fix try, then take it to merged and close its
-        issue. A problem anywhere raises a TicketStop, a failed setup a NightStop: the queue
-        records the stop."""
+        """Ticket `issue` (a Candidate), on its own thread: open it, the test writer (unless
+        the ticket's tests are off), the build, the ticket review and one fix try, then take it
+        to merged and close its issue. A problem anywhere raises a TicketStop, a failed setup a
+        NightStop: the queue records the stop."""
         ticket, fixes, setup = self.open_ticket(issue)
         n, wt, files, cfg = ticket.number, ticket.worktree, self.files, fixes.cfg
 

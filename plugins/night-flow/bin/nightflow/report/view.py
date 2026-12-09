@@ -43,9 +43,9 @@ ViewNow = collections.namedtuple(
 
 class View:
     """What each ticket is doing now and since when, and the terminal it shows on. A ticket's
-    thread works inside owner(n), so what it is doing and waits for goes to that ticket. On a terminal the
-    live view takes the whole screen, under the log lines, and is redrawn in place. Piped to
-    a file: plain lines only."""
+    thread works inside owner(n), so what it is doing and waits for goes to that ticket. On a
+    terminal the live view takes the whole screen, under the log lines, and is redrawn in
+    place. Piped to a file: plain lines only."""
 
     def __init__(self, live=None, style=None):
         self.live = on_tty(sys.stdout) if live is None else live

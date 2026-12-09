@@ -222,7 +222,8 @@ def fix_body(base, findings, out, checked=None):
 
 
 def fix_lines(fix):
-    """The review fix in the report: each finding fixed (its PR merged and the agent didn't leave it) or left."""
+    """The review fix in the report: each finding fixed (its PR merged and the agent didn't
+    leave it) or left."""
     merged = fix["status"] == "merged"
     lines = [
         "## Review findings",

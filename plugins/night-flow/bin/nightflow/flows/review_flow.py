@@ -143,9 +143,9 @@ class ReviewFlow:
 
     def fix_review(self, wt, findings, setup_error=None):
         """One night fix of what it safely can of the review's findings, on a branch from the
-        night branch, taken to merged like a ticket's. fix.json says which findings were fixed and which
-        are left. The review already ran `setup` in `wt`; if it failed (`setup_error`), the fix
-        stops before it starts."""
+        night branch, taken to merged like a ticket's. fix.json says which findings were fixed
+        and which are left. The review already ran `setup` in `wt`; if it failed
+        (`setup_error`), the fix stops before it starts."""
         fix = {"findings": findings, "status": "running", "left": {}}
 
         def save(**fields):
