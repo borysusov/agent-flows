@@ -1468,10 +1468,12 @@ class TicketLabels(unittest.TestCase):
     def test_the_report_shows_each_tickets_setup(self):
         n = self.build(labels=["night-flow:model-sonnet", "night-flow:tests-off"])
         report = nf.render_report(n.state)
-        self.assertIn(f"[no test writer, build {nf.SONNET}]", report)
+        self.assertIn(f"[no test agent, code agent {nf.SONNET}]", report)
         n = self.build()
         report = nf.render_report(n.state)
-        self.assertIn(f"[tests {nf.DEFAULTS['model']}, build {nf.DEFAULTS['model']}]", report)
+        self.assertIn(
+            f"[test agent {nf.DEFAULTS['model']}, code agent {nf.DEFAULTS['model']}]", report
+        )
 
 
 class TicketReview(unittest.TestCase):

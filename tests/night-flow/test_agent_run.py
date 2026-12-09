@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 from fake_launch import BUDGET, CRASH, DONE_OUT, FORCED_BLOCKED, FakeLaunch, claude_out, limited
-from fakes import agent_runs_night, fix_night, issue, nf
+from fakes import PLUGIN, agent_runs_night, fix_night, issue, nf
 
 T0 = datetime.datetime(2026, 12, 7, 3, 0)
 FIVE = int(datetime.datetime(2026, 12, 7, 5, 0).timestamp())
@@ -101,7 +101,8 @@ class AgentRun(unittest.TestCase):
         with self.assertRaises(nf.NightStop) as e:
             self.ask(claude_out(limited(FIVE)))
         self.assertEqual(
-            str(e.exception), f"usage limit: #1 build still refused after {nf.USAGE_WAITS} waits"
+            str(e.exception),
+            f"usage limit: #1 code agent still refused after {nf.USAGE_WAITS} waits",
         )
 
     def test_a_failed_run_is_retried_once_after_a_pause(self):
@@ -116,7 +117,7 @@ class AgentRun(unittest.TestCase):
             self.ask(CRASH, claude_out({"is_error": True, "result": "API Error: 500"}))
         reason = nf.reason_of(e.exception)
         self.assertEqual(reason.kind, "agent-error")
-        self.assertIn("build agent run failed twice", reason)
+        self.assertIn("code agent run failed twice", reason)
         self.assertIn("API Error: 500", reason)
 
     def test_a_forced_blocked_answer_runs_the_agent_once_more(self):
@@ -125,7 +126,7 @@ class AgentRun(unittest.TestCase):
         self.assertEqual(out["status"], "done")
         self.assertEqual(len(self.launch.calls), 2)
         self.assertIn(
-            "#1 build run's answer was forced while a background command ran", self.n.lines[2]
+            "#1 code agent run's answer was forced while a background command ran", self.n.lines[2]
         )
 
     def test_a_second_forced_blocked_answer_is_the_answer(self):
@@ -156,6 +157,42 @@ class SignedIn(unittest.TestCase):
         self.assertFalse(nf.claude_signed_in(lambda *a: '{"loggedIn": false}'))
         self.assertTrue(nf.claude_signed_in(lambda *a: '{"loggedIn": true}'))
         self.assertFalse(nf.claude_signed_in(mock.Mock(side_effect=RuntimeError("x"))))
+
+
+class NowHook(unittest.TestCase):
+    """#425: the Bash hook that keeps an agent's command never blocks one, and writes nothing
+    outside a night's agent run."""
+
+    def hook(self, stdin, now=None):
+        env = {k: v for k, v in os.environ.items() if k != nf.NOW}
+        if now:
+            env[nf.NOW] = str(now)
+        return subprocess.run(
+            [sys.executable, str(PLUGIN / "hooks" / "now.py")],
+            check=False,
+            input=stdin,
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+
+    def test_outside_a_night_it_writes_nothing(self):
+        p = self.hook(json.dumps({"tool_input": {"command": "ls"}}))
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, "", ""))
+
+    def test_what_it_cannot_read_leaves_no_command_and_blocks_nothing(self):
+        now = Path(tempfile.mkdtemp()) / "now"
+        for stdin in ("not json", "{}", json.dumps({"tool_input": {}})):
+            self.assertEqual(self.hook(stdin, now).returncode, 0, stdin)
+        self.assertFalse(now.exists())
+        self.assertIsNone(nf.running_command(nf.Agent(3, "build", 0.0, None, now)))
+        self.assertIsNone(nf.running_command(nf.Agent(3, "build", 0.0, None)))
+
+    def test_each_command_replaces_the_last(self):
+        now = Path(tempfile.mkdtemp()) / "now"
+        for cmd in ("npm ci", "npm test"):
+            self.hook(json.dumps({"tool_input": {"command": cmd}}), now)
+        self.assertEqual(nf.running_command(nf.Agent(3, "build", 0.0, None, now)), "npm test")
 
 
 class ClaudeLaunch(unittest.TestCase):
@@ -203,11 +240,36 @@ print(json.dumps({"structured_output": {"status": "done", "message": "ok"}}))
         self.assertEqual(json.loads(r.stdout)["structured_output"]["status"], "done")
         self.assertEqual((tmp / "copy-of-data.txt").read_text(), "private")  # its TMPDIR
         self.assertTrue(all(self.gone(p) for p in self.kids()), self.kids())
-        self.assertIn("#3 build run left 2 process(es) running: stopped them", self.lines)
+        self.assertIn("#3 code agent run left 2 process(es) running: stopped them", self.lines)
         self.assertEqual(self.n.agent_runs.launch.agents, {})
         self.n.agent_runs.close_tmp(3)
         self.assertFalse(tmp.exists())
         self.assertEqual(self.n.tickets.data["3"]["tmp"], "removed")
+
+    def test_the_board_reads_the_command_the_agent_started(self):
+        # #425: claude -p runs night-flow's Bash hook before each command; the run's
+        # NIGHT_FLOW_NOW file then holds it, until the run ends
+        go = Path(tempfile.mkdtemp()) / "go"
+        hook = PLUGIN / "hooks" / "now.py"
+        agent = f"""
+import json, os, pathlib, subprocess, sys, time
+cmd = {{"tool_input": {{"command": "npx playwright test\\n  --project=chromium"}}}}
+subprocess.run([sys.executable, {str(hook)!r}], input=json.dumps(cmd), text=True, check=True)
+while not pathlib.Path({str(go)!r}).exists():
+    time.sleep(0.02)
+print(json.dumps({{"structured_output": {{"status": "done", "message": "ok"}}}}))
+"""
+        ran = threading.Thread(target=self.launch, args=(3, agent))
+        ran.start()
+        seen, end = None, time.time() + 10
+        while seen is None and time.time() < end:
+            for a in self.n.agent_runs.running():
+                seen = nf.running_command(a)
+            time.sleep(0.02)
+        go.write_text("")
+        ran.join()
+        self.assertEqual(seen, "npx playwright test --project=chromium")
+        self.assertEqual(list(self.n.agent_runs.tmp(3).glob(".*.now")), [])
 
     def test_it_measures_the_run_s_wall_time(self):
         r = self.launch(

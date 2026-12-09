@@ -11,7 +11,7 @@ from ..folder.night_files import read_night
 from ..folder.night_folder import IMAGES, MORNING, MORNING_RISK, RAW, NightFolder
 from ..folder.night_log import labels_of
 from ..folder.timeline import timeline
-from ..text import elapsed
+from ..text import elapsed, step_name
 from .report import fix_state, ticket_notes
 from .report_gaps import gap_lines, gaps
 
@@ -180,6 +180,12 @@ def header(t, date, repo):
     ]
 
 
+def piece_name(k, s):
+    """A timeline Piece of ticket `k` as the page names it: its agent ("code agent"), or a wait
+    ("CI wait")."""
+    return f"{s.kind} wait" if s.cost is None else step_name(k, s.kind)
+
+
 def card(t, k, v, steps, images=()):
     """One ticket of the night `t`: status, title, labels, links, its steps, notes, its stop
     reason in full, its ticket review, what the fix did, and its images in the night folder."""
@@ -202,7 +208,7 @@ def card(t, k, v, steps, images=()):
     if steps:
         out.append("<table><tr><th>step</th><th>time</th><th>cost</th></tr>")
         out += [
-            f"<tr><td>{esc(s.kind if s.cost is not None else s.kind + ' wait')}</td>"
+            f"<tr><td>{esc(piece_name(k, s))}</td>"
             f"<td>{esc(elapsed(s.end - s.start))}</td>"
             f"<td>{'' if s.cost is None else f'${s.cost:.2f}'}</td></tr>"
             for s in steps
@@ -238,7 +244,8 @@ def timeline_rows(t, steps):
     out = ["<h2>Timeline</h2>"]
     for k in sorted(steps, key=lambda k: (k == "night", int(k) if k.isdigit() else 0)):
         spans = "".join(
-            f'<span class="s-{esc(s.kind)}" title="{esc(s.kind)} {esc(elapsed(s.end - s.start))}"'
+            f'<span class="s-{esc(s.kind)}" title="{esc(piece_name(k, s))} '
+            f'{esc(elapsed(s.end - s.start))}"'
             f' style="left:{100 * (s.start - start) / (end - start):.2f}%;'
             f'width:{100 * (s.end - s.start) / (end - start):.2f}%"></span>'
             for s in steps[k]
@@ -250,7 +257,7 @@ def timeline_rows(t, steps):
             f'<div class="tl">{spans}</div></div>'
         )
     out.append(
-        '<p class="mute">blue: build and tests · yellow: review · purple: fix and rebase'
+        '<p class="mute">blue: test and code agents · yellow: reviews · purple: fixes and rebase'
         " · grey: waiting (CI, a slot)</p>"
     )
     return out

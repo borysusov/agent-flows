@@ -60,7 +60,8 @@ WAITING_FOR_CI = f"{WAITING} CI on PR"  # the CI wait's Doing, then the PR's num
 def doing_line(key, text, seconds):
     """What a ticket (or the night's review, or the queue) does now, as the heartbeat writes it
     to night.log: the timeline reads its waits ("#3 waiting for CI on PR 7 (5 min)")."""
-    return f"{who(key)} {text} ({elapsed(seconds)})"
+    said = text if text.startswith(f"{who(key)} ") else f"{who(key)} {text}"  # no "night night"
+    return f"{said} ({elapsed(seconds)})"
 
 
 # what the readers return for each machine-read line; a ticket is its number as text

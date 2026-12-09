@@ -4,6 +4,8 @@ Install and the nightly flow are in the [root README](../../README.md). This pag
 
 Two words run through this page. **Script** is the plain Python command: deterministic, so the same input gives the same result every time. **Claude** is one fresh `claude -p` run for one step: the test writer (and its one answer to a test-wrong), the implementer, the ticket review and its fix, a rebase on conflict, a CI fix, and the night review and its fix. The script decides everything else: what runs, when, whether a result counts, and when to merge or stop.
 
+The live board, night.log and the report name each agent by what it does: the test agent (the test writer), the code agent (the implementer), the ticket review agent and the review fix agent, the CI fix agent, the rebase agent, and the night review agent and night fix agent. A running agent's row on the board shows the last command it started, such as `$ npx playwright test`.
+
 ## Setup
 
 None beyond the install. `/night-flow:prep` installs the short `night-flow` command in `~/.local/bin` if it's missing, and `night-flow start` runs on a GitHub repo as it is ([principle 2](PRINCIPLES.md)).

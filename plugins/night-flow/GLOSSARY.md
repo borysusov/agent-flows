@@ -78,6 +78,10 @@ _Avoid_: check log
 A place in a ticket's diff where the change may have lowered the bar to pass: a changed lint, type-check, test or CI config, a new disable comment, a deleted or weakened existing test. The script finds them by a rule; the ticket review makes each a finding or says why it is right, and one left without a reason stops the ticket. In code, `git/red_flags.py`.
 _Avoid_: smell (a smell is the review's judgement call)
 
+**Agent's name**:
+What the live board, night.log and the report call a step's agent: by what it does, always ending in "agent": test agent (the test writer), code agent (the implementer), ticket review agent, review fix agent, CI fix agent, rebase agent, night review agent, night fix agent. In code, `step_name()`, from the step's run name; the run names stay (`tests`, `build`), in run files (`3-build-221437.json`) and night.log's timing lines, so old nights still read. A running agent's row also shows its **current command**: the last Bash command it started, which night-flow's `now.py` hook keeps for the board.
+_Avoid_: build (it reads as compiling), tests (as a step's name on the board)
+
 **Handoff**:
 The files passed between the script and a step's agent: the brief going in and the answer coming back.
 _Avoid_: context, payload

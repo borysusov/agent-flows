@@ -261,8 +261,8 @@ class ReviewNames(unittest.TestCase):
         self.assertEqual(
             [(r.key, r.kind) for r in nf.NightFolder(state).read_runs()], [("3", "ticket-review")]
         )
-        self.assertEqual(nf.step_name(3, "ticket-review"), "ticket review")
-        self.assertEqual(nf.step_name("night", "night-review"), "night review")
+        self.assertEqual(nf.step_name(3, "ticket-review"), "ticket review agent")
+        self.assertEqual(nf.step_name("night", "night-review"), "night review agent")
 
     def test_later_fix_agents_see_the_ticket_reviews_findings(self):
         # the CI fix and rebase skills name the file; it exists only when the review ran
@@ -648,7 +648,7 @@ class LiveView(unittest.TestCase):
         self.assertEqual(
             nf.view_lines(agents, steps, waits, 640.0),
             [
-                "#3 build agent running (9 min)",
+                "#3 code agent running (9 min)",
                 "#4 fix agent running (10 min)",
                 "#5 merging PR 30 (40 s)",
                 "#7 waiting for a lane (lane:math) (10 min)",
@@ -1218,7 +1218,7 @@ class Gaps(unittest.TestCase):
                 "## Gaps\n\nNone: no stops, red CI, conflicts, waits or outliers tonight."
             )
         )
-        self.assertIn("(build $0.50; 10 min)", report)  # cost and time per ticket
+        self.assertIn("(code agent $0.50; 10 min)", report)  # cost and time per ticket
 
     def test_each_gap_has_its_evidence_a_check_and_a_proposed_ticket(self):
         question = (
@@ -1255,7 +1255,7 @@ class Gaps(unittest.TestCase):
                 at("22:07:00").merged(1),
                 at("22:08:00").started(3, "c", "default"),
                 at("22:09:00").note(
-                    "#3 build: usage limit, retrying at 05:00; no new ticket starts before",
+                    "#3 code agent: usage limit, retrying at 05:00; no new ticket starts before",
                     "usage",
                 ),
                 at("22:20:00").stopped(
@@ -1445,7 +1445,7 @@ class Gaps(unittest.TestCase):
         )
         nf.NightFolder(state).write_review("Review blocked: no tests ran")
         report = nf.render_report(state)
-        self.assertIn("(build $0.00)", report)  # a cost that isn't a number counts as 0
+        self.assertIn("(code agent $0.00)", report)  # a cost that isn't a number counts as 0
         found = gaps_of(report)
         github = found["GitHub's rate limit or errors stopped or slowed the night"]
         self.assertIn("- night: #2 error: gh pr view 9 failed: API rate limit", github)
@@ -3208,8 +3208,11 @@ class ReportPage(unittest.TestCase):
 
     def test_step_times_come_from_the_log_not_the_run_file(self):
         page = nf.render_html(self.night())
-        self.assertIn("<td>build</td><td>13 min</td><td>$1.25</td>", page)
+        self.assertIn("<td>code agent</td><td>13 min</td><td>$1.25</td>", page)
         self.assertIn("<td>CI wait</td><td>5 min</td>", page)
+        # #425: the timeline names the code agent too, and keeps the run name as its colour
+        self.assertIn('class="s-build" title="code agent 13 min"', page)
+        self.assertIn("blue: test and code agents", page)
         self.assertNotIn("10 s", page)
 
     def test_the_page_loads_nothing_from_outside_and_escapes_what_agents_wrote(self):
