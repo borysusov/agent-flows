@@ -141,8 +141,8 @@ class CiWait:
         """Wait for the checks on the head commit of `pr` (a WaitPr) by `gates` (Gates), and
         merge it once they pass. `own`: the head commits night-flow pushed (None: any head);
         another head is a person's, and the PR never merges. `settle`: a poll first (after a
-        rebase for a conflict, GitHub may still say dirty). Return Merged, Conflict, Red or
-        Stop. Raises Stopped on Ctrl+C."""
+        rebase for a conflict, or one that moved the branch, GitHub may still say dirty).
+        Return Merged, Conflict, Red or Stop. Raises Stopped on Ctrl+C."""
         now = self.clock.now()
         watch = Watch(pr.url, own, deadline=now + CI_TIMEOUT, seen=now, since=now)
         if settle:

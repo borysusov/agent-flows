@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.10.30
+
+- After a rebase that moved a ticket's branch (onto a night branch another ticket had moved), the CI wait's first look waits a poll, as it already does after a conflict: GitHub can still say the PR conflicts for a few seconds after the push. Before, that stale look read as a conflict, the next rebase went through on its own and took a rebase try, and a mergeable PR stopped with "still conflicts". A conflict GitHub keeps reporting still ends after the rebase tries (#178).
+
 ## 0.10.29
 
 - A ticket undone after its PR merged (cut off, or stopped at the night's end) now loses its worktree and local branch too, not only its branch on GitHub. `Cleanup.undo` returns whether the PR had merged, and the branch-and-worktree removal is one `TicketBranch.remove`.

@@ -77,12 +77,13 @@ class MergeFlow:
         TicketStop."""
         own, conflict = [], False
         while True:
-            self.rebase_for(ticket, tests, fixes, conflict)
+            moved = self.rebase_for(ticket, tests, fixes, conflict)
             reason = self.ticket_branch.foreign_push(ticket.branch, ticket.pr, own)
             if reason:
                 raise TicketStop(reason)
             ticket = self.push(ticket, draft, own)
-            result = self.wait_parked(ticket, conflict, own)
+            # after a rebase that moved the branch, GitHub may still say dirty: a poll first
+            result = self.wait_parked(ticket, conflict or moved, own)
             if isinstance(result, ci_wait.Merged):
                 self.ticket_branch.merged(ticket)
                 return ticket.pr
@@ -92,17 +93,19 @@ class MergeFlow:
     def rebase_for(self, ticket, tests, fixes, conflict):
         """Rebase before a push. After a `conflict`, a rebase that went through without its
         agent still takes a rebase try, so a conflict GitHub is slow to clear can't loop
-        (#178). A stop raises a TicketStop."""
+        (#178). Return whether the rebase moved the branch; a stop raises a TicketStop."""
         budget = fixes.budget
-        tried = budget.used["rebase"]
+        tried, before = budget.used["rebase"], head(ticket.worktree)
         self.rebase(ticket, tests, fixes)
+        moved = head(ticket.worktree) != before
         if not conflict or budget.used["rebase"] != tried:
-            return
+            return moved
         why = budget.take("rebase", agent=False)
         if why:
             raise TicketStop(
                 Reason(StopKind.REBASE, f"{ticket.pr} still conflicts with {self.of.base} {why}")
             )
+        return moved
 
     def push(self, ticket, draft, own):
         """Push the branch, keeping its head in `own`, and open its PR the first time; return
