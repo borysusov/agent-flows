@@ -43,10 +43,11 @@ def who(key):
 
 def step_name(ticket, kind):
     """An agent's step for the terminal, from its run name `kind`: "ticket review" and
-    "night review" by their own names (a run from an older version says just "review")."""
+    "night review" by their own names (a run from an older version says just "review"), and
+    "CI fix" as its agent's messages say it."""
     if kind == "review":
         return "ticket review" if isinstance(ticket, int) else kind
-    return kind.replace("-", " ")
+    return re.sub(r"^ci\b", "CI", kind.replace("-", " "))
 
 
 def usd(x):

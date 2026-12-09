@@ -196,7 +196,7 @@ class MergeFlow:
         logs = self.ticket_branch.failed_logs(failed)
         what = f"CI red ({names(failed)})"
         self.say.note(f"#{ticket.number} {what}, fix try {attempt}", kind=StopKind.CI)
-        trying = f"{attempt}: {what}"  # the board: "ci fix agent running (...)"
+        trying = f"{attempt}: {what}"  # the board: "CI fix agent running (...)"
         facts = {"checks": names(failed), "log": log_text(logs)}
         _, problem = self.agent_runs.step(
             steps.ci_fix, ticket, cfg=fixes.cfg, tests=tests, facts=facts, trying=trying

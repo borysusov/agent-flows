@@ -31,3 +31,13 @@ class Clip(unittest.TestCase):
         reason = n.parts.stops.stop_night.call_args.args[0]
         self.assertIn("unexpected error: …word", reason)
         self.assertNotIn("error: ord", reason)
+
+
+class StepName(unittest.TestCase):
+    """A step's name on the board says it as the agent's messages do."""
+
+    def test_the_ci_fix_keeps_ci_in_capitals(self):
+        self.assertEqual(nf.step_name(1, "ci-fix"), "CI fix")
+        self.assertEqual(nf.step_name("night", "ci-fix"), "CI fix")
+        self.assertEqual(nf.step_name(1, "review-fix"), "review fix")
+        self.assertEqual(nf.step_name(1, "review"), "ticket review")
