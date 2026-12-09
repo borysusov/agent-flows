@@ -555,7 +555,8 @@ class ReviewFix(unittest.TestCase):
             n.flow.night_review()
         review = (n.state / "review.md").read_text()
         self.assertIn("Review stopped: setup `npm ci` ran over", review)
-        self.assertEqual(closed, [n.wt])
+        # once as open_worktree clears the way, once after the stop: none is left open
+        self.assertEqual(closed, [n.wt, n.wt])
         self.assertFalse(n.agent_runs.tmp("night").exists())  # its temp folder went too
 
     def test_setup_runs_once_for_the_review_and_its_fix(self):
@@ -933,6 +934,8 @@ class PartialTicket(unittest.TestCase):
         self.assertIn(self.WHY, n.partial_seen[0])
         self.assertEqual(n.tickets.data["1"]["partial"], self.WHY)
         self.assertEqual(n.github.sent("issue close"), [])
+        # the first look's only: no agent after it finds it
+        self.assertFalse((n.folder.worktree(1) / nf.handoff("partial")).exists())
 
     def test_a_partial_claim_the_review_rejects_closes_the_issue(self):
         n = self.partial(verdict="rejected")
