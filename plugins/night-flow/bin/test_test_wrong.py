@@ -9,7 +9,7 @@ from unittest import mock
 from fake_github import FakeGitHub
 from fake_launch import fake_agents
 from fake_repo import cloned, commit, git
-from fakes import fix_night, nf, ticket_on
+from fakes import fix_night, nf, raised, ticket_on
 
 FILE = "test/sum.test.js"
 WRONG = "it('sums', () => {\n  expect(sum(1, 2)).toBe(4)\n})\n"
@@ -56,7 +56,7 @@ class OneTicket(unittest.TestCase):
         n.files.write_ticket = write_ticket
         fake_agents(n, agent)
         if ci is None:
-            n.flow.merging.run = mock.Mock(return_value=("https://pr/1", None))
+            n.flow.merging.run = mock.Mock(return_value="https://pr/1")
         else:
             n.flow.merging.wait = mock.Mock(side_effect=ci)
         ticket_on(n, nf.Candidate(1, "Sum", labels=tuple(labels)))
@@ -303,14 +303,15 @@ class CiTestWrong(OneTicket):
         fake_agents(n, {"status": nf.TEST_WRONG, "message": COMPLAINT})
         (self.top / ".night-flow").mkdir()
         night = nf.Ticket("night", self.top, "review-fix/x", None)
-        reason, tests = n.flow.merging.fix_ci(
-            night, RED.failed, {FILE: [["x"]]}, nf.TicketFixes(n.of.cfg, nf.FixBudget(1, 2))
+        reason = raised(
+            lambda: n.flow.merging.fix_ci(
+                night, RED.failed, {FILE: [["x"]]}, nf.TicketFixes(n.of.cfg, nf.FixBudget(1, 2))
+            )
         )
         self.assertEqual(reason.kind, "test-wrong")
         self.assertEqual(
             str(reason), f"CI red (e2e); the CI fix agent says a test is wrong: {COMPLAINT}"
         )
-        self.assertEqual(tests, {FILE: [["x"]]})
 
 
 class Words(unittest.TestCase):

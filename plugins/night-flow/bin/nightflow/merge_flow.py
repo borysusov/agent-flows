@@ -7,7 +7,7 @@ from . import ci_wait, steps
 from .core import NO_CI_WAIT
 from .kinds import StopKind
 from .process import Clock
-from .stops import Reason
+from .stops import Reason, TicketStop
 from .text import names, who
 from .worktrees import head
 
@@ -32,41 +32,40 @@ class MergeFlow:
 
     def run(self, ticket, draft, tests, fixes, answer=None):
         """Take `ticket`'s branch (a Ticket with no PR yet) to merged: rebase it, push it, open
-        its PR (`draft`, a PrDraft) into the night branch, and the CI wait, which merges it once its checks pass.
-        Up to maxFixTries CI fix runs while red, a rebase on conflict; a CI fix's test-wrong
-        gets the test writer's one answer, and `tests` follow it (#359). `fixes`: the ticket's
-        TicketFixes; `answer(ticket, fixes, tests, complaint, start)` the test writer's answer to
-        a test-wrong, None for the night fix, which has no test writer of its own. Return (pr,
-        None) once merged, else (pr, reason)."""
+        its PR (`draft`, a PrDraft) into the night branch, and the CI wait, which merges it once
+        its checks pass. Up to maxFixTries CI fix runs while red, a rebase on conflict; a CI
+        fix's test-wrong gets the test writer's one answer, and `tests` follow it (#359).
+        `fixes`: the ticket's TicketFixes; `answer(ticket, fixes, tests, complaint, start)` the
+        test writer's answer to a test-wrong, None for the night fix, which has no test writer
+        of its own. Return the PR once merged; a stop raises a TicketStop."""
         own, conflict = [], False
         while True:
-            reason = self.rebase_for(ticket, tests, fixes, conflict)
-            reason = reason or self.ticket_branch.foreign_push(ticket.branch, ticket.pr, own)
+            self.rebase_for(ticket, tests, fixes, conflict)
+            reason = self.ticket_branch.foreign_push(ticket.branch, ticket.pr, own)
             if reason:
-                return ticket.pr, reason
+                raise TicketStop(reason)
             ticket = self.push(ticket, draft, own)
             result = self.wait_parked(ticket, conflict, own)
             if isinstance(result, ci_wait.Merged):
                 self.ticket_branch.merged(ticket)
-                return ticket.pr, None
-            reason, tests = self.after_wait(ticket, result, tests, fixes, answer)
-            if reason:
-                return ticket.pr, reason
+                return ticket.pr
+            tests = self.after_wait(ticket, result, tests, fixes, answer)
             conflict = isinstance(result, ci_wait.Conflict)
 
     def rebase_for(self, ticket, tests, fixes, conflict):
         """Rebase before a push. After a `conflict`, a rebase that went through without its
         agent still takes a rebase try, so a conflict GitHub is slow to clear can't loop
-        (#178). Return a reason to stop, or None."""
+        (#178). A stop raises a TicketStop."""
         budget = fixes.budget
         tried = budget.used["rebase"]
-        reason = self.rebase(ticket, tests, fixes)
-        if reason or not conflict or budget.used["rebase"] != tried:
-            return reason
+        self.rebase(ticket, tests, fixes)
+        if not conflict or budget.used["rebase"] != tried:
+            return
         why = budget.take("rebase", agent=False)
         if why:
-            return Reason(StopKind.REBASE, f"{ticket.pr} still conflicts with {self.of.base} {why}")
-        return None
+            raise TicketStop(
+                Reason(StopKind.REBASE, f"{ticket.pr} still conflicts with {self.of.base} {why}")
+            )
 
     def push(self, ticket, draft, own):
         """Push the branch, keeping its head in `own`, and open its PR the first time; return
@@ -91,48 +90,53 @@ class MergeFlow:
         return result
 
     def after_wait(self, ticket, result, tests, fixes, answer=None):
-        """What a CI wait that didn't merge leads to: (a stop's reason, or None to push and wait
-        again after a CI fix or for a rebase on conflict; the test writer's lines `tests` as
-        they stand then)."""
+        """What a CI wait that didn't merge leads to: a CI fix, or a rebase on conflict, then
+        another push and wait. Return the test writer's lines `tests` as they stand then; a
+        stop raises a TicketStop."""
         if isinstance(result, ci_wait.Stop):
-            return result.reason, tests
+            raise TicketStop(result.reason)
         if isinstance(result, ci_wait.Red):
             known = self.folder.read_failing_checks() or set()
             before = [c["name"] for c in result.failed if c["name"] in known]
             if before:  # red before the night: a fix on the ticket's branch can't turn them green
-                were = "was" if len(before) == 1 else "were"
-                return Reason(
-                    StopKind.CI,
-                    f"{', '.join(before)} {were} already failing on {self.of.default} before the "
-                    f"night, so {'it is' if len(before) == 1 else 'they are'} not this "
-                    f"ticket's; no fix agent runs for {ticket.pr}",
-                ), tests
+                raise TicketStop(
+                    Reason(
+                        StopKind.CI,
+                        f"{', '.join(before)} {'was' if len(before) == 1 else 'were'} already "
+                        f"failing on {self.of.default} before the night, so "
+                        f"{'it is' if len(before) == 1 else 'they are'} not this ticket's; no fix "
+                        f"agent runs for {ticket.pr}",
+                    )
+                )
             why = fixes.budget.take("ci")
             if why:
-                return Reason(
-                    StopKind.CI, f"CI still red {why} ({names(result.failed)}): {ticket.pr}"
-                ), tests
+                raise TicketStop(
+                    Reason(StopKind.CI, f"CI still red {why} ({names(result.failed)}): {ticket.pr}")
+                )
             return self.fix_ci(ticket, result.failed, tests, fixes, answer)
         # a conflict: each rebase for one is a rebase try, and the next look waits a poll
         self.say.note(
             f"#{ticket.number} PR conflicts with {self.of.base}, rebasing", kind=StopKind.REBASE
         )
-        return None, tests
+        return tests
 
     def rebase(self, ticket, tests, fixes):
         """Rebase `ticket`'s branch onto the night branch. On a conflict, rebase agents run from
         the ticket's fix budget (maxFixTries rebase tries, twice maxFixTries in all), each checked
         like a fix agent: a changed line of the test writer's stops at once. The script starts
-        each rebase and hands its agent the conflicted files (#322). Return a reason to stop the
-        ticket, or None once the branch sits on the night branch."""
+        each rebase and hands its agent the conflicted files (#322). Return once the branch sits
+        on the night branch; a stop raises a TicketStop."""
         conflicts = self.ticket_branch.rebase_onto_night(ticket)
         budget, onto = fixes.budget, f"origin/{self.of.base}"
         while conflicts is not None:
             why = budget.take("rebase")
             if why:
                 self.ticket_branch.abort_rebase(ticket)
-                return Reason(
-                    StopKind.REBASE, f"could not rebase {ticket.branch} onto {self.of.base} {why}"
+                raise TicketStop(
+                    Reason(
+                        StopKind.REBASE,
+                        f"could not rebase {ticket.branch} onto {self.of.base} {why}",
+                    )
                 )
             attempt = budget.attempt("rebase")
             self.say.note(
@@ -145,18 +149,17 @@ class MergeFlow:
                 steps.rebase, ticket, cfg=fixes.cfg, tests=tests, facts=facts, trying=trying
             )
             if problem:
-                return Reason(problem.kind, f"rebase conflict; {problem}")
+                raise TicketStop(Reason(problem.kind, f"rebase conflict; {problem}"))
             if self.ticket_branch.on_night_branch(ticket):
-                return None
+                return
             conflicts = self.ticket_branch.rebase_onto_night(ticket)
-        return None
 
     def fix_ci(self, ticket, failed, tests, fixes, answer=None):
         """CI is red (after a re-run, if it had one): one CI fix on `ticket`'s branch, on the
-        ci try just taken from the budget of its `fixes` (TicketFixes). When it says a test writer's test is wrong, the
-        test writer answers, once a ticket, and the try is given back (#359). Return (a reason
-        to stop the ticket, or None when there is a commit to push; the test writer's lines
-        `tests` as they stand then)."""
+        ci try just taken from the budget of its `fixes` (TicketFixes). When it says a test
+        writer's test is wrong, the test writer answers (`answer`), once a ticket, and the try
+        is given back (#359). Return the test writer's lines `tests` as they stand once there is
+        a commit to push; a stop raises a TicketStop."""
         wt, budget = ticket.worktree, fixes.budget
         attempt = budget.attempt("ci")
         start = head(wt)
@@ -169,12 +172,12 @@ class MergeFlow:
             steps.ci_fix, ticket, cfg=fixes.cfg, tests=tests, facts=facts, trying=trying
         )
         if problem is None:
-            return None, tests
+            return tests
         # the night fix has no test writer of its own to answer: no `answer`
         if problem.kind == StopKind.TEST_WRONG and tests and answer:
             budget.give_back("ci")
-            return None, answer(ticket, fixes, tests, problem, start)
-        return Reason(problem.kind, f"{what}; {problem}"), tests
+            return answer(ticket, fixes, tests, problem, start)
+        raise TicketStop(Reason(problem.kind, f"{what}; {problem}"))
 
     def wait(self, ticket, settle=False, own=None):
         """The CI wait on `ticket`'s PR (ci_wait.CiWait): its result. `settle`: a poll first;
