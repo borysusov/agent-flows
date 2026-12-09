@@ -1,6 +1,5 @@
-"""A review's findings, as the script checks them: where a finding points (a ticket review's
-or the night review's, before a fix reads it), which ones a night fix really fixed, and the
-numbered list a fix agent and a stop reason show."""
+"""A review's findings as the script handles them: where each points (before a fix reads
+them), which a night fix really fixed, and how they are numbered for a fix agent."""
 
 import re
 
