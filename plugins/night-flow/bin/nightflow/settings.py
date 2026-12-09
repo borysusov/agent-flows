@@ -6,6 +6,7 @@ import json
 import re
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 from . import process
 from .core import (
@@ -78,24 +79,34 @@ def repo_dir(home, repo):
 PY_CONFIGS = ("pyproject.toml", "pytest.ini", "setup.cfg", "setup.py", "tox.ini")
 
 
-def root_lockfiles(top):
-    """The first lockfile of each kind (Node, Python) at the repo's root, in LOCKFILES' order:
-    (install, names), so the first is `setup`'s. A Python lock and its pyproject.toml are one
-    project: a second install of a kind would fight the first (#360)."""
+class Lockfile(NamedTuple):
+    """A project's lockfiles in one folder of the repo, and their install."""
+
+    folder: str  # from the repo's root; "" at the root
+    names: str  # one, or a pattern's several: "requirements-dev.txt, requirements.txt"
+    install: str
+
+
+def first_of_each_kind(top, folder, names_of):
+    """The first lockfile of each kind (Node, Python) in `folder`, in LOCKFILES' order, from
+    `names_of(pattern)`, the names there that match it. A Python lock and its pyproject.toml
+    are one project: a second install of a kind would fight the first (#360)."""
     found, kinds = [], set()
     for pattern, cmd in LOCKFILES:
         kind = "node" if (pattern, cmd) in NODE_LOCKFILES else "python"
-        names = sorted(p.name for p in Path(top).glob(pattern) if p.is_file())
+        names = names_of(pattern)
         if names and kind not in kinds:
             kinds.add(kind)
-            found.append((install(pattern, cmd, Path(top), names), ", ".join(names)))
+            here = Path(top) / folder
+            found.append(Lockfile(folder, ", ".join(names), install(pattern, cmd, here, names)))
     return found
 
 
-def lockfile_setup(top):
-    """`setup` from the first lockfile at the repo's root: (command, lockfile), or None."""
-    found = root_lockfiles(top)
-    return found[0] if found else None
+def root_lockfiles(top):
+    """The first lockfile of each kind at the repo's root, so the first is `setup`'s."""
+    return first_of_each_kind(
+        top, "", lambda pattern: sorted(p.name for p in Path(top).glob(pattern) if p.is_file())
+    )
 
 
 def install(pattern, cmd, folder, names):
@@ -115,34 +126,34 @@ BELOW_HEADER = "lockfiles below the root, for a setup that installs each folder:
 
 
 def lockfiles_below(top):
-    """The lockfiles git tracks below the repo's root, from LOCKFILES: (folder, names, install)
-    per folder and pattern, by folder; [] outside a git repo. Prep proposes a monorepo `setup`
-    from them (#294)."""
+    """The lockfiles git tracks below the repo's root, from LOCKFILES: the first of each kind
+    in each folder, as at the root, by folder; [] outside a git repo. Prep proposes a monorepo
+    `setup` from them (#294)."""
     found = {}
-    for pattern, cmd in LOCKFILES:
+    for pattern, _ in LOCKFILES:
         r = process.try_run("git", "ls-files", "-z", "--", f"*/{pattern}", cwd=top)
         for path in sorted(r.stdout.split("\0") if not r.returncode else []):
             folder, _, name = path.rpartition("/")
             # git's `*` also crosses folders: `api/requirements/dev.txt` is no requirements*.txt
             if fnmatch.fnmatchcase(name, pattern):
-                found.setdefault((folder, pattern, cmd), []).append(name)
+                found.setdefault(folder, {}).setdefault(pattern, []).append(name)
     return [
-        (folder, ", ".join(names), install(pattern, cmd, Path(top) / folder, names))
-        for (folder, pattern, cmd), names in sorted(found.items(), key=lambda x: x[0][0])
+        lock
+        for folder in sorted(found)
+        for lock in first_of_each_kind(top, folder, lambda p, f=folder: found[f].get(p, []))
     ]
 
 
 ROOT_HEADER = "other lockfiles at the root, for a setup that chains their installs:"
 
 
-def other_lockfiles_lines(top):
+def other_lockfiles_lines(root, below):
     """`night-flow config`'s lines for the lockfiles `setup` doesn't come from: the root's after
-    the first (#360), then lockfiles_below(); no lines for none."""
-    root = root_lockfiles(top)[1:]
-    below = lockfiles_below(top)
-    root_lines = [f"  {names} -> {cmd}" for cmd, names in root]
-    below_lines = [f"  {folder}: {names} -> {cmd}" for folder, names, cmd in below]
-    return ([ROOT_HEADER, *root_lines] if root else []) + (
+    the first (#360), then the ones below it (lockfiles_below()); no lines for none."""
+    others = root[1:]
+    root_lines = [f"  {x.names} -> {x.install}" for x in others]
+    below_lines = [f"  {x.folder}: {x.names} -> {x.install}" for x in below]
+    return ([ROOT_HEADER, *root_lines] if others else []) + (
         [BELOW_HEADER, *below_lines] if below else []
     )
 
@@ -184,17 +195,17 @@ def ignored_files(top, home, repo):
     ]
 
 
-def load_config(top, home, repo=None, ruleset=()):
+def load_config(top, home, repo=None, ruleset=(), root=None):
     """The settings a night runs on, and where each came from: the default, then what
     night-flow detects (the checks a ruleset requires, `setup` from the lockfile), then this
-    repo's file under ~/.night-flow. `requiredChecks` from each adds to the others'. Exit with
-    one line on a wrong file."""
+    repo's file under ~/.night-flow. `requiredChecks` from each adds to the others'. `root`:
+    root_lockfiles(top), when the caller has it. Exit with one line on a wrong file."""
     layers = {}
     if ruleset:
         layers["ruleset"] = {"requiredChecks": sorted(ruleset)}
-    lock = lockfile_setup(top)
-    if lock:
-        layers[lock[1]] = {"setup": lock[0]}
+    root = root_lockfiles(top) if root is None else root
+    if root:
+        layers[root[0].names] = {"setup": root[0].install}
     if repo:
         path = settings_file(home, repo)
         layers["per-repo"] = read_config(path)

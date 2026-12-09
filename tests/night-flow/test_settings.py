@@ -381,12 +381,12 @@ class LockfilesBelowTheRoot(ARepoToTrackIn):
         self.assertEqual(
             nf.lockfiles_below(self.top),
             [
-                (
+                nf.Lockfile(
                     "api",
                     "requirements.txt",
                     "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt",
                 ),
-                ("web", "package-lock.json", "npm ci"),
+                nf.Lockfile("web", "package-lock.json", "npm ci"),
             ],
         )
 
@@ -412,6 +412,21 @@ class LockfilesBelowTheRoot(ARepoToTrackIn):
 
     def test_none_outside_a_git_repo(self):
         self.assertEqual(nf.lockfiles_below(Path(tempfile.mkdtemp())), [])
+
+    def test_only_the_first_of_each_kind_in_a_folder_as_at_the_root(self):
+        # a Python lock and its pyproject.toml are one project, as at the root (#360)
+        self.track("web/uv.lock", "web/pyproject.toml", "web/yarn.lock", "web/package-lock.json")
+        self.assertEqual(
+            nf.lockfiles_below(self.top),
+            [
+                nf.Lockfile("web", "package-lock.json", "npm ci"),
+                nf.Lockfile("web", "uv.lock", "uv sync"),
+            ],
+        )
+
+    def test_the_root_s_lockfiles_have_the_same_shape_with_no_folder(self):
+        self.track("uv.lock")
+        self.assertEqual(nf.root_lockfiles(self.top), [nf.Lockfile("", "uv.lock", "uv sync")])
 
     def test_config_prints_them_after_the_settings(self):
         self.track("api/requirements.txt", "web/package-lock.json")
