@@ -998,6 +998,19 @@ class PartialTicket(unittest.TestCase):
         self.assertIn("`partial`", text)
 
 
+class ReviewFixOutsideBudget(unittest.TestCase):
+    """The README's maxFixTries: the ticket review's one fix try takes nothing from the fix
+    budget, so CI and a rebase still get every try."""
+
+    def test_a_review_fix_leaves_the_fix_budget_whole(self):
+        n = build(reviews=(["a.js:1 wrong"], []), maxFixTries=1)
+        self.assertIn("review-fix", [c.args[0].STEP.run for c in n.steps_run])
+        budget = n.flow.budget(n.folder.worktree(1))
+        self.assertEqual((budget.agents, dict(budget.used)), (0, {}))
+        readme = (HERE.parent / "README.md").read_text()
+        self.assertIn("The ticket review's findings get one fix try of their own, outside", readme)
+
+
 class TicketStart(unittest.TestCase):
     """#321: every step of a ticket runs on a record whose start is the night branch, so a
     fix step tells the tests the ticket found from those it added."""
