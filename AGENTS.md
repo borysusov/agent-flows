@@ -17,11 +17,17 @@ When a night-flow skill builds on another plugin's skill (for example Matt Pococ
 Code targets Python 3.9 with no packages. `.github/workflows/ci.yml` is the source of truth: it also gates coverage and checks that JSON files parse. Install the `coverage` and `ruff` versions it pins, then from the repo root:
 
 ```bash
-coverage run -m unittest discover -s plugins/night-flow/bin && coverage report
+coverage run -m unittest discover -s tests/night-flow && coverage report --fail-under=90
 python3 -m unittest discover -s .github/scripts
+python3 -m unittest discover -s bench
 ruff check && ruff format --check
-python3 .github/scripts/check_limit.py plugins
+python3 .github/scripts/check_limit.py plugins tests
+python3 .github/scripts/check_consistency.py
+python3 .github/scripts/check_version_bump.py origin/main
+find plugins -name '*.json' -print0 | xargs -0 -n1 python3 -m json.tool > /dev/null
 ```
+
+night-flow's tests and their fakes live in `tests/night-flow/`, outside the shipped plugin: a change only there needs no version bump. One file: `python3 -m unittest discover -s tests/night-flow -p test_core.py`.
 
 ## Releasing night-flow
 
