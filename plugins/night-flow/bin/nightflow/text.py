@@ -1,4 +1,5 @@
-"""Short text for the terminal, comments and the report: cut to length, durations, names and numbers."""
+"""Short text for the terminal, comments and the report: cut to length, durations, names and
+numbers."""
 
 import re
 

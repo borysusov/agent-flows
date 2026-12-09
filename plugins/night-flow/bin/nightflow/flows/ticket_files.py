@@ -1,4 +1,5 @@
-"""The handoff files of a worktree: what the script writes there for its agents, and reads back for a PR."""
+"""The handoff files of a worktree: what the script writes there for its agents, and reads back
+for a PR."""
 
 import shutil
 
@@ -63,8 +64,9 @@ class TicketFiles:
             (wt / handoff("already-failing")).write_text(found)
 
     def write_spec(self, wt, spec):
-        """The spec the ticket belongs to, with trusted comments, as .night-flow/spec.md, and prep's
-        shared decisions (its latest trusted comment starting with NOTES_MARKER) as .night-flow/notes.md."""
+        """The spec the ticket belongs to, with trusted comments, as .night-flow/spec.md, and
+        prep's shared decisions (its latest trusted comment starting with NOTES_MARKER) as
+        .night-flow/notes.md."""
         if not spec:
             return
         issue = self.github.json("issue", "view", str(spec), "--json", SPEC_FIELDS)
