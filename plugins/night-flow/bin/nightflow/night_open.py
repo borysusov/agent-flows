@@ -9,7 +9,7 @@ from .core import QUEUE_FIELDS, QUEUE_LIMIT, TONIGHT
 from .issues import body_hash
 from .kinds import StopKind
 from .preflight import LAPTOP, PreflightOf, failures_text, known_failures, run_preflight
-from .queue import lane
+from .queue_rules import lane_label
 from .repo_facts import protection_checks
 from .settings import settings_lines
 from .tickets import Tickets
@@ -110,8 +110,8 @@ class NightOpen:
             )
         process.run(*FETCH_NIGHT_REFS)
         exclude_night_folder()
-        # a night that started (its branch, its ticket records) had its queue: one read now is
-        # another. Its pid alone is no record: it is written before the preflight
+        # a night that started (its branch, a Ticket in results.json) had its queue: one read now is
+        # another. Its pid alone is no Ticket: it is written before the preflight
         recorded = Tickets.read(self.folder.results).items()
         if not self.folder.started() and not reused and not recorded:
             self.folder.write_snapshot(self.queue_snapshot())
@@ -138,7 +138,7 @@ class NightOpen:
             )
 
     def queue_snapshot(self):
-        """Tonight's queue as GitHub has it now: its tickets, and each one's text and lane."""
+        """Tonight's queue as GitHub has it now: its tickets, and each one's text and lane:* label ("" with none)."""
         issues = self.github.json(
             "issue",
             "list",
@@ -158,7 +158,7 @@ class NightOpen:
             "tickets": sorted(i["number"] for i in issues),
             "bodies": {str(i["number"]): body_hash(i["body"]) for i in issues},
             "titles": {str(i["number"]): i["title"] for i in issues},
-            "lanes": {str(i["number"]): lane(i) for i in issues},
+            "lanes": {str(i["number"]): lane_label(i["labels"]) for i in issues},
         }
 
     def known_failures(self):

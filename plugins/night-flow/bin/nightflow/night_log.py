@@ -22,8 +22,8 @@ class NightLog:
         self.write(text, kind=kind)
 
     def started(self, n, title, labels):
-        """Ticket `n` starts; `labels` as the board shows them."""
-        self.write(f"start #{n} {title} [{labels}]")
+        """Ticket `n` starts; `labels` as the board shows them ("lane:ui, solo"), none with ""."""
+        self.write(f"start #{n} {title}" + (f" [{labels}]" if labels else ""))
 
     def merged(self, n):
         self.write(f"#{n} merged")

@@ -59,7 +59,7 @@ class OneTicket(unittest.TestCase):
             n.flow.to_merged = mock.Mock(return_value=("https://pr/1", None))
         else:
             n.flow.wait = mock.Mock(side_effect=ci)
-        ticket_on(n, {"number": 1, "title": "Sum", "labels": list(labels)})
+        ticket_on(n, nf.Candidate(1, "Sum", labels=tuple(labels)))
         return n
 
     # the agents' moves

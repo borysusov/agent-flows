@@ -81,9 +81,9 @@ def tonight_markdown(snap, n):
     ]
     for t in snap["tickets"]:
         mark = "  <- this ticket" if t == n else ""
-        lines.append(
-            f"- #{t} {snap.get('titles', {}).get(str(t), '')} [{snap.get('lanes', {}).get(str(t), 'default')}]{mark}"
-        )
+        lane = snap.get("lanes", {}).get(str(t), "")
+        tag = f" [{lane}]" if lane.startswith("lane:") else ""  # an older night's "#5": its own
+        lines.append(f"- #{t} {snap.get('titles', {}).get(str(t), '')}{tag}{mark}")
     return "\n".join(lines) + "\n"
 
 

@@ -243,14 +243,7 @@ class CleanStopped(unittest.TestCase):
         self.assertEqual((saved["4"]["status"], saved["4"]["cleaned"]), ("stopped", True))
         self.assertTrue(saved["5"]["cleaned"])
         # the next night's candidate check finds no branch and no assignee: the ticket is ready
-        c = {
-            "number": 5,
-            "state": "OPEN",
-            "labels": ["night"],
-            "assignees": [],
-            "blockedBy": [],
-            "has_branch": False,
-        }
+        c = nf.Candidate(5, "e", labels=("night",))
         self.assertIsNone(nf.not_ready(c, {}, "night"))
 
     def test_a_stop_closes_its_worktree_before_its_branch_is_deleted(self):
