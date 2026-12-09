@@ -71,9 +71,9 @@ def ticket_runs(tries):
 
 
 class FixBudget:
-    """One ticket's fix tries: `per` for each problem (ci, review, rebase: maxFixTries), and
-    `total` fix-agent runs in all (twice maxFixTries). A clean rebase for a conflict counts against
-    the rebase tries, not the total: no agent ran."""
+    """One ticket's fix tries: `per` for each problem (ci, rebase: maxFixTries), and `total`
+    fix-agent runs in all (twice maxFixTries). A clean rebase for a conflict counts against the
+    rebase tries, not the total: no agent ran. The ticket review's one fix try is outside it."""
 
     def __init__(self, per, total):
         self.per, self.total = per, total
