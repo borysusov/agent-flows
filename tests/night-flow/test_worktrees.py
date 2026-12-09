@@ -78,7 +78,9 @@ class WorktreeFiles(unittest.TestCase):
             for name, text in files.items():
                 (top / name).parent.mkdir(exist_ok=True)
                 (top / name).write_text(text)
-            self.assertEqual(nf.lockfile_setup(top), want, files)
+            found = nf.root_lockfiles(top)
+            got = (found[0].install, found[0].names) if found else None
+            self.assertEqual(got, want, files)
 
     def test_config_shows_the_python_setup_with_its_source(self):
         top, home = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp())
@@ -117,7 +119,7 @@ class WorktreeFiles(unittest.TestCase):
         self.addCleanup(os.chdir, here)
         nf.exclude_worktree_extras()  # as every night does: .night-flow/ and .venv/ stay out of git
         n = self.night()
-        n.of.cfg["setup"] = nf.lockfile_setup(self.top)[0]
+        n.of.cfg["setup"] = nf.root_lockfiles(self.top)[0].install
         with mock.patch.dict(os.environ, mine):
             self.assertIsNone(nf.run_setup(self.wt, n.of, n.view, n.agent_runs, n.stops))
             env = nf.worktree_env(self.wt)

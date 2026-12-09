@@ -54,8 +54,10 @@ from .report.report import render_report
 from .report.report_html import write_html
 from .settings import (
     ignored_files,
+    lockfiles_below,
     other_lockfiles_lines,
     repo_dir,
+    root_lockfiles,
     set_setting,
     settings_file,
     settings_lines,
@@ -234,8 +236,10 @@ def config(github, args):
     if args:
         sys.exit("night-flow: usage: night-flow config [set KEY VALUE]")
     base = f"night/{datetime.date.today().isoformat()}"
-    cfg, sources = settings.load_config(top, home, repo, ruleset_checks(repo, base, github))
-    print("\n".join(settings_lines(cfg, sources, repo) + other_lockfiles_lines(top)))
+    root = root_lockfiles(top)  # once: `setup` comes from the first, the lines list the rest
+    cfg, sources = settings.load_config(top, home, repo, ruleset_checks(repo, base, github), root)
+    others = other_lockfiles_lines(root, lockfiles_below(top))
+    print("\n".join(settings_lines(cfg, sources, repo) + others))
     for line in ignored_files(top, home, repo):
         print(f"WARNING: {line}")
     return 0
