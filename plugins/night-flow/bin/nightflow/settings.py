@@ -1,4 +1,5 @@
-"""The settings a night runs on: the files they come from, their checks, and what each ticket's labels change."""
+"""The settings a night runs on: the files they come from, their checks, and what each
+ticket's labels change."""
 
 import fnmatch
 import json

@@ -130,9 +130,9 @@ class Watch:
 
 class CiWait:
     """Takes a ticket's PR from open to merged, or to the reason it can't be: one look at the
-    PR per poll, its failed Actions checks re-run once their runs finish, and the merge once its gating checks are green
-    on GREEN_POLLS looks in a row. Given GitHub, a clock (now(), sleep()), a Tell and a
-    `stopping()` check (Ctrl+C)."""
+    PR per poll, its failed Actions checks re-run once their runs finish, and the merge once
+    its gating checks are green on GREEN_POLLS looks in a row. Given GitHub, a clock (now(),
+    sleep()), a Tell and a `stopping()` check (Ctrl+C)."""
 
     def __init__(self, github, clock, tell, stopping):
         self.github, self.clock, self.tell, self.stopping = github, clock, tell, stopping
