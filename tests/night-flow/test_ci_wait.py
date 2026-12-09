@@ -23,7 +23,8 @@ DOWN = nf.NetworkError("gh pr view failed: dial tcp: lookup api.github.com: no s
 
 
 def check(name, state="pass", link=""):
-    """A statusCheckRollup entry: a check run passed, failed or still running."""
+    """A statusCheckRollup entry: a check run passed, failed or still running; an Actions
+    one (no link, or a link to its run) names its workflow, as GitHub's rollup does."""
     status, conclusion = {
         "pass": ("COMPLETED", "SUCCESS"),
         "fail": ("COMPLETED", "FAILURE"),
@@ -35,6 +36,7 @@ def check(name, state="pass", link=""):
         "status": status,
         "conclusion": conclusion,
         "detailsUrl": link,
+        "workflowName": "ci" if not link or "/actions/runs/" in link else "",
     }
 
 
@@ -526,6 +528,25 @@ class RedWithoutRun(Wait):
         self.assertEqual(nf.names(result.failed), "test, deploy")
         self.assertEqual(self.github.sent("run rerun"), [])
 
+    def test_a_red_status_waits_for_the_actions_run_still_going(self):
+        # red at once would start the CI fix with no Actions log: the run gives it one
+        red = status("deploy")
+        going = {"workflow_runs": [run(5, "in_progress")]}
+        done = {"workflow_runs": [run(5, "completed")]}
+        result = self.wait(
+            [
+                view("aaa", red, check("test", "pending", RUN)),
+                view("aaa", red, check("test", "fail", RUN)),
+            ],
+            required=["deploy"],
+            answers={RUNS: in_turn(going, done)},
+        )
+        self.assertEqual(nf.names(result.failed), "deploy, test")
+        self.assertEqual(len(self.github.sent("pr view")), 2)  # not red on the first look
+        self.assertEqual(
+            self.told.board[0], "waiting for CI on PR 7 (deploy red, a workflow run still going)"
+        )
+
 
 def run(run_id, status):
     """One workflow run in the run list for the head commit."""
@@ -581,7 +602,7 @@ class RedWhileRunGoes(Wait):
         red = view("aaa", check("lint", "fail", RUN))
         self.wait([red, MERGED], answers={RUNS: unreadable})
         self.assertEqual(self.github.sent("run rerun"), [("run", "rerun", "5", "--failed")])
-        self.assertIn("can't read the workflow runs, re-running", self.told.logs[0])
+        self.assertIn("can't read the workflow runs, not waiting for them", self.told.logs[0])
 
     def test_a_network_drop_on_the_run_list_re_runs_on_the_next_look(self):
         red = view("aaa", check("lint", "fail", RUN))

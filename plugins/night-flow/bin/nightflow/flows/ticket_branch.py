@@ -1,11 +1,15 @@
 """A ticket's branch: what the script does to it outside an agent run."""
 
+import re
+
 from .. import process
 from ..git import worktrees
 from ..github.issues import signed
 from ..kinds import StopKind
 from ..stops import Reason
 from ..text import run_ids
+
+LOG_END = 20000  # the characters of a failed log the CI fix gets, from its end
 
 
 class TicketBranch:
@@ -80,11 +84,22 @@ class TicketBranch:
         process.try_run("git", "branch", "-D", ticket.branch)
 
     def failed_logs(self, failed):
-        """The logs of the `failed` checks' runs, the end of each."""
-        return "\n".join(
-            self.github.try_gh("run", "view", run_id, "--log-failed")[-20000:]
-            for run_id in run_ids(failed)
-        )
+        """{check name: the end of its failed log} for the `failed` checks: each Actions job's
+        own log, found by the job id in its link, since a matrix or reusable workflow's check
+        is named unlike its job; a link with a run and no job, the run's failed log; another
+        app's check or a status, "" (no Actions log)."""
+        out = {}
+        for c in failed:
+            job = re.search(r"/actions/runs/\d+/job/(\d+)", c["link"])
+            if job:
+                args = ("run", "view", "--job", job.group(1), "--log-failed")
+            elif run_ids([c]):
+                args = ("run", "view", run_ids([c])[0], "--log-failed")
+            else:
+                out[c["name"]] = ""
+                continue
+            out[c["name"]] = self.github.try_gh(*args)[-LOG_END:]
+        return out
 
 
 def foreign(url, sha):

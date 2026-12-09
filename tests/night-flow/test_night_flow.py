@@ -1426,7 +1426,13 @@ class FewerGitHubCalls(unittest.TestCase):
                 "conclusion": "FAILURE",
                 "detailsUrl": "https://github.com/o/r/actions/runs/5/job/9",
             },
-            {"__typename": "CheckRun", "name": "lint", "status": "IN_PROGRESS", "conclusion": ""},
+            {
+                "__typename": "CheckRun",
+                "name": "lint",
+                "status": "IN_PROGRESS",
+                "conclusion": "",
+                "workflowName": "ci",
+            },
             {
                 "__typename": "StatusContext",
                 "context": "deploy",
@@ -1451,7 +1457,7 @@ class FewerGitHubCalls(unittest.TestCase):
                 },
                 {"name": "lint", "bucket": "pending", "link": "", "actions": True},
                 {"name": "deploy", "bucket": "pending", "link": "x", "actions": False},
-                {"name": "optional", "bucket": "fail", "link": "", "actions": True},
+                {"name": "optional", "bucket": "fail", "link": "", "actions": False},
             ],
         )
 
@@ -1460,7 +1466,8 @@ RUN2 = "https://github.com/o/r/actions/runs/2/job/2"  # an Actions run's link
 
 
 def check(name, state="pass", link=""):
-    """A statusCheckRollup entry: a check run passed, failed or still running."""
+    """A statusCheckRollup entry: a check run passed, failed or still running; an Actions
+    one (no link, or a link to its run) names its workflow, as GitHub's rollup does."""
     status, conclusion = {
         "pass": ("COMPLETED", "SUCCESS"),
         "fail": ("COMPLETED", "FAILURE"),
@@ -1472,6 +1479,7 @@ def check(name, state="pass", link=""):
         "status": status,
         "conclusion": conclusion,
         "detailsUrl": link,
+        "workflowName": "ci" if not link or "/actions/runs/" in link else "",
     }
 
 
