@@ -621,32 +621,41 @@ class Flow:
         report shows both in the morning. Neither stopping loses the night's report."""
         with self.view.owner("night"):
             self.agent_runs.open_tmp("night")
-            merged = self.tickets.numbers("merged")
-            self.view.doing("setting up the review")
-            wt = self.open_night_worktree()
-            self.files.night_review(wt, merged)
-            # the review runs the fast checks (lint, types, unit tests): it needs the dependencies
-            setup_error = self.run_setup(wt)
-            note = ""
-            if setup_error:
-                self.say.log(
-                    f"review: {setup_error}; reviewing by reading only", kind=StopKind.REVIEW_RUN
-                )
-                (wt / handoff("setup-failed")).write_text(setup_error + "\n")
-                note = f"The review read the code without running the tests: {setup_error}\n\n"
-            self.say.events.reviewing(self.of.base, len(merged))
+            wt, note = None, ""
             try:
+                wt, setup_error = self.open_review()
+                if setup_error:
+                    self.say.log(
+                        f"review: {setup_error}; reviewing by reading only",
+                        kind=StopKind.REVIEW_RUN,
+                    )
+                    (wt / handoff("setup-failed")).write_text(setup_error + "\n")
+                    note = f"The review read the code without running the tests: {setup_error}\n\n"
+                self.say.events.reviewing(self.of.base, len(self.tickets.numbers("merged")))
                 self.night_start(wt)
                 findings = self.located(wt, self.review_night(wt, note), "night review")
                 if findings:
                     self.fix_review(wt, findings, setup_error)
-            except (TicketStop, NightStop) as e:  # the cap, or a usage limit that resets too late
+            except (
+                TicketStop,
+                NightStop,
+            ) as e:  # the cap, a usage limit that resets too late, a setup that ran over
                 self.review_stop(e, note)
             except RuntimeError as e:  # a failed review must not lose the night's report
                 self.say.log(f"review failed: {e}", kind=StopKind.REVIEW_RUN)
             finally:
-                worktrees.close_worktree(wt, self.folder.worktrees)
+                if wt:
+                    worktrees.close_worktree(wt, self.folder.worktrees)
                 self.agent_runs.close_tmp("night")
+
+    def open_review(self):
+        """The night review's worktree, with its handoff files and `setup` run: the review runs
+        the fast checks (lint, types, unit tests), so it needs the dependencies. Return (the
+        worktree, why setup failed or None). A setup that runs over raises a TicketStop."""
+        self.view.doing("setting up the review")
+        wt = self.open_night_worktree()
+        self.files.night_review(wt, self.tickets.numbers("merged"))
+        return wt, self.run_setup(wt)
 
     def review_stop(self, e, note):
         """The night's review stopped on `e`: its review.md, led by `note`, says why."""

@@ -532,6 +532,23 @@ class ReviewFix(unittest.TestCase):
         self.assertTrue(review.startswith("The review read the code without running the tests"))
         self.assertIn("Review stopped: review agent run hit maxBudgetUsd", review)
 
+    def test_a_setup_that_runs_over_stops_the_review_cleanly(self):
+        # it stops the review, not the night: the night still ends with its report
+        issue = {"number": 3, "title": "t3", "body": "", "comments": [], "parent": None}
+        n = self.night(FakeGitHub({"issue view": issue}), setup="npm ci")
+        closed = []
+        with (
+            mock.patch.object(nf.process, "run", fake_git),
+            mock.patch.object(nf.process, "try_run", mock.Mock()),
+            mock.patch.object(nf.process, "run_command", lambda *a, **k: (None, "")),
+            mock.patch.object(nf.worktrees, "close_worktree", lambda wt, root: closed.append(wt)),
+        ):
+            n.flow.night_review()
+        review = (n.state / "review.md").read_text()
+        self.assertIn("Review stopped: setup `npm ci` ran over", review)
+        self.assertEqual(closed, [n.wt])
+        self.assertFalse(n.agent_runs.tmp("night").exists())  # its temp folder went too
+
     def test_setup_runs_once_for_the_review_and_its_fix(self):
         n = self.review(list(self.FINDINGS), setup_code=0, fix_review=False)
         self.assertEqual([e[0] for e in n.happened], ["setup", "agent", "agent"])
