@@ -19,6 +19,7 @@ from fakes import (
     gaps_of,
     issue_json,
     logged,
+    merge,
     nf,
     night_state,
     queue_night,
@@ -83,12 +84,12 @@ def build(
 
     fake_agents(n, answering(agent))
     n.agent_runs.step = mock.Mock(wraps=n.agent_runs.step)
-    n.flow.to_merged = mock.Mock(return_value=to_merged)
+    n.flow.merging.run = mock.Mock(return_value=to_merged)
     n.git = []
     with (
         mock.patch.object(nf.process, "run", build_git(n, dirty, empty)),
         mock.patch.object(nf.process, "try_run", mock.Mock()),
-        mock.patch.object(nf.flow, "added_lines", lambda wt, since: dict(PROTECTED)),
+        mock.patch.object(nf.ticket_flow, "added_lines", lambda wt, since: dict(PROTECTED)),
     ):
         ticket_on(n, nf.Candidate(1, "Sum", labels=tuple(labels)))
     n.steps_run = n.agent_runs.step.call_args_list
@@ -229,7 +230,7 @@ class ReviewFix(unittest.TestCase):
             mock.patch.object(nf.process, "run", fake_git),
             mock.patch.object(nf.process, "try_run", mock.Mock()),
         ):
-            n.flow.fix_review(n.wt, ["a.js:3 bug\n2. see also b.js", "c.js:1 bug"])
+            n.flow.review_flow.fix_review(n.wt, ["a.js:3 bug\n2. see also b.js", "c.js:1 bug"])
         md = (n.wt / ".night-flow" / "findings.md").read_text()
         self.assertIn("1. a.js:3 bug 2. see also b.js\n2. c.js:1 bug\n", md)
 
@@ -259,11 +260,11 @@ class ReviewFix(unittest.TestCase):
         )
         n.merge_reason = None
 
-        def to_merged(ticket, title, body, tests, on_pr):
-            on_pr("https://pr/9")
+        def to_merged(ticket, draft, tests, fixes, answer=None):
+            draft.on_pr("https://pr/9")
             return "https://pr/9", n.merge_reason
 
-        n.flow.to_merged = mock.Mock(side_effect=to_merged)
+        n.flow.merging.run = mock.Mock(side_effect=to_merged)
         return n
 
     def fix(self, n):
@@ -271,14 +272,14 @@ class ReviewFix(unittest.TestCase):
             mock.patch.object(nf.process, "run", fake_git),
             mock.patch.object(nf.process, "try_run", mock.Mock()),
         ):
-            n.flow.fix_review(n.wt, list(self.FINDINGS))
+            n.flow.review_flow.fix_review(n.wt, list(self.FINDINGS))
         return nf.render_report(n.state)
 
     def test_ctrl_c_while_the_fix_ships_records_it_as_stopped_by_you(self):
         # stop_of gives None while Ctrl+C stops the night: no crash on its kind
         n = self.night()
         n.stops.ctrl_c = True
-        n.flow.to_merged = mock.Mock(side_effect=RuntimeError("git push: terminated"))
+        n.flow.merging.run = mock.Mock(side_effect=RuntimeError("git push: terminated"))
         report = self.fix(n)
         fix = n.folder.read_fix()
         self.assertEqual((fix["status"], fix["reason"]), ("stopped", "stopped by you"))
@@ -294,12 +295,12 @@ class ReviewFix(unittest.TestCase):
         )
         findings = (n.wt / ".night-flow" / "findings.md").read_text()
         self.assertIn(f"1. {self.FINDINGS[0]}\n2. {self.FINDINGS[1]}\n", findings)
-        args = n.flow.to_merged.call_args.args
+        args = n.flow.merging.run.call_args.args
         self.assertTrue(args[0].branch.startswith("review-fix/2026-12-05"))
         # its tests from before the night are those at the night's start tag (#321)
         self.assertEqual(args[0].start, "night-start-2026-12-05")
         # the test writers' lines of tonight's tickets stay guarded
-        self.assertEqual(args[3], {"test/api.test.js": [["it('sums')"]]})
+        self.assertEqual(args[2], {"test/api.test.js": [["it('sums')"]]})
         self.assertIn("it('sums')", (n.wt / nf.handoff("protected-tests")).read_text())
         self.assertIn("https://pr/9", report)
         self.assertIn(f"1. fixed — {self.FINDINGS[0]}", report)
@@ -343,7 +344,7 @@ class ReviewFix(unittest.TestCase):
     def test_the_fix_pr_body_is_the_rendered_one(self):
         n = self.night()
         self.fix(n)
-        body = n.flow.to_merged.call_args.args[2]
+        body = n.flow.merging.run.call_args.args[1].body
         self.assertTrue(body.startswith("## Summary\n\n1 of 2 review findings fixed, 1 left."))
 
     def assert_all_left(self, report, reason):
@@ -356,7 +357,7 @@ class ReviewFix(unittest.TestCase):
         n = self.night()
         with mock.patch.object(nf.agent_step, "broken", lambda *a: ["test/api.test.js"]):
             report = self.fix(n)
-        n.flow.to_merged.assert_not_called()
+        n.flow.merging.run.assert_not_called()
         self.assert_all_left(report, "test/api.test.js")
 
     def test_a_blocked_agent_or_no_commits_is_not_shipped(self):
@@ -371,7 +372,7 @@ class ReviewFix(unittest.TestCase):
             n = self.night()
             setup(n)
             report = self.fix(n)
-            n.flow.to_merged.assert_not_called()
+            n.flow.merging.run.assert_not_called()
             self.assert_all_left(report, reason)
         n = self.night()
         with (
@@ -380,8 +381,8 @@ class ReviewFix(unittest.TestCase):
             ),
             mock.patch.object(nf.process, "try_run", mock.Mock()),
         ):
-            n.flow.fix_review(n.wt, list(self.FINDINGS))
-        n.flow.to_merged.assert_not_called()
+            n.flow.review_flow.fix_review(n.wt, list(self.FINDINGS))
+        n.flow.merging.run.assert_not_called()
         self.assert_all_left(nf.render_report(n.state), "said done but made no commits")
 
     def test_pr_not_merged_leaves_every_finding(self):
@@ -427,7 +428,7 @@ class ReviewFix(unittest.TestCase):
 
         n.agent_runs.launch.answers = [answering(agent)]
         if fix_review:
-            n.flow.fix_review = mock.Mock()
+            n.flow.review_flow.fix_review = mock.Mock()
 
         def run_command(cmd, cwd, env=None, limit=None, stopping=None):
             if cmd == "npm ci":
@@ -450,7 +451,7 @@ class ReviewFix(unittest.TestCase):
         # #260: each item the review marks covered or fixed names the file and line showing it
         proof = {"what": "config.js reads the stricter schema", "proof": "config.js:42"}
         n = self.review([], covered=[proof])
-        n.flow.fix_review.assert_not_called()
+        n.flow.review_flow.fix_review.assert_not_called()
         self.assertIn(
             "- config.js reads the stricter schema: covered, config.js:42",
             nf.render_report(n.state),
@@ -464,7 +465,9 @@ class ReviewFix(unittest.TestCase):
             "data.js reads the stricter schema: marked covered with no file:line that shows it,"
             " so it is open (#260)"
         )
-        n.flow.fix_review.assert_called_once_with(n.wt, [*self.FINDINGS, open_one], None)
+        n.flow.review_flow.fix_review.assert_called_once_with(
+            n.wt, [*self.FINDINGS, open_one], None
+        )
         self.assertIn(
             "- data.js reads the stricter schema: open, no file and line shows it",
             nf.render_report(n.state),
@@ -481,11 +484,11 @@ class ReviewFix(unittest.TestCase):
     def test_a_finding_that_points_at_no_real_line_gets_no_fix(self):
         nowhere = "api.js:99 PATCH mutates before validating (#3)"
         n = self.review([*self.FINDINGS, nowhere])
-        n.flow.fix_review.assert_called_once_with(n.wt, list(self.FINDINGS), None)
+        n.flow.review_flow.fix_review.assert_called_once_with(n.wt, list(self.FINDINGS), None)
 
     def test_findings_start_one_fix_agent(self):
         n = self.review(list(self.FINDINGS))
-        n.flow.fix_review.assert_called_once_with(n.wt, list(self.FINDINGS), None)
+        n.flow.review_flow.fix_review.assert_called_once_with(n.wt, list(self.FINDINGS), None)
 
     def test_the_review_runs_setup_in_its_worktree_before_the_agent(self):
         n = self.review([], setup_code=0)
@@ -507,7 +510,7 @@ class ReviewFix(unittest.TestCase):
     def test_a_failed_setup_stops_the_fix_before_its_agent(self):
         n = self.review(list(self.FINDINGS), setup_code=1, fix_review=False)
         self.assertEqual([e[0] for e in n.happened], ["setup", "agent"])  # the review, no fix agent
-        n.flow.to_merged.assert_not_called()
+        n.flow.merging.run.assert_not_called()
         self.assert_all_left(nf.render_report(n.state), "setup failed")
 
     def test_review_on_a_fresh_clone_keeps_the_night_folder_out_of_git(self):
@@ -555,7 +558,7 @@ class ReviewFix(unittest.TestCase):
         self.assertEqual(n.happened[2][1], "/night-flow:fix 2026-12-05")
 
     def test_no_findings_no_fix_agent(self):
-        self.review([]).flow.fix_review.assert_not_called()
+        self.review([]).flow.review_flow.fix_review.assert_not_called()
 
     def test_a_missing_night_start_tag_stops_the_review_before_its_agent(self):
         issue = {"number": 3, "title": "t3", "body": "", "comments": [], "parent": None}
@@ -635,7 +638,7 @@ class TestWriterExtends(unittest.TestCase):
 
         n.files.write_ticket = write_ticket
         fake_agents(n, answering(claude))
-        n.flow.to_merged = mock.Mock(return_value=("https://pr/1", None))
+        n.flow.merging.run = mock.Mock(return_value=("https://pr/1", None))
         ticket_on(n, nf.Candidate(1, "Size cap"))
         return n
 
@@ -664,12 +667,12 @@ class TestWriterExtends(unittest.TestCase):
     def test_an_extended_existing_test_is_listed_and_the_ticket_goes_on(self):
         n = self.night(self.extend)
         self.assertNotEqual(n.tickets.data["1"].get("status"), "stopped", n.tickets.data["1"])
-        body = n.flow.to_merged.call_args.args[2]
+        body = n.flow.merging.run.call_args.args[1].body
         self.assertIn(f"Changed existing tests: {self.FILE}", body)
         self.assertIn(self.FILE, n.tickets.data["1"]["changedTests"])
         # only the test writer's own line is guarded, not the older test around it
         self.assertEqual(
-            n.flow.to_merged.call_args.args[3], {self.FILE: [[self.EXTRA.rstrip("\n")]]}
+            n.flow.merging.run.call_args.args[2], {self.FILE: [[self.EXTRA.rstrip("\n")]]}
         )
 
     def test_a_failed_guard_diff_stops_only_its_ticket(self):
@@ -697,7 +700,7 @@ class TestWriterExtends(unittest.TestCase):
         self.assertIn("fatal: bad object", one["reason"])
         self.assertEqual(n.stops.reasons, [])  # the night goes on
         self.assertEqual(n.tickets.data["2"]["status"], "merged")
-        self.assertEqual(n.flow.to_merged.call_count, 1)
+        self.assertEqual(n.flow.merging.run.call_count, 1)
 
     def test_the_test_writer_skill_says_to_extend_an_existing_test(self):
         text = (HERE.parent / "skills" / "tests" / "SKILL.md").read_text()
@@ -713,9 +716,9 @@ class CiTries(unittest.TestCase):
         github = FakeGitHub({"pr create": "https://pr/1"})
         n = fix_night(state=Path(tempfile.mkdtemp()), github=github, **cfg)
         n.folder.write_failing(*known if known else ("", []))
-        n.flow.rebase = mock.Mock(return_value=None)
-        n.flow.wait = mock.Mock(side_effect=results)
-        n.flow.fix_ci = mock.Mock(return_value=(None, {"t.js": [["x"]]}))
+        n.flow.merging.rebase = mock.Mock(return_value=None)
+        n.flow.merging.wait = mock.Mock(side_effect=results)
+        n.flow.merging.fix_ci = mock.Mock(return_value=(None, {"t.js": [["x"]]}))
 
         def run(*c, cwd=None):
             return "https://pr/1"
@@ -725,33 +728,27 @@ class CiTries(unittest.TestCase):
             mock.patch.object(nf.process, "run", run),
             mock.patch.object(nf.process, "try_run", self.tried),
         ):
-            _, reason = n.flow.to_merged(
-                nf.Ticket(1, Path("."), "ticket/1-x", None),
-                "t",
-                "b",
-                {"t.js": [["x"]]},
-                lambda pr: None,
-            )
+            _, reason = merge(n, nf.Ticket(1, Path("."), "ticket/1-x", None), {"t.js": [["x"]]})
         return n, reason
 
     RED = nf.ci_wait.Red([{"name": "test", "link": "x/runs/5/job/1"}])
 
     def test_red_ci_gets_max_fix_tries_then_stops(self):
         n, reason = self.to_merged([self.RED] * 3, maxFixTries=2)
-        self.assertEqual(n.flow.fix_ci.call_count, 2)
+        self.assertEqual(n.flow.merging.fix_ci.call_count, 2)
         self.assertIn("2 fix tries", reason)
 
     def test_a_later_try_can_turn_ci_green(self):
         n, reason = self.to_merged([self.RED, self.RED, nf.ci_wait.Merged()], maxFixTries=2)
         self.assertIsNone(reason)
-        self.assertEqual(n.flow.fix_ci.call_count, 2)
+        self.assertEqual(n.flow.merging.fix_ci.call_count, 2)
 
     KNOWN = ("Checks failing on main before tonight:\n- test: failure\n", ["test"])
 
     def test_a_check_already_failing_on_the_default_branch_starts_no_fix_and_stops(self):
         # #322: red before the night, it is not the ticket's; a fix can't turn it green
         n, reason = self.to_merged([self.RED] * 3, known=self.KNOWN, maxFixTries=2)
-        n.flow.fix_ci.assert_not_called()
+        n.flow.merging.fix_ci.assert_not_called()
         self.assertEqual(reason.kind, "ci")
         self.assertEqual(
             str(reason),
@@ -764,12 +761,12 @@ class CiTries(unittest.TestCase):
         known = (self.KNOWN[0].replace("- test:", "- lint:"), ["lint"])
         n, reason = self.to_merged([self.RED, nf.ci_wait.Merged()], known=known)
         self.assertIsNone(reason)
-        self.assertEqual(n.flow.fix_ci.call_count, 1)
+        self.assertEqual(n.flow.merging.fix_ci.call_count, 1)
 
     def test_nothing_failing_before_the_night_gets_its_fix(self):
         n, reason = self.to_merged([self.RED, nf.ci_wait.Merged()])
         self.assertIsNone(reason)
-        self.assertEqual(n.flow.fix_ci.call_count, 1)
+        self.assertEqual(n.flow.merging.fix_ci.call_count, 1)
 
     def test_a_merged_branch_is_deleted_on_github_so_its_ticket_can_run_again(self):
         # #385: a ticket/<n>-* branch left on GitHub keeps a partial or reopened ticket from
@@ -803,11 +800,11 @@ class TestWriterSwitch(unittest.TestCase):
                 ("/night-flow:ticket-review 1", "ticket-review"),
             ],
         )
-        self.assertEqual(n.flow.to_merged.call_args.args[3], PROTECTED)
+        self.assertEqual(n.flow.merging.run.call_args.args[2], PROTECTED)
         self.assertFalse((n.state / "wt" / "1" / ".night-flow" / "no-test-writer.md").exists())
         # no pr.md: the body carries the implementer's done summary
         self.assertEqual(
-            n.flow.to_merged.call_args.args[2],
+            n.flow.merging.run.call_args.args[1].body,
             "Closes #1\n\nok\n\nOpened by night-flow for night/2026-12-06.",
         )
 
@@ -819,7 +816,7 @@ class TestWriterSwitch(unittest.TestCase):
 
         n = self.build(claude=implementer)
         self.assertEqual(
-            n.flow.to_merged.call_args.args[2],
+            n.flow.merging.run.call_args.args[1].body,
             "Closes #1\n\n## Summary\n\nAdds sum.\n\nOpened by night-flow for night/2026-12-06.",
         )
 
@@ -835,7 +832,7 @@ class TestWriterSwitch(unittest.TestCase):
 
         n = build(reviews=(["sum.js:3 (spec): off by one"], []), claude=agent)
         self.assertEqual(
-            n.flow.to_merged.call_args.args[2],
+            n.flow.merging.run.call_args.args[1].body,
             "Closes #1\n\n## Summary\n\nAdds sum.\n\nOpened by night-flow for night/2026-12-06.",
         )
 
@@ -934,7 +931,7 @@ class PartialTicket(unittest.TestCase):
 
     def test_a_partial_claim_the_review_rejects_closes_the_issue(self):
         n = self.partial(verdict="rejected")
-        body = n.flow.to_merged.call_args.args[2]
+        body = n.flow.merging.run.call_args.args[1].body
         self.assertTrue(body.startswith("Closes #1\n\n"), body)
         self.assertEqual(len(n.github.sent("issue close 1")), 1)
         self.assertEqual(n.tickets.data["1"]["partial"], "")
@@ -958,14 +955,14 @@ class PartialTicket(unittest.TestCase):
 
     def test_a_partial_ticket_s_pr_closes_nothing_and_its_issue_stays_open(self):
         n = self.partial()
-        body = n.flow.to_merged.call_args.args[2]
+        body = n.flow.merging.run.call_args.args[1].body
         self.assertTrue(body.startswith("Part of #1\n\n"), body)
         self.assertNotIn("Closes", body)
         self.assertEqual(n.github.sent("issue close"), [])
 
     def test_a_closing_keyword_in_the_agent_s_pr_md_is_not_kept(self):
         n = self.partial("## Summary\n\nFixes #1 in part. Resolves: #1.\n")
-        body = n.flow.to_merged.call_args.args[2]
+        body = n.flow.merging.run.call_args.args[1].body
         for word in ("Fixes #1", "Resolves: #1", "Closes"):
             self.assertNotIn(word, body)
         self.assertIn("Part of #1 in part.", body)
@@ -1005,7 +1002,7 @@ class ReviewFixOutsideBudget(unittest.TestCase):
     def test_a_review_fix_leaves_the_fix_budget_whole(self):
         n = build(reviews=(["a.js:1 wrong"], []), maxFixTries=1)
         self.assertIn("review-fix", [c.args[0].STEP.run for c in n.steps_run])
-        budget = n.flow.budget(n.folder.worktree(1))
+        budget = n.flow.merging.run.call_args.args[3].budget  # its TicketFixes
         self.assertEqual((budget.agents, dict(budget.used)), (0, {}))
         readme = (HERE.parent / "README.md").read_text()
         self.assertIn("The ticket review's findings get one fix try of their own, outside", readme)
@@ -1112,7 +1109,7 @@ class SharedRules(unittest.TestCase):
 
         n = build(claude=builder, files={"AGENTS.md": rule})
         published = nf.signed(
-            n.flow.to_merged.call_args.args[2]
+            n.flow.merging.run.call_args.args[1].body
         )  # as to_merged opens the PR (#119)
         self.assertEqual(published.splitlines()[-1], nf.ATTRIBUTION)
         self.assertEqual(published.count(nf.ATTRIBUTION), 1, published)
@@ -1149,12 +1146,12 @@ class FastChecksOnly(unittest.TestCase):
         n.view.thread = mock.Mock()
         n.agent_runs.step = mock.Mock(return_value=nf.Outcome({"status": "done"}, None))
         wt = Path(tempfile.mkdtemp())
-        with mock.patch.object(nf.flow, "head", mock.Mock(return_value="abc")):
-            n.flow.fix_ci(
+        with mock.patch.object(nf.merge_flow, "head", mock.Mock(return_value="abc")):
+            n.flow.merging.fix_ci(
                 nf.Ticket(1, wt, "ticket/1-x", None),
                 [{"name": "e2e", "link": "x/runs/5/job/1"}],
                 {},
-                nf.FixBudget(2, 4),
+                nf.TicketFixes(n.of.cfg, nf.FixBudget(2, 4)),
             )
         rebased = iter([1, 0, 0])  # the rebase conflicts, the abort, then HEAD is on the base
 
@@ -1165,7 +1162,11 @@ class FastChecksOnly(unittest.TestCase):
             mock.patch.object(nf.process, "run", mock.Mock(return_value="")),
             mock.patch.object(nf.process, "try_run", git),
         ):
-            self.assertIsNone(n.flow.rebase(nf.Ticket(1, wt, "ticket/1-x", None), {}))
+            self.assertIsNone(
+                n.flow.merging.rebase(
+                    nf.Ticket(1, wt, "ticket/1-x", None), {}, nf.TicketFixes.of(n.of.cfg)
+                )
+            )
         runs = n.agent_runs.step.call_args_list
         self.assertEqual([c.args[0].STEP.run for c in runs], ["ci-fix", "rebase"])
         briefs = [c.args[0].brief(c.args[1], **c.kwargs["facts"]) for c in runs]
@@ -1237,7 +1238,7 @@ class NoTests(unittest.TestCase):
         )
         note = (n.state / "wt" / "1" / nf.handoff("no-test-writer")).read_text()
         self.assertIn("Write no acceptance tests", note)
-        self.assertEqual(n.flow.to_merged.call_args.args[3], {})  # no acceptance tests to guard
+        self.assertEqual(n.flow.merging.run.call_args.args[2], {})  # no acceptance tests to guard
         self.assertEqual(n.tickets.data["1"]["status"], "merged")
         self.assertIs(n.tickets.data["1"]["noTests"], True)
         self.assertIn("#1 test writer skipped: every acceptance criterion is by hand", n.lines)
@@ -1316,7 +1317,7 @@ class TicketLabels(unittest.TestCase):
         n = self.build(labels=["night-flow:tests-off"])
         self.assertEqual([c.kind for c in n.agent_runs.launch.calls], ["build", "ticket-review"])
         self.assertTrue((n.state / "wt" / "1" / ".night-flow" / "no-test-writer.md").exists())
-        self.assertEqual(n.flow.to_merged.call_args.args[3], {})
+        self.assertEqual(n.flow.merging.run.call_args.args[2], {})
         self.assertIsNone(n.tickets.data["1"]["setup"]["tests"])
 
     def test_labels_change_one_ticket_only(self):
@@ -1370,7 +1371,7 @@ class TicketReview(unittest.TestCase):
         self.assertEqual((self.wt(n) / nf.handoff("diff")).read_text(), "+the ticket's change\n")
         self.assertEqual(n.tickets.data["1"]["review"], [])
         self.assertEqual(n.tickets.data["1"]["status"], "merged")
-        n.flow.to_merged.assert_called_once()
+        n.flow.merging.run.assert_called_once()
 
     def test_findings_get_one_fix_try_then_a_second_look_then_ship(self):
         n = build(reviews=([self.F1, self.F2], []))
@@ -1406,7 +1407,7 @@ class TicketReview(unittest.TestCase):
         nowhere = "sum.js:42 spec: an off-by-one"
         n = build(reviews=([nowhere],))
         self.assertNotIn(self.FIX, [r[1] for r in agent_runs(n)])
-        n.flow.to_merged.assert_not_called()
+        n.flow.merging.run.assert_not_called()
         self.assertEqual(n.tickets.data["1"]["status"], "stopped")
         self.assertIn(nowhere, n.tickets.data["1"]["reason"])
 
@@ -1416,12 +1417,12 @@ class TicketReview(unittest.TestCase):
         n = build(reviews=([self.F1, nowhere], [nowhere]))
         self.assertNotIn(nowhere, n.findings_seen[-1])
         self.assertIn(f"2. {nowhere}", n.review_findings_seen[-1])
-        n.flow.to_merged.assert_not_called()
+        n.flow.merging.run.assert_not_called()
         self.assertIn(nowhere, n.tickets.data["1"]["reason"])
 
     def test_findings_that_still_stand_stop_the_ticket_with_them_as_the_reason(self):
         n = build(reviews=([self.F1, self.F2], [self.F2]))
-        n.flow.to_merged.assert_not_called()
+        n.flow.merging.run.assert_not_called()
         self.assertEqual(n.tickets.data["1"]["status"], "stopped")
         reason = n.tickets.data["1"]["reason"]
         self.assertIn("still stand after a fix try", reason)
@@ -1432,7 +1433,7 @@ class TicketReview(unittest.TestCase):
     def test_no_fix_tries_stops_at_the_first_findings(self):
         n = build(reviews=([self.F1],), maxFixTries=0)
         self.assertNotIn(self.FIX, [r[1] for r in agent_runs(n)])
-        n.flow.to_merged.assert_not_called()
+        n.flow.merging.run.assert_not_called()
         self.assertIn(self.F1, n.tickets.data["1"]["reason"])
 
     def test_no_fix_tries_still_logs_a_finding_that_points_nowhere(self):
@@ -1449,7 +1450,7 @@ class TicketReview(unittest.TestCase):
         (wt / ".night-flow").mkdir()
         (wt / "sum.js").write_text(TEN_LINES)  # where F1 points
         n = fix_night(state=wt, results={})
-        n.flow.reviewed = mock.Mock(
+        n.flow.ticket_flow.reviewed = mock.Mock(
             side_effect=[{"findings": first or [self.F1]}, {"findings": second_look}]
         )
         fake_agents(n, {"status": fix_status, "message": "1 is wrong"})
@@ -1457,12 +1458,12 @@ class TicketReview(unittest.TestCase):
             nf.process, "run", lambda *c, cwd=None: "0" if "rev-list" in c else ""
         ):
             ticket = nf.Ticket(1, wt, "ticket/1-x", None)
-            return n, n.flow.review(ticket, {"t.js": [["x"]]})[0]
+            return n, n.flow.ticket_flow.review(ticket, {"t.js": [["x"]]})[0]
 
     def test_a_fix_agent_may_decline_a_wrong_finding_and_the_second_look_decides(self):
         n, reason = self.review_with_no_fix_commit(second_look=[])
         self.assertIsNone(reason)
-        self.assertEqual(n.flow.reviewed.call_count, 2)
+        self.assertEqual(n.flow.ticket_flow.reviewed.call_count, 2)
         n, reason = self.review_with_no_fix_commit(second_look=[self.F1])
         self.assertIn(f"still stand after a fix try: 1. {self.F1}", reason)
 
@@ -1470,7 +1471,7 @@ class TicketReview(unittest.TestCase):
         n, reason = self.review_with_no_fix_commit(second_look=[], fix_status="blocked")
         self.assertIn("the review fix agent says blocked: 1 is wrong", reason)
         self.assertIn(self.F1, reason)
-        n.flow.reviewed.assert_called_once()  # no second look
+        n.flow.ticket_flow.reviewed.assert_called_once()  # no second look
 
     def test_a_blocked_fix_agent_names_every_finding_the_dropped_ones_too(self):
         nowhere = "sum.js:42 spec: an off-by-one"
@@ -1495,7 +1496,7 @@ class TicketReview(unittest.TestCase):
             return next(heads) if c[1] == "rev-parse" else ""
 
         with mock.patch.object(nf.process, "run", fake_run), self.assertRaises(nf.TicketStop) as e:
-            n.flow.reviewed(nf.Ticket(1, wt, "ticket/1-x", None))
+            n.flow.ticket_flow.reviewed(nf.Ticket(1, wt, "ticket/1-x", None))
         self.assertIn("the ticket review committed; it may only read the code", str(e.exception))
 
     def test_a_tree_already_dirty_before_the_review_is_not_its_doing(self):
@@ -1508,7 +1509,9 @@ class TicketReview(unittest.TestCase):
             return " M package-lock.json" if c[1] == "status" else "a"
 
         with mock.patch.object(nf.process, "run", dirty):
-            self.assertEqual(n.flow.reviewed(nf.Ticket(1, wt, "ticket/1-x", None))["findings"], [])
+            self.assertEqual(
+                n.flow.ticket_flow.reviewed(nf.Ticket(1, wt, "ticket/1-x", None))["findings"], []
+            )
 
     def test_a_blocked_review_stops_the_ticket(self):
         n = fix_night()
@@ -1519,7 +1522,7 @@ class TicketReview(unittest.TestCase):
             mock.patch.object(nf.process, "run", lambda *c, cwd=None: "x"),
             self.assertRaises(nf.TicketStop) as e,
         ):
-            n.flow.reviewed(nf.Ticket(1, wt, "ticket/1-x", None))
+            n.flow.ticket_flow.reviewed(nf.Ticket(1, wt, "ticket/1-x", None))
         self.assertIn("ticket review says blocked: empty diff", str(e.exception))
 
 
@@ -1570,7 +1573,11 @@ class RebaseTries(unittest.TestCase):
     def rebase(self, answer, **cfg):
         n = fix_night(**cfg)
         self.launch = fake_agents(n, answer)
-        return n.flow.rebase(nf.Ticket(1, self.wt, "ticket/1-x", None), {self.TEST: [["new"]]})
+        return n.flow.merging.rebase(
+            nf.Ticket(1, self.wt, "ticket/1-x", None),
+            {self.TEST: [["new"]]},
+            nf.TicketFixes.of(n.of.cfg),
+        )
 
     def test_resolved_without_touching_the_tests_goes_on(self):
         claude = self.agent()
@@ -1612,7 +1619,11 @@ class RebaseTries(unittest.TestCase):
     def test_no_tests_to_guard_still_rebases(self):
         n = fix_night()
         fake_agents(n, self.agent())
-        self.assertIsNone(n.flow.rebase(nf.Ticket(1, self.wt, "ticket/1-x", None), {}))
+        self.assertIsNone(
+            n.flow.merging.rebase(
+                nf.Ticket(1, self.wt, "ticket/1-x", None), {}, nf.TicketFixes.of(n.of.cfg)
+            )
+        )
 
 
 class TestsChangedKind(unittest.TestCase):
@@ -1636,11 +1647,11 @@ class TestsChangedKind(unittest.TestCase):
         fake_agents(n, answering(claude))
         red = [{"name": "test", "link": "x/runs/5/job/1"}]
         (self.wt / ".night-flow").mkdir(exist_ok=True)  # the CI log goes there
-        reason, _ = n.flow.fix_ci(
+        reason, _ = n.flow.merging.fix_ci(
             nf.Ticket(1, self.wt, "ticket/1-x", None),
             red,
             {self.TEST: [["new"]]},
-            nf.FixBudget(2, 4),
+            nf.TicketFixes(n.of.cfg, nf.FixBudget(2, 4)),
         )
         self.assertTrue(reason.startswith("CI red (test); the CI fix agent changed"))  # as before
         gaps = gaps_of(stopped_on(reason))
@@ -1662,11 +1673,11 @@ class TestsChangedKind(unittest.TestCase):
         fake_agents(n, answering(drop))
         red = [{"name": "test", "link": "x/runs/5/job/1"}]
         (self.wt / ".night-flow").mkdir(exist_ok=True)  # the CI log goes there
-        reason, _ = n.flow.fix_ci(
+        reason, _ = n.flow.merging.fix_ci(
             nf.Ticket(1, self.wt, "ticket/1-x", None),
             red,
             {self.TEST: [["new"]]},
-            nf.FixBudget(2, 4),
+            nf.TicketFixes(n.of.cfg, nf.FixBudget(2, 4)),
         )
         self.assertIn(
             "the CI fix agent changed existing tests or CI workflows: test/other.test.js", reason
@@ -1678,7 +1689,11 @@ class TestsChangedKind(unittest.TestCase):
     def test_a_rebase_agent_that_changes_the_acceptance_tests_is_tests_changed(self):
         n = fix_night()
         fake_agents(n, RebaseTries.agent(self, test_edit=lambda t: t.replace("new\n", "weaker\n")))
-        reason = n.flow.rebase(nf.Ticket(1, self.wt, "ticket/1-x", None), {self.TEST: [["new"]]})
+        reason = n.flow.merging.rebase(
+            nf.Ticket(1, self.wt, "ticket/1-x", None),
+            {self.TEST: [["new"]]},
+            nf.TicketFixes.of(n.of.cfg),
+        )
         gaps = gaps_of(stopped_on(reason))
         self.assertEqual(list(gaps), ["An agent changed the acceptance tests"])
         self.assertIn(self.TEST, gaps["An agent changed the acceptance tests"])
@@ -1724,7 +1739,7 @@ class RequiredChecksAdd(unittest.TestCase):
             mock.patch.object(nf.process, "clock", lambda: t[0]),
             mock.patch.object(nf.process, "pause", lambda s: t.__setitem__(0, t[0] + s)),
         ):
-            result = n.flow.wait(nf.Ticket(1, Path("."), "ticket/1-x", self.PR))
+            result = n.flow.merging.wait(nf.Ticket(1, Path("."), "ticket/1-x", self.PR))
         self.assertIsInstance(result, nf.ci_wait.Red)
         self.assertEqual([c["name"] for c in result.failed], ["e2e"])
         self.assertEqual(github.sent("pr merge"), [])
@@ -1752,15 +1767,13 @@ class StuckPr(unittest.TestCase):
             }
         )
         n = fix_night(requiredChecks=["test"], github=github)
-        n.flow.rebase = mock.Mock(return_value=None)
+        n.flow.merging.rebase = mock.Mock(return_value=None)
         with (
             mock.patch.object(nf.process, "run", lambda *c, cwd=None: ""),
             mock.patch.object(nf.process, "clock", lambda: t[0]),
             mock.patch.object(nf.process, "pause", lambda s: t.__setitem__(0, t[0] + s)),
         ):
-            pr, reason = n.flow.to_merged(
-                nf.Ticket(1, Path("."), "ticket/1-x", None), "t", "b", [], lambda pr: None
-            )
+            pr, reason = merge(n, nf.Ticket(1, Path("."), "ticket/1-x", None), [])
         self.assertEqual(pr, self.PR)
         self.assertEqual(reason, f"{self.PR} not merged: GitHub refused the merge: blocked")
 
@@ -1786,7 +1799,7 @@ class NotMergeable(unittest.TestCase):
 
     def night(self, github, **cfg):
         n = fix_night(state=Path(tempfile.mkdtemp()), github=github, **cfg)
-        n.flow.rebase = mock.Mock(return_value=None)
+        n.flow.merging.rebase = mock.Mock(return_value=None)
         n.say.note = mock.Mock()
         return n
 
@@ -1800,7 +1813,7 @@ class NotMergeable(unittest.TestCase):
             "statusCheckRollup": [GREEN],
         }
 
-        def merge(args):
+        def merge_pr(args):
             tries[0] += 1
             if tries[0] <= refusals:
                 return RuntimeError(f"gh pr merge failed: {self.REFUSED}")
@@ -1810,7 +1823,7 @@ class NotMergeable(unittest.TestCase):
         github = FakeGitHub(
             {
                 "pr create": self.PR,
-                "pr merge": merge,
+                "pr merge": merge_pr,
                 "pr view": lambda args: dict(view, state="MERGED" if merged else "OPEN"),
             }
         )
@@ -1822,17 +1835,18 @@ class NotMergeable(unittest.TestCase):
             mock.patch.object(nf.process, "clock", lambda: t[0]),
             mock.patch.object(nf.process, "pause", lambda s: t.__setitem__(0, t[0] + s)),
         ):
-            pr, reason = n.flow.to_merged(
-                nf.Ticket(1, Path("."), "ticket/1-x", None), "t", "b", [], lambda pr: None
-            )
+            n.fixes = nf.TicketFixes.of(n.of.cfg)
+            pr, reason = merge(n, nf.Ticket(1, Path("."), "ticket/1-x", None), [], n.fixes)
         return n, pr, reason, tries[0]
 
     def test_ci_a_not_mergeable_refusal_rebases_then_merges(self):
         n, _, reason, tries = self.to_merged_with_ci(refusals=1)
         self.assertIsNone(reason)
         self.assertEqual(tries, 2)
-        self.assertEqual(n.flow.rebase.call_count, 2)  # the first push's, then the conflict's
-        self.assertEqual(n.flow.budget(Path(".")).attempt("rebase"), "1/2")
+        self.assertEqual(
+            n.flow.merging.rebase.call_count, 2
+        )  # the first push's, then the conflict's
+        self.assertEqual(n.fixes.budget.attempt("rebase"), "1/2")
 
     def test_ci_a_refusal_that_keeps_coming_stops_with_the_rebase_budget(self):
         _, pr, reason, tries = self.to_merged_with_ci(refusals=99)

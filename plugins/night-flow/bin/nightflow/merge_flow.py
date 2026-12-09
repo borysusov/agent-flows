@@ -1,0 +1,194 @@
+"""A branch's flow to merged: rebase it, push it, open its PR, the CI wait, and its CI fix and
+rebase tries, for a ticket and for the night fix."""
+
+import collections
+
+from . import ci_wait, steps
+from .core import NO_CI_WAIT
+from .kinds import StopKind
+from .process import Clock
+from .stops import Reason
+from .text import names, who
+from .worktrees import head
+
+__all__ = ["MergeFlow", "PrDraft"]
+
+# the PR a branch opens on its first push: its `title` and `body`, and `on_pr(url)` once it is open
+PrDraft = collections.namedtuple("PrDraft", "title body on_pr")
+
+
+class MergeFlow:
+    """A branch (a ticket's, or the night fix's) from its last commit to its merged PR: every
+    rebase, push, CI wait, CI fix and rebase try, on the branch's own TicketFixes."""
+
+    def __init__(self, parts, of):
+        # each part a field of its own, by name, so a reader sees where each one comes from
+        self.say, self.view, self.tickets = parts.say, parts.view, parts.tickets
+        self.github, self.folder, self.stops = parts.github, parts.folder, parts.stops
+        self.agent_runs, self.queue = parts.agent_runs, parts.queue
+        self.ticket_branch, self.opener = parts.ticket_branch, parts.opener
+        self.of = of  # the night's settings: a NightOf
+        self.no_ci_wait = NO_CI_WAIT  # seconds a PR with no check waits before it stops (#262)
+
+    def run(self, ticket, draft, tests, fixes, answer=None):
+        """Take `ticket`'s branch (a Ticket with no PR yet) to merged: rebase it, push it, open
+        its PR (`draft`, a PrDraft) into the night branch, and the CI wait, which merges it once its checks pass.
+        Up to maxFixTries CI fix runs while red, a rebase on conflict; a CI fix's test-wrong
+        gets the test writer's one answer, and `tests` follow it (#359). `fixes`: the ticket's
+        TicketFixes; `answer(ticket, fixes, tests, complaint, start)` the test writer's answer to
+        a test-wrong, None for the night fix, which has no test writer of its own. Return (pr,
+        None) once merged, else (pr, reason)."""
+        own, conflict = [], False
+        while True:
+            reason = self.rebase_for(ticket, tests, fixes, conflict)
+            reason = reason or self.ticket_branch.foreign_push(ticket.branch, ticket.pr, own)
+            if reason:
+                return ticket.pr, reason
+            ticket = self.push(ticket, draft, own)
+            result = self.wait_parked(ticket, conflict, own)
+            if isinstance(result, ci_wait.Merged):
+                self.ticket_branch.merged(ticket)
+                return ticket.pr, None
+            reason, tests = self.after_wait(ticket, result, tests, fixes, answer)
+            if reason:
+                return ticket.pr, reason
+            conflict = isinstance(result, ci_wait.Conflict)
+
+    def rebase_for(self, ticket, tests, fixes, conflict):
+        """Rebase before a push. After a `conflict`, a rebase that went through without its
+        agent still takes a rebase try, so a conflict GitHub is slow to clear can't loop
+        (#178). Return a reason to stop, or None."""
+        budget = fixes.budget
+        tried = budget.used["rebase"]
+        reason = self.rebase(ticket, tests, fixes)
+        if reason or not conflict or budget.used["rebase"] != tried:
+            return reason
+        why = budget.take("rebase", agent=False)
+        if why:
+            return Reason(StopKind.REBASE, f"{ticket.pr} still conflicts with {self.of.base} {why}")
+        return None
+
+    def push(self, ticket, draft, own):
+        """Push the branch, keeping its head in `own`, and open its PR the first time; return
+        the Ticket with its PR."""
+        pushed = self.ticket_branch.push(ticket)
+        if pushed:
+            own.append(pushed)
+        if ticket.pr is None:
+            pr = self.ticket_branch.open_pr(ticket, draft.title, draft.body)
+            draft.on_pr(pr)
+            ticket = ticket._replace(pr=pr)
+            self.say.log(f"{who(ticket.number)} PR {pr}")
+        return ticket
+
+    def wait_parked(self, ticket, settle, own):
+        """The CI wait, with the ticket's machine slot free meanwhile; a fix or a rebase after
+        it takes the slot back first."""
+        with self.queue.parked_while(ticket.number):
+            result = self.wait(ticket, settle, own or None)
+        if isinstance(result, (ci_wait.Red, ci_wait.Conflict)):  # a fix or a rebase runs here
+            self.queue.take_slot(ticket.number)
+        return result
+
+    def after_wait(self, ticket, result, tests, fixes, answer=None):
+        """What a CI wait that didn't merge leads to: (a stop's reason, or None to push and wait
+        again after a CI fix or for a rebase on conflict; the test writer's lines `tests` as
+        they stand then)."""
+        if isinstance(result, ci_wait.Stop):
+            return result.reason, tests
+        if isinstance(result, ci_wait.Red):
+            known = self.folder.read_failing_checks() or set()
+            before = [c["name"] for c in result.failed if c["name"] in known]
+            if before:  # red before the night: a fix on the ticket's branch can't turn them green
+                were = "was" if len(before) == 1 else "were"
+                return Reason(
+                    StopKind.CI,
+                    f"{', '.join(before)} {were} already failing on {self.of.default} before the "
+                    f"night, so {'it is' if len(before) == 1 else 'they are'} not this "
+                    f"ticket's; no fix agent runs for {ticket.pr}",
+                ), tests
+            why = fixes.budget.take("ci")
+            if why:
+                return Reason(
+                    StopKind.CI, f"CI still red {why} ({names(result.failed)}): {ticket.pr}"
+                ), tests
+            return self.fix_ci(ticket, result.failed, tests, fixes, answer)
+        # a conflict: each rebase for one is a rebase try, and the next look waits a poll
+        self.say.note(
+            f"#{ticket.number} PR conflicts with {self.of.base}, rebasing", kind=StopKind.REBASE
+        )
+        return None, tests
+
+    def rebase(self, ticket, tests, fixes):
+        """Rebase `ticket`'s branch onto the night branch. On a conflict, rebase agents run from
+        the ticket's fix budget (maxFixTries rebase tries, twice maxFixTries in all), each checked
+        like a fix agent: a changed line of the test writer's stops at once. The script starts
+        each rebase and hands its agent the conflicted files (#322). Return a reason to stop the
+        ticket, or None once the branch sits on the night branch."""
+        conflicts = self.ticket_branch.rebase_onto_night(ticket)
+        budget, onto = fixes.budget, f"origin/{self.of.base}"
+        while conflicts is not None:
+            why = budget.take("rebase")
+            if why:
+                self.ticket_branch.abort_rebase(ticket)
+                return Reason(
+                    StopKind.REBASE, f"could not rebase {ticket.branch} onto {self.of.base} {why}"
+                )
+            attempt = budget.attempt("rebase")
+            self.say.note(
+                f"#{ticket.number} rebase conflict, rebase agent try {attempt}",
+                kind=StopKind.REBASE,
+            )
+            trying = f"{attempt}: conflict with {self.of.base}"
+            facts = {"onto": onto, "conflicts": conflicts}
+            _, problem = self.agent_runs.step(
+                steps.rebase, ticket, tests=tests, facts=facts, trying=trying
+            )
+            if problem:
+                return Reason(problem.kind, f"rebase conflict; {problem}")
+            if self.ticket_branch.on_night_branch(ticket):
+                return None
+            conflicts = self.ticket_branch.rebase_onto_night(ticket)
+        return None
+
+    def fix_ci(self, ticket, failed, tests, fixes, answer=None):
+        """CI is red (after a re-run, if it had one): one CI fix on `ticket`'s branch, on the
+        ci try just taken from the budget of its `fixes` (TicketFixes). When it says a test writer's test is wrong, the
+        test writer answers, once a ticket, and the try is given back (#359). Return (a reason
+        to stop the ticket, or None when there is a commit to push; the test writer's lines
+        `tests` as they stand then)."""
+        wt, budget = ticket.worktree, fixes.budget
+        attempt = budget.attempt("ci")
+        start = head(wt)
+        log = self.ticket_branch.failed_logs(failed)
+        what = f"CI red ({names(failed)})"
+        self.say.note(f"#{ticket.number} {what}, fix try {attempt}", kind=StopKind.CI)
+        trying = f"{attempt}: {what}"  # the board: "ci fix agent running (...)"
+        facts = {"checks": names(failed), "log": log}
+        _, problem = self.agent_runs.step(
+            steps.ci_fix, ticket, tests=tests, facts=facts, trying=trying
+        )
+        if problem is None:
+            return None, tests
+        # the night fix has no test writer of its own to answer: no `answer`
+        if problem.kind == StopKind.TEST_WRONG and tests and answer:
+            budget.give_back("ci")
+            return None, answer(ticket, fixes, tests, problem, start)
+        return Reason(problem.kind, f"{what}; {problem}"), tests
+
+    def wait(self, ticket, settle=False, own=None):
+        """The CI wait on `ticket`'s PR (ci_wait.CiWait): its result. `settle`: a poll first;
+        `own`: the head commits night-flow pushed."""
+        n, of = ticket.number, self.of
+        snapshot = (self.opener.snap or {}).get("bodies", {}).get(str(n))
+        pr = ci_wait.WaitPr(ticket.pr, n, snapshot)
+        required = of.cfg["requiredChecks"] or []
+        gates = ci_wait.Gates(required, self.no_ci_wait, of.methods)
+
+        def outside(checks):  # the checks outside the gate, for the report
+            if isinstance(n, int):
+                self.tickets.note(n, outsideChecks=checks)
+
+        tell = ci_wait.Tell(self.say.note, self.say.log, self.view.doing, outside)
+        waiter = ci_wait.CiWait(self.github, Clock(), tell, self.stops.stopping)
+        return waiter.run(pr, gates, own, settle)

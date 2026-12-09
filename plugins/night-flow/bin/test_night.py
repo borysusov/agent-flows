@@ -16,7 +16,7 @@ from pathlib import Path
 from unittest import mock
 
 from fake_launch import BUDGET, DONE_OUT, limited
-from fakes import agent_night, fix_night, issue, merged_now, most_at_once, nf, queue_night
+from fakes import agent_night, fix_night, issue, merge, merged_now, most_at_once, nf, queue_night
 
 HERE = Path(__file__).resolve().parent
 
@@ -178,14 +178,12 @@ class MergeBesideSolo(unittest.TestCase):
                 n.say.log("#2 merged")
                 return
             n.tickets.start(1)
-            pr, _ = n.flow.to_merged(
-                nf.Ticket(1, Path("."), "ticket/1-x", None), "t", "b", {}, lambda pr: None
-            )
-            n.flow.close(1, pr, "")
+            pr, _ = merge(n, nf.Ticket(1, Path("."), "ticket/1-x", None), {})
+            n.flow.ticket_flow.close(1, pr, "")
 
         n.flow.ticket, n.say.log = build_ticket, log
-        n.flow.rebase = mock.Mock(return_value=None)
-        n.flow.wait = lambda *a, **k: (solo_builds.wait(3), nf.ci_wait.Merged())[1]
+        n.flow.merging.rebase = mock.Mock(return_value=None)
+        n.flow.merging.wait = lambda *a, **k: (solo_builds.wait(3), nf.ci_wait.Merged())[1]
         with (
             mock.patch.object(nf.night_queue, "POLL", 0.01),
             mock.patch.object(nf.process, "run", lambda *c, cwd=None: "abc"),
@@ -680,7 +678,7 @@ class TicketRecordInANight(unittest.TestCase):
             1, nf.Reason(nf.StopKind.CI, "CI still red")
         )  # the ticket's thread ends late
         self.assertEqual(n.github.calls, [])  # no comment, no label
-        n.flow.to_merged = mock.Mock(
+        n.flow.merging.run = mock.Mock(
             return_value=("https://pr/1", None)
         )  # its PR merged as it stopped
         self.assertFalse(n.tickets.merged(1))

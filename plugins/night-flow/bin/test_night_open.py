@@ -167,8 +167,8 @@ class AMovedTag(unittest.TestCase):
         self.assertIn("reusing night/2026-12-06", o.lines)
 
     def test_the_night_review_opens_its_worktree(self):
-        with mock.patch.object(nf.flow, "exclude_worktree_extras"):
-            wt = parts().flow.open_night_worktree()
+        with mock.patch.object(nf.review_flow, "exclude_worktree_extras"):
+            wt = parts().flow.review_flow.open_night_worktree()
         self.assertEqual(git("rev-parse", "HEAD", cwd=wt), self.night)
 
 

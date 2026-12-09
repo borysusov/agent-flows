@@ -227,6 +227,14 @@ def agent_night(tickets=(1,), **kw):
     return n
 
 
+def merge(n, ticket, tests=(), fixes=None):
+    """Take `ticket`'s branch to merged on night parts `n` (MergeFlow.run), with a PR titled "t"
+    and `fixes` (else a new TicketFixes on the night's settings). Return (its PR, the reason it
+    stopped or None)."""
+    fixes = fixes or nf.TicketFixes.of(n.of.cfg)
+    return n.flow.merging.run(ticket, nf.PrDraft("t", "b", lambda pr: None), tests, fixes)
+
+
 def ticket_on(n, issue):
     """Run ticket `issue` on night parts `n` as its queue thread does: an ending stops it."""
     try:

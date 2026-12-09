@@ -40,7 +40,7 @@ class WorktreeFiles(unittest.TestCase):
     def test_git_ignored_env_files_are_in_a_new_worktree_and_nothing_else_is(self):
         # #263: no copyFiles setting; every git-ignored .env* file in the checkout is copied
         n = self.night()
-        self.assertIsNone(n.flow.run_setup(self.wt))
+        self.assertIsNone(nf.run_setup(self.wt, n.of, n.view, n.agent_runs, n.stops))
         self.assertEqual((self.wt / ".env.local").read_text(), "TOKEN=test\n")
         self.assertEqual((self.wt / "web" / ".env").read_text(), "WEB=1\n")
         self.assertFalse((self.wt / "local.json").exists())  # ignored, but no .env file
@@ -119,7 +119,7 @@ class WorktreeFiles(unittest.TestCase):
         n = self.night()
         n.of.cfg["setup"] = nf.lockfile_setup(self.top)[0]
         with mock.patch.dict(os.environ, mine):
-            self.assertIsNone(n.flow.run_setup(self.wt))
+            self.assertIsNone(nf.run_setup(self.wt, n.of, n.view, n.agent_runs, n.stops))
             env = nf.worktree_env(self.wt)
         self.assertTrue((self.wt / ".venv" / "bin" / "python").exists())
         self.assertEqual(env["VIRTUAL_ENV"], str(self.wt / ".venv"))

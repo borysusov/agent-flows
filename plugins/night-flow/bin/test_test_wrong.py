@@ -56,9 +56,9 @@ class OneTicket(unittest.TestCase):
         n.files.write_ticket = write_ticket
         fake_agents(n, agent)
         if ci is None:
-            n.flow.to_merged = mock.Mock(return_value=("https://pr/1", None))
+            n.flow.merging.run = mock.Mock(return_value=("https://pr/1", None))
         else:
-            n.flow.wait = mock.Mock(side_effect=ci)
+            n.flow.merging.wait = mock.Mock(side_effect=ci)
         ticket_on(n, nf.Candidate(1, "Sum", labels=tuple(labels)))
         return n
 
@@ -98,7 +98,7 @@ class TestWrongRetry(OneTicket):
         self.assertIn(COMPLAINT, self.seen[2][1])
         self.assertIn("sums", self.seen[3][2])
         # the fixed lines are the guarded ones now, not the wrong ones
-        self.assertEqual(n.flow.to_merged.call_args.args[3], {FILE: [RIGHT.splitlines()]})
+        self.assertEqual(n.flow.merging.run.call_args.args[2], {FILE: [RIGHT.splitlines()]})
         guarded = handed(n.folder.worktree(1), "protected-tests")
         self.assertIn("toBe(3)", guarded)
         self.assertNotIn("toBe(4)", guarded)
@@ -110,7 +110,7 @@ class TestWrongRetry(OneTicket):
         record = n.tickets.data["1"]
         self.assertNotEqual(record.get("status"), "stopped", record)
         self.assertIn("says its test is right: criterion 2 says 4", self.seen[3][2])
-        self.assertEqual(n.flow.to_merged.call_args.args[3], {FILE: [WRONG.splitlines()]})
+        self.assertEqual(n.flow.merging.run.call_args.args[2], {FILE: [WRONG.splitlines()]})
 
     def test_a_second_test_wrong_stops_the_ticket_naming_both_and_the_answer(self):
         again = {"status": nf.TEST_WRONG, "message": "still 4 against 3"}
@@ -196,7 +196,7 @@ class TestWrongRetry(OneTicket):
         def fails(*a, **k):
             raise nf.DiffFailed("git diff failed: fatal: bad object")
 
-        with mock.patch.object(nf.flow, "after_fix", fails):
+        with mock.patch.object(nf.ticket_flow, "after_fix", fails):
             n = self.night(
                 {
                     "tests": [self.writes(WRONG), self.writes(RIGHT)],
@@ -229,7 +229,7 @@ class TestWrongRetry(OneTicket):
             }
         )
         # one block, as the test writer's first commit was one: its lines, fixed, and the new test
-        self.assertEqual(n.flow.to_merged.call_args.args[3], {FILE: [fixed.splitlines()]})
+        self.assertEqual(n.flow.merging.run.call_args.args[2], {FILE: [fixed.splitlines()]})
 
 
 RED = nf.ci_wait.Red([{"name": "e2e", "link": "x/runs/5/job/1"}])
@@ -303,7 +303,9 @@ class CiTestWrong(OneTicket):
         fake_agents(n, {"status": nf.TEST_WRONG, "message": COMPLAINT})
         (self.top / ".night-flow").mkdir()
         night = nf.Ticket("night", self.top, "review-fix/x", None)
-        reason, tests = n.flow.fix_ci(night, RED.failed, {FILE: [["x"]]}, nf.FixBudget(1, 2))
+        reason, tests = n.flow.merging.fix_ci(
+            night, RED.failed, {FILE: [["x"]]}, nf.TicketFixes(n.of.cfg, nf.FixBudget(1, 2))
+        )
         self.assertEqual(reason.kind, "test-wrong")
         self.assertEqual(
             str(reason), f"CI red (e2e); the CI fix agent says a test is wrong: {COMPLAINT}"
