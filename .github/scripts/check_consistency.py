@@ -9,9 +9,10 @@ Three rules, each one function below, each hit printed as `file:line: rule: text
   covered: the word itself, +s/es/ies, +ed/d, +ing, +ion (validated, staging, categories).
   Skipped: a word with a qualifier, like "agent (when meaning the step)", and the NOISY words.
 - removed-module: a night-flow module or helper that no longer exists, named anywhere in the
-  plugin but its CHANGELOG, or in its tests (tests/night-flow). A name that is also an English word (agents, errors, shipping)
-  counts only as a module: an import, nightflow.x, nightflow/x, from .x, x.py. So prose like
-  "the shipping module" is not found: the trade-off for not flagging every "agents".
+  plugin but its CHANGELOG, or in its tests (tests/night-flow). A name that is also an
+  English word (agents, errors, shipping) counts only as a module: an import, nightflow.x,
+  nightflow/x, from .x, x.py. So prose like "the shipping module" is not found: the
+  trade-off for not flagging every "agents".
 - constant-twice: an UPPER_CASE module constant set in two modules, or twice in one.
 
 One script, not three like check_limit.py: the rules share the file walk and the KNOWN list.
