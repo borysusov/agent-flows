@@ -1,5 +1,4 @@
 [run]
-source = plugins/night-flow
 branch = true
 
 [report]
