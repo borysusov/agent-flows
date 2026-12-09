@@ -5,7 +5,7 @@ import collections
 
 from ..agent import steps
 from ..core import NO_CI_WAIT
-from ..git.worktrees import mark, undo_to
+from ..git.worktrees import head, mark, undo_to
 from ..kinds import StopKind
 from ..process import Clock
 from ..stops import Reason, TicketStop
@@ -105,7 +105,10 @@ class MergeFlow:
 
     def push(self, ticket, draft, own):
         """Push the branch, keeping its head in `own`, and open its PR the first time; return
-        the Ticket with its PR."""
+        the Ticket with its PR. A head already pushed last (a defended test changed nothing)
+        isn't pushed again: the next wait reads it as it stands."""
+        if ticket.pr and own and head(ticket.worktree) == own[-1]:
+            return ticket
         pushed = self.ticket_branch.push(ticket)
         if pushed:
             own.append(pushed)
