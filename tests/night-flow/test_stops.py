@@ -269,6 +269,20 @@ class CleanStopped(unittest.TestCase):
         )
         self.assertFalse(any("--delete-branch" in c for c in order))
 
+    def test_a_stopped_ticket_whose_pr_merged_loses_its_worktree_and_branches(self):
+        n = self.night(
+            {"4": {"status": "stopped", "reason": "x", "pr": "https://pr/9", "branch": "t/4"}}
+        )
+        n.github.json = lambda *a, **k: {"state": "MERGED"}
+        (n.state / "wt" / "4").mkdir(parents=True)
+        git = self.git(mock.Mock())
+        n.cleanup.clean_stopped()
+        self.assertFalse((n.state / "wt" / "4").exists())
+        self.assertIn(mock.call("git", "push", "origin", "--delete", "t/4"), git.call_args_list)
+        self.assertIn(mock.call("git", "branch", "-D", "t/4"), git.call_args_list)
+        calls = [c.args for c in n.github.try_gh.call_args_list]
+        self.assertNotIn(("pr", "close", "https://pr/9"), calls)
+
     def test_a_ticket_stopped_by_you_is_kept_for_resume(self):
         n = self.night({"4": {"status": "stopped", "reason": nf.BY_YOU, "branch": "ticket/4-a"}})
         (n.state / "wt" / "4").mkdir(parents=True)
