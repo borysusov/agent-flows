@@ -23,6 +23,7 @@ from fakes import (
     nf,
     night_state,
     queue_night,
+    raised,
     stopped_on,
     ticket_on,
 )
@@ -32,7 +33,7 @@ HERE = Path(__file__).resolve().parent
 
 def build(
     reviews=((),),
-    to_merged=("https://pr/1", None),
+    to_merged="https://pr/1",
     dirty="",
     labels=(),
     claude=None,
@@ -84,7 +85,10 @@ def build(
 
     fake_agents(n, answering(agent))
     n.agent_runs.step = mock.Mock(wraps=n.agent_runs.step)
-    n.flow.merging.run = mock.Mock(return_value=to_merged)
+    if isinstance(to_merged, nf.Reason):  # its branch stops before it merges
+        n.flow.merging.run = mock.Mock(side_effect=nf.TicketStop(to_merged))
+    else:
+        n.flow.merging.run = mock.Mock(return_value=to_merged)
     n.git = []
     with (
         mock.patch.object(nf.process, "run", build_git(n, dirty, empty)),
@@ -262,7 +266,9 @@ class ReviewFix(unittest.TestCase):
 
         def to_merged(ticket, draft, tests, fixes, answer=None):
             draft.on_pr("https://pr/9")
-            return "https://pr/9", n.merge_reason
+            if n.merge_reason:
+                raise nf.TicketStop(n.merge_reason)
+            return "https://pr/9"
 
         n.flow.merging.run = mock.Mock(side_effect=to_merged)
         return n
@@ -638,7 +644,7 @@ class TestWriterExtends(unittest.TestCase):
 
         n.files.write_ticket = write_ticket
         fake_agents(n, answering(claude))
-        n.flow.merging.run = mock.Mock(return_value=("https://pr/1", None))
+        n.flow.merging.run = mock.Mock(return_value="https://pr/1")
         ticket_on(n, nf.Candidate(1, "Size cap"))
         return n
 
@@ -787,7 +793,7 @@ class CiTries(unittest.TestCase):
 
 
 class TestWriterSwitch(unittest.TestCase):
-    def build(self, to_merged=("https://pr/1", None), labels=(), claude=None, **cfg):
+    def build(self, to_merged="https://pr/1", labels=(), claude=None, **cfg):
         return build(to_merged=to_merged, labels=labels, claude=claude, **cfg)
 
     def test_default_runs_the_test_writer_then_the_code_writer(self):
@@ -867,7 +873,7 @@ class ResolvedFollowUps(unittest.TestCase):
         return [f["title"] for f in nf.merged_follow_ups(n.folder.read_follow_ups())]
 
     def test_one_its_merged_ticket_resolved_is_no_longer_open(self):
-        self.assertEqual(self.open_titles(self.run_ticket(("https://pr/1", None))), [])
+        self.assertEqual(self.open_titles(self.run_ticket("https://pr/1")), [])
 
     def test_one_the_merged_night_fix_resolved_is_no_longer_open(self):
         n = ReviewFix().night()
@@ -902,8 +908,7 @@ class ResolvedFollowUps(unittest.TestCase):
         self.assertEqual(self.open_titles(n), ["Add a lint step"])
 
     def test_one_a_stopped_ticket_resolved_stays_open(self):
-        stopped = ("https://pr/1", nf.Reason(nf.StopKind.CI, "CI still red"))
-        n = self.run_ticket(stopped)
+        n = self.run_ticket(nf.Reason(nf.StopKind.CI, "CI still red"))
         self.assertEqual(n.tickets.data["1"]["status"], "stopped")
         self.assertEqual(self.open_titles(n), ["Add a lint step"])
 
@@ -1496,7 +1501,7 @@ class TicketReview(unittest.TestCase):
             nf.process, "run", lambda *c, cwd=None: "0" if "rev-list" in c else ""
         ):
             ticket = nf.Ticket(1, wt, "ticket/1-x", None)
-            return n, n.flow.ticket_flow.review(ticket, {"t.js": [["x"]]})[0]
+            return n, raised(lambda: n.flow.ticket_flow.review(ticket, {"t.js": [["x"]]}))
 
     def test_a_fix_agent_may_decline_a_wrong_finding_and_the_second_look_decides(self):
         n, reason = self.review_with_no_fix_commit(second_look=[])
@@ -1611,10 +1616,12 @@ class RebaseTries(unittest.TestCase):
     def rebase(self, answer, **cfg):
         n = fix_night(**cfg)
         self.launch = fake_agents(n, answer)
-        return n.flow.merging.rebase(
-            nf.Ticket(1, self.wt, "ticket/1-x", None),
-            {self.TEST: [["new"]]},
-            nf.TicketFixes.of(n.of.cfg),
+        return raised(
+            lambda: n.flow.merging.rebase(
+                nf.Ticket(1, self.wt, "ticket/1-x", None),
+                {self.TEST: [["new"]]},
+                nf.TicketFixes.of(n.of.cfg),
+            )
         )
 
     def test_resolved_without_touching_the_tests_goes_on(self):
@@ -1685,11 +1692,13 @@ class TestsChangedKind(unittest.TestCase):
         fake_agents(n, answering(claude))
         red = [{"name": "test", "link": "x/runs/5/job/1"}]
         (self.wt / ".night-flow").mkdir(exist_ok=True)  # the CI log goes there
-        reason, _ = n.flow.merging.fix_ci(
-            nf.Ticket(1, self.wt, "ticket/1-x", None),
-            red,
-            {self.TEST: [["new"]]},
-            nf.TicketFixes(n.of.cfg, nf.FixBudget(2, 4)),
+        reason = raised(
+            lambda: n.flow.merging.fix_ci(
+                nf.Ticket(1, self.wt, "ticket/1-x", None),
+                red,
+                {self.TEST: [["new"]]},
+                nf.TicketFixes(n.of.cfg, nf.FixBudget(2, 4)),
+            )
         )
         self.assertTrue(reason.startswith("CI red (test); the CI fix agent changed"))  # as before
         gaps = gaps_of(stopped_on(reason))
@@ -1711,11 +1720,13 @@ class TestsChangedKind(unittest.TestCase):
         fake_agents(n, answering(drop))
         red = [{"name": "test", "link": "x/runs/5/job/1"}]
         (self.wt / ".night-flow").mkdir(exist_ok=True)  # the CI log goes there
-        reason, _ = n.flow.merging.fix_ci(
-            nf.Ticket(1, self.wt, "ticket/1-x", None),
-            red,
-            {self.TEST: [["new"]]},
-            nf.TicketFixes(n.of.cfg, nf.FixBudget(2, 4)),
+        reason = raised(
+            lambda: n.flow.merging.fix_ci(
+                nf.Ticket(1, self.wt, "ticket/1-x", None),
+                red,
+                {self.TEST: [["new"]]},
+                nf.TicketFixes(n.of.cfg, nf.FixBudget(2, 4)),
+            )
         )
         self.assertIn(
             "the CI fix agent changed existing tests or CI workflows: test/other.test.js", reason
@@ -1727,10 +1738,12 @@ class TestsChangedKind(unittest.TestCase):
     def test_a_rebase_agent_that_changes_the_acceptance_tests_is_tests_changed(self):
         n = fix_night()
         fake_agents(n, RebaseTries.agent(self, test_edit=lambda t: t.replace("new\n", "weaker\n")))
-        reason = n.flow.merging.rebase(
-            nf.Ticket(1, self.wt, "ticket/1-x", None),
-            {self.TEST: [["new"]]},
-            nf.TicketFixes.of(n.of.cfg),
+        reason = raised(
+            lambda: n.flow.merging.rebase(
+                nf.Ticket(1, self.wt, "ticket/1-x", None),
+                {self.TEST: [["new"]]},
+                nf.TicketFixes.of(n.of.cfg),
+            )
         )
         gaps = gaps_of(stopped_on(reason))
         self.assertEqual(list(gaps), ["An agent changed the acceptance tests"])
@@ -1818,7 +1831,7 @@ class StuckPr(unittest.TestCase):
     def test_a_stuck_pr_stops_its_ticket_not_the_night(self):
         n = TestWriterSwitch.build(
             TestWriterSwitch(),
-            to_merged=("https://pr/1", nf.Reason(nf.StopKind.UNMERGED, "https://pr/1 not merged")),
+            to_merged=nf.Reason(nf.StopKind.UNMERGED, "https://pr/1 not merged"),
         )
         self.assertEqual(n.tickets.data["1"]["status"], "stopped")
         self.assertEqual(n.stops.reasons, [])

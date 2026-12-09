@@ -106,15 +106,11 @@ class TicketFlow:
         built = self.build(ticket, fixes, tests)
         tests = built.tests
         files.changed_tests(n, wt, built.start, tests, start)  # for the ticket review
-        problem, partial = self.review(ticket, tests, built.partial)
-        if problem:
-            raise TicketStop(problem)
+        partial = self.review(ticket, tests, built.partial)
         changed = files.changed_tests(n, wt, built.start, tests, start)
         body = files.pr_body(n, wt, built.answer["message"], changed, partial)
         draft = PrDraft(f"{issue.title} (#{n})", body, lambda pr: self.tickets.note(n, pr=pr))
-        pr, reason = self.merging.run(ticket, draft, tests, fixes, self.answer_test_wrong)
-        if reason:
-            raise TicketStop(reason)
+        pr = self.merging.run(ticket, draft, tests, fixes, self.answer_test_wrong)
         self.close(n, pr, partial)
 
     def open_ticket(self, issue):
@@ -248,8 +244,8 @@ class TicketFlow:
     def review(self, ticket, tests, partial=""):
         """A fresh ticket review reads only this ticket's change, and answers the build's
         `partial` claim, if any. Its findings get one fix try (none with maxFixTries 0), then a
-        second review of those findings. Return (a reason to stop the ticket: the findings that
-        still stand, or None to take it to merged; why the ticket is partly done, as the script keeps it)."""
+        second review of those findings. Return why the ticket is partly done, as the script
+        keeps it, to take it to merged; findings that still stand raise a TicketStop."""
         n, wt = ticket.number, ticket.worktree
         claim = wt / handoff("partial")
         if partial:
@@ -260,14 +256,17 @@ class TicketFlow:
         found = answer["findings"]
         self.tickets.note(n, review=found)
         if not found:
-            return None, partial
+            return partial
         findings = kept_findings(self.say, wt, found, f"#{n} ticket review")  # the fix's input only
         if self.of.cfg["maxFixTries"] == 0:
-            return Reason(
-                StopKind.REVIEW,
-                f"the ticket review found (no fix tries with maxFixTries 0): {numbered(found)}",
-            ), partial
-        return self.fix_findings_once(ticket, tests, found, findings), partial
+            raise TicketStop(
+                Reason(
+                    StopKind.REVIEW,
+                    f"the ticket review found (no fix tries with maxFixTries 0): {numbered(found)}",
+                )
+            )
+        self.fix_findings_once(ticket, tests, found, findings)
+        return partial
 
     def kept_partial(self, n, partial, answer):
         """The build's `partial` claim as the ticket review's `answer` leaves it (#320)."""
@@ -283,14 +282,15 @@ class TicketFlow:
     def fix_findings_once(self, ticket, tests, found, findings):
         """One fix try of `findings`, the review's findings that point at real lines, then a
         second review of all it `found`: a dropped one is only left out of the fix's input
-        (#320). Return a reason to stop the ticket (the findings that still stand), or None to
-        take it to merged."""
+        (#320). Findings that still stand raise a TicketStop; else the ticket goes on to merged."""
         n, wt = ticket.number, ticket.worktree
         if not findings:  # nothing a fix could find: they stand as the review said them
-            return Reason(
-                StopKind.REVIEW,
-                f"the ticket review found (none points at a real line, so no fix ran): "
-                f"{numbered(found)}",
+            raise TicketStop(
+                Reason(
+                    StopKind.REVIEW,
+                    f"the ticket review found (none points at a real line, so no fix ran): "
+                    f"{numbered(found)}",
+                )
             )
         (wt / handoff("review-findings")).write_text(findings_md(f"#{n}", findings))
         self.say.note(
@@ -301,18 +301,21 @@ class TicketFlow:
         # the board shows "review fix agent running (<what>)"
         _, reason = self.agent_runs.step(steps.review_fix, ticket, tests=tests, trying=what)
         if reason:
-            return Reason(reason.kind, f"{what}; {reason}. The review found: {numbered(found)}")
+            raise TicketStop(
+                Reason(reason.kind, f"{what}; {reason}. The review found: {numbered(found)}")
+            )
         # the second look checks every finding, the ones the fix never read too
         (wt / handoff("review-findings")).write_text(findings_md(f"#{n}", found))
         still = self.reviewed(ticket)["findings"]
         # kept: a later fix agent (CI, rebase) reads them as context for its own problem
         self.tickets.note(n, reviewAfterFix=still)
         if still:
-            return Reason(
-                StopKind.REVIEW,
-                f"the ticket review's findings still stand after a fix try: {numbered(still)}",
+            raise TicketStop(
+                Reason(
+                    StopKind.REVIEW,
+                    f"the ticket review's findings still stand after a fix try: {numbered(still)}",
+                )
             )
-        return None
 
     def reviewed(self, ticket):
         """One ticket review of this ticket's diff; return its answer. With

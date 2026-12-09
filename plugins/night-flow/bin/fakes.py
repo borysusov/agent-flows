@@ -231,8 +231,21 @@ def merge(n, ticket, tests=(), fixes=None):
     """Take `ticket`'s branch to merged on night parts `n` (MergeFlow.run), with a PR titled "t"
     and `fixes` (else a new TicketFixes on the night's settings). Return (its PR, the reason it
     stopped or None)."""
-    fixes = fixes or nf.TicketFixes.of(n.of.cfg)
-    return n.flow.merging.run(ticket, nf.PrDraft("t", "b", lambda pr: None), tests, fixes)
+    fixes, opened = fixes or nf.TicketFixes.of(n.of.cfg), []
+    try:
+        pr = n.flow.merging.run(ticket, nf.PrDraft("t", "b", opened.append), tests, fixes)
+    except nf.TicketStop as e:
+        return (opened or [None])[-1], nf.reason_of(e)
+    return pr, None
+
+
+def raised(call):
+    """The Reason of the TicketStop `call()` raises, or None when it raises none."""
+    try:
+        call()
+    except nf.TicketStop as e:
+        return nf.reason_of(e)
+    return None
 
 
 def ticket_on(n, issue):

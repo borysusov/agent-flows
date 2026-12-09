@@ -148,11 +148,13 @@ class ReviewFlow:
             self.folder.write_fix(fix)
 
         save()
-        try:
-            reason = setup_error or self.fix_findings(wt, findings, save)
-        except Exception as e:  # a failed fix must not lose the night's report
-            # e.g. the fix agent hit maxBudgetUsd: only the fix stops
-            reason = self.night_stop_of(e)
+        reason = setup_error
+        if not reason:
+            try:
+                self.fix_findings(wt, findings, save)
+            except Exception as e:  # a failed fix must not lose the night's report
+                # e.g. the fix agent hit maxBudgetUsd, or its PR's CI stayed red: only the fix stops
+                reason = self.night_stop_of(e)
         if reason == BY_YOU:  # untagged, no kind: Ctrl+C is the owner's, not a gap
             save(status="stopped", reason=BY_YOU)
             self.say.log(f"review fix {BY_YOU}")
@@ -165,8 +167,8 @@ class ReviewFlow:
             self.say.events.fix_merged()
 
     def fix_findings(self, wt, findings, save):
-        """The night fix on a new branch in `wt`, then taken to merged. Return a reason the fix
-        stopped, or None once its PR merged."""
+        """The night fix on a new branch in `wt`, then taken to merged. Return once its PR
+        merged; a stop raises a TicketStop."""
         branch = f"review-fix/{self.of.date}-{datetime.datetime.now():%H%M%S}"
         # the night review's tidy already undid what its test run rewrote
         process.run("git", "switch", "-C", branch, cwd=wt)
@@ -181,7 +183,7 @@ class ReviewFlow:
         if answer.get("status") == "done":
             save(left={str(x["finding"]): x["why"] for x in answer["left"]})
         if problem:
-            return problem
+            raise TicketStop(problem)
         # "fixed" only where the script sees a change for the finding (#136)
         checked = fixed(ticket, before, answer, findings)
         save(verified=checked)
@@ -191,5 +193,4 @@ class ReviewFlow:
             lambda pr: save(pr=pr),
         )
         # a budget of its own, like a ticket's, on the night's settings
-        _, reason = self.merging.run(ticket, draft, tests, TicketFixes.of(self.of.cfg))
-        return reason
+        self.merging.run(ticket, draft, tests, TicketFixes.of(self.of.cfg))
