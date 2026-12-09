@@ -31,6 +31,7 @@ from fakes import (  # noqa: E402
     issue,
     issue_json,
     load,
+    merge,
     most_at_once,
     nf,
     night_state,
@@ -465,7 +466,7 @@ class StaleDocs(unittest.TestCase):
             return {"status": "done", "message": "ok", "findings": []}
 
         fake_agents(n, agent)
-        n.flow.reviewed(nf.Ticket(1, self.wt, "ticket/1-x", None))
+        n.flow.ticket_flow.reviewed(nf.Ticket(1, self.wt, "ticket/1-x", None))
         return seen[0]
 
     def test_a_removed_field_still_named_in_a_doc_is_a_finding_naming_the_line(self):
@@ -1512,7 +1513,7 @@ class TicketFixBudget(unittest.TestCase):
 
     def test_the_total_is_twice_max_fix_tries(self):
         n = fix_night(maxFixTries=3)
-        b = n.flow.budget(Path(tempfile.mkdtemp()))
+        b = nf.TicketFixes.of(n.of.cfg).budget
         self.assertEqual((b.per, b.total), (3, 6))
         self.assertNotIn("maxTicketFixes", nf.DEFAULTS)
 
@@ -1524,28 +1525,30 @@ class ToMergedLimits(unittest.TestCase):
         github = mock.Mock()
         github.gh = mock.Mock(return_value="https://github.com/o/r/pull/7")
         n = fix_night(github=github, **cfg)
-        n.flow.rebase = mock.Mock(return_value=None)
+        n.flow.merging.rebase = mock.Mock(return_value=None)
         return n
 
     def test_a_conflict_that_stays_dirty_ends_within_the_budget(self):
         n = self.night()
-        n.flow.wait = mock.Mock(return_value=nf.ci_wait.Conflict())
+        n.flow.merging.wait = mock.Mock(return_value=nf.ci_wait.Conflict())
         wt = Path(tempfile.mkdtemp())
         with mock.patch.object(nf.process, "run", mock.Mock(return_value="")):
-            _, reason = n.flow.to_merged(
-                nf.Ticket(1, wt, "ticket/1-x", None), "t", "b", {}, lambda pr: None
-            )
+            _, reason = merge(n, nf.Ticket(1, wt, "ticket/1-x", None), {})
         self.assertEqual(reason.kind, "rebase")
         self.assertIn("still conflicts with night/2026-12-06 after 2 tries", reason)
-        self.assertEqual(n.flow.wait.call_count, 3)
+        self.assertEqual(n.flow.merging.wait.call_count, 3)
         # after a rebase for a conflict, the next look waits a poll first
-        self.assertEqual([c.args[1] for c in n.flow.wait.call_args_list], [False, True, True])
+        self.assertEqual(
+            [c.args[1] for c in n.flow.merging.wait.call_args_list], [False, True, True]
+        )
 
     def test_one_conflict_takes_one_rebase_try_and_the_agent_runs(self):
         # #178: with maxFixTries 1, a PR conflict that needs the rebase agent gets its one try
         n = self.night(maxFixTries=1)
-        del n.flow.rebase  # the real rebase(): the local git rebase conflicts, the agent fixes it
-        n.flow.wait = mock.Mock(side_effect=[nf.ci_wait.Conflict(), nf.ci_wait.Merged()])
+        del (
+            n.flow.merging.rebase
+        )  # the real rebase(): the local git rebase conflicts, the agent fixes it
+        n.flow.merging.wait = mock.Mock(side_effect=[nf.ci_wait.Conflict(), nf.ci_wait.Merged()])
         n.agent_runs.step = mock.Mock(return_value=(None, None))
         n.say.note = lambda *a, **k: None
         n.view.thread = mock.Mock()
@@ -1561,13 +1564,12 @@ class ToMergedLimits(unittest.TestCase):
             mock.patch.object(nf.process, "try_run", git),
             mock.patch.object(nf.worktrees, "close_worktree", lambda *a: None),
         ):
-            _, reason = n.flow.to_merged(
-                nf.Ticket(1, wt, "ticket/1-x", None), "t", "b", {}, lambda pr: None
-            )
+            fixes = nf.TicketFixes.of(n.of.cfg)
+            _, reason = merge(n, nf.Ticket(1, wt, "ticket/1-x", None), {}, fixes)
         self.assertIsNone(reason)
         self.assertEqual(n.agent_runs.step.call_count, 1)
         self.assertEqual(n.agent_runs.step.call_args.args[0], nf.rebase)
-        self.assertEqual(n.flow.budget(wt).attempt("rebase"), "1/1")
+        self.assertEqual(fixes.budget.attempt("rebase"), "1/1")
 
 
 class MachineWhileCi(unittest.TestCase):
@@ -1945,12 +1947,10 @@ class FreshRepo(RepoAndHome):
             (n.of.cfg["setup"], n.of.sources["setup"]), ("npm ci", "package-lock.json")
         )
         self.assertEqual(n.of.methods[0], "rebase")
-        self.assertEqual(n.flow.no_ci_wait, nf.NO_CI_WAIT)
-        n.flow.rebase = mock.Mock(return_value=None)
+        self.assertEqual(n.flow.merging.no_ci_wait, nf.NO_CI_WAIT)
+        n.flow.merging.rebase = mock.Mock(return_value=None)
         with mock.patch.object(nf.process, "run", lambda *c, cwd=None: ""):
-            pr, reason = n.flow.to_merged(
-                nf.Ticket(1, self.top, "ticket/1-x", None), "t", "b", [], lambda pr: None
-            )
+            pr, reason = merge(n, nf.Ticket(1, self.top, "ticket/1-x", None), [])
         self.assertEqual((pr, reason), (self.PR, None))
         calls = self.calls()
         self.assertIn(f"pr merge {self.PR} --rebase --match-head-commit abc", calls)
@@ -1983,8 +1983,8 @@ class CiRequired(GhClock):
     def test_a_pr_that_gets_no_check_stops_its_ticket_and_runs_no_tests_here(self):
         self.answers({"stdout": self.PR}, *[pr_view("abc")] * 3)
         n = self.n
-        n.flow.no_ci_wait = 60
-        n.flow.rebase = mock.Mock(return_value=None)
+        n.flow.merging.no_ci_wait = 60
+        n.flow.merging.rebase = mock.Mock(return_value=None)
         ran = []
         with (
             mock.patch.object(
@@ -1993,9 +1993,7 @@ class CiRequired(GhClock):
             mock.patch.object(nf.process, "run_command", lambda *a, **k: ran.append(a) or (0, "")),
             mock.patch.object(nf.ci_wait, "POLL", 30),
         ):
-            pr, reason = n.flow.to_merged(
-                nf.Ticket(1, Path("."), "ticket/1-x", None), "t", "b", [], lambda pr: None
-            )
+            pr, reason = merge(n, nf.Ticket(1, Path("."), "ticket/1-x", None), [])
         self.assertEqual(pr, self.PR)
         self.assertEqual(reason.kind, "no-ci")
         self.assertIn(f"no CI checks ran on {self.PR}", reason)
@@ -2018,7 +2016,7 @@ class CommandsCantHang(GhClock):
             mock.patch.object(nf.process, "COMMAND_LIMIT", 1),
             self.assertRaises(nf.TicketStop) as stop,
         ):
-            n.flow.run_setup(self.wt)
+            nf.run_setup(self.wt, n.of, n.view, n.agent_runs, n.stops)
         reason = nf.reason_of(stop.exception)
         self.assertEqual(reason.kind, "setup")
         self.assertIn("setup `sleep 30` ran over", reason)
@@ -2028,7 +2026,7 @@ class CommandsCantHang(GhClock):
         n.stops.ctrl_c = True  # Ctrl+C: the command runs in a process group of its own
         start = time.monotonic()
         with self.assertRaises(nf.Stopped):
-            n.flow.run_setup(self.wt)
+            nf.run_setup(self.wt, n.of, n.view, n.agent_runs, n.stops)
         self.assertLess(time.monotonic() - start, 10)
 
     def test_a_setup_gets_no_stdin_and_ci_set(self):
@@ -2039,7 +2037,7 @@ class CommandsCantHang(GhClock):
         try:
             n = self.night(setup='cat && test "$CI" = 1')
             with mock.patch.object(nf.process, "COMMAND_LIMIT", 5):
-                self.assertIsNone(n.flow.run_setup(self.wt))
+                self.assertIsNone(nf.run_setup(self.wt, n.of, n.view, n.agent_runs, n.stops))
         finally:
             os.dup2(saved, 0)
             for fd in (saved, read, write):
@@ -2074,7 +2072,7 @@ class BranchProtection(GhClock):
         self.assertEqual(n.of.cfg["requiredChecks"], ["e2e", "test"])
         self.assertEqual(n.of.sources["requiredChecks"], "ruleset, branch protection")
         self.assertEqual(self.logged, ["branch protection on night/2026-12-06 requires: e2e"])
-        self.assertEqual(n.flow.wait(pr_ticket(self.PR)), nf.ci_wait.Merged())
+        self.assertEqual(n.flow.merging.wait(pr_ticket(self.PR)), nf.ci_wait.Merged())
         self.assertEqual(self.calls().index(self.merges()[0]), 8)
 
     def test_a_list_from_a_config_file_stays_the_owners(self):
@@ -2881,7 +2879,7 @@ class Attribution(unittest.TestCase):
         wt = Path(tempfile.mkdtemp())
         (wt / ".night-flow").mkdir()
         with mock.patch.object(nf.process, "run", lambda *c, cwd=None: ""):
-            answer = n.flow.reviewed(nf.Ticket(3, wt, "ticket/3-x", None))
+            answer = n.flow.ticket_flow.reviewed(nf.Ticket(3, wt, "ticket/3-x", None))
         self.assertEqual(answer["findings"], [finding])
         prompt = bare(launch.calls[-1].prompt)
         self.assertEqual(prompt, "/night-flow:ticket-review 3")  # the skill above is its prompt

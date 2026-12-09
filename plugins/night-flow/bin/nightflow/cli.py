@@ -31,7 +31,7 @@ from pathlib import Path
 
 from . import nights, process, settings, worktrees
 from .core import CAP, PLUGIN
-from .flow import night_runs, ticket_runs
+from .fix_budget import night_runs, ticket_runs
 from .github import GitHub
 from .night import Night, NightStart
 from .night_files import read_night
