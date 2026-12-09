@@ -17,6 +17,16 @@ BUDGET = {
 }
 
 
+# #417: the agent ended its turn to wait for a background command, so claude -p forced its
+# answer; it came back when the command's notification started a turn of its own
+FORCED_BLOCKED = {
+    "structured_output": {"status": "blocked", "message": "told to stop before the work was done"},
+    "origin": {"kind": "task-notification"},
+    "result_index": 1,
+    "total_cost_usd": 0.1,
+}
+
+
 DONE_OUT = {"structured_output": {"status": "done", "message": "ok"}, "total_cost_usd": 0.1}
 
 

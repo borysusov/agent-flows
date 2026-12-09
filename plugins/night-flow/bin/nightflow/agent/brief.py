@@ -44,6 +44,9 @@ your PR text ends with your own last line of content.
 - Run fast checks only (lint, types, the unit tests for the files you touched). CI runs e2e and \
 the full suite on the PR and is the judge: never run them yourself, and start no server for \
 them (tickets run at once, and their servers would fight over ports).
+- Run every check in the foreground and wait for it to finish, even a slow one: never run it \
+in the background, and never end your turn while a background command is still running. A \
+turn that ends early ends your run, and your work with it.
 - Checks listed after these rules as failing in the default branch's last CI run (also in \
 `.night-flow/already-failing.md`) already failed before tonight. Those failures aren't yours: \
 don't fix them, don't stop on them, and don't count them as findings; name them as already \

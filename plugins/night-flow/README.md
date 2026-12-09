@@ -42,6 +42,7 @@ You rarely need any. Each setting comes from the last place that sets it:
 |---|---|---|
 | `requiredChecks` | every GitHub Actions check on the PR | Checks a PR waits for on top of the Actions checks, from any app (CircleCI, Jenkins): from a ruleset, branch protection and the per-repo file, each adding to the others. A red Actions check always holds the merge. Other apps' checks not named here (Codecov, Vercel) are shown on the board and in the report but don't hold a merge or get a fix run |
 | `setup` | `""` | Run once in each new worktree. Found from a lockfile at the repo's root: pnpm, npm or yarn; `uv.lock` (`uv sync`), `poetry.lock` (`poetry install`), `requirements*.txt` or `pyproject.toml` (a venv and `pip install`): a `pyproject.toml` repo installs its `dev` extra (`pip install -e '.[dev]'`), or adds `pytest` when pytest runs its tests, and a `requirements*.txt` repo gets `pytest` added the same way. A Python setup makes the worktree its own `.venv`, and the agents and tests run with it, never with your own venv; a `.venv` one folder down (a monorepo's `api/.venv`) goes on their PATH after it. If it fails on a ticket, the night stops; if it runs over 30 minutes, only that ticket stops. It runs with no stdin, and it and the agent runs get `CI=1`, so test tools skip watch modes and prompts |
+| `envFiles` | `[]` | Git-ignored files from your checkout copied into each new worktree, as paths from the repo's root, like `[".env.test"]`. None by default: a local env file may hold real secrets or point at real data. night.log names each one copied; a named file git doesn't ignore, or that is missing, isn't copied, so it can't be committed. Prep asks you before it names one |
 | `model` | `"claude-opus-5-5"` | Model for every agent. The `night-flow:model-sonnet` label runs one ticket's test writer, implementer, ticket review and its fix, CI fixes and rebases on Sonnet |
 | `maxBudgetUsd` | `5` | Cap per agent run. A run that hits it stops its ticket |
 | `maxFixTries` | `2` | Fix runs per kind of problem on a ticket (CI, rebase), and twice that in all (its CI and rebase fixes together; each rebase for a conflict also counts as a rebase try). The ticket review's findings get one fix try of their own, outside that count. `0` stops at the first one, with no review fix |
@@ -53,7 +54,6 @@ What used to be settings is fixed:
 - tickets run 3 at once; a ticket whose PR waits on CI doesn't count. `night-flow start --cap N` changes it for one night;
 - the night's label is `night-flow:tonight`. Prep adds it;
 - every ticket gets a review before its push;
-- every git-ignored `.env*` file in your checkout (`.env`, `.env.local`, `web/.env`) is copied into each new worktree; a file git doesn't ignore isn't, so it can't be committed;
 - every comment and PR body night-flow writes on GitHub says it's from night-flow and ends with `🤖 Written by night-flow, an AI agent workflow`, once;
 - agents start no servers and get no ports of their own: e2e and the full suite run in CI.
 
@@ -101,7 +101,7 @@ The script decides every stop. A Claude run can only answer that it is blocked, 
 
 The rest of the night goes on. A stopped ticket gets a comment (its reason, and the question if an agent asked one) and the `night-flow:stopped` label. When the night ends, the script undoes it: it closes its PR, deletes its `ticket/*` branch and worktree, and unassigns it. The next night then redoes it from the start like any other ticket, and the next prep asks the owner any question it stopped on. A ticket stopped by you (Ctrl+C) is kept for `night-flow start --resume`. A ticket stops when:
 
-- the agent answers `blocked` or asks a question;
+- the agent answers `blocked` or asks a question. A `blocked` that `claude -p` forced, because the agent ended its turn to wait for a background command, is night-flow's own failure: that agent runs once more first. Agents run with background commands off and a 30-minute limit on a foreground command, and their rules say to wait for every check;
 - an agent answers `test-wrong`: an acceptance test contradicts the ticket. It names both and changes nothing. When the implementer says it, or the CI fix when the only red checks are the test writer's tests, the test writer first gets one try to fix its test or say why it is right, and that agent runs again with the answer; a second `test-wrong` stops the ticket, naming both and the answer. The report lists it on its own;
 - the test writer leaves changes it didn't commit, or the ticket review commits (a file its test run rewrote, such as a snapshot, is undone instead);
 - the test writer commits a file that isn't a test, or answers `no-tests` (nothing to test). When the ticket marks each criterion "by hand" or "manual", the script skips the test writer, the implementer builds the ticket without tests and the report says so;

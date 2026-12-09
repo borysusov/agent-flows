@@ -17,7 +17,7 @@ from ..stops import NightStop, Reason, Stopped, TicketStop
 from ..text import cut, step_name, who
 from .agent_command import AgentCommand, agent_cmd
 from .agent_launch import ClaudeLaunch, agent_env, run_mark
-from .agent_output import hit_budget, hit_usage_limit, run_text, usage_reset, with_wall_time
+from .agent_output import forced, hit_budget, hit_usage_limit, run_text, usage_reset, with_wall_time
 from .agent_processes import stop_marked
 from .agent_step import run_step
 
@@ -64,14 +64,24 @@ class AgentRuns:
         - the usage limit: wait for its reset and run it again, or NightStop if that's too late;
         - out of credit (#241): NightStop at once;
         - anything else (a crash, the network, an API error): run once more after AGENT_RETRY;
-          a second failure is a TicketStop, or a NightStop when claude is signed out (#183)."""
+          a second failure is a TicketStop, or a NightStop when claude is signed out (#183);
+        - a blocked answer claude -p forced while a background command ran (#417): run once
+          more; a second one is the answer."""
         n, wt = ticket.number, ticket.worktree
         cmd = AgentCommand(agent_cmd(cfg or self.of.cfg, prompt, kind, wt, schema), n, kind)
         label = f"{who(n)} {kind}"
-        waits, failed = 0, False
+        waits, failed, rerun = 0, False, False
         while waits < USAGE_WAITS:
             read = self.read(n, kind, self.run(cmd, wt, trying))
             trying = None  # the board names the try on its first run only
+            if read.answer is not None and not rerun and forced(read.data, read.answer):
+                rerun = True
+                self.say.log(
+                    f"{label} run's answer was forced while a background command ran: "
+                    "running it again",
+                    kind=StopKind.AGENT_ERROR,
+                )
+                continue
             if read.answer is not None:
                 return read.answer
             if NO_CREDIT.search(run_text(read.data)):  # no second try: credit won't come back

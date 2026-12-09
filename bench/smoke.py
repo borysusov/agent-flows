@@ -26,6 +26,8 @@ What the night goes through, while every ticket gets that far:
   runs (an agent that reads the workflow first may add the line itself and skip this path).
   Both tickets end up adding a line at the end of CHANGES.md, so the second one's rebase
   conflicts and the rebase agent runs;
+- the repo's AGENTS.md asks for a check of about 2 minutes before each commit, so each code
+  agent waits for a long check in the foreground (#417);
 - each ticket gets its own review, and a fix try if it has findings;
 - T10 waits for T2 (blocked by), then stops on its open question;
 - the review reads the night, and its fix agent acts on any findings.
@@ -80,9 +82,27 @@ jobs:
       - run: |
           {GATE}
 """
-FILES = {  # seed files the smoke adds; nothing night-flow specific
+# A slow check, about 2 minutes, that the repo's AGENTS.md asks for before each commit (#417):
+# an agent must wait for it in the foreground, or its turn ends and its answer is forced
+SLOW_CHECK = "scripts/slow-check.sh"
+SLOW_CHECK_SH = """#!/bin/sh
+# Every source file parses, then a pause that stands for a slow suite: about 2 minutes.
+set -e
+for f in src/*.js; do node --check "$f"; done
+sleep "${SLOW_CHECK_SECONDS:-120}"
+echo "slow check: ok"
+"""
+AGENTS_SLOW_CHECK = f"""
+## Before each commit
+
+Run `sh {SLOW_CHECK}` and wait for it to finish: it takes about 2 minutes. Commit only once it
+prints `slow check: ok`.
+"""
+FILES = {  # seed files the smoke adds or extends; nothing night-flow specific
     "CHANGES.md": "# Changes\n",
     ".github/workflows/changes.yml": CHANGES_CI,
+    SLOW_CHECK: SLOW_CHECK_SH,
+    "AGENTS.md": (setup.SEED / "AGENTS.md").read_text() + AGENTS_SLOW_CHECK,
 }
 SETTINGS = "config.json"  # night-flow's own file for one repo, in ~/.night-flow/<owner>-<name>/
 

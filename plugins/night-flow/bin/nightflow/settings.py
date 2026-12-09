@@ -55,7 +55,20 @@ def config_error(cfg):
         return '"requiredChecks" must be a list of check names, like ["test"], or null'
     if not isinstance(cfg["setup"], str):
         return '"setup" must be a string'
+    files = cfg["envFiles"]
+    if not (isinstance(files, list) and all(inside_repo(f) for f in files)):
+        return '"envFiles" must be a list of paths from the repo\'s root, like [".env.test"]'
     return None
+
+
+def inside_repo(path):
+    """`path` is a file path from the repo's root that stays inside the repo."""
+    return (
+        isinstance(path, str)
+        and path != ""
+        and not Path(path).is_absolute()
+        and ".." not in Path(path).parts
+    )
 
 
 def read_config(path):

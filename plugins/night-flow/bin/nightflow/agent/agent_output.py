@@ -21,6 +21,14 @@ def hit_budget(data):
     )
 
 
+def forced(data, answer):
+    """A blocked `answer` that claude -p forced (#417): the agent ended its turn to wait for a
+    background command, and its answer came from a turn that command's notification started,
+    not from the agent's own end. A normal run's result has no origin and result_index 0."""
+    notified = (data.get("origin") or {}).get("kind") == "task-notification"
+    return answer.get("status") == "blocked" and (notified or (data.get("result_index") or 0) > 0)
+
+
 def run_text(data):
     """A claude -p result's message and errors, as one string."""
     return f"{data.get('result') or ''} {' '.join(map(str, data.get('errors') or []))}"

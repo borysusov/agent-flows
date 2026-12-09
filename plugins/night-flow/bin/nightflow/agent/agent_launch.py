@@ -21,6 +21,15 @@ from .agent_processes import RUN_MARK, stop_agent, stop_marked
 Agent = collections.namedtuple("Agent", "ticket kind start process")
 
 
+# what every claude -p runs with (#417): no background commands, whose wait would end the turn
+# and force an early answer, and a foreground command (a slow check) may run up to 30 minutes
+FOREGROUND = {
+    "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
+    "BASH_DEFAULT_TIMEOUT_MS": str(30 * 60 * 1000),
+    "BASH_MAX_TIMEOUT_MS": str(30 * 60 * 1000),
+}
+
+
 def mark_of(repo, date):
     """The RUN_MARK prefix of the agent runs of the night of `repo` on `date`."""
     return f"{repo.replace('/', '-')}.{date}."
@@ -56,6 +65,7 @@ class ClaudeLaunch:
         mark = f"{run_mark(self.of.mark, n)}{kind}-{stamp}-{threading.get_ident()}"
         # its own temp folder, and a mark every process it starts inherits (#109)
         env = {**os.environ, "TMPDIR": str(tmp), "TMP": str(tmp), "TEMP": str(tmp), RUN_MARK: mark}
+        env.update(FOREGROUND)
         # the worktree's own venv, never the owner's (#116)
         env = {k: v for k, v in {**env, **agent_env(wt)}.items() if v is not None}
         # its output goes to files, not pipes: a server the run leaves behind would hold a

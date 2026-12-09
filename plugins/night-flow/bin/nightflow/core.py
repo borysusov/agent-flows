@@ -17,6 +17,8 @@ DEFAULTS = {
     # None: every GitHub Actions check on the PR, and any a ruleset or branch protection requires
     "requiredChecks": None,
     "setup": "",
+    # git-ignored files (paths from the root) copied into each worktree: none by default (#419)
+    "envFiles": [],
 }
 
 
@@ -46,7 +48,7 @@ DROPPED = {  # settings no longer read (#197, #263), and what to do instead
     "label": f'the night\'s label is always "{TONIGHT}"',
     "portEnv": "agents start no servers, so no ticket gets its own port; e2e runs in CI",
     "ticketReview": "every ticket is reviewed before its push",
-    "copyFiles": "git-ignored .env* files are copied into each ticket's worktree by themselves",
+    "copyFiles": 'name the git-ignored env files to copy into each worktree in "envFiles"',
     "deadline": "tickets start until the queue is empty; Ctrl+C stops a night, and running "
     "ones finish",
     "cap": f"a night runs {CAP} tickets at once; `night-flow start --cap N` changes it for "
