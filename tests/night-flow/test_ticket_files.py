@@ -9,6 +9,9 @@ from fakes import nf
 
 
 class SpecNotes(unittest.TestCase):
+    def setUp(self):
+        self.spec_md = None  # the spec.md the latest write_spec() wrote
+
     def write_spec(self, *comments):
         spec = {
             "number": 1,
@@ -44,3 +47,7 @@ class SpecNotes(unittest.TestCase):
 
     def test_no_notes_comment_no_notes_file(self):
         self.assertIsNone(self.write_spec(("OWNER", "Use ints only.")))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -30,3 +30,7 @@ class Constants(unittest.TestCase):
         named |= set(re.findall(r"\.night-flow/([\w.-]+)", nf.NIGHT_RULES))
         self.assertGreater(len(named), 10)
         self.assertEqual(named - set(nf.HANDOFF.values()), set())
+
+
+if __name__ == "__main__":
+    unittest.main()

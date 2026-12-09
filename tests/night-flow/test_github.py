@@ -207,3 +207,7 @@ def gh_runs(source):
         for node in ast.walk(ast.parse(source))
         if isinstance(node, ast.Call) and runs_gh(node)
     ]
+
+
+if __name__ == "__main__":
+    unittest.main()

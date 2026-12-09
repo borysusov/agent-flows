@@ -993,3 +993,7 @@ class NightBranch(unittest.TestCase):
         morning = (PLUGIN / "skills" / "morning" / "SKILL.md").read_text()
         self.assertIn("isn't on", morning)
         self.assertIn("conflict", morning)
+
+
+if __name__ == "__main__":
+    unittest.main()

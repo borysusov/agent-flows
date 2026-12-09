@@ -450,3 +450,7 @@ class LockfilesBelowTheRoot(ARepoToTrackIn):
                 "  web: package-lock.json -> npm ci",
             ],
         )
+
+
+if __name__ == "__main__":
+    unittest.main()

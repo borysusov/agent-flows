@@ -42,3 +42,7 @@ class TestFiles(unittest.TestCase):
             "app.snap",
         ):
             self.assertFalse(nf.is_test(path), path)
+
+
+if __name__ == "__main__":
+    unittest.main()

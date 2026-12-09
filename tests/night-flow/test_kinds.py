@@ -46,3 +46,7 @@ class KindGaps(unittest.TestCase):
         self.assertIn("test writer's commit", check)
         self.assertIn("guard was wrong", check)
         self.assertIn("weakened", check)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -40,3 +40,7 @@ class Commands(unittest.TestCase):
         self.assertLess(time.monotonic() - start, 10)
         self.assertIsNone(code)
         self.assertIn("started", output)
+
+
+if __name__ == "__main__":
+    unittest.main()

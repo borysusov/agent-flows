@@ -215,3 +215,7 @@ class OpenAndClose(unittest.TestCase):
         self.assertTrue((linked / "a.txt").exists())
         with self.assertRaises(RuntimeError):
             nf.open_worktree(Path("."), root, "--detach", "main")
+
+
+if __name__ == "__main__":
+    unittest.main()

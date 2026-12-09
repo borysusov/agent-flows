@@ -161,3 +161,7 @@ class TestGuard(unittest.TestCase):
         self.assertTrue(nf.intact(["a", "b"], [["a"], ["b"]]))
         self.assertFalse(nf.intact(["b", "a"], [["a"], ["b"]]))  # out of order
         self.assertFalse(nf.intact(["a"], [["a", "b"]]))
+
+
+if __name__ == "__main__":
+    unittest.main()
