@@ -49,10 +49,10 @@ def night_of(
 
 
 def own_mark(repo="o/app", date="2026-12-06"):
-    """A fake night's RUN_MARK prefix, its own: a night's cleanup stops every process with its
-    mark, so two test runs at once (or a test and what an earlier one left) must not share
-    one."""
-    return f"{nf.mark_of(repo, date)}{uuid.uuid4().hex[:8]}."
+    """A fake night's RUN_MARK prefix, its own: a night's cleanup stops every process whose mark
+    starts with its own, so two test runs at once (or a test and what an earlier one left)
+    must not share one, nor have one that starts with a real night's mark_of(repo, date)."""
+    return nf.mark_of(f"{repo}-{uuid.uuid4().hex[:8]}", date)
 
 
 def parts(state=None, results=None, github=None, launch=None, view=None, **of):
@@ -92,9 +92,7 @@ def agent_runs_night(launch=None, view=None):
     k.tickets, k.stopping = nf.Tickets({}, folder.results, lock), False
     k.say = nf.Say(k.view, folder, lock)
     k.say.log = lambda msg, terminal=True, kind=None: k.lines.append(msg)
-    of = nf.AgentRunsOf(
-        dict(nf.DEFAULTS), lock, lambda: k.stopping, own_mark()
-    )
+    of = nf.AgentRunsOf(dict(nf.DEFAULTS), lock, lambda: k.stopping, own_mark())
     k.agent_runs = nf.AgentRuns(k.say, k.view, folder, k.tickets, of, launch)
     return k
 

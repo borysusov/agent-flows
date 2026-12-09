@@ -67,9 +67,8 @@ def build_parts(of, folder, view, tickets, github=None, launch=None):
     queue = Queue(say, view, tickets, github, stops, QueueOf(agent_runs, of.cap, lock))
     ticket_branch = TicketBranch(view, github, folder, of)  # rebase, push, PR
     files = TicketFiles(say, github, folder, tickets, of.base)  # the handoff files of a worktree
-    cleanup = Cleanup(
-        say, github, folder, tickets, of, ticket_branch
-    )  # tickets undone, worktrees, labels
+    # tickets undone, worktrees, labels
+    cleanup = Cleanup(say, github, folder, tickets, of, ticket_branch)
     opener = NightOpen(say, view, github, folder, of)  # everything before the first ticket
     board = Board(say, view, of, BoardOf(lock, tickets, queue, agent_runs, stops, opener))
     end_report = EndReport(say, view, github, folder, of, board)
