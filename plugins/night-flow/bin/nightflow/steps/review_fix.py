@@ -4,7 +4,7 @@ from ..agent_step import Step, changed_tests
 from ..brief import Brief
 from ..core import handoff
 from ..kinds import StopKind
-from ..report import findings_md
+from ..findings import findings_md
 
 STEP = Step(run="review-fix", name="review fix agent", stops_as=StopKind.REVIEW)
 

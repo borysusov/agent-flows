@@ -4,7 +4,7 @@ from ..agent_step import Step, read_only, undo_rewrites
 from ..brief import Brief
 from ..core import REVIEW_SCHEMA
 from ..kinds import StopKind
-from ..report import findings_md
+from ..findings import findings_md
 
 # its answer: a status, a message and its findings; what its test run rewrote is undone right
 # after its agent

@@ -15,7 +15,7 @@ from .kinds import StopKind
 from .merge_flow import PrDraft
 from .process import ran_over
 from .protected_lines import added_lines, after_fix
-from .report import numbered
+from .findings import numbered
 from .settings import setup_text, ticket_cfg, ticket_setup, unknown_labels
 from .stale_docs import stale_docs
 from .stops import NightStop, Reason, TicketStop

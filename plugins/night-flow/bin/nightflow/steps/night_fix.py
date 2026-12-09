@@ -4,7 +4,7 @@ from ..agent_step import Step, committed_fix
 from ..brief import Brief
 from ..core import FIX_SCHEMA
 from ..kinds import StopKind
-from ..report import findings_md
+from ..findings import findings_md
 
 # its answer: a status, a message, and the findings it fixed and left
 STEP = Step(run="night-fix", name="night fix agent", stops_as=StopKind.QUESTION, schema=FIX_SCHEMA)

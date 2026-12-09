@@ -81,3 +81,15 @@ def fixed(ticket, before, answer, findings):
     report, never a problem. The others are "not verified", never "fixed"."""
     changed = process.run("git", "diff", "--name-only", f"{before}..HEAD", cwd=ticket.worktree)
     return verified(findings, answer, changed.splitlines())
+
+
+def findings_md(what, findings):
+    """The numbered findings file a fix agent reads."""
+    lines = numbered(findings, "\n")
+    return f"# Review findings for {what}\n\n{lines}\n"
+
+
+def numbered(findings, sep=" "):
+    """Findings numbered, each on one line, joined by `sep`: a space for a stop reason (one
+    report line), a newline for a findings file."""
+    return sep.join(f"{i}. {' '.join(f.split())}" for i, f in enumerate(findings, 1))

@@ -1,4 +1,4 @@
-"""The morning report, and the review fix's PR body and findings."""
+"""The morning report, and the review fix's PR body."""
 
 import re
 
@@ -219,18 +219,6 @@ def fix_body(base, findings, out, checked=None):
         f"Opened by night-flow: fixes for the review of {base}.",
     ]
     return "\n\n".join(parts)
-
-
-def findings_md(what, findings):
-    """The numbered findings file a fix agent reads."""
-    lines = numbered(findings, "\n")
-    return f"# Review findings for {what}\n\n{lines}\n"
-
-
-def numbered(findings, sep=" "):
-    """Findings numbered, each on one line, joined by `sep`: a space for a stop reason (one
-    report line), a newline for a findings file."""
-    return sep.join(f"{i}. {' '.join(f.split())}" for i, f in enumerate(findings, 1))
 
 
 def fix_lines(fix):
