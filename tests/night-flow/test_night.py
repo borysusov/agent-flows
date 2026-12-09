@@ -16,9 +16,17 @@ from pathlib import Path
 from unittest import mock
 
 from fake_launch import BUDGET, DONE_OUT, limited
-from fakes import agent_night, fix_night, issue, merge, merged_now, most_at_once, nf, queue_night
-
-HERE = Path(__file__).resolve().parent
+from fakes import (
+    BIN,
+    agent_night,
+    fix_night,
+    issue,
+    merge,
+    merged_now,
+    most_at_once,
+    nf,
+    queue_night,
+)
 
 
 def agent_that(code):
@@ -259,7 +267,7 @@ class Terminal(unittest.TestCase):
         out = Path(tempfile.mkdtemp())
         for cmd in ("start", "review", "report"):
             p = subprocess.run(
-                [sys.executable, str(HERE / "night-flow"), cmd],
+                [sys.executable, str(BIN / "night-flow"), cmd],
                 check=False,
                 cwd=out,
                 env={**os.environ, "GIT_CEILING_DIRECTORIES": str(out.parent)},

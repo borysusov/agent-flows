@@ -15,9 +15,7 @@ from unittest import mock
 from fake_github import CI, FakeGitHub
 from fake_launch import FakeLaunch
 from fake_repo import cloned, commit, git
-from fakes import fake_board, fix_night, nf, night_of, night_state
-
-HERE = Path(__file__).resolve().parent
+from fakes import PLUGIN, fake_board, fix_night, nf, night_of, night_state
 
 
 def signed_in(*cmd, cwd=None, env=None):
@@ -949,6 +947,6 @@ class NightBranch(unittest.TestCase):
         return tickets
 
     def test_morning_says_so_and_has_a_step_for_a_conflicting_pr(self):
-        morning = (HERE.parent / "skills" / "morning" / "SKILL.md").read_text()
+        morning = (PLUGIN / "skills" / "morning" / "SKILL.md").read_text()
         self.assertIn("isn't on", morning)
         self.assertIn("conflict", morning)

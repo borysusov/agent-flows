@@ -3,13 +3,12 @@ its test, and the build runs again; a second test-wrong stops the ticket. Whole 
 real repo, every agent a fake launch."""
 
 import unittest
-from pathlib import Path
 from unittest import mock
 
 from fake_github import FakeGitHub
 from fake_launch import fake_agents
 from fake_repo import cloned, commit, git
-from fakes import fix_night, nf, raised, ticket_on
+from fakes import PLUGIN, fix_night, nf, raised, ticket_on
 
 FILE = "test/sum.test.js"
 WRONG = "it('sums', () => {\n  expect(sum(1, 2)).toBe(4)\n})\n"
@@ -347,7 +346,7 @@ class CiTestWrong(OneTicket):
 class Words(unittest.TestCase):
     """What the agents are told about the one answer to a test-wrong."""
 
-    SKILLS = Path(__file__).resolve().parent.parent / "skills"
+    SKILLS = PLUGIN / "skills"
 
     def test_the_test_writer_skill_has_a_fix_mode(self):
         text = (self.SKILLS / "tests" / "SKILL.md").read_text()

@@ -14,7 +14,8 @@ import types
 from pathlib import Path
 from unittest import mock
 
-HERE = Path(__file__).resolve().parent
+PLUGIN = Path(__file__).resolve().parents[2] / "plugins" / "night-flow"  # what the tests test
+BIN = PLUGIN / "bin"  # the launcher and the nightflow package
 
 
 def load(name, path):
@@ -24,7 +25,7 @@ def load(name, path):
     return mod
 
 
-sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(BIN))  # the tests live outside the plugin: tests/night-flow/
 import nightflow as nf  # noqa: E402
 from fake_github import FakeGitHub  # noqa: E402
 

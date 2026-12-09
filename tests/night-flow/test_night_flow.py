@@ -1,4 +1,4 @@
-"""Run: python3 -m unittest discover -s plugins/night-flow/bin"""
+"""Run: python3 -m unittest discover -s tests/night-flow"""
 
 import contextlib
 import datetime
@@ -15,14 +15,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-HERE = Path(__file__).resolve().parent
-
-
-sys.path.insert(0, str(HERE))
-from fake_github import CI  # noqa: E402
-from fake_launch import fake_agents  # noqa: E402
-from fake_repo import cloned, commit, git, identity  # noqa: E402
-from fakes import (  # noqa: E402
+from fake_github import CI
+from fake_launch import fake_agents
+from fake_repo import cloned, commit, git, identity
+from fakes import (
+    PLUGIN,
     agent_runs_night,
     bare,
     fake_board,
@@ -41,7 +38,7 @@ from fakes import (  # noqa: E402
     queue_night,
 )
 
-guard = load("guard", HERE.parent / "hooks" / "guard.py")
+guard = load("guard", PLUGIN / "hooks" / "guard.py")
 
 
 def starts(cands, running, cap, held=()):
@@ -265,7 +262,7 @@ class ReviewNames(unittest.TestCase):
     def test_later_fix_agents_see_the_ticket_reviews_findings(self):
         # the CI fix and rebase skills name the file; it exists only when the review ran
         for skill in ("ci-fix", "rebase"):
-            text = (HERE.parent / "skills" / skill / "SKILL.md").read_text()
+            text = (PLUGIN / "skills" / skill / "SKILL.md").read_text()
             self.assertIn(f"If `{nf.handoff('review-findings')}` exists", text)
 
 
@@ -479,7 +476,7 @@ class StaleDocs(unittest.TestCase):
         self.assertIsNone(self.review("def save(user):\n    db.put(user.nickname)\n"))
 
     def test_the_ticket_review_treats_the_hits_as_findings(self):
-        text = (HERE.parent / "skills" / "ticket-review" / "SKILL.md").read_text()
+        text = (PLUGIN / "skills" / "ticket-review" / "SKILL.md").read_text()
         self.assertIn(f"`{nf.handoff('stale-docs')}`", text)
         self.assertIn("each line in it is a spec finding", text)
 
@@ -2453,7 +2450,7 @@ class GuardHook(unittest.TestCase):
             env[nf.RUN_MARK] = "night-3-build-1"
         data = {"tool_input": {"command": command}, **({"cwd": str(cwd)} if cwd else {})}
         return subprocess.run(
-            [sys.executable, str(HERE.parent / "hooks" / "guard.py")],
+            [sys.executable, str(PLUGIN / "hooks" / "guard.py")],
             check=False,
             input=json.dumps(data),
             capture_output=True,
@@ -2572,7 +2569,7 @@ class PrepPush(unittest.TestCase):
             "transcript_path": transcript(*entries),
         }
         return subprocess.run(
-            [sys.executable, str(HERE.parent / "hooks" / "guard.py")],
+            [sys.executable, str(PLUGIN / "hooks" / "guard.py")],
             check=False,
             input=json.dumps(data),
             capture_output=True,
@@ -2594,7 +2591,7 @@ class ConfigKeysInReadme(unittest.TestCase):
     """The README's "Config keys" table has a row for every key in DEFAULTS, and no other."""
 
     def test_table_matches_defaults(self):
-        text = (HERE.parent / "README.md").read_text()
+        text = (PLUGIN / "README.md").read_text()
         self.assertIn("### Config keys", text, "README lost its Config keys heading")
         table = text.split("### Config keys", 1)[1].split("\n#", 1)[0]
         # Body rows only: skip the header and the |---| line under it.
@@ -2706,7 +2703,7 @@ class PrepSkill(unittest.TestCase):
     #363: fixed ports in the fast tests run alone or share a lane."""
 
     def setUp(self):
-        self.text = (HERE.parent / "skills" / "prep" / "SKILL.md").read_text()
+        self.text = (PLUGIN / "skills" / "prep" / "SKILL.md").read_text()
 
     def test_prep_has_no_cap_step_worst_case_or_removed_setting(self):
         for gone in (
@@ -2823,7 +2820,7 @@ class PastCosts(unittest.TestCase):
         )
 
     def test_prep_gives_that_cost_or_the_cap(self):
-        text = (HERE.parent / "skills" / "prep" / "SKILL.md").read_text()
+        text = (PLUGIN / "skills" / "prep" / "SKILL.md").read_text()
         self.assertIn("`night-flow cost`", text)
         self.assertIn("per-ticket cap times the set's size", text)  # #295: a first night too
 
@@ -2867,7 +2864,7 @@ class Attribution(unittest.TestCase):
         self.assertEqual(nf.signed("Done.").splitlines()[-1], nf.ATTRIBUTION)
 
     def test_the_ticket_review_reviews_the_code_and_the_build_agent_writes_the_pr_text(self):
-        skills = HERE.parent / "skills"
+        skills = PLUGIN / "skills"
         review = (skills / "ticket-review" / "SKILL.md").read_text()
         for pr_text_step in ("pr.md", "pull_request_template", "PR body", "PR rules"):
             self.assertNotIn(pr_text_step, review)
@@ -2995,7 +2992,7 @@ class FollowUps(unittest.TestCase):
         self.assertIn("→ and 2 more follow-ups in the report", box)
 
     def test_the_skills_ask_for_follow_ups_and_the_morning_offers_to_file_them(self):
-        skills = HERE.parent / "skills"
+        skills = PLUGIN / "skills"
         self.assertIn("put it in `followUps`", nf.NIGHT_RULES)  # every night agent's prompt
         morning = (skills / "morning" / "SKILL.md").read_text()
         self.assertIn("`## Follow-ups`", morning)
@@ -3147,7 +3144,7 @@ class ReportPage(unittest.TestCase):
         self.assertIn("<h2>Tickets</h2>", (state / "report.html").read_text())
 
     def test_the_morning_skill_writes_its_notes_and_offers_the_page(self):
-        skill = (HERE.parent / "skills" / "morning" / "SKILL.md").read_text()
+        skill = (PLUGIN / "skills" / "morning" / "SKILL.md").read_text()
         self.assertIn("Write `morning.md` in the night folder", skill)
         self.assertIn("`open <path>` on macOS", skill)
 
@@ -3156,7 +3153,7 @@ class TicketSkillRules(unittest.TestCase):
     """#261: rules for a removal ticket and for a bug that won't reproduce."""
 
     def setUp(self):
-        self.ticket = (HERE.parent / "skills" / "ticket" / "SKILL.md").read_text()
+        self.ticket = (PLUGIN / "skills" / "ticket" / "SKILL.md").read_text()
 
     def test_a_removal_updates_what_names_it_and_tests_that_it_is_gone(self):
         self.assertIn("A change that removes something", self.ticket)

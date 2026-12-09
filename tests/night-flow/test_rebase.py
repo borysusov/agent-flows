@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 from fake_repo import NEW_TEST, OLD_TEST, commit, git, identity
-from fakes import nf
+from fakes import PLUGIN, nf
 
 rebase = nf.rebase
 
@@ -53,7 +53,7 @@ class RebaseVerify(unittest.TestCase):
         self.assertEqual(brief, nf.Brief("rebase", line, {}))
 
     def test_its_skill_runs_fast_checks_only_and_leaves_the_shared_rules_to_others(self):
-        text = (Path(__file__).parent.parent / "skills" / "rebase" / "SKILL.md").read_text()
+        text = (PLUGIN / "skills" / "rebase" / "SKILL.md").read_text()
         for kept in ("keeping the intent of both sides", "run the fast checks", "--abort"):
             self.assertIn(kept, text)
         self.assertIn(nf.handoff("review-findings"), text)  # context for a later rebase

@@ -25,7 +25,7 @@ max-args = 6         # arguments of one function
     "S",        # tests run subprocesses and use assert-style data on purpose
     "PLR0913",  # fake-night helpers take many keyword settings on purpose
 ]
-"plugins/night-flow/bin/fake*.py" = [
+"tests/night-flow/fake*.py" = [
     "S",        # the tests' shared helpers: a real git, on purpose
     "PLR0913",  # as in the tests: a fake issue takes many keyword settings
 ]

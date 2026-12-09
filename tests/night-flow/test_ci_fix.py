@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from fake_repo import NEW_TEST, OLD_TEST, commit, git, identity
-from fakes import nf
+from fakes import PLUGIN, nf
 
 ci_fix = nf.ci_fix
 
@@ -103,7 +103,7 @@ class CiFixVerify(unittest.TestCase):
         )
 
     def test_its_skill_runs_fast_checks_only_and_leaves_the_shared_rules_to_others(self):
-        text = (Path(__file__).parent.parent / "skills" / "ci-fix" / "SKILL.md").read_text()
+        text = (PLUGIN / "skills" / "ci-fix" / "SKILL.md").read_text()
         for kept in ("run the fast checks", nf.handoff("protected-tests"), "status `blocked`"):
             self.assertIn(kept, text)
         self.assertIn(nf.handoff("review-findings"), text)  # context for a later fix

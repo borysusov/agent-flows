@@ -4,15 +4,13 @@ import json
 import re
 import threading
 import unittest
-from pathlib import Path
 from unittest import mock
 
 from fakes import (
+    BIN,
     nf,
     night_state,
 )
-
-HERE = Path(__file__).resolve().parent
 
 
 class KindGaps(unittest.TestCase):
@@ -24,7 +22,7 @@ class KindGaps(unittest.TestCase):
             self.assertIn(nf.StopKind(kind), nf.GAPS)
 
     def test_the_script_names_every_kind_by_its_stop_kind(self):
-        source = "".join(p.read_text() for p in (HERE / "nightflow").rglob("*.py"))
+        source = "".join(p.read_text() for p in (BIN / "nightflow").rglob("*.py"))
         named = set(re.findall(r"StopKind\.(\w+)", source))
         self.assertGreater(len(named), 20)
         self.assertEqual(named - set(nf.StopKind.__members__), set())

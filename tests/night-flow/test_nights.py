@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 from fake_github import FakeGitHub
-from fakes import nf, night_state
+from fakes import PLUGIN, nf, night_state
 
 
 class CleanNight(unittest.TestCase):
@@ -173,7 +173,7 @@ class ReviewCommand(unittest.TestCase):
         night.parts.flow.night_review.assert_called_once_with()
 
     def test_the_morning_runs_it_only_when_something_merged(self):
-        skill = (Path(__file__).parent.parent / "skills" / "morning" / "SKILL.md").read_text()
+        skill = (PLUGIN / "skills" / "morning" / "SKILL.md").read_text()
         step = next(line for line in skill.splitlines() if line.startswith("2. "))
         self.assertIn("nothing merged has no `## Review`", step)
         self.assertIn("If something merged and it is missing, run `night-flow review", step)

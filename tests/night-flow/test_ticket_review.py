@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from fake_repo import commit, git, identity
-from fakes import nf
+from fakes import PLUGIN, nf
 
 ticket_review = nf.ticket_review
 
@@ -90,7 +90,7 @@ class TicketReviewVerify(unittest.TestCase):
 
 
 class Skill(unittest.TestCase):
-    SKILL = Path(__file__).parent.parent / "skills" / "ticket-review" / "SKILL.md"
+    SKILL = PLUGIN / "skills" / "ticket-review" / "SKILL.md"
     SMELLS = (
         "Mysterious Name",
         "Duplicated Code",

@@ -5,7 +5,7 @@ import re
 import unittest
 from unittest import mock
 
-from fakes import HERE, load, nf
+from fakes import BIN, PLUGIN, load, nf
 
 
 class Constants(unittest.TestCase):
@@ -14,7 +14,7 @@ class Constants(unittest.TestCase):
         self.assertEqual(nf.NIGHT_START_REFS, "+refs/tags/night-start-*:refs/tags/night-start-*")
 
     def test_default_poll_is_30_and_env_overrides(self):
-        path = HERE / "nightflow" / "core.py"
+        path = BIN / "nightflow" / "core.py"
         with mock.patch.dict(os.environ):
             os.environ.pop("NIGHT_FLOW_POLL", None)
             self.assertEqual(load("nf_default", path).POLL, 30)
@@ -23,7 +23,7 @@ class Constants(unittest.TestCase):
 
     def test_every_handoff_file_a_skill_names_is_in_the_list(self):
         named = set()
-        for skill in (HERE.parent / "skills").rglob("*.md"):
+        for skill in (PLUGIN / "skills").rglob("*.md"):
             # a worktree's .night-flow/<file>; ~/.night-flow/ is the home folder, not a handoff
             named |= set(re.findall(r"(?<![~\w/])\.night-flow/([\w.-]+)", skill.read_text()))
         # and the rules the script adds to every night agent's prompt (#208)
