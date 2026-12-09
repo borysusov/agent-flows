@@ -66,10 +66,10 @@ def copy_env_files(top, wt):
             shutil.copy2(src, dest)
 
 
-def exclude_night_folder():
-    """Keep the night's service folder (.night-flow/ in each worktree), Python venvs and
-    bytecode out of git, through the repo's info/exclude, on every path that makes a worktree
-    for an agent."""
+def exclude_worktree_extras():
+    """Keep what night-flow and the agents add to a worktree out of git, through the repo's
+    info/exclude: the handoff folder (.night-flow/), Python venvs and bytecode. Called on every
+    path that makes a worktree for an agent."""
     exclude = Path(process.run("git", "rev-parse", "--git-path", "info/exclude"))
     exclude.parent.mkdir(parents=True, exist_ok=True)
     have = exclude.read_text() if exclude.exists() else ""

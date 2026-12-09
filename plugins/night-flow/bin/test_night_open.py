@@ -79,7 +79,7 @@ class OpenTheNight(unittest.TestCase):
             o.folder.results.write_text(results)
         with (
             mock.patch.object(nf.process, "run", run),
-            mock.patch.object(nf.night_open, "exclude_night_folder"),
+            mock.patch.object(nf.night_open, "exclude_worktree_extras"),
         ):
             return o, o.open()
 
@@ -162,12 +162,12 @@ class AMovedTag(unittest.TestCase):
     def test_the_night_opens(self):
         o = opener(FakeGitHub({"issue list": []}))
         (o.folder.path / "snapshot.json").write_text('{"tickets": []}')
-        with mock.patch.object(nf.night_open, "exclude_night_folder"):
+        with mock.patch.object(nf.night_open, "exclude_worktree_extras"):
             o.open()
         self.assertIn("reusing night/2026-12-06", o.lines)
 
     def test_the_night_review_opens_its_worktree(self):
-        with mock.patch.object(nf.flow, "exclude_night_folder"):
+        with mock.patch.object(nf.flow, "exclude_worktree_extras"):
             wt = parts().flow.open_night_worktree()
         self.assertEqual(git("rev-parse", "HEAD", cwd=wt), self.night)
 

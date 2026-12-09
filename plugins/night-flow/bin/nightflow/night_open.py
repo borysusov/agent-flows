@@ -13,7 +13,7 @@ from .queue_rules import lane_label
 from .repo_facts import protection_checks
 from .settings import settings_lines
 from .tickets import Tickets
-from .worktrees import exclude_night_folder
+from .worktrees import exclude_worktree_extras
 
 # origin's branches and night-flow's own tags: never all tags, since a tag the owner moved on
 # GitHub (v1, latest) makes `git fetch --tags` fail with "would clobber existing tag" (#387)
@@ -109,7 +109,7 @@ class NightOpen:
                 f"created {base} and tag {night_start_tag(date)} at {sha[:7]}", not self.view.live
             )
         process.run(*FETCH_NIGHT_REFS)
-        exclude_night_folder()
+        exclude_worktree_extras()
         # a night that started (its branch, a Ticket in results.json) had its queue: one read now is
         # another. Its pid alone is no Ticket: it is written before the preflight
         recorded = Tickets.read(self.folder.results).items()
