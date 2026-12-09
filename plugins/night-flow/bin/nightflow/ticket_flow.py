@@ -22,7 +22,7 @@ from .stops import NightStop, Reason, TicketStop
 from .text import cut
 from .tickets import BY_YOU
 from .view import TAGS
-from .worktrees import copy_env_files, head, open_worktree
+from .worktrees import copy_env_files, head, mark, open_worktree, undo_to
 
 __all__ = ["Built", "TicketFlow", "kept_claim", "kept_findings", "resolve_follow_ups", "run_setup"]
 
@@ -187,7 +187,7 @@ class TicketFlow:
         leaves: a Built."""
         facts = {"no_test_writer": without}
         while True:
-            start = head(ticket.worktree)
+            start = mark(ticket.worktree)  # what a test-wrong undoes back to
             answer, problem = self.agent_runs.step(
                 steps.build, ticket, cfg=fixes.cfg, tests=tests, facts=facts
             )
@@ -199,19 +199,17 @@ class TicketFlow:
         partial = (answer.get("partial") or "").strip()
         if partial:
             self.tickets.note(ticket.number, partial=partial)
-        return Built(answer, partial, tests, start)
+        return Built(answer, partial, tests, start.commit)
 
     def answer_test_wrong(self, ticket, fixes, tests, complaint, start):
-        """An agent that started at commit `start` says a test writer's test is wrong
+        """An agent that started at `start` (a Mark) says a test writer's test is wrong
         (`complaint`, a test-wrong Reason): a test-wrong changes nothing, so what the agent did
         is undone; then the test writer fixes or defends the test, once a ticket, and its answer
         goes to the agents after it. A second complaint stops the ticket, naming both and the
         answer. Return the test writer's lines `tests` as they stand after its answer, guarded
         anew."""
         n, wt = ticket.number, ticket.worktree
-        process.run("git", "reset", "-q", "--hard", start, cwd=wt)
-        # its new files too; the ignored ones stay (.night-flow/, .env*, dependencies)
-        process.run("git", "clean", "-q", "-d", "--force", cwd=wt)
+        undo_to(wt, start)
         answered = fixes.test_answer  # the first complaint and its answer, as one text
         if answered:
             raise TicketStop(

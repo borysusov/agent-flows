@@ -191,6 +191,36 @@ class TestWrongRetry(OneTicket):
         self.assertNotIn("half (#1)", log)
         self.assertEqual(self.untracked_after_reset, [])
 
+    def test_an_untracked_file_from_before_the_build_stays(self):
+        # setup's output, say, that the repo doesn't ignore: only what the build added goes
+        def writes_and_leaves(wt):
+            answer = self.writes(WRONG)(wt)
+            (wt / "setup.out").write_text("from setup\n")  # after its commit: untracked
+            return answer
+
+        def builds_after(wt):
+            self.untracked_after_reset = git(
+                "ls-files", "--others", "--exclude-standard", cwd=wt
+            ).splitlines()
+            return self.builds(wt)
+
+        def leaves_then_complains(wt):
+            (wt / "scratch.js").write_text("left behind\n")
+            return self.complains(wt)
+
+        def fixes_its_test_only(wt):  # commits its test file, not setup.out
+            (wt / FILE).write_text(RIGHT)
+            git("commit", "-qm", "test: fix", FILE, cwd=wt)
+            return {"status": "done", "message": "fixed"}
+
+        self.night(
+            {
+                "tests": [writes_and_leaves, fixes_its_test_only],
+                "build": [leaves_then_complains, builds_after],
+            }
+        )
+        self.assertEqual(self.untracked_after_reset, ["setup.out"])
+
     def test_a_failed_diff_after_the_answer_stops_the_ticket_as_test_guard(self):
         # #368: the guard can't read the fix, so it can't tell which lines to protect
         def fails(*a, **k):

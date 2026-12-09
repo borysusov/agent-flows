@@ -5,7 +5,7 @@ night-flow versions. Numbers in brackets are issues in this repo.
 ## 0.10.24
 
 - Structure only, from the flow/night/queue cleanup (#377). `flow.py` is split by story: `ticket_flow.py`, `merge_flow.py` (the PR's push, CI wait, CI fix and rebase) and `review_flow.py`; each ticket has one `TicketFixes` record (its settings, fix budget and test answer) in place of the flow's dicts, and a flow's stop travels one way, as a raised `TicketStop`. Each step's brief takes its own facts and writes the handoff files its agent reads; files several agents read are written by `TicketFiles`. `queue.py` is `queue_rules.py`, with a `Candidate` per issue and a `Plan` of starts and waits. A running night is one `NightRunning` error.
-- Small fixes. The night's pid is written before anything else, and a night still opening counts as running. A CI fix and a rebase use the ticket's own settings, its `model-sonnet` label too. After a `test-wrong` answer the worktree is also cleaned of untracked files. The night review's setup failing or running over stops the review cleanly. The queue shows no "default" lane and no tag for an issue without a lane label. The README says the review fix is outside `maxFixTries`.
+- Small fixes. The night's pid is written before anything else, and a night still opening counts as running. A CI fix and a rebase use the ticket's own settings, its `model-sonnet` label too. After a `test-wrong`, the untracked files its agent added are removed too; the ones from before it (setup's output) stay. The night review's setup failing or running over stops the review cleanly. The queue shows no "default" lane and no tag for an issue without a lane label. The README says the review fix is outside `maxFixTries`.
 
 ## 0.10.23
 

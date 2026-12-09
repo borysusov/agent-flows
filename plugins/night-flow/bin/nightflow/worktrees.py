@@ -1,5 +1,6 @@
 """A night's git worktrees: where they go, how they open and close, and what a command inside one runs with."""
 
+import collections
 import os
 import shutil
 import sys
@@ -119,3 +120,27 @@ def need_repo(cmd):
 
 def head(wt):
     return process.run("git", "rev-parse", "HEAD", cwd=wt)
+
+
+# where an agent run starts in a worktree: its HEAD `commit`, and the `untracked` files git
+# doesn't ignore that are already there (setup's output, say): undo_to() keeps those
+Mark = collections.namedtuple("Mark", "commit untracked")
+
+
+def untracked(wt):
+    """The untracked files in `wt` that git doesn't ignore, as paths from its root."""
+    out = process.run("git", "ls-files", "--others", "--exclude-standard", "-z", cwd=wt)
+    return frozenset(x for x in out.split("\0") if x)
+
+
+def mark(wt):
+    """Where an agent run starts in `wt`: a Mark."""
+    return Mark(head(wt), untracked(wt))
+
+
+def undo_to(wt, start):
+    """Undo what an agent did in `wt` since `start` (a Mark): its commits and edits, and the
+    untracked files it added. Ignored files and the untracked ones from before it stay."""
+    process.run("git", "reset", "-q", "--hard", start.commit, cwd=wt)
+    for path in sorted(untracked(wt) - start.untracked):
+        (wt / path).unlink(missing_ok=True)
