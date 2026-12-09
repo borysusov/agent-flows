@@ -1020,6 +1020,33 @@ class TicketStart(unittest.TestCase):
         self.assertEqual(starts, {f"origin/{n.of.base}"})
 
 
+class FixRunsOnTheTicketsSettings(unittest.TestCase):
+    """A ticket's model label reaches its CI fix and rebase runs, not only its build."""
+
+    def test_the_ci_fix_and_the_rebase_run_on_the_ticket_s_settings(self):
+        n = fix_night(github=FakeGitHub())
+        n.view.thread = mock.Mock()
+        n.agent_runs.step = mock.Mock(return_value=nf.Outcome({"status": "done"}, None))
+        fixes = nf.TicketFixes.of({**n.of.cfg, "model": nf.SONNET})
+        ticket = nf.Ticket(1, Path(tempfile.mkdtemp()), "ticket/1-x", None)
+        red = [{"name": "e2e", "link": "x/runs/5/job/1"}]
+        rebased = iter([1, 0, 0])  # the rebase conflicts, the abort, then HEAD is on the base
+        with (
+            mock.patch.object(nf.merge_flow, "head", mock.Mock(return_value="abc")),
+            mock.patch.object(nf.process, "run", mock.Mock(return_value="")),
+            mock.patch.object(
+                nf.process,
+                "try_run",
+                lambda *a, **k: subprocess.CompletedProcess(a, next(rebased), "", ""),
+            ),
+        ):
+            n.flow.merging.fix_ci(ticket, red, {}, fixes)
+            n.flow.merging.rebase(ticket, {}, fixes)
+        runs = n.agent_runs.step.call_args_list
+        self.assertEqual([c.args[0].STEP.run for c in runs], ["ci-fix", "rebase"])
+        self.assertEqual([c.kwargs["cfg"]["model"] for c in runs], [nf.SONNET, nf.SONNET])
+
+
 class NightPid(unittest.TestCase):
     """A night is seen as running from its start: its pid is written before the preflight, so a
     second `start` during the preflight or the queue read doesn't open a night `<date>-2`."""
