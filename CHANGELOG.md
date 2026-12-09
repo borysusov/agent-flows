@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.11.5
+
+- A stopped night fix no longer crashes the night's end (#434). A stopped fix's record has no PR, and reading the night's own commits for the report raised an error, so the night PR and the report were never made. The night now ends as usual and the report says why the fix stopped.
+
 ## 0.11.4
 
 - The board, night.log and the report name each agent by what it does (#425). The implementer's step shows as "code agent", not "build", which read as compiling; the test writer's as "test agent", and the others as "ticket review agent", "review fix agent", "CI fix agent", "rebase agent", "night review agent" and "night fix agent". Run files and night.log's timing lines keep their run names (`build`, `tests`), so past nights still read.

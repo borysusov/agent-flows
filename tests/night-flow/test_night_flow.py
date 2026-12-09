@@ -1784,6 +1784,18 @@ class PersonDuringNight(unittest.TestCase):
         n.cleanup.person_commits()
         self.assertEqual(len(n.tickets.data["_night"]["personCommits"]), 1)
 
+    def test_a_stopped_review_fix_without_a_pr_does_not_crash_the_nights_end(self):
+        # #434: a stopped fix's fix.json has no "pr"
+        origin, _ = self.repo()
+        commit(origin, {"notes.md": "by hand\n"}, "a person's fix on the night branch")
+        github = mock.Mock()
+        github.json = mock.Mock(return_value={"commits": []})
+        n = fix_night(github=github, results={"1": {"status": "merged", "pr": "https://pr/1"}})
+        (n.folder.path / "fix.json").write_text(json.dumps({"status": "stopped", "reason": "x"}))
+        n.cleanup.person_commits()
+        self.assertEqual(len(n.tickets.data["_night"]["personCommits"]), 1)
+        n.github.json.assert_called_once_with("pr", "view", "https://pr/1", "--json", "commits")
+
     def test_the_nights_own_commit_with_a_long_subject_is_not_a_persons(self):
         # #247: GitHub cuts a long headline with "…" and moves the rest into the body
         origin, _ = self.repo()
