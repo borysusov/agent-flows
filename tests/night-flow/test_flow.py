@@ -1984,6 +1984,81 @@ class NotMergeable(unittest.TestCase):
         self.assertNotIn("unmerged", self.gaps_after(n))
 
 
+class StaleDirtyAfterMove(unittest.TestCase):
+    """The 0.11.0 smoke night: CI red, the CI fix, then the rebase before its push moved the
+    branch onto a night branch another ticket had moved. GitHub still said DIRTY on the first
+    look after that push, though the PR was mergeable."""
+
+    PR = "https://github.com/o/r/pull/7"
+    RED = nf.ci_wait.Red([{"name": "test", "link": "x/runs/5/job/1"}])
+
+    def to_merged(self, dirty_for):
+        """The second push's PR says DIRTY for `dirty_for` seconds after the push, then is
+        green; return (the night, the reason it stopped or None)."""
+        t, sha, pushed, merged = [0.0], ["built"], [], []
+
+        def view(args):
+            dirty = t[0] - pushed[-1] < dirty_for
+            return {
+                "state": "MERGED" if merged else "OPEN",
+                "mergeStateStatus": "DIRTY" if dirty else "BLOCKED",
+                "headRefOid": sha[0],
+                "statusCheckRollup": [GREEN],
+            }
+
+        github = FakeGitHub({"pr create": self.PR, "pr merge": merged.append, "pr view": view})
+        n = fix_night(
+            state=Path(tempfile.mkdtemp()), github=github, maxFixTries=1, requiredChecks=["test"]
+        )
+        n.say.note = mock.Mock()
+        rebases = []  # the first and any later go through as is
+
+        def rebase(ticket, tests, fixes):  # the second, after the fix, conflicts: its agent
+            rebases.append(ticket)  # takes a rebase try and moves the branch onto the night's
+            if len(rebases) == 2:
+                fixes.budget.take("rebase")
+                sha[0] = "rebased"
+
+        n.flow.merging.rebase = mock.Mock(side_effect=rebase)
+        n.flow.merging.fix_ci = mock.Mock(side_effect=lambda *a, **k: sha.__setitem__(0, "fixed"))
+        real, waits = n.flow.merging.wait, []
+
+        def wait(*a, **k):  # the first wait is red; the one after the fix is the real wait
+            waits.append(a)
+            return self.RED if len(waits) == 1 else real(*a, **k)
+
+        n.flow.merging.wait = mock.Mock(side_effect=wait)
+
+        def run(*cmd, cwd=None):
+            if "push" in cmd:
+                pushed.append(t[0])
+            if "ls-remote" in cmd:
+                return ""
+            return sha[0]
+
+        with (
+            mock.patch.object(nf.process, "run", run),
+            mock.patch.object(nf.process, "try_run", mock.Mock()),
+            mock.patch.object(nf.worktrees, "close_worktree", lambda *a: None),
+            mock.patch.object(nf.process, "clock", lambda: t[0]),
+            mock.patch.object(nf.process, "pause", lambda s: t.__setitem__(0, t[0] + s)),
+        ):
+            n.fixes = nf.TicketFixes.of(n.of.cfg)
+            _, reason = merge(n, nf.Ticket(1, Path("."), "ticket/1-x", None), [], n.fixes)
+        return n, reason
+
+    def test_a_stale_dirty_after_a_rebase_that_moved_the_branch_still_merges(self):
+        n, reason = self.to_merged(dirty_for=1)
+        self.assertIsNone(reason)
+        self.assertEqual(n.fixes.budget.attempt("rebase"), "1/1")  # no rebase try taken
+
+    def test_a_conflict_github_keeps_reporting_still_ends_after_the_rebase_tries(self):
+        # #178's guard stays: DIRTY on every look is a conflict, within the rebase budget
+        _, reason = self.to_merged(dirty_for=10**6)
+        self.assertEqual(reason.kind, "rebase")
+        self.assertIn(f"{self.PR} still conflicts with night/2026-12-06 after 1 tries", reason)
+
+
 def master_queue_night(answers=()):
     """A queue_night of ticket #1 on a repo whose default branch is master: its GitHub answers
     `answers` too, and it reads what already fails there, as a real night does."""
