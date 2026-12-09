@@ -13,6 +13,7 @@ MAX_EVIDENCE = 10  # lines per gap; the rest are counted
 
 # review.md of a review that didn't finish: review_stopped()'s, or a review that read only
 REVIEW_NOT_DONE = re.compile(r"(The review read the code .*?\n\n)?Review \w+: ", re.S)
+REVIEW_STOPPED = "review stopped: "  # night.log's line for the same stop
 
 
 def far_above(values, floor):
@@ -84,12 +85,13 @@ def stop_gaps(t):
 
 def log_gaps(t):
     """night.log's events by their kind tag, a PR's line under its ticket; agent runs refused
-    a tool. A stop's own line is stop_gaps' to show."""
+    a tool. A stop's own line is stop_gaps' to show, and so is the review's stop that
+    review.md already says."""
     by_pr = {v["pr"].rsplit("/", 1)[-1]: k for k, v in t.results.items() if v.get("pr")}
     if t.fix and t.fix.get("pr"):
         by_pr[t.fix["pr"].rsplit("/", 1)[-1]] = "night"
     for line in t.log:
-        kind = None if is_stop(line.msg) else line.kind
+        kind = None if is_stop(line.msg) or in_review_md(t, line) else line.kind
         if kind:
             pr = re.search(r"pull/(\d+)|^PR (\d+) ", line.msg)
             ticket = by_pr.get(next(g for g in pr.groups() if g)) if pr else None
@@ -101,6 +103,13 @@ def log_gaps(t):
         if tools:
             owner = f"#{r.key}" if r.key.isdigit() else r.key
             yield StopKind.DENIED, f"{owner}: {', '.join(tools)} (runs/{r.name})"
+
+
+def in_review_md(t, line):
+    """Whether night.log's `line` is the review's stop that review.md says too: stop_gaps
+    shows it from there, once."""
+    said = line.msg.startswith(REVIEW_STOPPED) and REVIEW_NOT_DONE.match(t.review or "")
+    return bool(said) and t.review.endswith(line.msg[len(REVIEW_STOPPED) :])
 
 
 def queue_gaps(t):

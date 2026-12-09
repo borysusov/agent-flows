@@ -46,6 +46,11 @@ def starts(cands, running, cap, held=()):
     return [c.number for c in nf.plan(cands, running, cap, "night-flow:tonight", held).starts]
 
 
+def found_lines(state, heading):
+    """The evidence lines of the report's gap `heading`, for the night in `state`."""
+    return [x for x in gaps_of(nf.render_report(state))[heading].splitlines() if x.startswith("- ")]
+
+
 class Candidates(unittest.TestCase):
     """A queue read's ticket, built in one place from what gh gives."""
 
@@ -1351,6 +1356,28 @@ class Gaps(unittest.TestCase):
         )
         self.assertIn(
             "snapshot.json: 500 tickets", found["Tickets in tonight's queue never started"]
+        )
+
+    def test_a_stopped_review_shows_one_evidence_line_not_two(self):
+        # review.md and night.log say the same stop: the gap lists it once, from review.md
+        why = "the night review says blocked: no diff"
+        state = night_state(
+            {}, log=lambda at: (at("23:00:00").note(f"review stopped: {why}", "review-run"),)
+        )
+        nf.NightFolder(state).review_stopped("", why)
+        self.assertEqual(
+            found_lines(state, "The night's review or its fix didn't finish"),
+            [f"- night: Review stopped: {why} (review.md)"],
+        )
+
+    def test_a_failed_review_logged_only_in_night_log_still_shows(self):
+        # a crash writes no review.md: its night.log line is the only evidence
+        state = night_state(
+            {}, log=lambda at: (at("23:00:00").note("review failed: boom", "review-run"),)
+        )
+        self.assertEqual(
+            found_lines(state, "The night's review or its fix didn't finish"),
+            ["- review failed: boom (night.log 23:00:00)"],
         )
 
     def test_a_rate_limit_crash_night_waits_review_and_multiline_lines_are_found(self):
