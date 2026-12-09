@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""A short real night on a fresh repo made from the bench seed, run before a 0.x.0 night-flow release.
+"""A short real night on a fresh repo made from the bench seed, run before a 0.x.0 night-flow
+release.
 
   bench/smoke.py <owner>/nf-<name> [--yes] [--keep]
 
@@ -100,12 +101,14 @@ def tickets():
 def smoke(repo, yes=False, keep=False):
     if not keep and not repo.split("/")[1].startswith("nf-"):
         sys.exit(
-            f"{repo}: the cleanup after the night only deletes nf- repos. Name it nf-..., or add --keep."
+            f"{repo}: the cleanup after the night only deletes nf- repos. "
+            "Name it nf-..., or add --keep."
         )
     settings = settings_file(repo)
     if settings.parent.exists():
         sys.exit(
-            f"{settings.parent} exists: a past night's state. Remove it first: {SETUP} cleanup {repo}"
+            f"{settings.parent} exists: a past night's state. "
+            f"Remove it first: {SETUP} cleanup {repo}"
         )
     picked = tickets()
     print(f"{repo}: a new plain public repo (GitHub's defaults), the bench seed with:")
@@ -150,7 +153,8 @@ def commands(repo, keep=False):
             f"\n\n--keep: the repo, its clone and its night state stay. To remove them later:\n\n"
             f"{SETUP} cleanup {repo} --yes"
             if keep
-            else f"\n\nOnce the report is in the PR, archive the night state to {setup.ARCHIVE}, then delete "
+            else f"\n\nOnce the report is in the PR, archive the night state to {setup.ARCHIVE}, "
+            "then delete "
             f"the repo, its clone and its state:\n\n{SETUP} cleanup {repo} --yes"
         )
     )

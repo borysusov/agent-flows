@@ -21,7 +21,10 @@ class Unlimited(unittest.TestCase):
         self.assertEqual(check_limit.unlimited(text), [])
 
     def test_python_call_without_limit_is_flagged(self):
-        text = 'ok = 1\nx = gh_json("issue", "list", "--state", "all",\n            "--json", "number")\n'
+        text = (
+            'ok = 1\nx = gh_json("issue", "list", "--state", "all",\n'
+            '            "--json", "number")\n'
+        )
         self.assertEqual(check_limit.unlimited(text), [2])
 
     def test_other_gh_commands_are_ignored(self):

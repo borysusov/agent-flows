@@ -15,7 +15,8 @@ __all__ = ["Flow", "FlowParts"]
 # `ticket_branch`, the ticket `files`, the `cleanup`, the `opener` (NightOpen) and the `end_report`
 FlowParts = collections.namedtuple(
     "FlowParts",
-    "say view tickets github folder stops agent_runs queue ticket_branch files cleanup opener end_report",
+    "say view tickets github folder stops agent_runs queue ticket_branch files cleanup opener "
+    "end_report",
 )
 
 

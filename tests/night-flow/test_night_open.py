@@ -107,7 +107,8 @@ class OpenTheNight(unittest.TestCase):
         self.assertNotIn("--verify", [c[2] for c in run.calls if len(c) > 2])
 
     def test_a_started_night_whose_snapshot_is_gone_stops_instead_of_reading_a_new_queue(self):
-        # its night branch, or a Ticket in its results, says it started: tonight's queue is lost, not new
+        # its night branch, or a Ticket in its results, says it started: tonight's queue is lost,
+        # not new
         records = '{"1": {"status": "running"}}'
         started = {
             "reused branch": (git_with(), None),

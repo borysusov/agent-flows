@@ -1139,7 +1139,8 @@ class ClearLabels(unittest.TestCase):
             }
         )
         self.assertIn(
-            "Labels: the night's labels removed from #1, #2; deleted from the repo: lane:store, night-flow:tonight",
+            "Labels: the night's labels removed from #1, #2; "
+            "deleted from the repo: lane:store, night-flow:tonight",
             nf.render_report(state),
         )
 
@@ -2760,7 +2761,8 @@ class PrepSkill(unittest.TestCase):
             self.assertNotIn(gone, self.text)
 
     def test_fixed_ports_in_the_fast_tests_run_alone_or_share_a_lane(self):
-        # #363: fast tests on one fixed port clash across worktrees; prep proposes, the owner decides
+        # #363: fast tests on one fixed port clash across worktrees; prep proposes, the owner
+        # decides
         step = self.text[self.text.index("7. **Run alone") : self.text.index("8. **Model")]
         self.assertIn("Each ends when the owner has confirmed or changed it", step)
         ports = step[step.index("- fixed ports:") :].splitlines()[0]
@@ -2868,8 +2870,8 @@ class PastCosts(unittest.TestCase):
 
 class Attribution(unittest.TestCase):
     """#119: everything night-flow writes on GitHub says it is from night-flow and ends with
-    its own line (#263: no `attribution` setting, nothing read from AGENTS.md). #255: the ticket review reviews the code; the build agent
-    writes the PR text by the repo's PR rules."""
+    its own line (#263: no `attribution` setting, nothing read from AGENTS.md). #255: the
+    ticket review reviews the code; the build agent writes the PR text by the repo's PR rules."""
 
     def assert_signed(self, body, line=nf.ATTRIBUTION):
         self.assertIn("night-flow", body)

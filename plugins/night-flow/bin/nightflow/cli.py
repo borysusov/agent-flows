@@ -6,14 +6,16 @@
                               checkout); --resume continues the latest night that was cut off;
                               --cap N runs at most N tickets at once (default 3).
                               A new night first deletes reviewed nights beyond the last 5.
-                              Neither a new night nor --resume starts while the latest night still runs.
+                              Neither a new night nor --resume starts while the latest
+                              night still runs.
   night-flow check            what would stop a night here, or might hurt it, without starting one
   night-flow config           print the settings a night would run on, each with its source,
                               and the other lockfiles, at the root and below it
   night-flow config set K V   set one for this repo, in ~/.night-flow/<owner>-<repo>/config.json
   night-flow cost             what this repo's last 3 finished nights cost; with none, the most
                               a ticket can cost with the settings
-  night-flow review [night]   review a night's branch again and fix what it finds (default: the latest night)
+  night-flow review [night]   review a night's branch again and fix what it finds
+                              (default: the latest night)
   night-flow report [night]   print a night's report (default: the latest night)
   night-flow clean [night]    by hand: delete a finished night's files but its report
 
@@ -150,7 +152,10 @@ if VERSIONED:  # the newest version folder in the plugin cache, so a plugin upda
         if re.fullmatch(VERSION, p.name) and (p / "bin" / "night-flow").is_file()
     ]
     if not found:
-        sys.exit(f"night-flow: no version in {TARGET}; claude plugin install night-flow@agent-flows")
+        sys.exit(
+            f"night-flow: no version in {TARGET}; "
+            "claude plugin install night-flow@agent-flows"
+        )
     plugin = max(found, key=lambda p: [int(x) for x in p.name.split(".")])
 else:  # a plugin outside the cache, e.g. a checkout of agent-flows
     plugin = Path(TARGET)

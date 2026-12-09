@@ -1,4 +1,5 @@
-"""A night's git worktrees: where they go, how they open and close, and what a command inside one runs with."""
+"""A night's git worktrees: where they go, how they open and close, and what a command inside one
+runs with."""
 
 import collections
 import os

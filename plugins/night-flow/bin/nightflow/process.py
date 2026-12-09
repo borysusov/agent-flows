@@ -1,4 +1,5 @@
-"""Running commands: a git lock, tries again on a network drop, a time limit on a setup command, and the clock tests replace."""
+"""Running commands: a git lock, tries again on a network drop, a time limit on a setup command,
+and the clock tests replace."""
 
 import contextlib
 import datetime

@@ -1,4 +1,5 @@
-"""A night, start to end: built from its parts, it runs its flow and ends cleanly on Ctrl+C, a lost network or a crash."""
+"""A night, start to end: built from its parts, it runs its flow and ends cleanly on Ctrl+C, a
+lost network or a crash."""
 
 import collections
 import signal
@@ -44,8 +45,8 @@ NightStart = collections.namedtuple(
 # its settings (`of`, a NightOf), its `folder`, its `view` and its tickets' records (`tickets`)
 NightParts = collections.namedtuple(
     "NightParts",
-    "of folder view tickets say github stops agent_runs queue ticket_branch files cleanup opener board "
-    "end_report flow",
+    "of folder view tickets say github stops agent_runs queue ticket_branch files cleanup opener "
+    "board end_report flow",
 )
 
 
@@ -177,7 +178,8 @@ class Night:
 
     def crashed(self, e):
         """An unexpected error in the queue loop: its traceback goes to night.log, not the
-        terminal; the agents stop, the tickets in flight stop with the label, the report says why."""
+        terminal; the agents stop, the tickets in flight stop with the label, the report says
+        why."""
         _, flight = self.halt()
         with self.lock:
             append_raw(
@@ -191,7 +193,8 @@ class Night:
             stops.stop_ticket(
                 n,
                 reason,
-                f"night-flow stopped the night ({self.parts.of.base}) while on this ticket:\n\n{reason}",
+                f"night-flow stopped the night ({self.parts.of.base}) "
+                f"while on this ticket:\n\n{reason}",
             )
         return self.parts.flow.end(review=False)
 

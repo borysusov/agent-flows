@@ -142,7 +142,8 @@ class NightOpen:
             )
 
     def queue_snapshot(self):
-        """Tonight's queue as GitHub has it now: its tickets, and each one's text and lane:* label ("" with none)."""
+        """Tonight's queue as GitHub has it now: its tickets, and each one's text and lane:*
+        label ("" with none)."""
         issues = self.github.json(
             "issue",
             "list",

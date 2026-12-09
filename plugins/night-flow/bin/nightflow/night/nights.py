@@ -131,7 +131,8 @@ def kept_because(folder_path, reviewed=False):
 
 def clean_night(folder_path):
     """After the morning: a night's folder keeps only its report (and the morning's risk split).
-    Its worktrees go through git first (inside its own wt/ only); a stopped ticket's local branch stays."""
+    Its worktrees go through git first (inside its own wt/ only); a stopped ticket's local
+    branch stays."""
     why = kept_because(folder_path)
     if why:
         sys.exit(f"night-flow: {folder_path}: {why}, so nothing is removed")

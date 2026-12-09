@@ -45,10 +45,10 @@ def build(
     """build_ticket(#1) with fake agents and git: each ticket review answers the next of
     `reviews` (its findings), every other agent run is `claude` (else a plain done);
     `dirty` is what `git status` shows once a review ran; `files` (name: text) are in the
-    worktree, over a ticket file with one criterion a test can check and ten-line sum.js and a.js; `empty` the kinds of
-    agent run that commit nothing (every other commits one test file); `state` is the night's
-    folder (else a new one); `verdict` the ticket review's answer on a partial claim, if any.
-    Each review's partial.md, as it saw it, goes to n.partial_seen."""
+    worktree, over a ticket file with one criterion a test can check and ten-line sum.js and
+    a.js; `empty` the kinds of agent run that commit nothing (every other commits one test
+    file); `state` is the night's folder (else a new one); `verdict` the ticket review's answer
+    on a partial claim, if any. Each review's partial.md, as it saw it, goes to n.partial_seen."""
     # its github's calls: every gh call the ticket made
     n = fix_night(state=state or Path(tempfile.mkdtemp()), results={}, github=FakeGitHub(), **cfg)
     n.state = n.folder.path

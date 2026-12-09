@@ -9,8 +9,9 @@ __all__ = ["FixBudget", "TicketFixes", "night_runs", "ticket_runs"]
 
 def night_runs(tries):
     """The most agent runs the night's own steps take with maxFixTries `tries`, once a night:
-    its review and its fix, then taking the fix to merged, with a FixBudget of its own like a ticket's:
-    twice `tries` CI fix or rebase runs (#295). Return (the count, the words for them)."""
+    its review and its fix, then taking the fix to merged, with a FixBudget of its own like a
+    ticket's: twice `tries` CI fix or rebase runs (#295). Return (the count, the words for
+    them)."""
     if not tries:
         return 2, "the night's review and its fix"
     return 2 + 2 * tries, f"the night's review, its fix and {2 * tries} CI fix or rebase runs"
