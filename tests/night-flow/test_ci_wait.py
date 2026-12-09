@@ -388,7 +388,7 @@ class WaitTable(Wait):
         self.wait([view("aaa"), GREEN, MERGED])
         calls = [" ".join(c[:2]) for c in self.github.calls]
         self.assertEqual(
-            calls, ["pr view", "pr view", f"{RUNS}?head_sha=aaa&per_page=100", "pr view"]
+            calls, ["pr view", "pr view", f"{RUNS}?head_sha=aaa&per_page=100&page=1", "pr view"]
         )
 
     def test_ctrl_c_ends_the_wait(self):
