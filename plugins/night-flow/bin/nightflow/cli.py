@@ -85,9 +85,9 @@ def open_night(github, date, cap, resume):
     info = github.json("repo", "view", "--json", REPO_FIELDS)
     repo = info["nameWithOwner"]
     root = repo_dir(Path.home(), repo)
-    if (
-        not date
-    ):  # not cut off, even before its snapshot: a second night would build the same tickets (#384)
+    # the latest night still runs, even before its snapshot: it is not cut off, and a second
+    # night would build the same tickets (#384)
+    if not date:
         for latest in night_names(root)[-1:]:
             nights.check_not_running(nights.results_of(root / latest), latest)
     cut = None if date else unfinished_night(root)

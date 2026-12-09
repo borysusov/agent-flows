@@ -44,7 +44,9 @@ class ReviewFlow:
             self.agent_runs.open_tmp("night")
             wt, note = None, ""
             try:
-                wt, setup_error = self.open_review()
+                self.view.doing("setting up the review")
+                wt = self.open_night_worktree()  # closed below, even if its setup runs over
+                setup_error = self.open_review(wt)
                 if setup_error:
                     self.say.log(
                         f"review: {setup_error}; reviewing by reading only",
@@ -67,14 +69,12 @@ class ReviewFlow:
                     worktrees.close_worktree(wt, self.folder.worktrees)
                 self.agent_runs.close_tmp("night")
 
-    def open_review(self):
-        """The night review's worktree, with its handoff files and `setup` run: the review runs
-        the fast checks (lint, types, unit tests), so it needs the dependencies. Return (the
-        worktree, why setup failed or None). A setup that runs over raises a TicketStop."""
-        self.view.doing("setting up the review")
-        wt = self.open_night_worktree()
+    def open_review(self, wt):
+        """The night review's worktree `wt` with its handoff files and `setup` run: the review
+        runs the fast checks (lint, types, unit tests), so it needs the dependencies. Return why
+        setup failed, or None. A setup that runs over raises a TicketStop."""
         self.files.night_review(wt, self.tickets.numbers("merged"))
-        return wt, run_setup(wt, self.of, self.view, self.agent_runs, self.stops)
+        return run_setup(wt, self.of, self.view, self.agent_runs, self.stops)
 
     def review_stop(self, e, note):
         """The night's review stopped on `e`: its review.md, led by `note`, says why."""

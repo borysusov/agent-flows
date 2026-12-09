@@ -242,6 +242,8 @@ class TicketFlow:
         keeps it, to take it to merged; findings that still stand raise a TicketStop."""
         n, wt = ticket.number, ticket.worktree
         answer = self.reviewed(ticket, partial=partial)
+        # the claim is the first look's only: no agent after it reads it
+        (wt / handoff("partial")).unlink(missing_ok=True)
         partial = self.kept_partial(n, partial, answer)
         found = answer["findings"]
         self.tickets.note(n, review=found)
