@@ -20,6 +20,11 @@ class NetworkError(RuntimeError):
     timeout (#290)."""
 
 
+class GitHubError(RuntimeError):
+    """A gh command GitHub refused, not on the network: it stops the ticket it belongs to,
+    never the night (#447)."""
+
+
 class TicketStop(RuntimeError):
     """Stop only this ticket (or the review, or its fix) with this reason, e.g. an agent run
     that hit maxBudgetUsd: one expensive ticket is not a problem with the night."""
@@ -59,6 +64,8 @@ def stop_of(exception, stopping=False):
         return None
     if isinstance(exception, (TicketStop, NightStop)):
         return reason_of(exception)
-    if isinstance(exception, NetworkError):  # it outlasted its tries (#237)
-        return Reason(StopKind.GITHUB, f"network error: {exception}")
+    if isinstance(exception, NetworkError):  # it outlasted its tries (#237) or its wait (#447)
+        return Reason(StopKind.GITHUB_DOWN, f"network error: {exception}")
+    if isinstance(exception, GitHubError):
+        return Reason(StopKind.GITHUB, f"error: {exception}")
     return crash(f"error: {exception}")

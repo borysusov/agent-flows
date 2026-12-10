@@ -67,16 +67,16 @@ class MergeFlow:
         self.of = of  # the night's settings: a NightOf
         self.no_ci_wait = NO_CI_WAIT  # seconds a PR with no check waits before it stops (#262)
 
-    def run(self, ticket, draft, tests, fixes, answer=None):
+    def run(self, ticket, draft, tests, fixes, answer=None, own=None):
         """Take `ticket`'s branch (a Ticket with no PR yet) to merged: rebase it, push it, open
         its PR (`draft`, a PrDraft) into the night branch, and the CI wait, which merges it once
         its checks pass. Up to maxFixTries CI fix runs while red, a rebase on conflict; a CI
         fix's test-wrong gets the test writer's one answer, and `tests` follow it (#359).
         `fixes`: the ticket's TicketFixes; `answer(ticket, fixes, tests, complaint, start)`
         (`start` a Mark) the test writer's answer to a test-wrong, None for the night fix,
-        which has no test writer of its own. Return the PR once merged; a stop raises a
-        TicketStop."""
-        own, conflict = [], False
+        which has no test writer of its own; `own`: the head commits night-flow already pushed
+        (a second try's, #447). Return the PR once merged; a stop raises a TicketStop."""
+        own, conflict = list(own or []), False
         while True:
             moved = self.rebase_for(ticket, tests, fixes, conflict)
             reason = self.ticket_branch.foreign_push(ticket.branch, ticket.pr, own)

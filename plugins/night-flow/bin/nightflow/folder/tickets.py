@@ -66,6 +66,16 @@ class Tickets:
             n, lambda e: not final(e), status="stopped", reason=reason, kind=reason.kind
         )
 
+    def again(self, n):
+        """A ticket stopped for an outside reason runs again, its record kept (#447)."""
+        return self._move(
+            n,
+            lambda e: e.get("status") == "stopped" and e.get("reason") != BY_YOU,
+            status="running",
+            reason=None,
+            kind=None,
+        )
+
     def stopped_by_you(self, n):
         return self._move(n, lambda e: not final(e), status="stopped", reason=BY_YOU, kind=None)
 

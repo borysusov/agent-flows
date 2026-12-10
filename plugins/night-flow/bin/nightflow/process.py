@@ -10,7 +10,7 @@ import threading
 import time
 
 from .core import GH_BACKOFF, GH_TRIES, MAX_WAIT, NETWORK_GIT, TRANSIENT
-from .stops import NetworkError, Stopped
+from .stops import GitHubError, NetworkError, Stopped
 
 GIT_LOCK = threading.Lock()  # one git command at a time: worktrees share refs
 
@@ -113,8 +113,12 @@ def online(cmd):
 
 def failed(cmd, err):
     """The error for a command that failed: a NetworkError when it talks to GitHub and the
-    network is why."""
-    kind = NetworkError if online(cmd) and TRANSIENT.search(err) else RuntimeError
+    network is why; else a GitHubError for gh (#447)."""
+    kind = RuntimeError
+    if online(cmd) and TRANSIENT.search(err):
+        kind = NetworkError
+    elif cmd[0] == "gh":
+        kind = GitHubError
     return kind(f"{' '.join(map(str, cmd))} failed: {err[-500:]}")
 
 

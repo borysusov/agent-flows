@@ -138,6 +138,25 @@ class TicketFlow:
         pr = self.merging.run(ticket, draft, tests, fixes, answer)
         self.close(n, pr, partial)
 
+    def finish(self, n, record, pr=None):
+        """Ticket `n`, stopped for an outside reason once its work was done (its `record`),
+        runs again from where it stopped (#447): from its open PR `pr`, else from opening it,
+        to merged, on its worktree and branch as they are. A stop raises like run()'s."""
+        wt = self.folder.worktree(n)
+        ticket = Ticket(n, wt, record["branch"], pr, night_start_tag(self.of.date))
+        labels = self.github.json("issue", "view", str(n), "--json", "labels")["labels"]
+        fixes = TicketFixes.of(ticket_cfg(self.of.cfg, [x["name"] for x in labels]))
+        self.tickets.again(n)
+        partial = record.get("partial", "")
+        changed = record.get("changedTests", [])
+        body = self.files.pr_body(n, wt, record.get("summary", ""), changed, partial)
+        draft = PrDraft(
+            f"{record.get('title', '')} (#{n})", body, lambda url: self.tickets.note(n, pr=url)
+        )
+        tests = record.get("protected") or {}
+        merged = self.merging.run(ticket, draft, tests, fixes, own=[head(wt)])
+        self.close(n, merged, partial)
+
     def keep_by_hand(self, n, wt):
         """Ticket `n`'s criteria the owner checks by hand, with their commands, from its ticket
         file in `wt`: the night PR's checklist (#440)."""

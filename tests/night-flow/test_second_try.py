@@ -1,0 +1,135 @@
+"""The second try (#447): once the queue ends, a ticket that stopped for an outside reason
+(GitHub down) runs once more, from where it stopped; a ticket's own reasons never."""
+
+import contextlib
+import io
+import unittest
+from unittest import mock
+
+from fake_github import FakeGitHub
+from fakes import fix_night, nf, queue_night
+
+CHECK = {
+    "__typename": "CheckRun",
+    "name": "test",
+    "status": "COMPLETED",
+    "detailsUrl": "https://github.com/o/app/actions/runs/1/job/2",
+}
+GREEN = [{**CHECK, "conclusion": "SUCCESS"}]
+RED = [{**CHECK, "conclusion": "FAILURE"}]
+PENDING = [{**CHECK, "status": "IN_PROGRESS"}]
+OPEN = {"url": "https://pr/3", "statusCheckRollup": GREEN}
+
+DOWN = {"status": "stopped", "kind": "github-down", "reason": "network error", "branch": "b/3"}
+
+
+class SecondStep(unittest.TestCase):
+    def test_an_open_pr_that_isnt_red_only_merges(self):
+        for checks in (GREEN, PENDING):
+            pr = {"url": "u", "statusCheckRollup": checks}
+            self.assertEqual(nf.second_step(pr, pushed=True), nf.MERGE)
+
+    def test_an_open_red_pr_runs_again_from_the_start(self):
+        self.assertEqual(nf.second_step({"url": "u", "statusCheckRollup": RED}, True), nf.REDO)
+
+    def test_a_pushed_branch_with_no_pr_goes_on_from_opening_it(self):
+        self.assertEqual(nf.second_step(None, pushed=True), nf.OPEN_PR)
+
+    def test_nothing_pushed_runs_again_from_the_start(self):
+        self.assertEqual(nf.second_step(None, pushed=False), nf.REDO)
+
+
+class SecondTryRun(unittest.TestCase):
+    def night(self, results, pr=None, pushed=False):
+        n = fix_night(results=results, github=FakeGitHub())
+        n.ticket_branch.open_pr_of = lambda branch: pr
+        n.ticket_branch.pushed = lambda branch: pushed
+        n.cleanup.undo = mock.Mock(return_value=False)
+        n.flow.ticket_flow.finish = mock.Mock()
+        return n
+
+    def test_only_a_ticket_stopped_for_an_outside_reason_gets_it_once(self):
+        own = {"status": "stopped", "kind": "review", "reason": "findings", "branch": "b/4"}
+        n = self.night({"3": dict(DOWN), "4": own}, pr=OPEN)
+        self.assertFalse(n.flow.second_try.run())  # nothing to run again from the start
+        finish = n.flow.ticket_flow.finish
+        finish.assert_called_once()
+        self.assertEqual((finish.call_args.args[0], finish.call_args.args[2]), (3, "https://pr/3"))
+        self.assertIn(
+            ("issue", "edit", "3", "--remove-label", nf.STOP_LABEL), n.github.sent("issue edit")
+        )
+        n.flow.second_try.run()
+        finish.assert_called_once()  # once a night
+
+    def test_a_pushed_branch_with_no_pr_goes_on_from_opening_it(self):
+        n = self.night({"3": dict(DOWN)}, pr=None, pushed=True)
+        self.assertFalse(n.flow.second_try.run())
+        self.assertIsNone(n.flow.ticket_flow.finish.call_args.args[2])
+
+    def test_else_it_is_undone_and_the_queue_runs_it_again(self):
+        n = self.night({"3": dict(DOWN)}, pr=None, pushed=False)
+        self.assertTrue(n.flow.second_try.run())
+        n.cleanup.undo.assert_called_once()
+        self.assertNotIn("3", n.tickets.data)
+        n.flow.ticket_flow.finish.assert_not_called()
+
+    def test_a_second_try_that_fails_stops_the_ticket_again(self):
+        n = self.night({"3": dict(DOWN)}, pr=OPEN)
+
+        def finish(num, record, pr):
+            n.tickets.again(num)
+            raise nf.NetworkError("GitHub didn't answer for 1 h: HTTP 502")
+
+        n.flow.ticket_flow.finish = finish
+        n.flow.second_try.run()
+        self.assertEqual(n.tickets.get(3)["status"], "stopped")
+        self.assertEqual(n.stops.reasons, [])  # never the night
+
+
+class Finish(unittest.TestCase):
+    def test_it_takes_the_ticket_from_its_open_pr_to_merged(self):
+        record = {**DOWN, "title": "Sum", "summary": "adds sum", "protected": {"t.js": [["x"]]}}
+        github = FakeGitHub({"issue view": {"labels": []}})
+        n = fix_night(results={"3": record}, github=github)
+        n.flow.merging.run = mock.Mock(return_value="https://pr/3")
+        n.flow.ticket_flow.close = mock.Mock()
+        with mock.patch.object(nf.ticket_flow, "head", lambda wt: "abc"):
+            n.flow.ticket_flow.finish(3, record, "https://pr/3")
+        ticket, draft, tests, _ = n.flow.merging.run.call_args.args
+        self.assertEqual((ticket.number, ticket.branch, ticket.pr), (3, "b/3", "https://pr/3"))
+        self.assertEqual(tests, {"t.js": [["x"]]})
+        self.assertEqual(n.flow.merging.run.call_args.kwargs["own"], ["abc"])
+        self.assertIn("adds sum", draft.body)
+        self.assertEqual(n.tickets.get(3)["status"], "running")
+        n.flow.ticket_flow.close.assert_called_once_with(3, "https://pr/3", "")
+
+
+class SecondPassInTheNight(unittest.TestCase):
+    def test_the_queue_runs_again_for_a_ticket_redone(self):
+        n = queue_night([1, 2])
+        n.cleanup.undo = mock.Mock(return_value=False)
+        n.ticket_branch.open_pr_of = lambda branch: None
+        n.ticket_branch.pushed = lambda branch: False
+        runs = []
+        build = n.flow.ticket
+
+        def ticket(i):
+            runs.append(i.number)
+            if runs.count(2) == 1 and i.number == 2:
+                raise nf.NetworkError("gh pr create failed: GitHub didn't answer for 1 h")
+            build(i)
+
+        n.flow.ticket = ticket
+        with (
+            mock.patch.object(nf.night_queue, "POLL", 0.01),
+            mock.patch.object(nf.end_report, "render_report", lambda state: ""),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            n.flow.run()
+        self.assertEqual(runs, [1, 2, 2])
+        self.assertEqual(n.tickets.get(2)["status"], "merged")
+        self.assertEqual(n.stops.reasons, [])
+
+
+if __name__ == "__main__":
+    unittest.main()
