@@ -285,9 +285,12 @@ class FixVerified(unittest.TestCase):
             "left": [],
         }
         self.assertEqual(nf.verified(self.FINDINGS, out, ["api.js"]), [1])
-        fix = {"status": "committed", "findings": self.FINDINGS, "left": {}, "verified": [1]}
-        lines = nf.fix_lines(fix, "night/x")
-        self.assertIn("Review fixes committed to night/x", lines)
+        body = nf.fix_body("night/x", self.FINDINGS, out, [1])
+        self.assertIn("1 of 3 review findings fixed, 2 not verified", body)
+        self.assertIn("| 2 | list.js:9 ignores a repeat | not verified |", body)
+        lines = nf.fix_lines(
+            {"status": "merged", "pr": "u", "findings": self.FINDINGS, "left": {}, "verified": [1]}
+        )
         self.assertIn("1. fixed — api.js:3 PATCH mutates first", lines)
         self.assertIn("2. not verified — list.js:9 ignores a repeat", lines)
         # a fix.json from before #136 has no `verified`: as before
@@ -1811,16 +1814,6 @@ class PersonDuringNight(unittest.TestCase):
         n.cleanup.person_commits()
         self.assertEqual(len(n.tickets.data["_night"]["personCommits"]), 1)
 
-    def test_the_nights_own_pushed_fixes_are_not_a_persons(self):
-        # #440: the night fix and the night PR's CI fixes go straight onto the night branch
-        origin, _ = self.repo()
-        commit(origin, {"app.js": "x = 2\n"}, "Fix the review's findings")
-        sha = git("rev-parse", "HEAD", cwd=origin)
-        n = fix_night(github=mock.Mock(), results={"_night": {"ownCommits": [sha]}})
-        n.cleanup.person_commits()
-        self.assertNotIn("personCommits", n.tickets.data["_night"])
-        n.github.json.assert_not_called()
-
     def test_a_stopped_review_fix_without_a_pr_does_not_crash_the_nights_end(self):
         # #434: a stopped fix's fix.json has no "pr"
         origin, _ = self.repo()
@@ -3006,10 +2999,12 @@ class Attribution(unittest.TestCase):
         self.assert_signed(body)
         self.assertIn("CI red", body)
 
-    def test_the_ticket_pr_body_is_signed(self):
+    def test_the_ticket_pr_body_and_the_review_fix_body_are_signed(self):
         self.assert_signed(nf.signed(nf.ticket_body(7, "night/x", "Adds sum.")))
         body = nf.ticket_body(7, "night/x", "Adds sum.")
         self.assertIn("Opened by night-flow for night/x.", nf.signed(body).splitlines()[-3])
+        fix = nf.fix_body("night/x", ["a finding"], {"fixed": [], "left": []})
+        self.assert_signed(nf.signed(fix))
         merged = nf.signed("Merged into night/x by https://pr/1.")
         self.assertEqual(merged.splitlines()[-3:], ["— night-flow", "", nf.ATTRIBUTION])
         self.assertEqual(nf.signed(merged), merged)  # signed once

@@ -4,7 +4,7 @@ description: Fix the required CI checks that stayed red on one night-flow branch
 disable-model-invocation: true
 ---
 
-Fix the red CI checks on the branch for `$ARGUMENTS` (a ticket number, or `night` for the night branch, whose PR into the default branch is red). The current directory is the branch's worktree, with the config's `setup` already run. You run unattended: nobody answers questions, and a script (not you) pushes the branch.
+Fix the red CI checks on the branch for `$ARGUMENTS` (a ticket number, or `night` for the night fix, or for a branch from the night branch when its PR into the default branch is red). The current directory is the branch's worktree, with the config's `setup` already run. You run unattended: nobody answers questions, and a script (not you) pushes the branch.
 
 1. The line after this skill names the required CI checks that failed on this branch (an Actions check also after a re-run); the failing logs of Actions checks are in `.night-flow/ci.log`. A commit status or another app's check has no log there: find its cause from its name and the branch.
 2. What this branch is for is in `.night-flow/`: the ticket in `.night-flow/ticket.md`, or for the night branch tonight's merged tickets in `.night-flow/tickets.md` and the night review's findings in `.night-flow/findings.md`, if it had any; the spec in `.night-flow/spec.md` and tonight's shared decisions in `.night-flow/notes.md`, if there are any. If `.night-flow/review-findings.md` exists, it holds the ticket review's findings, for context: the branch already passed a second review of them.

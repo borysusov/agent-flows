@@ -49,8 +49,8 @@ class NightLog:
     def fixing(self, findings, branch):
         self.write(f"fixing {findings} review findings on {branch}")
 
-    def fix_committed(self):
-        self.write("review fix committed")
+    def fix_merged(self):
+        self.write("review fix merged")
 
 
 WAITING = "waiting for"  # a Doing that is a wait: the timeline draws it grey

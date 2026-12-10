@@ -10,6 +10,8 @@ from ..stops import Reason
 from ..text import run_ids
 
 LOG_END = 20000  # the characters of a failed log the CI fix gets, from its end
+# the only branches night-flow pushes, each into the night branch by its PR (PRINCIPLES.md)
+OWN_BRANCHES = ("ticket/", "review-fix/")
 
 
 class TicketBranch:
@@ -53,7 +55,13 @@ class TicketBranch:
         return foreign(pr, sha) if sha and sha not in own else None
 
     def push(self, ticket):
-        """Push `ticket`'s branch; return the head commit pushed."""
+        """Push `ticket`'s branch; return the head commit pushed. Only night-flow's own
+        branches: the night branch and the default branch change only through PRs (#440)."""
+        if not ticket.branch.startswith(OWN_BRANCHES):
+            raise RuntimeError(
+                f"night-flow pushes only its {' and '.join(OWN_BRANCHES)} branches, "
+                f"never {ticket.branch}"
+            )
         self.view.doing("pushing" if ticket.pr else "pushing and opening its PR")
         branch = f"HEAD:refs/heads/{ticket.branch}"
         process.run("git", "push", "--force-with-lease", "origin", branch, cwd=ticket.worktree)

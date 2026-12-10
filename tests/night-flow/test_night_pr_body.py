@@ -12,7 +12,7 @@ NIGHT = {
         "status": "merged",
         "title": "Sum",
         "pr": "https://github.com/o/r/pull/11",
-        "summary": "Adds sum() to the API.",
+        "summary": "Adds sum() to the API.\n\nIt also rounds:\n- halves up",
         "decisions": ["Rounds halves up: the ticket names no rounding"],
         "redFlags": [{"flag": "ruff.toml: the lint config changed", "why": "the ticket asks"}],
         "byHand": [
@@ -31,7 +31,8 @@ NIGHT = {
 }
 FIX = {
     "findings": FINDINGS,
-    "status": "committed",
+    "status": "merged",
+    "pr": "https://github.com/o/r/pull/12",
     "left": {"2": "needs the owner"},
     "danger": "PATCH now validates first: a partial save fails",
 }
@@ -125,6 +126,23 @@ class Sections(unittest.TestCase):
         self.assertIn("- CI on this PR: stopped: CI still red after 2 fix tries", text)
         self.assertIn("- Night review fix stopped: setup failed: npm ERR! 404", text)
         self.assertIn(f"- Night review finding 1, left: {FINDINGS[0]}", text)
+
+
+class Capped(unittest.TestCase):
+    def test_a_long_night_s_body_stays_under_github_s_limit_and_points_to_the_report(self):
+        many = {
+            str(k): {
+                "status": "merged",
+                "title": f"Ticket {k}",
+                "summary": "x" * 900,
+                "decisions": ["y" * 900] * 3,
+            }
+            for k in range(1, 80)
+        }
+        text = body({**many, "_night": NIGHT["_night"]})
+        self.assertLessEqual(len(text), 60000)
+        self.assertTrue(text.startswith("## Summary"))
+        self.assertIn("report.md", text.splitlines()[-1])
 
 
 class CleanedNight(unittest.TestCase):

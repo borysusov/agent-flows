@@ -663,6 +663,18 @@ class NightPrWait(Wait):
         conflicting = {**view("aaa", merge_state="DRAFT"), "mergeable": "CONFLICTING"}
         self.assertEqual(self.wait([conflicting], methods=None), ci_wait.Conflict())
 
+    def test_a_job_skipped_on_a_draft_does_not_block_green(self):
+        skipped = {**check("deploy"), "conclusion": "SKIPPED"}
+        draft = view("aaa", check("test"), skipped, merge_state="DRAFT")
+        self.assertEqual(self.wait([draft] * 3, methods=None), ci_wait.Green())
+
+    def test_a_required_check_that_never_runs_on_a_draft_does_not_block_green(self):
+        # a workflow that skips drafts never shows its check: nothing waits for it, since
+        # night-flow never merges the night PR
+        draft = view("aaa", check("test"), merge_state="DRAFT")
+        result = self.wait([draft] * 3, required=["e2e"], methods=None)
+        self.assertEqual(result, ci_wait.Green())
+
 
 class NetworkDrops(Wait):
     """#290: a network drop in the CI wait looks again, until the CI timeout."""

@@ -101,9 +101,8 @@ class Cleanup:
     def person_commits(self):
         """The night branch's commits from a person, not a night PR's merge, for the report: on
         the first-parent line every commit GitHub made by merging has GitHub as its committer
-        (#146), and a rebase-merged PR's commits keep their author time and subject (#179);
-        the commits night-flow pushed straight onto it are its own (#440). They are allowed:
-        later tickets rebased onto them."""
+        (#146), and a rebase-merged PR's commits keep their author time and subject (#179).
+        They are allowed: later tickets rebased onto them."""
         tag = night_start_tag(self.date)
         if process.try_run("git", "fetch", "origin", self.base).returncode:
             return
@@ -117,9 +116,6 @@ class Cleanup:
         if r.returncode:
             return
         lines = [[*line.split(" ", 3), "", "", ""][:4] for line in r.stdout.splitlines() if line]
-        # what night-flow pushed straight onto the night branch: the night fix, its CI fixes (#440)
-        pushed = self.tickets.night.get("ownCommits") or []
-        lines = [x for x in lines if not any(sha.startswith(x[0]) for sha in pushed)]
         own = self.own_commits() if any(e != GITHUB_COMMITTER for _, e, _, _ in lines) else set()
         found = [
             f"{sha} {subject}"

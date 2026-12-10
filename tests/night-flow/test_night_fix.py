@@ -19,7 +19,7 @@ class NightFixVerify(unittest.TestCase):
     def setUp(self):
         identity(self)
         self.wt = Path(tempfile.mkdtemp())
-        self.ticket = nf.Ticket("night", self.wt, "night/2026-12-05", None)
+        self.ticket = nf.Ticket("night", self.wt, "review-fix/2026-12-05-000000", None)
         git("init", "-q", cwd=self.wt)
         commit(self.wt, {"app.js": "x = 1\n", TEST: OLD_TEST}, "base")
         start = git("rev-parse", "HEAD", cwd=self.wt)
