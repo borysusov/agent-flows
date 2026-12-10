@@ -118,6 +118,42 @@ class GitHubFails(Night):
         self.assert_ends_with_report(night)
 
 
+class GraphQLDown(Night):
+    """REST answering says nothing of GraphQL: the probe (`gh api rate_limit`) stays up while
+    `pr view` and merges fail (#447, #468)."""
+
+    def test_a_quarter_hour_graphql_outage_is_waited_out(self):
+        def setup(world, _):
+            world.fail(graphql, ff.SOMETHING_WENT_WRONG, skip=25, seconds=900)
+
+        self.assert_all_merged(whole_night(self, setup=setup))
+
+    def test_one_call_that_always_fails_while_its_class_answers_fails_alone(self):
+        def setup(world, _):
+            world.fail(ci_look_at_pr_100, ff.SOMETHING_WENT_WRONG, times=None)
+
+        night = whole_night(self, setup=setup)
+        done = statuses(night)
+        self.assertEqual(sorted(done.values()), ["merged", "merged", "stopped"], night.lines)
+        stopped = next(k for k, v in done.items() if v == "stopped")
+        self.assertEqual(night.tickets[str(stopped)]["kind"], "github")
+        # the queue kept starting tickets while that one call waited
+        starts = [i for i, m in enumerate(night.lines) if m.startswith("start #")]
+        gave_up = next(i for i, m in enumerate(night.lines) if "GitHub answers other" in m)
+        self.assertLess(starts[-1], gave_up, night.lines)
+
+
+def ci_look_at_pr_100(args):
+    """The CI wait's look at PR 100 (not cleanup's look at its state): a query GitHub can't
+    run, whatever else answers."""
+    return args[:3] == ("pr", "view", "https://github.com/o/app/pull/100") and "state" not in args
+
+
+def graphql(args):
+    """A gh call GitHub serves by GraphQL: all but `gh api` (REST) calls."""
+    return args[0] != "api" or args[1] == "graphql"
+
+
 class Checks(Night):
     def test_a_required_check_that_never_reports_stops_its_tickets_and_the_night_ends(self):
         patched(self, nf.ci_wait, "CI_TIMEOUT", 600)  # 20 looks, not 120

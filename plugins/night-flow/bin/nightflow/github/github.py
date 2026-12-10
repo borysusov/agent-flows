@@ -13,7 +13,7 @@ from ..process import failed, retrying
 from ..stops import NetworkError, NightStop, Reason
 from ..text import clip
 from .landed import went_through, writes
-from .outage import READ, WRITE, Outage, Wait
+from .outage import READ, REST, WRITE, Outage, Wait, api_of
 
 
 class GitHubSeam(typing.Protocol):
@@ -58,7 +58,8 @@ class GitHub:
         the network is why, a GitHubDown when GitHub stayed down), or NightStop if the limit
         resets too late.
         """
-        waits, wait = 0, Wait(WRITE if writes(args) else READ)  # its own wait for GitHub down
+        # its own wait for GitHub down, by its class: read or write, REST or GraphQL
+        waits, wait = 0, Wait(WRITE if writes(args) else READ, api_of(args))
         what = " ".join(map(str, ("gh", *args[:2])))
 
         def attempt():
@@ -67,7 +68,7 @@ class GitHub:
         while True:
             r = retrying(attempt, what, self.log) if safe_to_repeat else attempt()
             if not r.returncode:
-                self.outage.answered(wait.kind)
+                self.outage.answered(wait.cls)
                 return r.stdout.strip()
             err = (r.stderr or r.stdout).strip()
             if TRANSIENT.search(err):
@@ -82,13 +83,14 @@ class GitHub:
 
     def after_outage(self, args, wait, err, safe_to_repeat):
         """GitHub didn't answer the call `args` (its Wait `wait`) with `err`: wait it out.
-        A read goes on once `gh api rate_limit` answers; a write only once it goes through
-        itself (#454). Before a write is sent again, a look at GitHub says whether it went
-        through: return its output then, else None to send it. A write not safe to repeat
-        with no way to look fails unsent after one wait."""
+        A REST read goes on once `gh api rate_limit` (REST too) answers; any other call
+        tries again after each pause (#454, #468). Before a write is sent again, a look at
+        GitHub says whether it went through: return its output then, else None to send it. A
+        write not safe to repeat with no way to look fails unsent after one wait."""
         check = went_through(self, args) if wait.kind == WRITE else None
         while True:
-            self.outage.wait_out(wait, err, None if wait.kind == WRITE else self.answers)
+            probe = self.answers if wait.cls == (READ, REST) else None
+            self.outage.wait_out(wait, err, probe)
             if check is None:
                 if safe_to_repeat:
                     return None
