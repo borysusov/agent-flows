@@ -8,9 +8,9 @@ import re
 
 from ..core import MONTHS, USAGE_LIMIT
 
-# what a launch gives back: what the run printed (`stdout`, `stderr`), its exit `code`, and its
-# wall time in ms, measured by night-flow
-Ran = collections.namedtuple("Ran", "stdout stderr code wall_ms", defaults=(0,))
+# what a launch gives back: what the run printed (`stdout`, `stderr`), its exit `code`, its
+# wall time in ms, measured by night-flow, and `late`: the launch stopped it at its time limit
+Ran = collections.namedtuple("Ran", "stdout stderr code wall_ms late", defaults=(0, False))
 
 
 def hit_budget(data):

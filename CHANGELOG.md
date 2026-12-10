@@ -2,6 +2,13 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.11.8
+
+- A night agent can no longer push or merge, however it starts git (#469). The guard refused only force pushes, and `--disallowedTools` only commands that start with `git push` or `gh pr merge`, so `git -C . push`, `git -c x=y push`, `env git push` or `bash -c "git push"` got through. The guard now reads every command in a line (behind `env`, a variable, a path, a subshell, `eval` or `<shell> -c`), finds git's subcommand past its global options, and refuses every `git push` and `gh pr merge`: only the script pushes, and only its own branches.
+- A night agent can no longer use `git stash` (#453). Every worktree of a repo shares one stash stack, so a parallel ticket's run could apply or drop another's entry. The guard's message points to a WIP commit, or to `git worktree add --detach` of the base to compare.
+- Each `claude -p` may run for at most 3 hours (#465). One that stalls (a hung API stream, an MCP server that never starts) is stopped with everything it started, and counts as a failed run: it runs once more, and a second failure stops its ticket, saying it ran past its time limit.
+- A run whose `total_cost_usd` is null logs $0.00 instead of stopping the night (L5 of #484).
+
 ## 0.11.7
 
 - A night ends with one PR, its CI already run (#440). Once the last ticket ends and the night review's fix PR merged into the night branch, the script opens the PR from `night/<id>` into the default branch as a draft (or uses the one already open). Its CI wait is a ticket's without the merge: a red check gets a re-run, then a CI fix agent on a `review-fix/` branch from the night branch, whose own PR into the night branch merges after its CI, under the same rules and `maxFixTries`. A required check that never shows on a draft doesn't hold it. A stop (a stopped fix, CI still red, a conflict with the default branch, a PR that wouldn't open) leaves why in the report's new `Night PR` line and in the PR. night-flow never merges it; `/night-flow:morning` marks it ready (`gh pr ready`) instead of opening one.

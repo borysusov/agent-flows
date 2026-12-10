@@ -2529,17 +2529,54 @@ class Guard(unittest.TestCase):
         "git push --force-with-lease origin feature:refs/heads/main",
         "git push -f",
         "echo hi && git reset --hard",
+        # #469: only the script pushes and merges, so a night agent runs neither, however
+        # it starts git
+        "gh pr merge 5 --rebase --auto",
+        "git push origin main",
+        "git push origin HEAD:night/2026-12-04",
+        "git push --force-with-lease origin HEAD:refs/heads/ticket/3-sum",
+        "git -C . push origin HEAD:main",
+        "git -c core.hooksPath=/dev/null push",
+        "git --no-pager push",
+        "env git push origin main",
+        "env -i FOO=1 git push",
+        "GIT_TRACE=1 git push",
+        "/usr/bin/git push",
+        "command git push",
+        "(git push)",
+        "echo $(git push)",
+        "bash -c 'git push origin main'",
+        'sh -c "cd sub && git push"',
+        "bash -lc 'git -C . push'",
+        "eval git push",
+        "env gh pr merge 5 --rebase",
+        "bash -c 'gh pr merge 5'",
+        # #453: one stash stack for every worktree of the repo, so parallel tickets share it
+        "git stash",
+        "git stash push -m wip",
+        "git stash pop",
+        "git -C . stash apply stash@{0}",
+        "bash -c 'git stash drop'",
     )
     allowed = (
-        "gh pr merge 5 --rebase --auto",
+        "gh pr view 5",
+        "gh pr checks 5",
         "git reset --soft HEAD~1",
         "git merge feature",
         "git rebase origin/main",
-        "git push origin main",
-        "git push --force-with-lease origin HEAD:refs/heads/ticket/3-sum",
         "git log --oneline main",
+        "git commit -m 'never git push here'",
         "echo 'git reset --hard'",
+        "echo 'git push'",
+        "git worktree add --detach ../base origin/main",
     )
+
+    def test_a_refused_push_or_stash_says_what_to_do_instead(self):
+        self.assertIn("night-flow pushes", guard.reason("git push origin ticket/3-sum"))
+        self.assertIn("night-flow merges", guard.reason("gh pr merge 5 --rebase"))
+        stash = guard.reason("git stash")
+        self.assertIn("WIP commit", stash)
+        self.assertIn("git worktree add", stash)
 
     def test_blocked(self):
         for cmd in self.blocked:
@@ -2553,7 +2590,7 @@ class Guard(unittest.TestCase):
         # #185: a trunk or master repo's default branch, from origin's HEAD
         for cmd in ("git merge origin/trunk", "git pull origin trunk", "git push -f origin trunk"):
             self.assertIsNotNone(guard.reason(cmd, ["trunk"]), cmd)
-        self.assertIsNone(guard.reason("git push -f origin main", ["trunk"]))
+        self.assertIsNone(guard.reason("git merge origin/main", ["trunk"]))
         for cmd in ("git merge master", "git push --force origin master"):  # unknown: both
             self.assertIsNotNone(guard.reason(cmd), cmd)
         top = Path(tempfile.mkdtemp())
@@ -2591,7 +2628,7 @@ class GuardHook(unittest.TestCase):
         return night
 
     def test_a_night_agent_is_blocked_with_the_reason_on_stderr(self):
-        for cmd in (*self.NIGHT_ONLY, "gh pr merge 5 --admin", "git push --force origin main"):
+        for cmd in (*self.NIGHT_ONLY, "gh pr merge 5 --admin", "git push origin ticket/3"):
             p = self.run_hook(cmd, agent=True)
             self.assertEqual(p.returncode, 2, cmd)
             self.assertIn("night-flow guard", p.stderr)
@@ -2619,7 +2656,7 @@ class GuardHook(unittest.TestCase):
         night = self.night_folder()
         # an unrelated repo, a plain session in the night's own repo, the night's state folder
         for cwd in (repo, None, night, night.parent):
-            for cmd in (*self.NIGHT_ONLY, "git push --force origin main"):
+            for cmd in (*self.NIGHT_ONLY, "git push --force origin main", "git stash"):
                 self.assertEqual(self.run_hook(cmd, cwd=cwd).returncode, 0, (cmd, cwd))
 
 

@@ -42,6 +42,11 @@ FOREGROUND = {
 }
 
 
+# the longest one claude -p may run (#465): a run that stalls (a hung API stream, an MCP server
+# that never starts) is stopped here and counts as a failed run, so its ticket ends
+AGENT_TIME_LIMIT = 3 * 60 * 60  # seconds
+
+
 def mark_of(repo, date):
     """The RUN_MARK prefix of the agent runs of the night of `repo` on `date`."""
     return f"{repo.replace('/', '-')}.{date}."
@@ -96,7 +101,12 @@ class ClaudeLaunch:
             self.agents[p.pid] = Agent(n, kind, process.clock(), p, now)
         # Ctrl+C here (the review runs on the main thread) leaves it in self.agents, so
         # stopped_by_you stops it
-        p.wait()
+        late = False
+        try:
+            p.wait(AGENT_TIME_LIMIT)
+        except subprocess.TimeoutExpired:
+            late = True
+            stop_agent(p)
         wall_ms = round((time.monotonic() - started) * 1000)
         stdout, stderr = (f.read_text(errors="replace") for f in (out, err))
         for f in (out, err):
@@ -111,4 +121,4 @@ class ClaudeLaunch:
             self.say.note(f"{whose(n, kind)} run left {left} process(es) running: stopped them")
         if self.of.stopping():
             raise Stopped
-        return Ran(stdout, stderr, p.returncode, wall_ms)
+        return Ran(stdout, stderr, p.returncode, wall_ms, late)

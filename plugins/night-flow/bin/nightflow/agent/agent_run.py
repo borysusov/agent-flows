@@ -14,9 +14,9 @@ from ..github.preflight import claude_signed_in
 from ..kinds import StopKind
 from ..process import too_late
 from ..stops import NightStop, Reason, Stopped, TicketStop
-from ..text import cut, step_name, who, whose
+from ..text import cut, step_name, usd, who, whose
 from .agent_command import AgentCommand, agent_cmd
-from .agent_launch import ClaudeLaunch, agent_env, run_mark
+from .agent_launch import AGENT_TIME_LIMIT, ClaudeLaunch, agent_env, run_mark
 from .agent_output import forced, hit_budget, hit_usage_limit, run_text, usage_reset, with_wall_time
 from .agent_processes import stop_marked
 from .agent_step import run_step
@@ -63,7 +63,8 @@ class AgentRuns:
         - maxBudgetUsd hit: TicketStop, only this ticket (or the review, or its fix) stops;
         - the usage limit: wait for its reset and run it again, or NightStop if that's too late;
         - out of credit (#241): NightStop at once;
-        - anything else (a crash, the network, an API error): run once more after AGENT_RETRY;
+        - anything else (a crash, the network, an API error, a run past its time limit): run
+          once more after AGENT_RETRY;
           a second failure is a TicketStop, or a NightStop when claude is signed out (#183);
         - a blocked answer claude -p forced while a background command ran (#417): run once
           more; a second one is the answer."""
@@ -113,7 +114,13 @@ class AgentRuns:
 
     def read(self, n, kind, r):
         """What run `r` of ticket `n`'s `kind` printed, as a RunRead. Its cost goes to the log
-        and the board. A maxBudgetUsd hit raises TicketStop."""
+        and the board. A maxBudgetUsd hit raises TicketStop; a run the launch stopped at its
+        time limit failed (#465)."""
+        if r.late:
+            limit = (
+                f"claude -p ran past its time limit ({AGENT_TIME_LIMIT // 60} min) and was stopped"
+            )
+            return RunRead({"result": r.stderr}, limit)
         try:
             data = json.loads(r.stdout)
         except ValueError:
@@ -121,7 +128,7 @@ class AgentRuns:
         if not isinstance(data, dict):
             failed = f"claude -p exit {r.code}: {r.stderr.strip()[-500:]}"
             return RunRead({"result": r.stderr}, None if USAGE_LIMIT.search(r.stderr) else failed)
-        self.say.events.run_cost(n, kind, data.get("total_cost_usd", 0))
+        self.say.events.run_cost(n, kind, usd(data.get("total_cost_usd")))
         self.view.spend(n, data.get("total_cost_usd"))
         out = data.get("structured_output")
         if not (r.code or data.get("is_error")) and isinstance(out, dict):
