@@ -39,11 +39,14 @@ class Cleanup:
     def retry_cut_off(self):
         """The tickets an earlier start of this night left in flight (it died, or Ctrl+C) run
         again from the start: their PR closed, branch and worktree removed, unassigned, their
-        result dropped so the report counts them once. One whose PR merged meanwhile is merged."""
+        result dropped so the report counts them once. One whose PR merged meanwhile is merged.
+        One picked up from kept work, or cut off in its second try, keeps its work instead."""
         kept = self.kept_work.all()
+        second = self.tickets.night.get("secondTry", [])
         for k, r in self.tickets.cut_off():
             n = int(k)
-            if k in kept:  # picked up from kept work: it stays kept, for this night again (#482)
+            # picked up from kept work (#482), or in its second try (#447): its work stays kept
+            if k in kept or (k in second and self.kept_for_resume(k, r)):
                 self.ticket_branch.remove(None, self.folder.worktree(k))
                 self.tickets.forget(n)
                 self.say.warn(f"#{n} was cut off: picking up its kept work again")
@@ -146,6 +149,7 @@ class Cleanup:
                 continue
             if r.get("kind") == StopKind.GITHUB_DOWN and self.keep(k, r):
                 continue
+            self.kept_work.drop(k)  # a picked-up ticket's own stop: undone like any other
             if self.undo(k, r):
                 self.say.log(f"#{k} stopped, but its PR merged: only its branches and worktree go")
                 continue
@@ -154,21 +158,26 @@ class Cleanup:
                 f"#{k}: unassigned, its branch and worktree removed; the next night redoes it"
             )
 
+    def clear_kept(self):
+        """Kept work whose issue is closed now has nothing to go on to: undone like an own
+        stop, and no longer kept."""
+        for k, r in self.kept_work.all().items():
+            found = self.github.json("issue", "view", k, "--json", "state") or {}
+            if found.get("state") != "CLOSED":
+                continue
+            kept = r.get("kept") or {}
+            self.undo(k, {"pr": kept.get("pr"), "branch": kept.get("branch")})
+            self.kept_work.drop(k)
+            self.say.log(f"#{k} is closed: its kept work is undone")
+
     def keep(self, k, r):
         """A ticket stopped as GitHub down keeps its work for the next night (#448): its open
         PR stays open and its branch on GitHub; only its worktree goes. Return whether it had
-        work to keep. GitHub still not answering keeps the branch: nothing is lost."""
-        branch = r.get("branch")
-        if not branch:
+        work to keep."""
+        kept = self.kept_of(r)
+        if kept is None:
             return False
-        try:
-            pr = self.ticket_branch.open_pr_of(branch)
-            if not pr and not self.ticket_branch.pushed(branch):
-                return False
-            url, ci = (pr["url"], ci_state(pr["statusCheckRollup"])) if pr else (None, None)
-        except RuntimeError:
-            url, ci = r.get("pr"), None
-        kept = {"branch": branch, "pr": url, "ci": ci, "base": self.sits_on(branch)}
+        url, branch, ci = kept["pr"], kept["branch"], kept["ci"]
         self.ticket_branch.remove(None, self.folder.worktree(k))
         self.github.try_gh("issue", "edit", k, "--remove-assignee", "@me")
         self.tickets.note(int(k), kept=kept, cleaned=True)
@@ -176,6 +185,30 @@ class Cleanup:
         what = f"PR {url} ({ci})" if url else f"branch {branch}"
         self.say.log(f"#{k} stopped as GitHub down: its {what} kept for the next night")
         return True
+
+    def kept_for_resume(self, k, r):
+        """Ticket `k` (its record `r`), cut off in its second try, keeps its work for the
+        resumed night to pick up. Return whether it had work to keep."""
+        kept = self.kept_of(r)
+        if kept is not None:
+            self.kept_work.keep(k, {**r, "kept": kept})
+        return kept is not None
+
+    def kept_of(self, r):
+        """The work a ticket's record `r` has to keep, {branch, pr, ci, base}: its open PR or
+        its branch on GitHub; None if neither is left. GitHub still not answering keeps the
+        branch: nothing is lost."""
+        branch = r.get("branch")
+        if not branch:
+            return None
+        try:
+            pr = self.ticket_branch.open_pr_of(branch)
+            if not pr and not self.ticket_branch.pushed(branch):
+                return None
+            url, ci = (pr["url"], ci_state(pr["statusCheckRollup"])) if pr else (None, None)
+        except RuntimeError:
+            url, ci = r.get("pr"), None
+        return {"branch": branch, "pr": url, "ci": ci, "base": self.sits_on(branch)}
 
     def sits_on(self, branch):
         """The commit of the night branch that `branch` (as pushed, else as here) sits on: the

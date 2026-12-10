@@ -992,8 +992,13 @@ class GitHubErrors(FakeGh):
         self.assertIn("no new ticket starts", notes[0])
         self.assertIn("githubstatus.com: minor (Partial System Outage)", notes[0])
 
+    def probe_down(self):
+        """`gh api rate_limit` fails too: GitHub is down, not only one call."""
+        (self.dir / "rate_limit").write_text("down")
+
     def test_the_waits_grow_and_after_an_hour_only_the_call_fails(self):
-        self.answers_by({"pr view": {"code": 1, "stderr": GRAPHQL_DOWN}})  # the probe answers
+        self.answers_by({"pr view": {"code": 1, "stderr": GRAPHQL_DOWN}})
+        self.probe_down()
         with self.assertRaises(nf.NetworkError) as e:
             self.github.gh("pr", "view", "7")
         waits = [p for p in self.pauses if p not in (nf.GH_BACKOFF, 2 * nf.GH_BACKOFF)]
@@ -1019,12 +1024,12 @@ class GitHubErrors(FakeGh):
 
     def test_another_calls_answer_does_not_reset_a_failing_calls_wait(self):
         # a ticket's failing write still reaches the limit while another ticket's reads go through
-        self.answers_by({"pr view": {"code": 1, "stderr": GRAPHQL_DOWN}, "api user": {}})
+        self.answers_by({"pr edit": {"code": 1, "stderr": GRAPHQL_DOWN}, "api user": {}})
         with (
             self.pausing_with(lambda: self.github.gh("api", "user")),
-            self.assertRaises(nf.NetworkError),
+            self.assertRaises(nf.GitHubDown),
         ):
-            self.github.gh("pr", "view", "7")
+            self.github.gh("pr", "edit", "7", "--base", "x")
         waits = [p for p in self.pauses if p not in (nf.GH_BACKOFF, 2 * nf.GH_BACKOFF)]
         self.assertEqual(waits[:6], [30, 60, 120, 300, 600, 600])
         self.assertEqual(len([x for x in self.lines if "GitHub isn't answering" in x]), 1)
@@ -1048,13 +1053,15 @@ class GitHubErrors(FakeGh):
 
     def test_after_a_call_waited_an_hour_a_failing_call_fails_at_once_until_one_answers(self):
         self.answers_by({"pr view": {"code": 1, "stderr": GRAPHQL_DOWN}, "api user": {}})
+        self.probe_down()
         with self.assertRaises(nf.NetworkError):
             self.github.gh("pr", "view", "7")
         before = len(self.pauses)
         with self.assertRaises(nf.NetworkError):
             self.github.gh("pr", "view", "8", safe_to_repeat=False)
         self.assertEqual(len(self.pauses), before)  # no second hour
-        self.github.gh("api", "user")  # GitHub answers again
+        self.answers_by({"pr view": {"code": 1, "stderr": GRAPHQL_DOWN}, "api user": {}})
+        self.github.gh("api", "user")  # GitHub answers again, the probe too
         with self.assertRaises(nf.NetworkError):
             self.github.gh("pr", "view", "9", safe_to_repeat=False)
         self.assertEqual(self.pauses[before:], [30])
@@ -1086,6 +1093,31 @@ class GitHubErrors(FakeGh):
         thread.start()
         thread.join()
         self.assertEqual(other, [0])
+
+    def test_a_read_that_fails_while_github_answers_fails_as_its_own_error(self):
+        # #468: a heavy query GitHub can't run is no outage: a few tries, then its own error
+        self.answers_by({"pr view": {"code": 1, "stderr": GRAPHQL_DOWN}})  # the probe answers
+        seen = []
+        with (
+            self.pausing_with(lambda: seen.append(self.github.down())),
+            self.assertRaises(nf.GitHubError) as e,
+        ):
+            self.github.gh("pr", "view", "7")
+        self.assertIn("GitHub answers other calls", str(e.exception))
+        waits = [p for p in self.pauses if p not in (nf.GH_BACKOFF, 2 * nf.GH_BACKOFF)]
+        self.assertEqual(waits, [30, 60, 120])
+        self.assertEqual(seen[-1], False)  # once GitHub answered, new tickets start again
+        self.assertFalse(self.github.down())
+
+    def test_a_write_that_fails_while_other_writes_go_through_fails_as_its_own_error(self):
+        self.answers_by({"pr edit 7": {"code": 1, "stderr": GRAPHQL_DOWN}, "pr edit 8": {}})
+        with (
+            self.pausing_with(lambda: self.github.gh("pr", "edit", "8", "--base", "x")),
+            self.assertRaises(nf.GitHubError),
+        ):
+            self.github.gh("pr", "edit", "7", "--base", "x")
+        waits = [p for p in self.pauses if p not in (nf.GH_BACKOFF, 2 * nf.GH_BACKOFF)]
+        self.assertEqual(waits, [30, 60, 120])
 
     def test_while_github_is_down_the_queue_knows(self):
         seen = []
