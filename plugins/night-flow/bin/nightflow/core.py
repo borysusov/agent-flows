@@ -355,8 +355,9 @@ TRANSIENT = re.compile(
 # GitHub down (#447): the pauses between looks, the last one again until OUTAGE_LIMIT seconds
 OUTAGE_PAUSES = (30, 60, 120, 300, 600)
 OUTAGE_LIMIT = 3600
-# tries of a call that still fails once GitHub answers others: then its own error (#468)
-OUTAGE_CALL_TRIES = 3
+# how long a call waits, at least, before it fails as its own error: only once calls of
+# its class went through meanwhile, else it waits on up to OUTAGE_LIMIT (#468)
+OUTAGE_OWN = 900
 
 # the git commands that talk to GitHub: a network error gets GH_TRIES tries (#237)
 NETWORK_GIT = ("fetch", "push", "ls-remote")

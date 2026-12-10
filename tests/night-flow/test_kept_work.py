@@ -155,6 +155,20 @@ class KeptAcrossNights(unittest.TestCase):
         self.assertIn(mock.call("git", "push", "origin", "--delete", "t/4"), git.mock_calls)
         self.assertEqual(sorted(kept_work(n).all()), ["5"])
 
+    def test_kept_work_of_an_issue_that_cant_be_read_is_dropped_not_the_night(self):
+        github = FakeGitHub(
+            {
+                "issue view 4": {"code": 1, "stderr": "Could not resolve to an issue"},
+                "pr view": {"state": "OPEN"},
+            }
+        )
+        n = fix_night(state=Path(tempfile.mkdtemp()) / "2026-12-06", github=github)
+        kept_work(n).keep(4, {**DOWN, "kept": {"branch": "t/4", "pr": "https://pr/9"}})
+        with mock.patch.object(nf.process, "try_run", mock.Mock()):
+            n.cleanup.clear_kept()
+        self.assertEqual(github.sent("pr close"), [("pr", "close", "https://pr/9")])
+        self.assertEqual(kept_work(n).all(), {})
+
     def test_a_cut_off_pick_up_keeps_its_work_for_the_resumed_night(self):
         running = {"status": "running", "branch": "t/4", "pr": "https://pr/9"}
         github = FakeGitHub({"pr view": {"state": "OPEN"}})
