@@ -1105,30 +1105,43 @@ class NightPrFacts(unittest.TestCase):
 
     def test_each_owner_check_of_the_ticket_notes_is_kept_whatever_its_criterion_says(self):
         """#450: prep gives the owner a check its criterion doesn't call by hand; it is kept,
-        once per ticket and check, beside the criteria marked by hand."""
+        once per ticket and check (by its criterion), beside the criteria marked by hand."""
         ticket = (
             "# #1 Sum\n\n## Acceptance criteria\n\n- [ ] `sum(1, 2)` returns 3\n"
             "- [ ] [slow] `npm run e2e` passes on the full data\n"
-            "- [ ] Checked by hand: `npm run demo` shows the sum\n\n"
+            "- [ ] [by hand] `npm run demo` shows the sum\n\n"
             "## Comment by owner\n\n## night-flow ticket notes\n"
             "Owner check: [slow] `npm run e2e` passes on the full data\n"
             "Owner check: `npm run demo` shows the sum\n"
+            "Owner check: `npm run demo` shows the total too\n"
             "Owner check: the chart reads well on a phone\n"
         )
         n = self.built({"message": "ok"}, files={nf.handoff("ticket"): ticket})
         self.assertEqual(
             n.tickets.data["1"]["byHand"],
             [
-                {
-                    "criterion": "Checked by hand: `npm run demo` shows the sum",
-                    "command": "npm run demo",
-                },
+                {"criterion": "[by hand] `npm run demo` shows the sum", "command": "npm run demo"},
                 {
                     "criterion": "[slow] `npm run e2e` passes on the full data",
                     "command": "npm run e2e",
                 },
+                {"criterion": "`npm run demo` shows the total too", "command": "npm run demo"},
                 {"criterion": "the chart reads well on a phone", "command": ""},
             ],
+        )
+
+    def test_owner_checks_come_only_from_the_latest_notes_comment(self):
+        """#450: the issue's own text, or an older notes comment, gives the owner nothing."""
+        ticket = (
+            "# #1 Sum\n\nOwner check: `npm run a` from the issue text\n\n"
+            "## night-flow ticket notes\nOwner check: `npm run b` from the issue text too\n\n"
+            "## Comment by owner\n\n## night-flow ticket notes\nOwner check: an old one\n\n"
+            "## Comment by owner\n\nOwner check: a plain comment\n\n"
+            "## Comment by owner\n\n## night-flow ticket notes\nOwner check: the latest one\n"
+        )
+        n = self.built({"message": "ok"}, files={nf.handoff("ticket"): ticket})
+        self.assertEqual(
+            n.tickets.data["1"]["byHand"], [{"criterion": "the latest one", "command": ""}]
         )
 
 

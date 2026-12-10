@@ -65,7 +65,10 @@ def all_by_hand(text):
 
 CODE = re.compile(r"`([^`]+)`")  # a command written in backticks
 ALLOWED = re.compile(r"^\s*Allowed check:\s*(.+)$", re.M | re.I)  # a ticket notes' check line
-OWNER = re.compile(r"^\s*Owner check:\s*(.+)$", re.M | re.I)  # one only the owner runs (#450)
+OWNER = re.compile(r"^\s*Owner check:\s*(.+)$", re.I)  # one only the owner runs (#450)
+TICKET_NOTES = "## night-flow ticket notes"  # the first line of prep's notes comment on a ticket
+COMMENT = "## Comment by "  # how ticket_markdown() heads each trusted comment
+TAG = re.compile(r"\[[^\]]*\]")  # a criterion's tag, such as [by hand] or [slow]
 
 
 def command_in(text):
@@ -90,11 +93,35 @@ def by_hand_checks(text):
         for c in criteria(text)
         if BY_HAND.search(c)
     ]
-    for c in (x.strip() for x in OWNER.findall(text)):
-        cmd = command_in(c)
-        if not any(c == f["criterion"] or (cmd and cmd == f["command"]) for f in found):
-            found.append({"criterion": c, "command": cmd})
+    for c in owner_checks(text):
+        if not any(same_check(c, f["criterion"]) for f in found):
+            found.append({"criterion": c, "command": command_in(c)})
     return found
+
+
+def owner_checks(text):
+    """The `Owner check:` lines of a ticket's `text` (#450), from its latest ticket notes: a
+    trusted comment whose first line is TICKET_NOTES. The issue's own text gives none."""
+    notes, inside = [], None
+    for line in text.splitlines():
+        if line.startswith(COMMENT):
+            inside = False  # a comment starts: notes only if its first line says so
+        elif inside is False and line.strip():
+            inside = line.strip() == TICKET_NOTES
+            notes = [] if inside else notes
+        elif inside:
+            m = OWNER.match(line)
+            notes += [m.group(1).strip()] if m else []
+    return notes
+
+
+def same_check(a, b):
+    """Whether criteria `a` and `b` name the same check, their tags and case aside."""
+
+    def bare(c):
+        return " ".join(TAG.sub(" ", c).split()).strip(" .:").lower()
+
+    return bare(a) == bare(b)
 
 
 def parent_number(issue):
@@ -133,26 +160,37 @@ def signed(text):
     return f"{body}\n\n{line}"
 
 
+# what GitHub reads as an issue after a closing keyword: #3, owner/repo#3, an issue's URL, or
+# a link ("[#3](url)")
+ISSUE_REF = r"(?:[\w.-]+/[\w.-]+)?#\d|https?://\S+/issues/\d|\[[^\]\n]*\]\("
 # a GitHub closing keyword before an issue reference ("Fixes #3", "closes: owner/repo#3")
-CLOSING = re.compile(
-    r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+(?=(?:[\w.-]+/[\w.-]+)?#\d)", re.I
-)
+CLOSING = re.compile(rf"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+(?={ISSUE_REF})", re.I)
 
 
-# an @-mention GitHub notifies: a user or an org's team, not an email's "a@b.io"
-MENTION = re.compile(r"(?<![\w`@])@[A-Za-z0-9][A-Za-z0-9-]*(?:/[A-Za-z0-9][\w.-]*)?")
-CODE_SPAN = re.compile(r"(```.*?```|`[^`\n]*`)", re.S)  # Markdown code: GitHub reads none of it
+# an @-mention GitHub notifies: a user or an org's team, not an email's "a@b.io" nor a URL's
+# "/@name"; a trailing "." or "-" is the sentence's
+LOGIN = r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?"
+MENTION = re.compile(rf"(?<![\w`@/])@{LOGIN}(?:/[A-Za-z0-9](?:[\w.-]*[A-Za-z0-9])?)?")
+# Markdown code, a span or a fence, opened and closed by the same run of backticks: GitHub
+# reads none of it
+CODE_SPAN = re.compile(r"(`+).*?(?<!`)\1(?!`)", re.S)
 
 
 def quiet(text):
     """Agent-written `text` as night-flow puts it in a PR body (#484 L7): each @-mention in
     backticks, so it notifies no one, and each closing keyword before an issue reference
     broken by "issue", so it closes nothing ("Fixes issue #9"). Code spans stay as written."""
-    parts = CODE_SPAN.split(text)
-    for i in range(0, len(parts), 2):  # the even parts are outside code
-        said = MENTION.sub(lambda m: f"`{m.group(0)}`", parts[i])
-        parts[i] = CLOSING.sub(lambda m: f"{m.group(0).rstrip()} issue ", said)
-    return "".join(parts)
+    out, at = [], 0
+    for code in CODE_SPAN.finditer(text):
+        out += [quiet_words(text[at : code.start()]), code.group(0)]
+        at = code.end()
+    return "".join([*out, quiet_words(text[at:])])
+
+
+def quiet_words(text):
+    """quiet() of `text` with no code in it."""
+    said = MENTION.sub(lambda m: f"`{m.group(0)}`", text)
+    return CLOSING.sub(lambda m: f"{m.group(0).rstrip()} issue ", said)
 
 
 def ticket_body(n, base, text, images=(), changed=(), partial=False):
@@ -177,8 +215,9 @@ def ticket_body(n, base, text, images=(), changed=(), partial=False):
 
 
 def merged_comment(base, pr, partial=None):
-    """The comment on a merged ticket's issue; a `partial` one's says why it stays open."""
+    """The comment on a merged ticket's issue; a `partial` one's says why it stays open, in
+    the agents' words made quiet()."""
     text = f"Merged into {base} by {pr}."
     if partial:
-        text += f" The issue stays open: the change is partial ({partial})."
+        text += f" The issue stays open: the change is partial ({quiet(partial)})."
     return text

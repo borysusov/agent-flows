@@ -31,11 +31,11 @@ class Brief:
     on: object = None  # what the skill runs on: the ticket's number when None, else a night's date
 
 
-# prep's notes on one ticket: a comment on it starting with TICKET_NOTES, which reaches its
-# agents in ticket.md, with a DOCS_LINE (the repo docs it needs, #421) and an ALLOWED_CHECK line
-# per check that may start a server (#418), and an OWNER_CHECK line per check only the owner
-# runs, which the night PR's checklist lists (#450). The prep skill writes this form.
-TICKET_NOTES = "## night-flow ticket notes"
+# prep's notes on one ticket: a comment on it starting with TICKET_NOTES (github/issues.py),
+# which reaches its agents in ticket.md, with a DOCS_LINE (the repo docs it needs, #421), an
+# ALLOWED_CHECK line per check that may start a server (#418), and an OWNER_CHECK line per
+# check only the owner runs, which the night PR's checklist lists (#450). The prep skill
+# writes this form.
 DOCS_LINE = "Docs:"
 ALLOWED_CHECK = "Allowed check:"
 OWNER_CHECK = "Owner check:"  # github/issues.py's OWNER reads it

@@ -128,6 +128,40 @@ class Sections(unittest.TestCase):
         self.assertIn(f"- Night review finding 1, left: {FINDINGS[0]}", text)
 
 
+class Quiet(unittest.TestCase):
+    """#484 L7: agents' text in a PR body or comment notifies no one and closes no issue."""
+
+    def test_mentions_go_in_backticks_with_their_punctuation_outside(self):
+        self.assertEqual(
+            nf.quiet("Thanks @alice, @acme/web. And @bob-2!"),
+            "Thanks `@alice`, `@acme/web`. And `@bob-2`!",
+        )
+
+    def test_mentions_in_urls_emails_and_code_stay(self):
+        text = (
+            "See https://example.com/@alice/post, mail a@b.io, `@x` and ``a ` @y`` "
+            "and\n```\n@z\n```"
+        )
+        self.assertEqual(nf.quiet(text), text)
+
+    def test_every_closing_reference_closes_nothing(self):
+        self.assertEqual(
+            nf.quiet(
+                "Fixes #9. Closes o/r#8, resolves https://github.com/o/r/issues/7 and "
+                "fixes [#6](https://github.com/o/r/issues/6)."
+            ),
+            "Fixes issue #9. Closes issue o/r#8, resolves issue "
+            "https://github.com/o/r/issues/7 and fixes issue [#6](https://github.com/o/r/issues/6).",
+        )
+
+    def test_a_partial_ticket_s_issue_comment_is_quiet_too(self):
+        self.assertEqual(
+            nf.merged_comment("night/x", "https://pr/1", "fixes #9 for @alice"),
+            "Merged into night/x by https://pr/1. The issue stays open: the change is partial "
+            "(fixes issue #9 for `@alice`).",
+        )
+
+
 class Capped(unittest.TestCase):
     def test_a_long_night_s_body_stays_under_github_s_limit_and_points_to_the_report(self):
         many = {
