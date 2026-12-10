@@ -17,7 +17,7 @@ from unittest import mock
 
 from fake_github import CI
 from fake_launch import fake_agents
-from fake_repo import cloned, commit, git, identity
+from fake_repo import cloned, commit, git, hostile_config, identity, owner_diff_tools
 from fakes import (
     PLUGIN,
     agent_runs_night,
@@ -488,6 +488,36 @@ class StaleDocs(unittest.TestCase):
     def test_a_token_still_used_in_code_is_not_reported(self):
         self.assertIsNone(self.review("def save(user):\n    db.put(user.nickname)\n"))
 
+    def test_the_owners_diff_config_changes_nothing(self):
+        # #474: no a/ b/ prefixes and colored output still read as a diff
+        hostile_config(self.wt, "noprefix", "color")
+        seen = self.review("def save(user):\n    db.put(user.email)\n")
+        self.assertIn("README.md:3", seen)
+
+    def test_a_removed_line_that_looks_like_a_header_names_its_tokens(self):
+        # #484 L3: "-- nickname" is a removed SQL comment, not the "--- a/x" header
+        diff = (
+            "diff --git a/q.sql b/q.sql\n--- a/q.sql\n+++ b/q.sql\n@@ -1 +1 @@\n"
+            "--- nickname of the user\n+-- the user\n"
+        )
+        self.assertEqual(nf.removed_names(diff), {"nickname"})
+
+    def test_lockfiles_and_generated_files_name_nothing(self):
+        # #477: their hashes are no names a doc could hold
+        for path in ("package-lock.json", "web/yarn.lock", "poetry.lock", "go.sum", "app.min.js"):
+            with self.subTest(path):
+                diff = (
+                    f"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n"
+                    "@@ -1 +1 @@\n-integrity_sha512_abcdef\n+x\n"
+                )
+                self.assertEqual(nf.removed_names(diff), set())
+
+    def test_a_huge_removal_does_not_overflow_the_command_line(self):
+        # #477: one -e a token went past ARG_MAX
+        removed = "".join(f"-name_{i:08d} = {i}\n" for i in range(120_000))
+        diff = f"diff --git a/gen.py b/gen.py\n--- a/gen.py\n+++ b/gen.py\n@@ -1 +0,0 @@\n{removed}"
+        self.assertIsNone(nf.stale_docs(self.wt, diff))
+
     def test_the_ticket_review_treats_the_hits_as_findings(self):
         text = (PLUGIN / "skills" / "ticket-review" / "SKILL.md").read_text()
         self.assertIn(f"`{nf.handoff('stale-docs')}`", text)
@@ -522,6 +552,17 @@ class RedFlagsReachTheReview(unittest.TestCase):
         return seen[0]
 
     def test_a_red_flag_the_review_explains_lets_the_ticket_go_on(self):
+        seen = self.review({"redFlags": [{"flag": 1, "why": "f has no stubs; the ticket says so"}]})
+        self.assertIn("1. `app.py`: adds `y = f()  # type: ignore`", seen)
+
+    def test_the_owners_diff_config_changes_nothing(self):
+        # #474: with no a/ b/ prefixes and colored output the path and the line still read
+        hostile_config(self.wt, "noprefix", "color")
+        seen = self.review({"redFlags": [{"flag": 1, "why": "f has no stubs; the ticket says so"}]})
+        self.assertIn("1. `app.py`: adds `y = f()  # type: ignore`", seen)
+
+    def test_the_owners_external_diff_and_textconv_change_nothing(self):
+        owner_diff_tools(self.wt)
         seen = self.review({"redFlags": [{"flag": 1, "why": "f has no stubs; the ticket says so"}]})
         self.assertIn("1. `app.py`: adds `y = f()  # type: ignore`", seen)
 

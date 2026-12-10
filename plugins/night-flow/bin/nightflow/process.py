@@ -21,6 +21,30 @@ NETWORK_GIT_LOCK = threading.Lock()
 CALL_LIMIT = 10 * 60  # a gh or git call is stopped after this: nothing waits forever (#464)
 # no gh or git call can wait on a person: no credential prompt, a tool's CI mode (#464)
 NO_PROMPT = {"CI": "1", "GIT_TERMINAL_PROMPT": "0"}
+# the output the script parses, whatever the owner's git config says (#474, #484 L4): no
+# color codes, the a/ and b/ prefixes, paths as they are, not quoted octal escapes, and no
+# signature lines in a log
+GIT_PINNED = (
+    "-c", "log.showSignature=false",
+    "-c", "color.ui=never",
+    "-c", "color.diff=never",
+    "-c", "color.grep=never",
+    "-c", "diff.noprefix=false",
+    "-c", "diff.mnemonicPrefix=false",
+    "-c", "diff.srcPrefix=a/",
+    "-c", "diff.dstPrefix=b/",
+    "-c", "core.quotePath=false",
+)  # fmt: skip
+# the git commands that print a diff: the owner's external diff or textconv would print
+# something else in its place
+GIT_DIFFS = ("diff", "diff-tree", "log", "show")
+
+
+def pinned(cmd):
+    """The git command `cmd` (git, its subcommand, its arguments) with GIT_PINNED, and a diff
+    git prints itself."""
+    tools = ("--no-ext-diff", "--no-textconv") if cmd[1:2] and cmd[1] in GIT_DIFFS else ()
+    return ("git", *GIT_PINNED, *cmd[1:2], *tools, *cmd[2:])
 
 
 def _exec(cmd, cwd, shell, env=None):
@@ -31,8 +55,8 @@ def _exec(cmd, cwd, shell, env=None):
     if shell or cmd[0] != "git":
         r = _call(cmd, cwd, shell, env)
     else:
-        with NETWORK_GIT_LOCK if online(cmd) else GIT_LOCK:
-            r = _call(cmd, cwd, shell, env)
+        with NETWORK_GIT_LOCK if online(cmd) else GIT_LOCK:  # online() reads the subcommand
+            r = _call(pinned(cmd), cwd, shell, env)
     if r.returncode in (-signal.SIGINT, 128 + signal.SIGINT):
         raise Stopped  # Ctrl+C reached this command too: not a failure of the ticket
     return r

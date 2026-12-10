@@ -44,6 +44,20 @@ class Configs(unittest.TestCase):
             with self.subTest(path):
                 self.assertEqual(len(red_flags(changed(path, "+x"))), 1)
 
+    def test_a_config_that_is_also_a_test_file_is_one_red_flag_the_configs(self):
+        # #452: playwright.config.ts is both; one flag per file, and the config's wins
+        diff = changed("playwright.config.ts", "-  retries: 0,", "+  retries: 3,")
+        self.assertEqual(
+            red_flags(diff),
+            ["`playwright.config.ts`: changes a lint, type-check, test or CI config"],
+        )
+
+    def test_a_file_with_several_reasons_is_one_red_flag(self):
+        diff = changed("ruff.toml", "-select = ['E']", "+# noqa", "+ignore = ['E']")
+        self.assertEqual(
+            red_flags(diff), ["`ruff.toml`: changes a lint, type-check, test or CI config"]
+        )
+
     def test_code_and_docs_are_not(self):
         self.assertEqual(
             red_flags(changed("src/app.ts", "+x = 1") + changed("README.md", "+a")), []
@@ -64,6 +78,10 @@ class DisableComments(unittest.TestCase):
             "describe.skip('suite', () => {})",
             "@pytest.mark.skip",
             "@unittest.skip('later')",
+            "@Disabled",
+            '@Disabled("flaky")',
+            "@Ignore",
+            '[Ignore("later")]',
         ):
             with self.subTest(line):
                 flags = red_flags(changed("src/a.ts", "+" + line))
@@ -90,6 +108,25 @@ class WeakenedTests(unittest.TestCase):
 
     def test_lines_only_added_to_an_existing_test_are_not(self):
         self.assertEqual(red_flags(changed("src/app.test.ts", "+  expect(y).toBe(3)")), [])
+
+    def test_a_line_re_added_unchanged_is_not_removed(self):
+        # #452: appending to a file with no newline at its end removes and re-adds its last line
+        diff = changed(
+            "src/app.test.ts",
+            "-})",
+            "\\ No newline at end of file",
+            "+})",
+            "+it('sums', () => {",
+            "+})",
+        )
+        self.assertEqual(red_flags(diff), [])
+
+    def test_content_lines_that_look_like_headers_are_lines(self):
+        # #484 L3: a removed SQL comment "-- x" reads "--- x" in the diff
+        diff = changed("tests/test_db.py", "--- the row count", "+# the row count")
+        self.assertEqual(
+            red_flags(diff), ["`tests/test_db.py`: removes or changes 1 line of an existing test"]
+        )
 
     def test_a_new_test_file_is_not(self):
         self.assertEqual(

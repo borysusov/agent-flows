@@ -6,7 +6,8 @@ import typing
 
 from .. import process
 from ..core import STATUS_SCHEMA, TEST_WRONG
-from ..git.git_reads import DiffFailed, changed_files, changes_lines_at
+from ..git.existing_lines import changes_lines_at
+from ..git.git_reads import DiffFailed, changed_files
 from ..git.protected_lines import broken
 from ..git.which_tests import WORKFLOWS, edited_tests
 from ..git.worktrees import head

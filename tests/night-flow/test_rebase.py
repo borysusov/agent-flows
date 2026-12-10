@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from fake_repo import NEW_TEST, OLD_TEST, commit, git, identity
+from fake_repo import BINARY, NEW_TEST, OLD_TEST, commit, git, identity
 from fakes import PLUGIN, nf
 
 rebase = nf.rebase
@@ -42,6 +42,15 @@ class RebaseVerify(unittest.TestCase):
             (problem.kind, str(problem)),
             ("rebase", "the rebase agent dropped the branch's commits: mine"),
         )
+
+    def test_a_commit_git_drops_because_the_night_branch_has_its_change_is_no_problem(self):
+        # #484 L12: the night branch already holds "mine"'s change, so git drops it as empty
+        git("switch", "-q", "other", cwd=self.wt)
+        commit(self.wt, {"app.js": "x = 2\n"}, "the same change, by another ticket")
+        git("switch", "-q", "-", cwd=self.wt)
+        subprocess.run(["git", "rebase", "other"], cwd=self.wt, capture_output=True, check=False)
+        self.assertNotIn("mine", git("log", "--format=%s", cwd=self.wt))
+        self.assertIsNone(rebase.verify(self.ticket, self.before, DONE))
 
     def test_its_brief_names_the_rebase_the_script_started_and_its_conflicts(self):
         ticket = nf.Ticket(4, self.wt, "ticket/4-x", None)
@@ -130,6 +139,46 @@ class RebaseTheScriptStarted(unittest.TestCase):
         facts = {"onto": "night", "conflicts": [TEST]}
         problem = nf.run_step(ask, rebase, self.ticket, tests=self.tests, facts=facts).problem
         self.assertEqual(problem.kind, "tests-changed")
+
+
+class HeldChanges(unittest.TestCase):
+    """#484 L12: whether HEAD already holds a commit's change, on a real repo."""
+
+    def setUp(self):
+        identity(self)
+        self.wt = Path(tempfile.mkdtemp())
+        git("init", "-q", cwd=self.wt)
+        commit(self.wt, {"app.py": "x = 1\n\n\n"}, "base")
+
+    def head(self):
+        return git("rev-parse", "HEAD", cwd=self.wt)
+
+    def test_a_change_above_trailing_blank_lines_is_held_by_its_own_commit(self):
+        commit(self.wt, {"app.py": "x = 2\n\n\n"}, "change")
+        self.assertTrue(nf.holds_change(self.wt, self.head()))
+
+    def test_an_added_binary_file_is_held_by_its_own_commit(self):
+        commit(self.wt, {"logo.bin": BINARY}, "logo")
+        self.assertTrue(nf.holds_change(self.wt, self.head()))
+
+    def test_a_change_head_undid_is_not_held(self):
+        commit(self.wt, {"app.py": "x = 2\n\n\n"}, "change")
+        change = self.head()
+        commit(self.wt, {"app.py": "x = 3\n\n\n"}, "later")
+        self.assertFalse(nf.holds_change(self.wt, change))
+
+    def test_a_merge_commit_is_not_held(self):
+        git("switch", "-qc", "side", cwd=self.wt)
+        commit(self.wt, {"b.py": "y = 1\n"}, "side")
+        git("switch", "-q", "-", cwd=self.wt)
+        commit(self.wt, {"c.py": "z = 1\n"}, "main")
+        git("merge", "-q", "--no-edit", "side", cwd=self.wt)
+        self.assertFalse(nf.holds_change(self.wt, self.head()))
+
+    def test_a_commit_with_an_empty_subject_is_read(self):
+        (self.wt / "app.py").write_text("x = 5\n")
+        git("commit", "-qam", "", "--allow-empty-message", cwd=self.wt)
+        self.assertEqual(rebase.commits_of(self.wt, "HEAD~1..HEAD"), [(self.head(), "")])
 
 
 if __name__ == "__main__":

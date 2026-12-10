@@ -100,7 +100,7 @@ class RedFlags(unittest.TestCase):
     """#420: the review gets the script's red flags and must explain each one."""
 
     def test_its_brief_hands_over_the_red_flags_numbered(self):
-        diff = "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n+// @ts-ignore"
+        diff = "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -0,0 +1 @@\n+// @ts-ignore"
         brief = ticket_review.brief(None, diff)
         self.assertIn("1. `a.ts`: adds `// @ts-ignore`\n", brief.handoffs["red-flags"])
 

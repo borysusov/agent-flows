@@ -2,6 +2,7 @@
 
 import re
 
+from .diff_text import files_of, really_removed
 from .which_tests import WORKFLOWS, is_test
 
 # a lint, type-check, test or CI config, by its path
@@ -17,7 +18,7 @@ CHECK_CONFIG = re.compile(
 DISABLE = re.compile(
     r"@ts-ignore|@ts-expect-error|@ts-nocheck|eslint-disable|#\s*noqa|#\s*type:\s*ignore"
     r"|\b(it|test|describe|context)\.(skip|only)\(|\bx(it|describe)\(|mark\.skip|unittest\.skip"
-    r"|pytest\.skip\("
+    r"|pytest\.skip\(|@Disabled\b|@Ignore\b|\[Ignore\b"
 )
 
 
@@ -25,44 +26,27 @@ def is_check_config(path):
     return bool(CHECK_CONFIG.search(path)) or path.startswith(WORKFLOWS)
 
 
-def files_of(diff):
-    """The `diff` (git diff's text) per file: [(path, new, deleted, added lines, removed
-    lines)], each line without its +/-."""
-    files = []
-    for line in diff.splitlines():
-        if line.startswith("diff --git "):
-            files.append([line.rsplit(" b/", 1)[-1], False, False, [], []])
-        elif not files or line.startswith(("+++ ", "--- ")):
-            continue
-        elif line.startswith("new file mode"):
-            files[-1][1] = True
-        elif line.startswith("deleted file mode"):
-            files[-1][2] = True
-        elif line.startswith("+"):
-            files[-1][3].append(line[1:])
-        elif line.startswith("-"):
-            files[-1][4].append(line[1:])
-    return files
-
-
 def red_flags(diff, at_start=None):
-    """The red flags in a ticket's `diff`, one line each: a changed check config, a new
-    disable comment (not one the diff only moves), a deleted test file, or removed or changed
-    lines of one. A new file is no test it weakens. `at_start(path)`: the file's lines at the
-    night's start ([] if it had none), so a test an earlier ticket added or extended tonight is
-    named as that, not as an existing test (#437); None counts every test as existing."""
+    """The red flags in a ticket's `diff`, one line each and at most one a file (#452): a
+    changed check config (it wins: a test tool's config is a test file too), else a deleted
+    test file or removed or changed lines of one, else its new disable comments (not one the
+    diff only moves). A new file is no test it weakens, and a line the diff adds back unchanged
+    is not removed. `at_start(path)`: the file's lines at the night's start ([] if it had none),
+    so a test an earlier ticket added or extended tonight is named as that, not as an existing
+    test (#437); None counts every test as existing."""
     flags = []
     for path, new, deleted, added, removed in files_of(diff):
+        gone = really_removed(added, removed)
         if is_check_config(path):
             flags.append(f"`{path}`: changes a lint, type-check, test or CI config")
-        moved = {line.strip() for line in removed}
-        flags += [
-            f"`{path}`: adds `{line.strip()}`"
-            for line in added
-            if DISABLE.search(line) and line.strip() not in moved
-        ]
-        if is_test(path) and not new and (deleted or removed):
-            flags.append(test_flag(path, deleted, removed, at_start))
+        elif is_test(path) and not new and (deleted or gone):
+            flags.append(test_flag(path, deleted, gone, at_start))
+        else:
+            disables = [line.strip() for line in added if DISABLE.search(line)]
+            moved = [line.strip() for line in removed]
+            disables = really_removed(moved, disables)
+            if disables:
+                flags.append(f"`{path}`: adds " + ", ".join(f"`{d}`" for d in disables))
     return flags
 
 

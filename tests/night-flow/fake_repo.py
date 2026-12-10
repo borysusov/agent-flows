@@ -93,6 +93,18 @@ FAILING_HOOK = "#!/bin/sh\necho 'hook: this needs a terminal' >&2\nexit 1\n"
 FAILING_GPG = "#!/bin/sh\necho 'gpg: signing failed: No pinentry' >&2\nexit 2\n"
 
 
+def owner_diff_tools(repo):
+    """The owner's diff tools in `repo`: an external diff and a textconv for *.py, each
+    printing OWNER where git would print the diff (#474)."""
+    tool = Path(repo).parent / f"{Path(repo).name}-owner-diff"
+    tool.write_text("#!/bin/sh\necho OWNER\n")
+    tool.chmod(0o755)
+    git("config", "diff.external", str(tool), cwd=repo)
+    git("config", "diff.owner.textconv", str(tool), cwd=repo)
+    (Path(repo) / ".git" / "info").mkdir(exist_ok=True)
+    (Path(repo) / ".git" / "info" / "attributes").write_text("*.py diff=owner\n")
+
+
 def hostile_config(repo, *knobs):
     """The owner's own git config in the clone `repo`, as a night meets it: each of `knobs`
     (all when none), set where the owner sets it, in the repo's config:
