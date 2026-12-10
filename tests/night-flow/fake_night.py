@@ -14,7 +14,15 @@ from fake_team import FakeTeam
 from fake_world import FakeWorld, behind_gh
 from fakes import nf, parts
 
-BASE = {"README.md": "# app\n", "src/app.js": "export const app = 1\n"}
+CI = (
+    "name: CI\non: pull_request\njobs:\n  test:\n    runs-on: ubuntu-latest\n"
+    "    steps:\n      - run: npm test\n"
+)
+BASE = {
+    "README.md": "# app\n",
+    "src/app.js": "export const app = 1\n",
+    ".github/workflows/ci.yml": CI,
+}
 
 
 def ticket_body(n):
@@ -23,16 +31,22 @@ def ticket_body(n):
 
 class ThreadClock:
     """The clock the night's waits run on: each thread's sleeps move only its own time, at
-    once, so one ticket's long CI wait never runs out another's."""
+    once, so one ticket's long CI wait never runs out another's. shared() is GitHub's time,
+    which every sleep moves: a Retry-After window ends for everyone at once."""
 
     def __init__(self):
-        self.local = threading.local()
+        self.local, self.lock, self.total = threading.local(), threading.Lock(), 0.0
 
     def now(self):
         return getattr(self.local, "at", 0.0)
 
+    def shared(self):
+        return self.total
+
     def sleep(self, seconds):
         self.local.at = self.now() + seconds
+        with self.lock:
+            self.total += seconds
         time.sleep(0.001)  # let the other threads run
 
 
@@ -62,7 +76,7 @@ def whole_night(test, tickets=(1, 2, 3), cap=2, setup=None, team=None, files=Non
         setup(world, top)
     behind_gh(test, world)
     clock = ThreadClock()
-    world.clock = clock.now
+    world.clock = clock.shared
     patched(test, nf.process, "clock", clock.now)
     patched(test, nf.process, "pause", clock.sleep)
     patched(test, nf.night_queue, "POLL", 0.01)

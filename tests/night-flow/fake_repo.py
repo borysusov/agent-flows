@@ -2,6 +2,7 @@
 files the protected-lines and test-path tests share."""
 
 import os
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -71,6 +72,7 @@ def cloned(test, files, push=("night/2026-12-06",), default="main", name="top", 
     origin, clone): both sit in root, a new temp folder."""
     identity(test)
     root = Path(tempfile.mkdtemp())
+    test.addCleanup(shutil.rmtree, root, ignore_errors=True)
     origin, top = root / "origin", root / name
     git("init", "-q", "--bare", "-b", default, str(origin), cwd=root)
     git("clone", "-q", str(origin), str(top), cwd=root)
@@ -98,7 +100,8 @@ def hostile_config(repo, *knobs):
     - gpgsign: commit.gpgsign with a gpg that can't sign (no pinentry);
     - noprefix: diff.noprefix; color: color.ui=always; quotepath: core.quotePath."""
     knobs = knobs or ("hooks", "gpgsign", "noprefix", "color", "quotepath")
-    tools = Path(tempfile.mkdtemp())
+    tools = Path(repo).parent / "owner-git"  # beside the clone: it goes with the test's folder
+    tools.mkdir(exist_ok=True)
     for name, text in (
         ("pre-commit", FAILING_HOOK),
         ("commit-msg", FAILING_HOOK),

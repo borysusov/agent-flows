@@ -6,8 +6,9 @@ from unittest import mock
 
 import fake_faults as ff
 from fake_github import FakeGitHub
-from fake_launch import FakeClock
+from fake_launch import Asked, FakeClock
 from fake_repo import cloned, commit, git
+from fake_team import FakeTeam
 from fake_world import FakeWorld, behind_gh
 from fakes import nf
 
@@ -44,6 +45,17 @@ class World(unittest.TestCase):
             "pr", "view", url, "--json", "state,mergeStateStatus,headRefOid,statusCheckRollup"
         )
 
+    def done(self, url):
+        """`pr view` once every check on the head finished: GitHub shows a run queued, then in
+        progress, for a read each."""
+        for _ in range(5):
+            v = self.view(url)
+            if v["statusCheckRollup"] and all(
+                c["status"] == "COMPLETED" for c in v["statusCheckRollup"]
+            ):
+                return v
+        raise AssertionError(v)
+
     def merge(self, url, sha=None):
         sha = sha or self.view(url)["headRefOid"]
         args = ("pr", "merge", url, "--rebase", "--match-head-commit", sha)
@@ -61,13 +73,30 @@ class State(World):
         committer = git("log", "-1", "--format=%ce %s", "origin/night/x", cwd=self.top)
         self.assertEqual(committer, "noreply@github.com change")  # a rebase merge, by GitHub
 
-    def test_a_push_makes_checks_show_after_the_lag(self):
+    def test_a_push_makes_checks_show_after_the_lag_queued_then_in_progress(self):
         self.world.lag = {"checks": 2}
         url = self.open_pr()
-        rollups = [self.view(url)["statusCheckRollup"] for _ in range(3)]
-        self.assertEqual([len(r) for r in rollups], [0, 0, 1])
-        self.assertEqual(rollups[2][0]["conclusion"], "SUCCESS")
+        rollups = [self.view(url)["statusCheckRollup"] for _ in range(5)]
+        self.assertEqual([len(r) for r in rollups], [0, 0, 1, 1, 1])
+        seen = [(r[0]["status"], r[0]["conclusion"]) for r in rollups[2:]]
+        self.assertEqual(seen, [("QUEUED", None), ("IN_PROGRESS", None), ("COMPLETED", "SUCCESS")])
         self.assertIn("/actions/runs/", rollups[2][0]["detailsUrl"])
+
+    def test_the_run_list_shows_a_run_going_until_its_check_finished(self):
+        url = self.open_pr()
+        head = self.view(url)["headRefOid"]
+
+        def going():
+            path = f"repos/o/app/actions/runs?head_sha={head}&per_page=100&page=1"
+            return [r["status"] for r in self.github.json("api", path)["workflow_runs"]]
+
+        self.assertEqual(going(), ["in_progress"])  # its first read showed it queued
+        self.done(url)
+        self.assertEqual(going(), ["completed"])
+
+    def test_an_api_path_github_has_no_answer_for_is_a_404(self):
+        with self.assertRaisesRegex(RuntimeError, "HTTP 404: Not Found"):
+            self.github.json("api", "repos/o/app/no-such-thing")
 
     def test_a_new_pr_and_a_merge_show_only_after_their_lag(self):
         self.world.lag = {"pr": 1, "merge": 2}
@@ -101,16 +130,21 @@ class State(World):
     def test_a_red_check_turns_green_on_its_re_run(self):
         self.world.red = {"test": 1}
         url = self.open_pr()
-        check = self.view(url)["statusCheckRollup"][0]
+        check = self.done(url)["statusCheckRollup"][0]
         self.assertEqual(check["conclusion"], "FAILURE")
         self.github.gh("run", "rerun", nf.run_ids([{"link": check["detailsUrl"]}])[0], "--failed")
-        self.assertEqual(self.view(url)["statusCheckRollup"][0]["conclusion"], "SUCCESS")
+        self.assertEqual(self.view(url)["statusCheckRollup"][0]["status"], "QUEUED")
+        self.assertEqual(self.done(url)["statusCheckRollup"][0]["conclusion"], "SUCCESS")
 
     def test_a_required_check_that_never_reports_blocks_and_refuses_the_merge(self):
         self.world.required = ["test", "deploy"]
         url = self.open_pr()
-        self.assertEqual(self.view(url)["mergeStateStatus"], "BLOCKED")
-        with self.assertRaisesRegex(RuntimeError, 'Required status check "deploy" is expected'):
+        self.assertEqual(self.done(url)["mergeStateStatus"], "BLOCKED")
+        with self.assertRaisesRegex(
+            RuntimeError,
+            r"X Pull request o/app#100 is not mergeable: the base branch policy prohibits the "
+            r"merge\.",
+        ):
             self.merge(url)
 
 
@@ -118,9 +152,13 @@ class MergeRefusals(World):
     def test_a_pr_behind_its_base_under_strict_rules_is_behind_and_refused(self):
         self.world.strict = True
         first, second = self.open_pr("ticket/1-a"), self.open_pr("ticket/2-b", {"c.txt": "c\n"})
+        self.done(first), self.done(second)
         self.merge(first)
         self.assertEqual(self.view(second)["mergeStateStatus"], "BEHIND")
-        with self.assertRaisesRegex(RuntimeError, "Head branch is out of date"):
+        with self.assertRaisesRegex(
+            RuntimeError,
+            "is not mergeable: the head branch is not up to date with the base branch",
+        ):
             self.merge(second)
 
     def test_a_conflict_is_dirty_and_refused(self):
@@ -128,7 +166,9 @@ class MergeRefusals(World):
         second = self.open_pr("ticket/2-b", {"a.txt": "two\n"})
         self.merge(first)
         self.assertEqual(self.view(second)["mergeStateStatus"], "DIRTY")
-        with self.assertRaisesRegex(RuntimeError, "not mergeable"):
+        with self.assertRaisesRegex(
+            RuntimeError, "is not mergeable: the merge commit cannot be cleanly created"
+        ):
             self.merge(second)
 
     def test_a_head_that_moved_is_refused(self):
@@ -136,7 +176,14 @@ class MergeRefusals(World):
         with self.assertRaisesRegex(RuntimeError, "Head branch was modified"):
             self.merge(url, sha="0" * 40)
 
-    def test_a_ruleset_refuses_a_merge_whatever_the_checks_say(self):
+    def test_a_ruleset_on_a_branch_blocks_its_pr_whatever_the_checks_say(self):
+        self.world.blocked = ("ticket/1-",)
+        url = self.open_pr()
+        self.assertEqual(self.done(url)["mergeStateStatus"], "BLOCKED")
+        with self.assertRaisesRegex(RuntimeError, "the base branch policy prohibits the merge"):
+            self.merge(url)
+
+    def test_a_refusal_in_the_race_after_a_clean_look_is_the_mutation_s_graphql_error(self):
         url = self.open_pr()
         self.world.fail("pr merge", ff.RULESET)
         with self.assertRaisesRegex(RuntimeError, "Repository rule violations found"):
@@ -221,6 +268,14 @@ class InFakeGitHub(World):
         self.world.fail("pr merge", ff.SOMETHING_WENT_WRONG)
         with self.assertRaises(nf.NetworkError):  # as the real GitHub raises it
             github.gh("pr", "merge", "100", "--rebase")
+
+
+class Team(World):
+    def test_an_agent_whose_git_fails_answers_blocked_as_an_agent_would(self):
+        asked = Asked(1, self.top, "p", "rebase", {}, "m")  # no rebase in progress
+        answer = FakeTeam()(asked)
+        self.assertEqual(answer["status"], "blocked")
+        self.assertIn("git failed", answer["message"])
 
 
 if __name__ == "__main__":
