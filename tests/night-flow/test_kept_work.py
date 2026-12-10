@@ -8,8 +8,12 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import fake_faults as ff
 from fake_github import FakeGitHub
+from fake_launch import FakeClock
+from fake_night import patched, world_of
 from fake_repo import cloned, commit, git
+from fake_world import behind_gh
 from fakes import fix_night, issue, nf, night_state
 
 DOWN = {"status": "stopped", "kind": "github-down", "reason": "network error", "branch": "t/4"}
@@ -296,3 +300,50 @@ ISSUE = {
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class KeptAtOpen(unittest.TestCase):
+    """The next night's open looks at each kept ticket's issue on the FakeWorld: only one
+    closed or gone undoes its kept work; one GitHub can't read now keeps it (#482)."""
+
+    def setUp(self):
+        _, top, self.world = world_of(self, [1, 2, 3])
+        behind_gh(self, self.world)
+        clock = FakeClock()
+        patched(self, nf.process, "clock", clock.now)
+        patched(self, nf.process, "pause", clock.sleep)
+        self.git = mock.Mock(return_value=subprocess.CompletedProcess([], 0, "", ""))
+        try_run = nf.process.try_run
+
+        def no_git(*cmd, **kw):  # undo's git commands touch no real repo
+            return self.git(*cmd) if cmd[0] == "git" else try_run(*cmd, **kw)
+
+        patched(self, nf.process, "try_run", no_git)
+        self.lines = []
+        github = nf.GitHub(log=self.lines.append)
+        self.night = fix_night(state=Path(tempfile.mkdtemp()) / "2026-12-07", github=github)
+        self.night.say.log = lambda msg, *a, **k: self.lines.append(msg)
+        self.prs = {}
+        for n in (1, 2, 3):
+            git("push", "-q", "origin", f"main:t/{n}", cwd=top)
+            args = ("pr", "create", "--base", "main", "--head", f"t/{n}", "--title", "t")
+            self.prs[n] = self.world.run(args).stdout.strip()
+            kept = {"branch": f"t/{n}", "pr": self.prs[n], "ci": "green", "base": None}
+            kept_work(self.night).keep(n, {**DOWN, "kept": kept})
+
+    def states(self):
+        return [self.world.pr_state(p) for p in self.world.prs.values()]
+
+    def test_github_down_at_the_open_keeps_every_kept_pr(self):
+        self.world.fail("issue view", ff.SOMETHING_WENT_WRONG, times=None)
+        self.night.cleanup.clear_kept()
+        self.assertEqual(self.states(), ["OPEN"] * 3)
+        self.assertEqual(sorted(kept_work(self.night).all()), ["1", "2", "3"])
+        self.assertFalse(self.world.sent("pr close"))
+
+    def test_a_closed_or_gone_issue_undoes_its_kept_work_alone(self):
+        self.world.issues[1]["state"] = "CLOSED"
+        self.world.delete(2)
+        self.night.cleanup.clear_kept()
+        self.assertEqual(self.states(), ["CLOSED", "CLOSED", "OPEN"])
+        self.assertEqual(sorted(kept_work(self.night).all()), ["3"])
