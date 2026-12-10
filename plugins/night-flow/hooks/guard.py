@@ -10,7 +10,6 @@ a plain push to the default branch: prep's repo changes go on a branch with a PR
 import json
 import os
 import re
-import shlex
 import subprocess
 import sys
 
@@ -45,8 +44,6 @@ def _git_sub(tokens):
 
 
 GIT_VALUE_OPTIONS = ("-C", "-c", "--git-dir", "--work-tree", "--namespace")  # take the next word
-SHELLS = ("sh", "bash", "zsh", "dash", "ksh")  # `<shell> -c <script>` runs the script's commands
-WRAPPING = "$(`{})'\""  # what a word may carry from a subshell, $(...) or quotes a split cut
 
 PUSH = (
     "night-flow pushes your commits itself after your run, and only to its own branches; "
@@ -61,34 +58,23 @@ STASH = (
 )
 
 
-def _segment_reason(tokens, defaults):
-    """Why a night must not run one command line's segment (`tokens`), or None. Every word
-    that starts a command counts, also behind env, a variable, a subshell or a path."""
-    words = [t.strip(WRAPPING) for t in tokens]
-    for i, word in enumerate(words):
-        r = _command_reason(os.path.basename(word), words[i:], tokens[i:], defaults)
+def reason(command, defaults=None):
+    """Why a night must not run `command`, or None. `defaults`: the repo's default branch, in
+    a list; with None, main and master."""
+    for words in commands(command):
+        r = _command_reason(words, defaults or UNKNOWN_DEFAULT)
         if r:
             return r
     return None
 
 
-def _command_reason(name, words, tokens, defaults):
-    """Why a night must not run the command `name` with its `words` (`tokens`, as written)."""
+def _command_reason(words, defaults):
+    """Why a night must not run one simple command, its `words`."""
+    name = os.path.basename(words[0])
     if name == "gh" and words[1:3] == ["pr", "merge"]:
         return MERGE
-    if name == "git":
-        return _git_reason(words, defaults)
-    if name == "eval":
-        return reason(" ".join(tokens[1:]), defaults)
-    if name in SHELLS:
-        for i, t in enumerate(tokens[1:-1], 1):
-            if re.fullmatch(r"-[a-z]*c[a-z]*", t):
-                return reason(tokens[i + 1], defaults)
-    return None
-
-
-def _git_reason(words, defaults):
-    """Why a night must not run the git command `words`."""
+    if name != "git":
+        return None
     sub, args = _git_sub(words)
     if sub == "push":
         return PUSH
@@ -110,22 +96,198 @@ def _merge_reason(args, defaults):
     return None
 
 
-def _segments(command):
-    for seg in re.split(r"&&|\|\||[;|\n]", command):
-        try:
-            yield shlex.split(seg)
-        except ValueError:
-            yield seg.split()
+# -- reading a Bash command line into the simple commands it runs (#469) -------------------
+# A word counts only where the shell starts a command: first in its line, after ; && || | & (
+# or a newline, behind the wrappers below, and in $(...), `...`, eval, <shell> -c and a heredoc
+# fed to a shell. Words in quotes, a heredoc's body or another command's arguments are data.
+
+SHELLS = ("sh", "bash", "zsh", "dash", "ksh")
+WRAPPERS = ("env", "command", "exec", "nohup", "time", "sudo", "nice", "timeout", "xargs")
+WRAPPER_VALUE_OPTIONS = ("-u", "-g", "-C", "-S", "-n", "-I", "-P", "-L", "-d", "-E", "-s", "-k")
+OPERATORS = ";&|()<>\n"
+JOINED = ";&|<>"  # operator characters that join into one: && || >> << >&
+DEPTH = 8  # how deep $(...), -c and eval may nest before the rest is not read
+HEREDOC = re.compile(r"<<-?\s*(['\"]?)([\w.-]+)\1")
+FED_TO_SHELL = re.compile(r"(^|[\s;&|(])(" + "|".join(SHELLS) + r")(\s+-\w+)*\s*$")
 
 
-def reason(command, defaults=None):
-    """Why a night must not run `command`, or None. `defaults`: the repo's default branch, in
-    a list; with None, main and master."""
-    for tokens in _segments(command):
-        r = _segment_reason(tokens, defaults or UNKNOWN_DEFAULT)
-        if r:
-            return r
+def commands(command, depth=0):
+    """Each simple command `command` runs, as its words without quotes, wrappers or
+    VAR=value: e.g. `env A=1 git -C . push` gives ["git", "-C", ".", "push"]."""
+    if depth > DEPTH:
+        return
+    text, fed = _heredocs(command)
+    for script in fed:
+        yield from commands(script, depth + 1)
+    words, skip = [], False
+    for kind, value in [*_lex(text), ("op", "\n")]:
+        if kind == "sub":
+            yield from commands(value, depth + 1)
+        elif kind == "op" and ("<" in value or ">" in value):
+            skip = True  # a redirect: its target is no word of the command
+        elif kind == "op":
+            yield from _simple(words, depth)
+            words, skip = [], False
+        elif skip:
+            skip = False
+        else:
+            words.append(value)
+
+
+def _simple(words, depth):
+    """The simple command `words`, without its wrappers, then what its shell -c or eval runs."""
+    words = _unwrapped(words)
+    if not words:
+        return
+    yield words
+    name = os.path.basename(words[0])
+    if name == "eval":
+        yield from commands(" ".join(words[1:]), depth + 1)
+    elif name in SHELLS:
+        for i, w in enumerate(words[1:-1], 1):
+            if re.fullmatch(r"-[a-z]*c[a-z]*", w):
+                yield from commands(words[i + 1], depth + 1)
+                return
+
+
+def _unwrapped(words):
+    """`words` from the command they run: past VAR=value, `{`, `!` and the WRAPPERS with their
+    options (and timeout's duration)."""
+    i = 0
+    while i < len(words):
+        name = os.path.basename(words[i])
+        if re.match(r"[A-Za-z_]\w*=", words[i]) or words[i] in ("{", "}", "!"):
+            i += 1
+            continue
+        if name not in WRAPPERS:
+            break
+        i += 1
+        while i < len(words) and (words[i].startswith("-") or re.match(r"\w+=", words[i])):
+            i += 2 if words[i] in WRAPPER_VALUE_OPTIONS else 1
+        if name == "timeout":
+            i += 1
+    return words[i:]
+
+
+def _heredocs(command):
+    """`command` without its heredocs' bodies, and the bodies fed to a shell (bash <<EOF)."""
+    lines, kept, fed = command.split("\n"), [], []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        kept.append(line)
+        i += 1
+        for m in HEREDOC.finditer(line):
+            if line[m.start() - 1 : m.start()] == "<":
+                continue  # <<< is a here-string
+            end = i
+            while end < len(lines) and lines[end].strip() != m.group(2):
+                end += 1
+            if end == len(lines):
+                break  # no closing line: nothing is cut
+            if FED_TO_SHELL.search(line[: m.start()]):
+                fed.append("\n".join(lines[i:end]))
+            i = end + 1
+    return "\n".join(kept), fed
+
+
+def _lex(text):
+    """`text` as ("word", text), ("op", operator) and ("sub", script) items: a word without
+    its quotes, an operator, and the script of a $(...) or `...` in it."""
+    items, word, i = [], None, 0
+    while i < len(text):
+        c = text[i]
+        if c in " \t\r" or c in OPERATORS:
+            if word is not None:
+                items.append(("word", "".join(word)))
+                word = None
+            if c in OPERATORS:
+                j = i + 1
+                while c in JOINED and j < len(text) and text[j] in JOINED:
+                    j += 1
+                items.append(("op", text[i:j]))
+                i = j
+            else:
+                i += 1
+            continue
+        word = [] if word is None else word
+        i = _lex_char(text, i, word, items)
+    if word is not None:
+        items.append(("word", "".join(word)))
+    return items
+
+
+def _lex_char(text, i, word, items):
+    """Read the word part at `text[i]` into `word` (a $(...) or `...` also into `items`);
+    return where the next part starts."""
+    c = text[i]
+    if c == "\\":
+        word.append(text[i + 1 : i + 2])
+        return i + 2
+    if c == "'":
+        end = text.find("'", i + 1)
+        end = len(text) if end < 0 else end
+        word.append(text[i + 1 : end])
+        return end + 1
+    if c == '"':
+        return _lex_double(text, i + 1, word, items)
+    sub = _substitution(text, i, items)
+    if sub:
+        word.append(text[i:sub])
+        return sub
+    word.append(c)
+    return i + 1
+
+
+def _lex_double(text, i, word, items):
+    """Read a "..." from `text[i]` (past its opening quote) into `word`, its $(...) and `...`
+    also into `items`; return where the next part starts."""
+    while i < len(text) and text[i] != '"':
+        if text[i] == "\\":
+            word.append(text[i + 1 : i + 2])
+            i += 2
+            continue
+        sub = _substitution(text, i, items)
+        if sub:
+            word.append(text[i:sub])
+            i = sub
+        else:
+            word.append(text[i])
+            i += 1
+    return i + 1
+
+
+def _substitution(text, i, items):
+    """At a $(...) or `...` in `text[i]`, add its script to `items` and return where it
+    ends; else None."""
+    if text.startswith("$(", i):
+        end = _closing(text, i + 2)
+        items.append(("sub", text[i + 2 : end]))
+        return end + 1
+    if text[i] == "`":
+        end = text.find("`", i + 1)
+        end = len(text) if end < 0 else end
+        items.append(("sub", text[i + 1 : end]))
+        return end + 1
     return None
+
+
+def _closing(text, i):
+    """Where the ) that closes a $( before `text[i]` is, past quoted text; the end if none."""
+    depth = 0
+    while i < len(text):
+        c = text[i]
+        if c in "'\"":
+            end = text.find(c, i + 1)
+            i = len(text) if end < 0 else end
+        elif c == "(":
+            depth += 1
+        elif c == ")":
+            if depth == 0:
+                return i
+            depth -= 1
+        i += 1
+    return len(text)
 
 
 PUSH_VALUE_FLAGS = ("-o", "--push-option", "--repo", "--receive-pack", "--exec")
@@ -135,10 +297,10 @@ PREP_MARK = "<command-name>/night-flow:prep</command-name>"
 def pushes_to(command, branch, current):
     """True if `command` has a git push that updates `branch`. `current` is the checked-out
     branch, which a push with no refspec (or HEAD) goes to."""
-    for tokens in _segments(command):
-        if not tokens or tokens[0] != "git":
+    for words in commands(command):
+        if os.path.basename(words[0]) != "git":
             continue
-        sub, args = _git_sub(tokens)
+        sub, args = _git_sub(words)
         if sub == "push" and _push_updates(args, branch, current):
             return True
     return False

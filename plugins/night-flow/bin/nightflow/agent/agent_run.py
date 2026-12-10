@@ -10,6 +10,7 @@ import shutil
 from .. import process
 from ..core import NO_CREDIT, POLL, STATUS_SCHEMA, USAGE_LIMIT, USAGE_MARGIN, USAGE_WAITS
 from ..folder.follow_ups import give_follow_ups, keep_follow_ups
+from ..git.half_done import in_progress, undo_half_done
 from ..github.preflight import claude_signed_in
 from ..kinds import StopKind
 from ..process import too_late
@@ -73,7 +74,11 @@ class AgentRuns:
         label = whose(n, kind)
         waits, failed, rerun = 0, False, False
         while waits < USAGE_WAITS:
-            read = self.read(n, kind, self.run(cmd, wt, trying))
+            before = in_progress(wt)
+            ran = self.run(cmd, wt, trying)
+            if ran.late:
+                self.stopped_late(label, wt, before, ran)
+            read = self.read(n, kind, ran)
             trying = None  # the board names the try on its first run only
             if read.answer is not None and not rerun and forced(read.data, read.answer):
                 rerun = True
@@ -142,6 +147,17 @@ class AgentRuns:
             )
         failed = f"claude -p failed: {run_text(data).strip()[-500:]}"
         return RunRead(data, None if hit_usage_limit(data) else failed)
+
+    def stopped_late(self, label, wt, before, ran):
+        """The launch stopped run `ran` at its time limit (#465): put back what it left half
+        done in the worktree `wt` (in progress `before` it stays), so its retry starts clean,
+        and log it with its time."""
+        done = undo_half_done(wt, before)
+        self.say.log(
+            f"{label} run stopped at its time limit after {ran.wall_ms // 60000} min"
+            + (f"; {', '.join(done)}" if done else ""),
+            kind=StopKind.AGENT_ERROR,
+        )
 
     def failed(self, n, kind, error, before):
         """claude -p failed with `error`: pause before the one more run, or, failed `before`

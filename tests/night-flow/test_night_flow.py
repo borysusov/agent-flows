@@ -2554,6 +2554,17 @@ class Guard(unittest.TestCase):
         # #453: one stash stack for every worktree of the repo, so parallel tickets share it
         "git stash",
         "git stash push -m wip",
+        "xargs -n1 git push < branches",
+        "timeout 60 git push",
+        "sudo -u me git push",
+        "nohup git push &",
+        "exec git push",
+        "echo `git push`",
+        'echo "$(git push)"',
+        "git status; git push",
+        "git status\ngit push",
+        "{ git push; }",
+        "bash <<'EOF'\ngit push\nEOF",
         "git stash pop",
         "git -C . stash apply stash@{0}",
         "bash -c 'git stash drop'",
@@ -2569,6 +2580,18 @@ class Guard(unittest.TestCase):
         "echo 'git reset --hard'",
         "echo 'git push'",
         "git worktree add --detach ../base origin/main",
+        # a word is a command only where the shell starts one: never in quotes, a heredoc's
+        # body, or another command's arguments
+        "git commit -m 'docs: explain git stash; use a WIP commit'",
+        'git commit -m "fix: note about git merge main\nmore"',
+        "git commit -m \"$(cat <<'EOF'\nfix: guard\n\n"
+        "the agent may not git push now; it's fine\nEOF\n)\"",
+        "cat <<'EOF' > notes.md\nRun git push after\nEOF\n",
+        "cat > notes.md <<EOF\ngit stash\nEOF",
+        "echo git push",
+        'grep -rn "git stash" .',
+        "git log --format='%H %s' | grep 'git push'",
+        "git status 2>&1 | tail -3",
     )
 
     def test_a_refused_push_or_stash_says_what_to_do_instead(self):
@@ -2689,6 +2712,9 @@ class PrepPush(unittest.TestCase):
             "git push origin --all",
             "git add . && git commit -m x && git push origin feature:main",
             "git push -o ci.skip origin main",
+            "git -C . push origin main",
+            "env git push origin main",
+            "bash -c 'git push origin main'",
         ):
             self.assertTrue(guard.pushes_to(cmd, "main", "main"), cmd)
 
