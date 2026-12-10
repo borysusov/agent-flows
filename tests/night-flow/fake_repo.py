@@ -18,10 +18,18 @@ def git(*args, cwd):
     ).stdout.strip()
 
 
-def commit(repo, files, msg):
+def write(repo, files):
+    """Write `files` ({path: text, or bytes for a file that isn't text}) under `repo`."""
     for name, text in files.items():
         (repo / name).parent.mkdir(parents=True, exist_ok=True)
-        (repo / name).write_text(text)
+        if isinstance(text, bytes):
+            (repo / name).write_bytes(text)
+        else:
+            (repo / name).write_text(text)
+
+
+def commit(repo, files, msg):
+    write(repo, files)
     git("add", "-A", cwd=repo)
     git("commit", "-qm", msg, cwd=repo)
 
@@ -72,3 +80,41 @@ def cloned(test, files, push=("night/2026-12-06",), default="main", name="top", 
         test.addCleanup(os.chdir, os.getcwd())
         os.chdir(top)
     return root, origin, top
+
+
+# files no night expects, though repos have them: Latin-1 text and a binary (#466)
+LATIN_1 = "caf\u00e9;cr\u00e8me\n".encode("latin-1")
+BINARY = bytes(range(256))
+
+# a hook that fails, as an owner's hook does when it needs a terminal or a tool the night lacks
+FAILING_HOOK = "#!/bin/sh\necho 'hook: this needs a terminal' >&2\nexit 1\n"
+FAILING_GPG = "#!/bin/sh\necho 'gpg: signing failed: No pinentry' >&2\nexit 2\n"
+
+
+def hostile_config(repo, *knobs):
+    """The owner's own git config in the clone `repo`, as a night meets it: each of `knobs`
+    (all when none), set where the owner sets it, in the repo's config:
+    - hooks: core.hooksPath to hooks that fail (pre-commit, commit-msg, pre-push, pre-rebase);
+    - gpgsign: commit.gpgsign with a gpg that can't sign (no pinentry);
+    - noprefix: diff.noprefix; color: color.ui=always; quotepath: core.quotePath."""
+    knobs = knobs or ("hooks", "gpgsign", "noprefix", "color", "quotepath")
+    tools = Path(tempfile.mkdtemp())
+    for name, text in (
+        ("pre-commit", FAILING_HOOK),
+        ("commit-msg", FAILING_HOOK),
+        ("pre-push", FAILING_HOOK),
+        ("pre-rebase", FAILING_HOOK),
+        ("gpg", FAILING_GPG),
+    ):
+        (tools / name).write_text(text)
+        (tools / name).chmod(0o755)
+    settings = {
+        "hooks": [("core.hooksPath", str(tools))],
+        "gpgsign": [("commit.gpgsign", "true"), ("gpg.program", str(tools / "gpg"))],
+        "noprefix": [("diff.noprefix", "true")],
+        "color": [("color.ui", "always")],
+        "quotepath": [("core.quotePath", "true")],
+    }
+    for knob in knobs:
+        for key, value in settings[knob]:
+            git("config", key, value, cwd=repo)
