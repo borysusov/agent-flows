@@ -24,7 +24,7 @@ class KeepAtTheEnd(unittest.TestCase):
     def night(self, results, pr=None, pushed=False):
         github = mock.Mock()
         github.json = lambda *a, **k: {"state": "OPEN"}
-        n = fix_night(state=Path(tempfile.mkdtemp()), results=results, github=github)
+        n = fix_night(state=Path(tempfile.mkdtemp()) / "2026-12-06", results=results, github=github)
         n.ticket_branch.open_pr_of = lambda branch: pr
         n.ticket_branch.pushed = lambda branch: pushed
         n.state = n.folder.path
@@ -125,10 +125,42 @@ class KeptAcrossNights(unittest.TestCase):
         n.opener.snap = {"tickets": [4, 5]}
         self.assertEqual(n.opener.kept_work(), {"4": kept})
 
+    def test_a_pick_up_stopped_for_its_own_reason_is_undone_and_no_longer_kept(self):
+        own = {**DOWN, "kind": "review", "pr": "https://pr/9"}
+        github = FakeGitHub({"pr view": {"state": "OPEN"}})
+        n = fix_night(
+            state=Path(tempfile.mkdtemp()) / "2026-12-06", results={"4": own}, github=github
+        )
+        kept_work(n).keep(4, {**DOWN, "kept": {"branch": "t/4", "pr": "https://pr/9"}})
+        with mock.patch.object(nf.process, "try_run", mock.Mock()):
+            n.cleanup.clean_stopped()
+        self.assertEqual(github.sent("pr close"), [("pr", "close", "https://pr/9")])
+        self.assertEqual(kept_work(n).all(), {})
+
+    def test_kept_work_of_a_closed_issue_is_undone_as_the_night_opens(self):
+        github = FakeGitHub(
+            {
+                "issue view 4": {"state": "CLOSED"},
+                "issue view 5": {"state": "OPEN"},
+                "pr view": {"state": "OPEN"},
+            }
+        )
+        n = fix_night(state=Path(tempfile.mkdtemp()) / "2026-12-06", github=github)
+        kept_work(n).keep(4, {**DOWN, "kept": {"branch": "t/4", "pr": "https://pr/9"}})
+        kept_work(n).keep(5, {**DOWN, "kept": {"branch": "t/5", "pr": None}})
+        git = mock.Mock()
+        with mock.patch.object(nf.process, "try_run", git):
+            n.cleanup.clear_kept()
+        self.assertEqual(github.sent("pr close"), [("pr", "close", "https://pr/9")])
+        self.assertIn(mock.call("git", "push", "origin", "--delete", "t/4"), git.mock_calls)
+        self.assertEqual(sorted(kept_work(n).all()), ["5"])
+
     def test_a_cut_off_pick_up_keeps_its_work_for_the_resumed_night(self):
         running = {"status": "running", "branch": "t/4", "pr": "https://pr/9"}
         github = FakeGitHub({"pr view": {"state": "OPEN"}})
-        n = fix_night(state=Path(tempfile.mkdtemp()), results={"4": running}, github=github)
+        n = fix_night(
+            state=Path(tempfile.mkdtemp()) / "2026-12-06", results={"4": running}, github=github
+        )
         kept_work(n).keep(4, {**DOWN, "kept": {"branch": "t/4", "pr": "https://pr/9"}})
         git = mock.Mock()
         with mock.patch.object(nf.process, "try_run", git):

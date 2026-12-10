@@ -62,6 +62,7 @@ class Flow:
         self.opener.protection()
         self.agent_runs.clear_tmp()
         self.cleanup.retry_cut_off()
+        self.cleanup.clear_kept()  # #482
         self.tickets.note_night(keptWork=self.opener.kept_work())  # #448
         self.opener.known_failures()
         self.say.log(

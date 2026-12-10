@@ -1,13 +1,14 @@
 """Whole fake nights on a FakeWorld: three tickets, cap 2, a real git origin, with GitHub
 failing the ways real nights met, and the owner's own git config."""
 
+import json
 import threading
 import unittest
 
 import fake_faults as ff
 from fake_launch import FakeClock
 from fake_night import ThreadClock, patched, statuses, whole_night, world_of
-from fake_repo import BINARY, LATIN_1, hostile_config
+from fake_repo import BINARY, LATIN_1, commit, git, hostile_config
 from fake_team import FakeTeam
 from fake_world import behind_gh
 from fakes import nf
@@ -188,6 +189,40 @@ def reject_pushes_to(prefix):
         hook.chmod(0o755)
 
     return setup
+
+
+class Resumed(Night):
+    def test_ctrl_c_during_a_second_try_keeps_its_green_pr_for_the_resumed_night(self):
+        # a start that Ctrl+C stopped while #3's second try waited on its green PR
+        branch = "ticket/3-ticket-3"
+
+        def setup(world, top):
+            git("switch", "-qc", branch, cwd=top)
+            commit(top, {"src/t3.js": "export const t3 = () => 3\n"}, "t3")
+            git("push", "-q", "origin", branch, cwd=top)
+            git("switch", "-q", "main", cwd=top)
+            url = world.run(("pr", "create", "--base", "main", "--head", branch, "--title", "t3"))
+            url = url.stdout.strip()
+            state = top.parent / "state" / "2026-12-06"
+            state.mkdir(parents=True)
+            record = {"status": "running", "title": "Ticket 3", "branch": branch, "pr": url}
+            results = {"_night": {"secondTry": ["3"]}, "3": record}
+            (state / "results.json").write_text(json.dumps(results))
+            issues = {str(n): i for n, i in world.issues.items()}
+            nf.NightFolder(state).write_snapshot(
+                {
+                    "started": "2026-12-06T00:00:00Z",
+                    "tickets": [1, 2, 3],
+                    "bodies": {k: nf.body_hash(i["body"]) for k, i in issues.items()},
+                    "titles": {k: i["title"] for k, i in issues.items()},
+                    "lanes": {k: "" for k in issues},
+                }
+            )
+
+        night = whole_night(self, setup=setup)
+        self.assert_all_merged(night)
+        prs = [p for p in night.world.prs.values() if p["head"] == branch]
+        self.assertEqual([night.world.pr_state(p) for p in prs], ["MERGED"])  # never redone
 
 
 class OwnersGitConfig(Night):
