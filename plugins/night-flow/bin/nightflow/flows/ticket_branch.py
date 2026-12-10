@@ -13,7 +13,7 @@ LOG_END = 20000  # the characters of a failed log the CI fix gets, from its end
 
 
 class TicketBranch:
-    """A ticket's branch (or the night fix's), as the glossary's ticket branch: each method
+    """A ticket's branch, as the glossary's ticket branch: each method
     does one thing to it outside an agent run (a rebase, a push, its PR, its failed checks'
     logs, its branches and worktree once the CI wait merged it) and reports; the flow decides
     what comes next."""

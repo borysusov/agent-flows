@@ -40,7 +40,7 @@ Say your repo has three open issues: "Add CSV export", "Fix the date format on i
 1. **Evening.** In Claude, run `/night-flow:prep`. It reads the issues, asks about anything unclear ("which date format?") and labels the three for tonight.
 2. **Before bed.** In a terminal, run `night-flow start`. Leave the laptop open and plugged in.
 3. **Overnight.** Each ticket gets its own branch. Claude writes the tests first, then the code. The script checks that the tests weren't changed, opens a PR into the night branch `night/2026-12-08`, waits for CI and merges.
-4. **Morning.** Run `/night-flow:morning`. You get a report of what happened and the merged work on one branch. You review it and merge it into `main` yourself. If the spinner ticket had an open question, it stopped with the question on its issue, and the other two still got merged.
+4. **Morning.** Run `/night-flow:morning`. You get a report of what happened and one draft PR of the night's work into `main`, its CI already green and its description listing the decisions, risks and your checks by hand. You review it, the morning marks it ready, and you merge it yourself. If the spinner ticket had an open question, it stopped with the question on its issue, and the other two still got merged.
 
 ## What you need
 
@@ -73,7 +73,7 @@ In the morning, in Claude:
 
     /night-flow:morning
 
-It shows the night's report and offers to open the PR from the night branch into your default branch. If the night is still running, it says to wait. If it was cut off (a crash, a dead battery), it offers `night-flow start --resume`, which continues it.
+It shows the night's report and points you at the PR the night opened from the night branch into your default branch, a draft with CI already run; once you've checked it, it marks it ready. If the night is still running, it says to wait. If it was cut off (a crash, a dead battery), it offers `night-flow start --resume`, which continues it.
 
 ## What it won't do
 

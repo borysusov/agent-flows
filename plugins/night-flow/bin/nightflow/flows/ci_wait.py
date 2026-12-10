@@ -41,7 +41,7 @@ class Gates:
 
     required: list  # checks a ruleset, protection or requiredChecks name, on top of Actions (#382)
     no_ci_wait: int  # seconds a head commit may show no check at all
-    methods: object  # the night's MergeMethods
+    methods: object  # the night's MergeMethods; None: the night PR, which is never merged (#440)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -58,6 +58,11 @@ class Tell:
 @dataclasses.dataclass(frozen=True)
 class Merged:
     """The PR merged."""
+
+
+@dataclasses.dataclass(frozen=True)
+class Green:
+    """The PR's gating checks passed, and it is not merged: the night PR (#440)."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -142,7 +147,8 @@ class CiWait:
         merge it once they pass. `own`: the head commits night-flow pushed (None: any head);
         another head is a person's, and the PR never merges. `settle`: a poll first (after a
         rebase for a conflict, or one that moved the branch, GitHub may still say dirty).
-        Return Merged, Conflict, Red or Stop. Raises Stopped on Ctrl+C."""
+        Return Merged (Green when `gates` has no merge methods: #440), Conflict, Red or Stop.
+        Raises Stopped on Ctrl+C."""
         now = self.clock.now()
         watch = Watch(pr.url, own, deadline=now + CI_TIMEOUT, seen=now, since=now)
         if settle:
@@ -168,7 +174,11 @@ class CiWait:
         (the watch after it, a result or None). A NetworkError on any call throws."""
         asked = self.clock.now()
         v = self.github.json(
-            "pr", "view", pr.url, "--json", "state,mergeStateStatus,headRefOid,statusCheckRollup"
+            "pr",
+            "view",
+            pr.url,
+            "--json",
+            "state,mergeStateStatus,mergeable,headRefOid,statusCheckRollup",
         )
         now = self.clock.now()
         after, action = decide(watch, v, now, now - asked, gates)
@@ -190,6 +200,8 @@ class CiWait:
         if isinstance(action, Rerun):
             return after, None if self.rerun(pr.url, action.failed) else Red(action.failed)
         if isinstance(action, MergeNow):
+            if gates.methods is None:  # the night PR: the owner merges it
+                return after, Green()
             return self.merge(after, pr, gates.methods, action.sha)
         if isinstance(action, NoCi):
             return after, self.no_ci(pr, gates.no_ci_wait)
@@ -363,7 +375,8 @@ def wait_ended(s, v, now):
         return Merged()
     if v["state"] == "CLOSED":
         return Stop(Reason(StopKind.CLOSED, f"{url} was closed without merging"))
-    if v["mergeStateStatus"] == "DIRTY":
+    # a draft's merge state is DRAFT, never DIRTY: its `mergeable` tells (#440)
+    if v["mergeStateStatus"] == "DIRTY" or v.get("mergeable") == "CONFLICTING":
         return Conflict()
     if now >= s.deadline:
         return timed_out(url, s.held)

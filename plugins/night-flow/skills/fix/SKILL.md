@@ -1,10 +1,10 @@
 ---
 name: fix
-description: Fix the findings of a night-flow night review on a branch from the night branch. Run by night-flow's loop after the review, or by `night-flow review [date]`.
+description: Fix the findings of a night-flow night review on the night branch. Run by night-flow's loop after the review, or by `night-flow review [date]`.
 disable-model-invocation: true
 ---
 
-Fix what the review of night `$ARGUMENTS` found. The current directory is a branch from `night/$ARGUMENTS`, with the config's `setup` already run. You run unattended: nobody answers questions, and a script (not you) pushes, opens the PR into the night branch and merges it on green CI.
+Fix what the review of night `$ARGUMENTS` found. The current directory is `night/$ARGUMENTS`, checked out at its head, with the config's `setup` already run. You run unattended: nobody answers questions, and a script (not you) pushes your commits onto the night branch, then opens the night's PR into the default branch and waits for its CI; the owner merges it.
 
 1. Read `.night-flow/findings.md` (the review's findings, numbered), `.night-flow/spec.md` (the spec, if there is one), `.night-flow/notes.md` (tonight's shared decisions, if there are any) and `.night-flow/tickets.md` (tonight's merged tickets). Read the project's AGENTS.md / CLAUDE.md and follow them.
 2. Check each finding against the code. Fix it only if it is right and you can fix it safely. Leave it when it is wrong, needs the owner's decision or a design change, or the fix is a guess.
@@ -23,4 +23,4 @@ Finish with status `done` and:
 - `checks`: each check you ran on your last commit, as `{"command": "<command>", "result": "<pass counts, e.g. 212 passed>"}`. A run on the owner's real data gives numbers only, never its content;
 - `danger`: what could go wrong once this merges, in one or two lines.
 
-The script writes the PR body from these. If you fixed none, commit nothing and put them all in `left`. Return `blocked` only if you can't work at all (the tests don't run, the checkout is broken), and say why. If an acceptance test contradicts the ticket it came with, return `test-wrong`: change nothing, and name the test and the criterion.
+The script writes the night PR's risks from these. If you fixed none, commit nothing and put them all in `left`. Return `blocked` only if you can't work at all (the tests don't run, the checkout is broken), and say why. If an acceptance test contradicts the ticket it came with, return `test-wrong`: change nothing, and name the test and the criterion.

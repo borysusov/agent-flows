@@ -12,7 +12,7 @@ from ..folder.night_folder import IMAGES, MORNING, MORNING_RISK, RAW, NightFolde
 from ..folder.night_log import labels_of
 from ..folder.timeline import timeline
 from ..text import elapsed, step_name
-from .report import fix_state, ticket_notes
+from .report import fix_done, fix_head, fix_state, ticket_notes
 from .report_gaps import gap_lines, gaps
 
 CSS = """
@@ -263,19 +263,16 @@ def timeline_rows(t, steps):
     return out
 
 
-def review_section(t):
+def review_section(t, date):
     """The night review and its fix: the PR, and each finding fixed, not verified or left."""
     out = []
     if t.review is not None:
         out += ["<h2>Night review</h2>", md_html(t.review)]
     if t.fix:
-        fix, merged = t.fix, t.fix["status"] == "merged"
-        pr = link(fix["pr"], "the review-fix PR") if fix.get("pr") else "no PR"
+        fix, merged = t.fix, fix_done(t.fix)
         out += [
             "<h2>Review fix</h2>",
-            f"<p>{esc(fix['status'])}: {pr}"
-            + (f" — {inline(fix['reason'])}" if fix.get("reason") else "")
-            + "</p>",
+            f"<p>{inline(fix_head(fix, f'night/{date}'))}</p>",
             "<table><tr><th>#</th><th>finding</th><th>state</th></tr>",
         ]
         done = [i for i in range(1, len(fix["findings"]) + 1) if str(i) not in fix["left"]]
@@ -324,7 +321,7 @@ def render_html(folder_path):
     for s in t.night.get("stops", []):
         page.append(f'<p class="reason">Night stopped: {inline(s)}</p>')
     page += timeline_rows(t, steps)
-    page += review_section(t)
+    page += review_section(t, folder_path.name)
     follow = merged_follow_ups(t.follow)
     if follow:
         page += ["<h2>Follow-ups</h2>", "<ul>"]

@@ -79,7 +79,7 @@ Prep proposes these, and adds them once you agree. When a night ends (not after 
 - `night-flow config set <key> <value>`: set one for this repo, in `~/.night-flow/<owner>-<repo>/config.json`.
 - `night-flow cost`: what this repo's last 3 finished nights cost, one line each; with none, no estimate.
 - `night-flow report [date]`: print a night's report and write its page, `report.html` ([the report](#the-report)).
-- `night-flow review [date]`: run the night's review and its fix again.
+- `night-flow review [date]`: run the night's review and its fix again, then the night PR's CI wait.
 - `night-flow setup`: install the short command in `~/.local/bin`. Prep runs it for you.
 
 State, logs and reports go to `~/.night-flow/<owner>-<repo>/<date>/`, never into the repo. Ctrl+C stops every agent; `night-flow start --resume` continues it.
@@ -88,6 +88,7 @@ State, logs and reports go to `~/.night-flow/<owner>-<repo>/<date>/`, never into
 
 All script, from the night's files and log; Claude writes none of it. `night-flow report` prints `report.md` and writes `report.html` beside it.
 
+- After the night branch's line, a `Night PR` line gives the night PR and its CI: green, or why it stopped.
 - For a night with no end report yet, the first line says whether it is still running, so the report is partial, or was cut off, and whether `night-flow start --resume` continues it.
 - The page is one self-contained file (no JavaScript, nothing loaded from outside, light and dark). It has the counts, a card per ticket with each step's time and cost (from `night.log`), a timeline, the night review and its fix, follow-ups, gaps and links to the raw files. `/night-flow:morning` adds its own notes to it.
 - `## Follow-ups` lists what agents found outside their tickets, each title once with the tickets that found it. `/night-flow:morning` offers to file each as an issue.
@@ -95,7 +96,16 @@ All script, from the night's files and log; Claude writes none of it. `night-flo
 
 ## The night branch
 
-A ticket's issue closes when its PR merges into `night/<id>`, and its branch is deleted on GitHub, so a partial or reopened ticket can run again. Its code reaches the default branch only when you merge the night branch. Until then the report's first line and the end box say `night/<id> isn't on <default> yet`, with its PR once one is open; `/night-flow:morning` offers to open it, and helps with a rebase when the default branch moved and the PR conflicts. Nothing merges it for you.
+A ticket's issue closes when its PR merges into `night/<id>`, and its branch is deleted on GitHub, so a partial or reopened ticket can run again. Its code reaches the default branch only when you merge the night branch. Until then the report's first line and the end box say `night/<id> isn't on <default> yet`, with its PR. Nothing merges it for you.
+
+## The night PR
+
+When the last ticket ends and one merged, the night reviews the whole night branch. The night fix commits its fixes straight onto the night branch (a fast-forward push; no PR of its own), and night-flow counts those commits as its own, not a person's. Then the script opens one PR from `night/<id>` into the default branch as a draft (a resumed night, or `night-flow review`, uses the one already open), so its CI runs once, on all of the night's work.
+
+- **Its CI wait** is a ticket's, without the merge: it re-runs a failed Actions check once, then runs up to `maxFixTries` CI fix agents on the night branch, under the same rules (a fix may not change a test that was there at the night start, nor a workflow). A check already red on the default branch before the night gets no fix.
+- **A stop leaves the PR open**, a draft: a stopped night fix, CI still red after its fix tries, a conflict with the default branch (the default branch moved; `/night-flow:morning` helps with the rebase) or no CI on the PR. The report's `Night PR` line and the PR's description say why.
+- **Its description** is written by the script from the night's files when the night ends: a summary (merged, stopped and why, not started, cost and time, the PR's CI), each merged ticket's before → after with its PR, the decisions the code agents made that their tickets didn't settle (their answer's `decisions`), the risks (red flags the ticket reviews accepted with their reasons, the night review's findings and whether fixed, the by-hand checks), your checklist (each by-hand criterion with its command: one in backticks in the criterion, else its ticket notes' one `Allowed check:` command) and the follow-ups.
+- **`/night-flow:morning` marks it ready** (`gh pr ready`) once you've done the checklist, and helps with a rebase when the PR conflicts. You merge it.
 
 ## When a ticket stops
 

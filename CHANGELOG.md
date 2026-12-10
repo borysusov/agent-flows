@@ -2,6 +2,11 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.11.7
+
+- A night ends with one PR, its CI already run (#440). Once the last ticket ends, the night review's fix commits straight onto the night branch instead of opening a PR of its own, and the script then opens the PR from `night/<id>` into the default branch as a draft (or uses the one already open). Its CI wait is a ticket's without the merge: a red check gets a re-run, then the CI fix agent on the night branch, under the same rules and `maxFixTries`. A stop (a stopped fix, CI still red, a conflict with the default branch) leaves the PR open, and the report's new `Night PR` line and the PR say why. night-flow never merges it; `/night-flow:morning` marks it ready (`gh pr ready`) instead of opening one. The fix's commits count as the night's own, not a person's.
+- The night PR's description is written by the script when the night ends (#440): a summary (merged, stopped and why, not started, cost, time, the PR's CI), each merged ticket's before → after with its PR, the decisions made without the owner, the risks (red flags the ticket reviews accepted and why, the night review's findings and whether fixed, the by-hand checks), the owner's checklist (each by-hand criterion with its command) and the follow-ups. The code agent's answer has a new optional `decisions` list: the choices its ticket didn't settle. A by-hand criterion's command is the one in backticks in it (prep now asks for one), else its ticket notes' one `Allowed check:` command. The review-fix PR and its body are gone.
+
 ## 0.11.6
 
 - A worktree an earlier night left no longer stops a new night at its start (#436). Before it opens a ticket's worktree, the night removes an earlier night's worktree that has the ticket's branch checked out; one with uncommitted changes stays, and only that ticket stops, naming its folder. A worktree that won't open for any other reason stops its ticket, not the night, under the new `worktree` kind. A night that stops leaves the tickets it never started labelled as prep left them, so a rerun picks them up.

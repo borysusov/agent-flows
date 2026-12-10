@@ -650,6 +650,20 @@ class NotMergeable(Wait):
         self.assertEqual(self.told.notes, [(f"{PR} merge refused: {NOT_MERGEABLE}", True, None)])
 
 
+class NightPrWait(Wait):
+    """#440: the night PR's CI wait (no merge methods) ends green and never merges."""
+
+    def test_green_ends_the_wait_without_a_merge(self):
+        result = self.wait([GREEN, GREEN, GREEN], methods=None)
+        self.assertEqual(result, ci_wait.Green())
+        self.assertEqual(self.merges(), [])
+
+    def test_a_draft_that_conflicts_is_a_conflict(self):
+        # a draft's merge state is DRAFT, never DIRTY: GitHub's mergeable says it
+        conflicting = {**view("aaa", merge_state="DRAFT"), "mergeable": "CONFLICTING"}
+        self.assertEqual(self.wait([conflicting], methods=None), ci_wait.Conflict())
+
+
 class NetworkDrops(Wait):
     """#290: a network drop in the CI wait looks again, until the CI timeout."""
 

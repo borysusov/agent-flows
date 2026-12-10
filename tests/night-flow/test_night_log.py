@@ -27,8 +27,8 @@ class LogLines(unittest.TestCase):
             log.stopped(4, nf.Reason(nf.StopKind.CI, "CI still red"))
             log.night_stopped(nf.Reason(nf.StopKind.USAGE, "usage limit"))
             log.reviewing("night/2026-12-06", 2)
-            log.fixing(3, "review-fix/x")
-            log.fix_merged()
+            log.fixing(3, "night/2026-12-06")
+            log.fix_committed()
             log.note("anything at all", kind="github")
 
         self.assertEqual(
@@ -42,8 +42,8 @@ class LogLines(unittest.TestCase):
                 "[ci] TICKET STOPPED: #4 CI still red",
                 "[usage] NIGHT STOPPED: usage limit",
                 "reviewing night/2026-12-06 (2 merged tickets)",
-                "fixing 3 review findings on review-fix/x",
-                "review fix merged",
+                "fixing 3 review findings on night/2026-12-06",
+                "review fix committed",
                 "[github] anything at all",
             ],
         )

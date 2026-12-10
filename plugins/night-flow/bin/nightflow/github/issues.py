@@ -63,6 +63,32 @@ def all_by_hand(text):
     return bool(items) and all(BY_HAND.search(c) for c in items)
 
 
+CODE = re.compile(r"`([^`]+)`")  # a command written in backticks
+ALLOWED = re.compile(r"^\s*Allowed check:\s*(.+)$", re.M | re.I)  # a ticket notes' check line
+
+
+def command_in(text):
+    """The first command in backticks in `text`, else ""."""
+    m = CODE.search(text)
+    return m.group(1) if m else ""
+
+
+def by_hand_checks(text):
+    """Each acceptance criterion of a ticket's `text` the owner checks by hand, as
+    {criterion, command}: the command in backticks in the criterion, else the one `Allowed
+    check:` line of its ticket notes when they have exactly one, else "" (#440)."""
+    allowed = [
+        command_in(x) or re.split(r" on |;", x, maxsplit=1)[0].strip()
+        for x in ALLOWED.findall(text)
+    ]
+    other = allowed[0] if len(allowed) == 1 else ""
+    return [
+        {"criterion": c, "command": command_in(c) or other}
+        for c in criteria(text)
+        if BY_HAND.search(c)
+    ]
+
+
 def parent_number(issue):
     """The spec this ticket belongs to: GitHub's parent issue, or a `## Parent` line with #N."""
     if issue.get("parent"):

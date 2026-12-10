@@ -28,7 +28,9 @@ def ticket_of(msg):
         m = re.fullmatch(pattern, msg, re.S)
         if m:
             return m.groups()
-    m = re.fullmatch(r"night (waiting for .*)|review fix (merged)|(reviewing|fixing) .*", msg, re.S)
+    m = re.fullmatch(
+        r"night (waiting for .*)|review fix (merged|committed)|(reviewing|fixing) .*", msg, re.S
+    )
     return ("night", m.group(1) or m.group(2) or m.group(0)) if m else None
 
 

@@ -13,6 +13,8 @@ from ..brief import Brief
 # of running them again (#424)
 SCHEMA = with_fields(checks=objects(command=STR, exit=INT, tail=STR))
 SCHEMA["properties"]["partial"] = {"type": "string"}
+# and maybe the choices it made that the ticket didn't settle, for the night PR (#440)
+SCHEMA["properties"]["decisions"] = {"type": "array", "items": {"type": "string"}}
 
 STEP = Step(run="build", name="implementer", stops_as=StopKind.QUESTION, schema=SCHEMA)
 
@@ -43,6 +45,14 @@ def check_record(answer):
     if not isinstance(checks, list):
         return []
     return [c for c in checks if isinstance(c, dict) and str(c.get("command", "")).strip()]
+
+
+def decisions(answer):
+    """The choices the build's `answer` says it made that the ticket didn't settle (#440)."""
+    said = answer.get("decisions")
+    if not isinstance(said, list):
+        return []
+    return [str(x).strip() for x in said if str(x).strip()]
 
 
 def verify(ticket, before, answer):

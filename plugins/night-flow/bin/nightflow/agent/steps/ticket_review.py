@@ -75,6 +75,18 @@ def unexplained(flags, answer):
     return [flag for i, flag in enumerate(flags, 1) if i not in said]
 
 
+def accepted(flags, answer):
+    """The red `flags` the review's `answer` gives a reason for, each as {flag, why}: the
+    ones it accepted, for the night PR's risks (#440)."""
+    out = []
+    for x in answer.get("redFlags") or []:
+        i = x.get("flag") if isinstance(x, dict) else None
+        why = str(x.get("why", "")).strip() if isinstance(x, dict) else ""
+        if isinstance(i, int) and 1 <= i <= len(flags) and why:
+            out.append({"flag": flags[i - 1], "why": why})
+    return out
+
+
 def verify(ticket, before, answer):
     """The facts behind the review's answer, in the ticket's worktree, where HEAD was at
     `before`: a problem (a Reason), or None. A review only reads the code, so a commit is a

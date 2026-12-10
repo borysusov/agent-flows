@@ -5,6 +5,7 @@ import collections
 import os
 
 from .merge_flow import MergeFlow
+from .night_pr import NightPr
 from .review_flow import ReviewFlow
 from .ticket_flow import TicketFlow
 
@@ -34,7 +35,8 @@ class Flow:
         self.of = of  # the night's settings: a NightOf
         self.merging = MergeFlow(parts, of)
         self.ticket_flow = TicketFlow(parts, of, self.merging)
-        self.review_flow = ReviewFlow(parts, of, self.merging)
+        self.night_pr = NightPr(parts, of, self.merging)
+        self.review_flow = ReviewFlow(parts, of, self.merging, self.night_pr)
         self.ticket = self.ticket_flow.run  # one ticket, on its queue thread
         self.night_review = self.review_flow.run
 
@@ -63,8 +65,8 @@ class Flow:
         return snap
 
     def end(self, review=True):
-        """The night's end: its review and fix if any ticket merged, the cleanup, then the
-        report. Return the exit code."""
+        """The night's end: its review, fix and night PR if any ticket merged, the cleanup,
+        the night PR's description, then the report. Return the exit code."""
         if review and self.tickets.numbers("merged"):
             self.night_review()
         self.cleanup.clean_stopped()
@@ -73,4 +75,5 @@ class Flow:
         self.cleanup.person_commits()
         self.agent_runs.clear_tmp()
         self.end_report.branch_state(self.tickets)
+        self.end_report.describe(self.tickets)
         return self.end_report.write(self.tickets, self.stops)

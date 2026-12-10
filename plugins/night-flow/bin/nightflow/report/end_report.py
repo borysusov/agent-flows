@@ -7,7 +7,9 @@ from .. import process
 from ..core import NIGHT
 from ..folder.follow_ups import follow_up_line, merged_follow_ups
 from ..folder.night_files import read_night
+from ..github.issues import signed
 from ..github.preflight import branch_line, branch_state, night_prs
+from .night_pr_body import night_pr_body
 from .report import render_report
 from .report_html import write_html
 from .view import fit, timer, visible
@@ -35,6 +37,13 @@ class EndReport:
             self.say.log(f"can't tell if {base} is on {default}: {e}")
             return
         tickets.note_night(nightBranch=state)
+
+    def describe(self, tickets):
+        """The night PR's description, written from the night's files as it ends (#440); a
+        night with no night PR has none to write."""
+        url = (tickets.night.get("nightPr") or {}).get("url")
+        if url:
+            self.github.try_gh("pr", "edit", url, "--body", signed(night_pr_body(self.folder.path)))
 
     def write(self, tickets, stops):
         """Write the report, print where it is (on a terminal, the night in a box), and
