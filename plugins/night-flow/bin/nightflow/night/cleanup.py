@@ -3,7 +3,7 @@ cleared, a person's commits noted."""
 
 import contextlib
 import datetime
-import json
+import re
 
 from .. import process
 from ..core import OLD_STOP_LABEL, STOP_LABEL, night_start_tag
@@ -14,8 +14,11 @@ from ..github.issues import merged_comment, signed
 from ..github.repo_facts import ci_state
 from ..kinds import StopKind
 from ..settings import made_by_night, night_labels
+from ..text import clip
 
 GITHUB_COMMITTER = "noreply@github.com"  # the committer of every merge GitHub makes
+# gh's word for an issue deleted or moved to another repo
+ISSUE_GONE = re.compile(r"Could not resolve to an issue", re.I)
 
 
 def full_subject(commit):
@@ -160,16 +163,23 @@ class Cleanup:
             )
 
     def clear_kept(self):
-        """Kept work whose issue is closed now, or can't be read (deleted, moved), has nothing
-        to go on to: undone like an own stop, and no longer kept."""
+        """Kept work whose issue is closed now, or gone (deleted, moved), has nothing to go
+        on to: undone like an own stop, and no longer kept. An issue GitHub can't tell of
+        now (down, the night stopping) keeps its work: a later night looks again."""
         for k, r in self.kept_work.all().items():
-            state = issue_state(self.github.try_gh("issue", "view", k, "--json", "state"))
-            if state == "OPEN":
+            try:
+                found = self.github.json("issue", "view", k, "--json", "state") or {}
+            except RuntimeError as e:
+                if not ISSUE_GONE.search(str(e)):
+                    self.say.log(f"#{k}: its issue can't be read now ({clip(str(e), 120)}): kept")
+                    continue
+                found = {"state": "GONE"}
+            if found.get("state") == "OPEN":
                 continue
             kept = r.get("kept") or {}
             self.undo(k, {"pr": kept.get("pr"), "branch": kept.get("branch")})
             self.kept_work.drop(k)
-            what = "closed" if state == "CLOSED" else "can't be read"
+            what = "is closed" if found.get("state") == "CLOSED" else "is gone"
             self.say.log(f"#{k} {what}: its kept work is undone")
 
     def keep(self, k, r):
@@ -314,11 +324,3 @@ class Cleanup:
         process.try_run("git", "worktree", "prune")
         with contextlib.suppress(OSError):
             folder.rmdir()  # only if no worktree of a ticket stopped by you is left
-
-
-def issue_state(out):
-    """An issue's state from `gh issue view --json state`'s output; None if unreadable."""
-    try:
-        return json.loads(out).get("state")
-    except (ValueError, AttributeError):
-        return None

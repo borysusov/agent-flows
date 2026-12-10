@@ -132,6 +132,16 @@ class GraphQLDown(Night):
         def setup(world, _):
             world.fail(ci_look_at_pr_100, ff.SOMETHING_WENT_WRONG, times=None)
 
+        # each thread runs on its own clock: the other tickets may end before the failing
+        # call's quarter hour is up, so another ticket's GraphQL read goes through during
+        # each of its pauses, as it would on a real night's shared clock
+        pause = nf.Outage.pause
+
+        def pause_while_others_read(outage, seconds):
+            pause(outage, seconds)
+            outage.answered((nf.READ, nf.GRAPHQL))
+
+        patched(self, nf.Outage, "pause", pause_while_others_read)
         night = whole_night(self, setup=setup)
         done = statuses(night)
         self.assertEqual(sorted(done.values()), ["merged", "merged", "stopped"], night.lines)
