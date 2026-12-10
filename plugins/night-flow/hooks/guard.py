@@ -99,16 +99,21 @@ def _merge_reason(args, defaults):
 # -- reading a Bash command line into the simple commands it runs (#469) -------------------
 # A word counts only where the shell starts a command: first in its line, after ; && || | & (
 # or a newline, behind the wrappers below, and in $(...), `...`, eval, <shell> -c and a heredoc
-# fed to a shell. Words in quotes, a heredoc's body or another command's arguments are data.
+# fed to a shell or piped into one; after a shell keyword, and in find's -exec. Words in quotes,
+# a heredoc's body or another command's arguments are data.
 
 SHELLS = ("sh", "bash", "zsh", "dash", "ksh")
 WRAPPERS = ("env", "command", "exec", "nohup", "time", "sudo", "nice", "timeout", "xargs")
+# keywords the next word after which starts a command (`for x in` and `case` start none)
+KEYWORDS = ("{", "}", "!", "if", "then", "else", "elif", "do", "while", "until")
+FIND_EXEC = ("-exec", "-execdir", "-ok", "-okdir")  # find runs the words after it, up to ; or +
 WRAPPER_VALUE_OPTIONS = ("-u", "-g", "-C", "-S", "-n", "-I", "-P", "-L", "-d", "-E", "-s", "-k")
 OPERATORS = ";&|()<>\n"
 JOINED = ";&|<>"  # operator characters that join into one: && || >> << >&
 DEPTH = 8  # how deep $(...), -c and eval may nest before the rest is not read
 HEREDOC = re.compile(r"<<-?\s*(['\"]?)([\w.-]+)\1")
 FED_TO_SHELL = re.compile(r"(^|[\s;&|(])(" + "|".join(SHELLS) + r")(\s+-\w+)*\s*$")
+PIPED_TO_SHELL = re.compile(r"\|\s*(\S*/)?(" + "|".join(SHELLS) + r")\b")
 
 
 def commands(command, depth=0):
@@ -143,6 +148,8 @@ def _simple(words, depth):
     name = os.path.basename(words[0])
     if name == "eval":
         yield from commands(" ".join(words[1:]), depth + 1)
+    elif name == "find":
+        yield from _find_exec(words, depth)
     elif name in SHELLS:
         for i, w in enumerate(words[1:-1], 1):
             if re.fullmatch(r"-[a-z]*c[a-z]*", w):
@@ -150,13 +157,22 @@ def _simple(words, depth):
                 return
 
 
+def _find_exec(words, depth):
+    """What a find command `words` runs with each -exec (or -execdir, -ok)."""
+    for i, w in enumerate(words):
+        if w in FIND_EXEC:
+            run = words[i + 1 :]
+            ends = [j for j, x in enumerate(run) if x in (";", "+")]
+            yield from _simple(run[: ends[0]] if ends else run, depth + 1)
+
+
 def _unwrapped(words):
-    """`words` from the command they run: past VAR=value, `{`, `!` and the WRAPPERS with their
-    options (and timeout's duration)."""
+    """`words` from the command they run: past VAR=value, the KEYWORDS and the WRAPPERS with
+    their options (and timeout's duration)."""
     i = 0
     while i < len(words):
         name = os.path.basename(words[i])
-        if re.match(r"[A-Za-z_]\w*=", words[i]) or words[i] in ("{", "}", "!"):
+        if re.match(r"[A-Za-z_]\w*=", words[i]) or words[i] in KEYWORDS:
             i += 1
             continue
         if name not in WRAPPERS:
@@ -170,7 +186,8 @@ def _unwrapped(words):
 
 
 def _heredocs(command):
-    """`command` without its heredocs' bodies, and the bodies fed to a shell (bash <<EOF)."""
+    """`command` without its heredocs' bodies, and the bodies fed to a shell (bash <<EOF, or
+    cat <<EOF | bash)."""
     lines, kept, fed = command.split("\n"), [], []
     i = 0
     while i < len(lines):
@@ -185,7 +202,7 @@ def _heredocs(command):
                 end += 1
             if end == len(lines):
                 break  # no closing line: nothing is cut
-            if FED_TO_SHELL.search(line[: m.start()]):
+            if FED_TO_SHELL.search(line[: m.start()]) or PIPED_TO_SHELL.search(line[m.end() :]):
                 fed.append("\n".join(lines[i:end]))
             i = end + 1
     return "\n".join(kept), fed

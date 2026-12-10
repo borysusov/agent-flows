@@ -2565,6 +2565,15 @@ class Guard(unittest.TestCase):
         "git status\ngit push",
         "{ git push; }",
         "bash <<'EOF'\ngit push\nEOF",
+        "cat <<'EOF' | bash\ngit push\nEOF",
+        # a shell keyword starts no command of its own: the word after it does
+        "if x; then :; else git push; fi",
+        "for b in a; do git push; done",
+        "while true; do git stash; done",
+        "until false; do git push; done",
+        "if git push; then :; fi",
+        "find . -name x -exec git push \\;",
+        "find . -execdir git stash {} +",
         "git stash pop",
         "git -C . stash apply stash@{0}",
         "bash -c 'git stash drop'",
@@ -2592,6 +2601,8 @@ class Guard(unittest.TestCase):
         'grep -rn "git stash" .',
         "git log --format='%H %s' | grep 'git push'",
         "git status 2>&1 | tail -3",
+        "for f in a b; do echo $f; done",
+        "find . -name '*.py' -exec grep -l 'git push' {} +",
     )
 
     def test_a_refused_push_or_stash_says_what_to_do_instead(self):
