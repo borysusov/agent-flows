@@ -207,12 +207,13 @@ class Failures(World):
             self.github.gh("issue", "comment", "1", "--body", "x", safe_to_repeat=False)
         self.assertEqual(self.world.issues[1]["comments"], [])
 
-    def test_a_write_that_lands_still_errors(self):
+    def test_a_write_that_lands_and_still_errors_is_seen_done(self):
+        # #454: the transport looks before it sends the merge again, and finds it merged
         url = self.open_pr()
         self.world.fail("pr merge", ff.BAD_GATEWAY, lands=True)
-        with self.assertRaises(nf.NetworkError):
-            self.merge(url)
+        self.merge(url)
         self.assertEqual(self.view(url)["state"], "MERGED")
+        self.assertEqual(len(self.world.sent("pr merge")), 1)
 
     def test_a_secondary_limit_holds_until_its_retry_after_passes(self):
         self.world.issue(1)

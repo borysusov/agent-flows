@@ -41,7 +41,6 @@ class CalmNight(Night):
 class GitHubFails(Night):
     """GitHub errors through the night: every ticket should still merge (#447, #454)."""
 
-    @unittest.expectedFailure  # #447: a write's transient error stops its ticket
     def test_transient_errors_that_come_and_go(self):
         def setup(world, _):
             world.fail("read", ff.SOMETHING_WENT_WRONG, skip=5, times=2)
@@ -57,14 +56,12 @@ class GitHubFails(Night):
 
         self.assert_all_merged(whole_night(self, setup=setup))
 
-    @unittest.expectedFailure  # #447 #454: an outage of writes only stops tickets
     def test_an_outage_that_fails_only_writes(self):
         def setup(world, _):
             world.fail("write", ff.SOMETHING_WENT_WRONG, skip=3, times=6)
 
         self.assert_all_merged(whole_night(self, setup=setup))
 
-    @unittest.expectedFailure  # #454: a PR create that landed is not seen, so its ticket stops
     def test_a_write_that_lands_on_github_and_still_errors(self):
         def setup(world, _):
             world.fail("pr merge", ff.BAD_GATEWAY, lands=True)
@@ -252,6 +249,34 @@ class OneCall(unittest.TestCase):
             self.github.json("issue", "view", "3", "--json", "number")
         self.assertNotIsInstance(e.exception, nf.NetworkError)
         self.assertEqual(len(self.world.sent("issue view")), 1)
+
+    def test_reads_answering_never_end_an_outage_of_writes(self):
+        # #454: the label is read between tries, and only the write itself can end it
+        self.world.labels["x"] = ""
+        self.world.fail("write", ff.SOMETHING_WENT_WRONG, times=None)
+        with self.assertRaises(nf.GitHubDown):
+            self.github.gh("issue", "edit", "1", "--add-label", "x")
+        self.assertGreaterEqual(nf.process.clock(), nf.OUTAGE_LIMIT)
+        self.assertTrue(self.world.sent("issue view 1"))  # its looks, between the tries
+        with self.assertRaises(nf.GitHubDown):  # writes still down: no second hour
+            self.github.gh("issue", "edit", "3", "--add-label", "x")
+        self.world.faults.clear()
+        self.github.gh("issue", "edit", "3", "--add-label", "x")  # a write goes through
+        self.assertFalse(self.github.down())
+
+    def test_a_pr_opened_although_gh_failed_is_found_not_opened_again(self):
+        self.world.fail("pr create", ff.BAD_GATEWAY, lands=True)
+        url = self.github.gh(
+            "pr", "create", "--base", "main", "--head", "main", "--title", "t", "--body", "b",
+            safe_to_repeat=False,
+        )  # fmt: skip
+        self.assertEqual(len(self.world.sent("pr create")), 1)
+        self.assertEqual([self.world.url(n) for n in self.world.prs], [url])
+
+    def test_a_comment_posted_although_gh_failed_is_not_posted_again(self):
+        self.world.fail("issue comment", ff.BAD_GATEWAY, lands=True)
+        self.github.gh("issue", "comment", "1", "--body", "hi", safe_to_repeat=False)
+        self.assertEqual(len(self.world.sent("issue comment")), 1)
 
     def preflight_stops(self):
         home = self.top.parent / "home"

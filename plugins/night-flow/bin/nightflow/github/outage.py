@@ -33,7 +33,7 @@ class Wait:
 
     def __init__(self, kind):
         self.kind = kind  # READ or WRITE: only a call of its class ends its outage (#454)
-        self.since = None  # process.now() when this call first found GitHub down
+        self.since = None  # process.clock() when this call first found GitHub down
         self.pauses = 0  # pauses this call took: the next one is longer
 
 
@@ -93,7 +93,7 @@ class Outage:
                 raise gave_up(err)
             note = wait.since is None and not self.noted  # one per outage, never per retry
             if wait.since is None:
-                wait.since = process.now()
+                wait.since = process.clock()
             self.noted.add(wait.kind)
             self.waiting[wait.kind] += 1
         try:
@@ -123,7 +123,7 @@ class Outage:
         """wait_out()'s pauses for one call: return after one, or once `probe()` answers;
         raise a NetworkError once its `wait` reached OUTAGE_LIMIT or the night is stopping."""
         while True:
-            waited = (process.now() - wait.since).total_seconds()
+            waited = process.clock() - wait.since
             if waited >= OUTAGE_LIMIT or self.stopping():
                 raise NetworkError
             seconds = OUTAGE_PAUSES[min(wait.pauses, len(OUTAGE_PAUSES) - 1)]
