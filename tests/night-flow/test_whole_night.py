@@ -137,9 +137,12 @@ class GraphQLDown(Night):
         # each of its pauses, as it would on a real night's shared clock
         pause = nf.Outage.pause
 
+        queue_waits = []  # after each pause: whether the queue holds new tickets back
+
         def pause_while_others_read(outage, seconds):
             pause(outage, seconds)
             outage.answered((nf.READ, nf.GRAPHQL))
+            queue_waits.append(outage.down())
 
         patched(self, nf.Outage, "pause", pause_while_others_read)
         night = whole_night(self, setup=setup)
@@ -147,10 +150,10 @@ class GraphQLDown(Night):
         self.assertEqual(sorted(done.values()), ["merged", "merged", "stopped"], night.lines)
         stopped = next(k for k, v in done.items() if v == "stopped")
         self.assertEqual(night.tickets[str(stopped)]["kind"], "github")
-        # the queue kept starting tickets while that one call waited
-        starts = [i for i, m in enumerate(night.lines) if m.startswith("start #")]
-        gave_up = next(i for i, m in enumerate(night.lines) if "GitHub answers other" in m)
-        self.assertLess(starts[-1], gave_up, night.lines)
+        # that one call's wait never held new tickets back. (Not the order of night.lines:
+        # #3 starts once a ticket ends and frees its slot, whenever its thread gets there.)
+        self.assertTrue(queue_waits)
+        self.assertNotIn(True, queue_waits)
 
 
 def ci_look_at_pr_100(args):
