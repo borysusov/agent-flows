@@ -1,0 +1,253 @@
+"""Whole fake nights on a FakeWorld: three tickets, cap 2, a real git origin, with GitHub
+failing the ways real nights met, and the owner's own git config."""
+
+import tempfile
+import unittest
+from pathlib import Path
+
+import fake_faults as ff
+from fake_launch import FakeClock
+from fake_night import patched, statuses, whole_night, world_of
+from fake_repo import BINARY, LATIN_1, hostile_config
+from fake_team import FakeTeam
+from fake_world import behind_gh
+from fakes import nf
+from test_preflight import signed_in
+
+ALL_MERGED = {1: "merged", 2: "merged", 3: "merged"}
+
+
+class Night(unittest.TestCase):
+    def assert_all_merged(self, night):
+        self.assertEqual(statuses(night), ALL_MERGED, "\n".join(night.lines))
+        self.assertEqual([i["state"] for i in night.world.issues.values()], ["CLOSED"] * 3)
+
+    def assert_ends_with_report(self, night):
+        self.assertIn("## Merged", night.report, "\n".join(night.lines))
+
+
+class CalmNight(Night):
+    def test_every_ticket_merges_the_night_pr_opens_and_the_issues_close(self):
+        night = whole_night(self)
+        self.assert_all_merged(night)
+        self.assertEqual(night.code, 0)
+        (draft,) = [p for p in night.world.prs.values() if p["draft"]]
+        self.assertEqual(draft["head"], "night/2026-12-06")
+
+    def test_github_s_lag_after_a_push_a_merge_and_a_label_changes_nothing(self):
+        night = whole_night(self, setup=lambda w, _: w.lag.update(checks=2, merge=2, label=1))
+        self.assert_all_merged(night)
+
+
+class GitHubFails(Night):
+    """GitHub errors through the night: every ticket should still merge (#447, #454)."""
+
+    @unittest.expectedFailure  # #447: a write's transient error stops its ticket
+    def test_transient_errors_that_come_and_go(self):
+        def setup(world, _):
+            world.fail("read", ff.SOMETHING_WENT_WRONG, skip=5, times=2)
+            world.fail("pr create", ff.SOMETHING_WENT_WRONG, skip=1)
+            world.fail("issue close", ff.GRAPHQL_BAD_GATEWAY)
+
+        self.assert_all_merged(whole_night(self, setup=setup))
+
+    def test_a_transient_error_on_a_read_or_a_merge_is_waited_out(self):
+        def setup(world, _):
+            world.fail("pr view", ff.SOMETHING_WENT_WRONG, skip=2, times=2)
+            world.fail("pr merge", ff.BAD_GATEWAY)
+
+        self.assert_all_merged(whole_night(self, setup=setup))
+
+    @unittest.expectedFailure  # #447 #454: an outage of writes only stops tickets
+    def test_an_outage_that_fails_only_writes(self):
+        def setup(world, _):
+            world.fail("write", ff.SOMETHING_WENT_WRONG, skip=3, times=6)
+
+        self.assert_all_merged(whole_night(self, setup=setup))
+
+    @unittest.expectedFailure  # #454: a PR create that landed is not seen, so its ticket stops
+    def test_a_write_that_lands_on_github_and_still_errors(self):
+        def setup(world, _):
+            world.fail("pr merge", ff.BAD_GATEWAY, lands=True)
+            world.fail("pr create", ff.BAD_GATEWAY, lands=True, skip=1)
+
+        night = whole_night(self, setup=setup)
+        self.assert_all_merged(night)
+        self.assertEqual(len([p for p in night.world.prs.values() if not p["draft"]]), 3)
+
+    def test_a_merge_that_lands_and_errors_is_seen_merged_on_the_next_look(self):
+        night = whole_night(
+            self, setup=lambda w, _: w.fail("pr merge", ff.BAD_GATEWAY, lands=True, times=2)
+        )
+        self.assert_all_merged(night)
+        self.assertEqual(len(night.world.sent("pr merge")), 3)  # none merged twice
+
+    def test_a_secondary_rate_limit_is_waited_out(self):
+        night = whole_night(
+            self, setup=lambda w, _: w.fail("write", ff.SECONDARY_LIMIT, skip=2, seconds=120)
+        )
+        self.assert_all_merged(night)
+        self.assertTrue(any("rate limit" in x for x in night.lines))
+
+    def test_a_label_edit_that_fails_still_ends_the_night_with_its_report(self):
+        def setup(world, _):
+            world.fail(
+                lambda a: "--add-label" in a or "--remove-label" in a, ff.LABEL_FAILED, times=None
+            )
+            world.fail("pr merge", ff.RULESET, times=1)  # one ticket stops: the stop label
+
+        night = whole_night(self, setup=setup)
+        self.assertEqual(sorted(statuses(night).values()), ["merged", "merged", "stopped"])
+        self.assert_ends_with_report(night)
+        self.assertTrue(any("could not add label" in x for x in night.lines))
+
+    def test_a_hung_merge_gives_up_and_the_next_look_merges(self):
+        def setup(world, _):
+            world.hang_cap = 0.2
+            world.fail("pr merge", ff.HANG)
+
+        self.assert_all_merged(whole_night(self, setup=setup))
+
+    # #486: GitHub's "Could not resolve to an issue" counts as a network error, so the night is
+    # cut off; #470: one ticket that can't be read stops the queue
+    @unittest.expectedFailure
+    def test_an_issue_deleted_during_the_night(self):
+        def setup(world, _):
+            world.when("pr create", lambda: world.delete(3))
+
+        night = whole_night(self, setup=setup, cap=1)
+        self.assertEqual(statuses(night).get(1), "merged", "\n".join(night.lines))
+        self.assertEqual(statuses(night).get(2), "merged", "\n".join(night.lines))
+        self.assert_ends_with_report(night)
+
+
+class Checks(Night):
+    def test_a_required_check_that_never_reports_stops_its_tickets_and_the_night_ends(self):
+        patched(self, nf.ci_wait, "CI_TIMEOUT", 600)  # 20 looks, not 120
+        night = whole_night(
+            self, setup=lambda w, _: w.required.append("deploy"), requiredChecks=["deploy"]
+        )
+        self.assertEqual(statuses(night), {1: "stopped", 2: "stopped", 3: "stopped"})
+        self.assertIn("timed out after 10 min waiting for CI", night.report)
+        self.assertEqual(night.world.sent("pr merge"), [])
+
+    def test_a_red_check_is_re_run_once_then_fixed(self):
+        night = whole_night(self, setup=lambda w, _: w.red.update(test=3))
+        self.assert_all_merged(night)
+        self.assertTrue(night.world.sent("run rerun"))
+
+
+class MergeRefusals(Night):
+    @unittest.expectedFailure  # #471: a PR behind its base under strict rules stops as unmerged
+    def test_strict_up_to_date_rules_make_prs_behind(self):
+        self.assert_all_merged(whole_night(self, setup=lambda w, _: setattr(w, "strict", True)))
+
+    def test_a_conflict_with_the_night_branch_is_rebased_and_merges(self):
+        code = {n: {"src/app.js": f"export const app = {n}0\n"} for n in (1, 2, 3)}
+        night = whole_night(self, team=FakeTeam(code=code))
+        self.assert_all_merged(night)
+
+    def test_github_calling_a_clean_pr_not_mergeable_once_still_merges(self):
+        self.assert_all_merged(
+            whole_night(self, setup=lambda w, _: w.fail("pr merge", ff.NOT_MERGEABLE))
+        )
+
+    def test_a_ruleset_refusal_stops_only_its_ticket(self):
+        night = whole_night(self, setup=lambda w, _: w.fail("pr merge", ff.RULESET))
+        self.assertEqual(sorted(statuses(night).values()), ["merged", "merged", "stopped"])
+        self.assertIn("Repository rule violations found", night.report)
+        self.assertEqual(night.code, 1)
+
+    @unittest.expectedFailure  # #487: a rejected push stops the whole night
+    def test_a_push_a_ruleset_rejects_stops_only_its_ticket(self):
+        night = whole_night(self, setup=reject_pushes_to("ticket/2-"), cap=1)
+        self.assertEqual(statuses(night), {1: "merged", 2: "stopped", 3: "merged"})
+        self.assertEqual(night.parts.stops.reasons, [])
+
+
+def reject_pushes_to(prefix):
+    """A setup: origin rejects each push to a branch starting with `prefix`, as GitHub does for
+    a ruleset that blocks force pushes (non_fast_forward) on those branches."""
+
+    def setup(world, _):
+        hook = world.origin.path / "hooks" / "pre-receive"
+        hook.write_text(
+            "#!/bin/sh\nwhile read old new ref; do\n"
+            f'  case "$ref" in refs/heads/{prefix}*)\n'
+            '    echo "error: GH013: Repository rule violations found for $ref." >&2\n'
+            '    echo "- Cannot force-push to this branch (non_fast_forward)" >&2\n'
+            "    exit 1;;\n  esac\ndone\n"
+        )
+        hook.chmod(0o755)
+
+    return setup
+
+
+class OwnersGitConfig(Night):
+    """The owner's own git config and files: the script's git should not care (#464, #474)."""
+
+    def hostile(self, *knobs, **kw):
+        return whole_night(self, setup=lambda w, top: hostile_config(top, *knobs), **kw)
+
+    @unittest.expectedFailure  # #464: the owner's failing hooks block the script's push
+    def test_hooks_that_fail(self):
+        self.assert_all_merged(self.hostile("hooks"))
+
+    @unittest.expectedFailure  # #464: a rebase re-signs commits with the owner's gpg
+    def test_commit_signing_that_fails(self):
+        code = {n: {"src/app.js": f"export const app = {n}0\n"} for n in (1, 2, 3)}
+        self.assert_all_merged(self.hostile("gpgsign", team=FakeTeam(code=code)))
+
+    def test_diff_no_prefix_color_and_quoted_paths(self):
+        code = {1: {"src/café.js": "export const t1 = () => 1\n"}}
+        self.assert_all_merged(
+            self.hostile("noprefix", "color", "quotepath", team=FakeTeam(code=code))
+        )
+
+    @unittest.expectedFailure  # #466: a non-UTF-8 file in a diff stops the night
+    def test_a_latin_1_file(self):
+        code = {1: {"data/prices.csv": LATIN_1, "src/t1.js": "export const t1 = () => 1\n"}}
+        self.assert_all_merged(whole_night(self, team=FakeTeam(code=code)))
+
+    def test_a_binary_file(self):
+        code = {1: {"assets/logo.bin": BINARY, "src/t1.js": "export const t1 = () => 1\n"}}
+        self.assert_all_merged(whole_night(self, team=FakeTeam(code=code)))
+
+
+class OneCall(unittest.TestCase):
+    """One gh call through the real nf.GitHub, on the FakeWorld."""
+
+    def setUp(self):
+        _, self.top, self.world = world_of(self, [1, 3])
+        behind_gh(self, self.world)
+        clock = FakeClock()
+        patched(self, nf.process, "clock", clock.now)
+        patched(self, nf.process, "pause", clock.sleep)
+        self.github = nf.GitHub(log=lambda msg: None)
+
+    @unittest.expectedFailure  # #486: "Could not resolve to an issue" reads as a network error
+    def test_a_deleted_issue_is_no_network_error_and_is_asked_once(self):
+        self.world.delete(3)
+        with self.assertRaises(RuntimeError) as e:
+            self.github.json("issue", "view", "3", "--json", "number")
+        self.assertNotIsInstance(e.exception, nf.NetworkError)
+        self.assertEqual(len(self.world.sent("issue view")), 1)
+
+    @unittest.expectedFailure  # #473: a fork whose gh repo is not origin's is not caught
+    def test_a_fork_whose_gh_repo_differs_from_origin_stops_the_preflight(self):
+        self.world.fork, self.world.repo = True, "upstream/app"
+        of = nf.PreflightOf(
+            self.world.repo,
+            "2026-12-06",
+            "main",
+            dict(nf.DEFAULTS),
+            ["rebase"],
+            self.top,
+            Path(tempfile.mkdtemp()),
+        )
+        found = nf.run_preflight(of, self.github, signed_in)
+        self.assertTrue(any("origin" in s for s in found.stops), found.stops)
+
+
+if __name__ == "__main__":
+    unittest.main()

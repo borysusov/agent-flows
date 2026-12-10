@@ -11,10 +11,12 @@ class FakeGitHub:
     `default`. An answer is what `json` returns, and `gh` its text; an exception is raised; a
     function is called with the args and answers in turn (see in_turn). `calls`: the args of
     every call, in order; `once`: of those not safe to repeat (a merge, a comment). try_gh
-    logs the error it swallows to `log`, as GitHub does (else nowhere)."""
+    logs the error it swallows to `log`, as GitHub does (else nowhere). With a `world` (a
+    fake_world.FakeWorld), a call no key answers goes to it, and its error raises as gh's would;
+    to have the real GitHub's retries and waits too, use fake_world.behind_gh instead."""
 
-    def __init__(self, answers=(), default=None, log=None):
-        self.answers, self.default = dict(answers), default
+    def __init__(self, answers=(), default=None, log=None, world=None):
+        self.answers, self.default, self.world = dict(answers), default, world
         self.log = log or (lambda msg: None)
         self.calls, self.once = [], []
 
@@ -24,6 +26,8 @@ class FakeGitHub:
         if not safe_to_repeat:
             self.once.append(args)
         keys = [k for k in self.answers if line.startswith(k)]
+        if not keys and self.world:
+            return self.from_world(args)
         answer = self.answers[max(keys, key=len)] if keys else self.default
         if callable(answer):
             answer = answer(args)
@@ -32,6 +36,14 @@ class FakeGitHub:
         if answer is None:
             return ""
         return answer if isinstance(answer, str) else json.dumps(answer)
+
+    def from_world(self, args):
+        from fakes import nf  # fakes imports this module
+
+        r = self.world.run(args)
+        if r.returncode:
+            raise nf.process.failed(("gh", *args), r.stderr.strip())
+        return r.stdout.strip()
 
     def json(self, *args):
         return json.loads(self.gh(*args) or "null")
