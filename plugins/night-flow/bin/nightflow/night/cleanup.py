@@ -6,6 +6,7 @@ import datetime
 
 from .. import process
 from ..core import OLD_STOP_LABEL, STOP_LABEL, night_start_tag
+from ..folder.kept_work import KeptWork
 from ..folder.tickets import BY_YOU
 from ..git import worktrees
 from ..github.issues import merged_comment, signed
@@ -33,13 +34,20 @@ class Cleanup:
         self.say, self.github, self.folder, self.tickets = say, github, folder, tickets
         self.ticket_branch = ticket_branch  # a TicketBranch: removes a branch and worktree
         self.base, self.date = of.base, of.date  # of a NightOf
+        self.kept_work = KeptWork(folder.kept_work, tickets.lock)  # outlives the night (#482)
 
     def retry_cut_off(self):
         """The tickets an earlier start of this night left in flight (it died, or Ctrl+C) run
         again from the start: their PR closed, branch and worktree removed, unassigned, their
         result dropped so the report counts them once. One whose PR merged meanwhile is merged."""
+        kept = self.kept_work.all()
         for k, r in self.tickets.cut_off():
             n = int(k)
+            if k in kept:  # picked up from kept work: it stays kept, for this night again (#482)
+                self.ticket_branch.remove(None, self.folder.worktree(k))
+                self.tickets.forget(n)
+                self.say.warn(f"#{n} was cut off: picking up its kept work again")
+                continue
             if self.undo(k, r):
                 # a comment that may have gone through is not sent twice; a partial ticket's
                 # issue stays open (#251)
@@ -164,6 +172,7 @@ class Cleanup:
         self.ticket_branch.remove(None, self.folder.worktree(k))
         self.github.try_gh("issue", "edit", k, "--remove-assignee", "@me")
         self.tickets.note(int(k), kept=kept, cleaned=True)
+        self.kept_work.keep(k, {**self.tickets.get(int(k)), "kept": kept})  # #482
         what = f"PR {url} ({ci})" if url else f"branch {branch}"
         self.say.log(f"#{k} stopped as GitHub down: its {what} kept for the next night")
         return True

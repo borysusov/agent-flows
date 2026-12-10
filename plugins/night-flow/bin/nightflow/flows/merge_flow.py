@@ -117,6 +117,8 @@ class MergeFlow:
         pushed = self.ticket_branch.push(ticket)
         if pushed:
             own.append(pushed)
+            if isinstance(ticket.number, int):  # a second try knows them (#479)
+                self.tickets.note(ticket.number, pushed=list(own))
         if ticket.pr is None:
             pr = self.ticket_branch.open_pr(ticket, draft.title, draft.body)
             draft.on_pr(pr)

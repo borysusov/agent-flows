@@ -1065,7 +1065,7 @@ class GitHubErrors(FakeGh):
         self.assertEqual(self.pauses, [])
         self.answers({"code": 1, "stderr": LIMITED}, reset_in=10)
         with self.assertRaises(nf.NetworkError):
-            github.gh("issue", "list")
+            github.gh("issue", "list", "--limit", "5")
         self.assertEqual(self.pauses, [])
 
     def test_waited_counts_this_threads_waits_for_github_not_its_short_tries(self):
@@ -1073,7 +1073,7 @@ class GitHubErrors(FakeGh):
         self.answers(*[{"code": 1, "stderr": "HTTP 502: Bad Gateway"}] * 3, {"stdout": "ok"})
         self.github.gh("issue", "view", "7")
         self.answers({"code": 1, "stderr": LIMITED}, {"stdout": "[]"}, reset_in=10)
-        self.github.gh("issue", "list")
+        self.github.gh("issue", "list", "--limit", "5")
         rate_wait = self.pauses[-1]  # until the reset, 10 min after the test's start
         self.assertGreater(rate_wait, 500)
         self.assertEqual(self.github.waited(), 30 + rate_wait)

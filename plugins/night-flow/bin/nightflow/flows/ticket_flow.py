@@ -10,6 +10,7 @@ from ..agent.agent_step import Ticket, guard_read
 from ..agent.findings import located as located_in
 from ..agent.findings import numbered
 from ..core import handoff, night_start_tag
+from ..folder.kept_work import KeptWork
 from ..folder.tickets import BY_YOU
 from ..git import worktrees
 from ..git.git_reads import changed_files
@@ -27,7 +28,16 @@ from .fix_budget import TicketFixes
 from .merge_flow import PrDraft
 
 # what a kept ticket's record carries to the night that picks it up (#448)
-CARRIED = ("summary", "partial", "protected", "tests", "changedTests", "checks", "decisions")
+CARRIED = (
+    "summary",
+    "partial",
+    "protected",
+    "tests",
+    "changedTests",
+    "checks",
+    "decisions",
+    "pushed",
+)
 
 __all__ = ["Built", "TicketFlow", "kept_claim", "kept_findings", "resolve_follow_ups", "run_setup"]
 
@@ -101,6 +111,7 @@ class TicketFlow:
         self.ticket_branch = parts.ticket_branch
         self.of = of  # the night's settings: a NightOf
         self.merging = merging  # a MergeFlow: the ticket's branch to merged
+        self.kept_work = KeptWork(self.folder.kept_work, self.tickets.lock)  # #482
 
     def run(self, issue):
         """Ticket `issue` (a Candidate), on its own thread: open it, the test writer (unless
@@ -164,6 +175,7 @@ class TicketFlow:
         pr = self.ticket_branch.open_pr_of(branch)
         if not pr and not self.ticket_branch.pushed(branch):
             self.say.log(f"#{n} its kept work is gone: running it from the start")
+            self.kept_work.drop(n)
             return False
         url = pr["url"] if pr else None
         setup = ticket_setup(ticket_cfg(self.of.cfg, issue.labels), issue.labels)
@@ -193,8 +205,10 @@ class TicketFlow:
             f"{record.get('title', '')} (#{n})", body, lambda url: self.tickets.note(n, pr=url)
         )
         tests = record.get("protected") or {}
-        merged = self.merging.run(ticket, draft, tests, fixes, own=[head(wt)])
+        own = [*record.get("pushed", []), head(wt)]  # never a person's: #479
+        merged = self.merging.run(ticket, draft, tests, fixes, own=own)
         self.close(n, merged, partial)
+        self.kept_work.drop(n)  # merged: nothing kept any more (#482)
 
     def keep_by_hand(self, n, wt):
         """Ticket `n`'s criteria the owner checks by hand, with their commands, from its ticket

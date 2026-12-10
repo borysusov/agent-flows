@@ -801,6 +801,15 @@ class CiTries(unittest.TestCase):
         self.assertEqual(n.flow.merging.fix_ci.call_count, 2)
         self.assertIn("2 fix tries", reason)
 
+    def test_each_head_it_pushes_is_recorded(self):
+        # #479: a second try or the next night knows the heads night-flow pushed
+        push = mock.Mock(side_effect=["s1", "s2"])
+        with mock.patch.object(nf.TicketBranch, "push", push):
+            n, _ = self.to_merged([self.RED, nf.ci_wait.Merged()], maxFixTries=2)
+        pushed = ["s1", "s2"][: push.call_count]
+        self.assertEqual(n.tickets.get(1)["pushed"], pushed)
+        self.assertTrue(pushed)
+
     def test_a_later_try_can_turn_ci_green(self):
         n, reason = self.to_merged([self.RED, self.RED, nf.ci_wait.Merged()], maxFixTries=2)
         self.assertIsNone(reason)

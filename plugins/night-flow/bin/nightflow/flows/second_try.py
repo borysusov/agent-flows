@@ -46,7 +46,8 @@ class SecondTry:
         due = [
             (k, r)
             for k, r in self.tickets.stopped_items()
-            if r.get("kind") == StopKind.GITHUB_DOWN and k not in tried
+            # work Ctrl+C already kept has no worktree: the next night picks it up (#480)
+            if r.get("kind") == StopKind.GITHUB_DOWN and k not in tried and not r.get("kept")
         ]
         if not due:
             return False

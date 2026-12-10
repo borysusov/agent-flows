@@ -1,6 +1,8 @@
 """Whether a write a failed gh call sent went through anyway: looked at before it is sent
 again (#454)."""
 
+__all__ = ["went_through", "writes"]
+
 # the gh subcommands that change something on GitHub
 WRITES = {"create", "edit", "merge", "comment", "close", "reopen", "rerun", "delete", "ready"}
 # the `gh api` flags that make it send something
@@ -22,7 +24,7 @@ def flag(args, name):
     return args[args.index(name) + 1] if name in args[:-1] else None
 
 
-def landed(github, args):
+def went_through(github, args):
     """A look at whether the write gh `args` went through: a function that returns the call's
     output if it did, else None. None when there is no way to look."""
     args = [str(a) for a in args]
@@ -43,7 +45,9 @@ def landed(github, args):
 
 def open_pr(github, head):
     """The URL of the open PR from branch `head`, or None."""
-    found = github.json("pr", "list", "--head", head, "--state", "open", "--json", "url")
+    found = github.json(
+        "pr", "list", "--head", head, "--state", "open", "--limit", "1", "--json", "url"
+    )
     return found[0]["url"] if found else None
 
 

@@ -2,10 +2,12 @@
 
 import datetime
 import sys
+import threading
 from pathlib import Path
 
 from .. import process
 from ..core import NIGHT_START_REFS, QUEUE_FIELDS, QUEUE_LIMIT, TONIGHT, night_start_tag
+from ..folder.kept_work import KeptWork
 from ..folder.tickets import Tickets
 from ..git import worktrees
 from ..git.worktrees import exclude_worktree_extras
@@ -21,7 +23,6 @@ from ..github.preflight import (
 from ..github.repo_facts import protection_checks
 from ..kinds import StopKind
 from ..settings import add_checks, settings_lines
-from . import nights
 from .queue_rules import lane_label
 
 # origin's branches and night-flow's own tags: never all tags, since a tag the owner moved on
@@ -96,7 +97,7 @@ class NightOpen:
         """{number: record} of the tickets in tonight's queue whose work an earlier night kept
         (#448): the ticket flow picks each up from it."""
         tonight = {str(n) for n in (self.snap or {}).get("tickets", [])}
-        found = nights.kept_work(self.folder.path.parent, self.of.date)
+        found = KeptWork(self.folder.kept_work, threading.Lock()).all()
         return {k: r for k, r in found.items() if k in tonight}
 
     def open(self):

@@ -107,6 +107,11 @@ class NightFolder:
         return self.path / RESULTS
 
     @property
+    def kept_work(self):
+        """The repo's kept work, beside its nights: no night's cleaning removes it (#482)."""
+        return self.path.parent / "kept-work.json"
+
+    @property
     def log(self):
         return self.path / LOG
 

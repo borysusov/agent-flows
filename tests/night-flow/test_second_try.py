@@ -86,6 +86,18 @@ class SecondTryRun(unittest.TestCase):
         self.assertEqual(n.stops.reasons, [])  # never the night
 
 
+class SecondTryAfterResume(unittest.TestCase):
+    def test_work_ctrl_c_already_kept_is_left_for_the_next_night(self):
+        # #480: Ctrl+C kept it and removed its worktree; a resumed night doesn't touch it
+        kept = {**DOWN, "cleaned": True, "kept": {"branch": "b/3", "pr": "https://pr/3"}}
+        n = fix_night(results={"3": kept}, github=FakeGitHub())
+        n.cleanup.undo = mock.Mock(return_value=False)
+        n.flow.ticket_flow.finish = mock.Mock()
+        self.assertFalse(n.flow.second_try.run())
+        n.flow.ticket_flow.finish.assert_not_called()
+        n.cleanup.undo.assert_not_called()
+
+
 class SecondTryWhileGitHubIsStillDown(unittest.TestCase):
     def test_a_ticket_github_still_doesnt_answer_for_keeps_its_work_and_the_night_goes_on(self):
         for broken in ("open_pr_of", "pushed"):
@@ -107,6 +119,7 @@ class SecondTryWhileGitHubIsStillDown(unittest.TestCase):
 class Finish(unittest.TestCase):
     def test_it_takes_the_ticket_from_its_open_pr_to_merged(self):
         record = {**DOWN, "title": "Sum", "summary": "adds sum", "protected": {"t.js": [["x"]]}}
+        record["pushed"] = ["p1"]  # #479: the heads night-flow pushed on its first try
         github = FakeGitHub({"issue view": {"labels": []}})
         n = fix_night(results={"3": record}, github=github)
         n.flow.merging.run = mock.Mock(return_value="https://pr/3")
@@ -116,7 +129,7 @@ class Finish(unittest.TestCase):
         ticket, draft, tests, _ = n.flow.merging.run.call_args.args
         self.assertEqual((ticket.number, ticket.branch, ticket.pr), (3, "b/3", "https://pr/3"))
         self.assertEqual(tests, {"t.js": [["x"]]})
-        self.assertEqual(n.flow.merging.run.call_args.kwargs["own"], ["abc"])
+        self.assertEqual(n.flow.merging.run.call_args.kwargs["own"], ["p1", "abc"])
         self.assertIn("adds sum", draft.body)
         self.assertEqual(n.tickets.get(3)["status"], "running")
         n.flow.ticket_flow.close.assert_called_once_with(3, "https://pr/3", "")
