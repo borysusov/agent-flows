@@ -36,35 +36,68 @@ def in_night(data, environ=None):
 UNKNOWN_DEFAULT = ["main", "master"]  # protected when origin's HEAD doesn't say (#185)
 
 
-def protected(dst, defaults):
-    """`dst` (a push's destination) is the default branch or a night branch."""
-    name = re.sub(r"^\+?(refs/heads/)?", "", dst)
-    return name in defaults or name.startswith("night/")
-
-
 def _git_sub(tokens):
     """Return (subcommand, args) for a git command, skipping global options."""
     i = 1
     while i < len(tokens) and tokens[i].startswith("-"):
-        i += 2 if tokens[i] in ("-C", "-c") else 1
+        i += 2 if tokens[i] in GIT_VALUE_OPTIONS else 1
     return (tokens[i], tokens[i + 1 :]) if i < len(tokens) else (None, [])
 
 
+GIT_VALUE_OPTIONS = ("-C", "-c", "--git-dir", "--work-tree", "--namespace")  # take the next word
+SHELLS = ("sh", "bash", "zsh", "dash", "ksh")  # `<shell> -c <script>` runs the script's commands
+WRAPPING = "$(`{})'\""  # what a word may carry from a subshell, $(...) or quotes a split cut
+
+PUSH = (
+    "night-flow pushes your commits itself after your run, and only to its own branches; "
+    "commit your work and leave the push to it."
+)
+MERGE = "night-flow merges each PR itself once its checks pass; leave the merge to it."
+STASH = (
+    "git stash is one stack for every worktree of the repo, so another ticket's run could pop "
+    "or drop your entry. Set work aside with a WIP commit (git commit -m wip, later git "
+    "reset --soft HEAD~1), or look at the base in a worktree of its own (git worktree add "
+    '--detach "$TMPDIR/base" <base>, then git worktree remove it).'
+)
+
+
 def _segment_reason(tokens, defaults):
-    """Why a night must not run one command (`tokens`), or None."""
-    if not tokens:
-        return None
-    if tokens[:3] == ["gh", "pr", "merge"] and "--admin" in tokens:
-        return "gh pr merge --admin skips required checks; let the checks pass."
-    if tokens[0] != "git":
-        return None
-    sub, args = _git_sub(tokens)
+    """Why a night must not run one command line's segment (`tokens`), or None. Every word
+    that starts a command counts, also behind env, a variable, a subshell or a path."""
+    words = [t.strip(WRAPPING) for t in tokens]
+    for i, word in enumerate(words):
+        r = _command_reason(os.path.basename(word), words[i:], tokens[i:], defaults)
+        if r:
+            return r
+    return None
+
+
+def _command_reason(name, words, tokens, defaults):
+    """Why a night must not run the command `name` with its `words` (`tokens`, as written)."""
+    if name == "gh" and words[1:3] == ["pr", "merge"]:
+        return MERGE
+    if name == "git":
+        return _git_reason(words, defaults)
+    if name == "eval":
+        return reason(" ".join(tokens[1:]), defaults)
+    if name in SHELLS:
+        for i, t in enumerate(tokens[1:-1], 1):
+            if re.fullmatch(r"-[a-z]*c[a-z]*", t):
+                return reason(tokens[i + 1], defaults)
+    return None
+
+
+def _git_reason(words, defaults):
+    """Why a night must not run the git command `words`."""
+    sub, args = _git_sub(words)
+    if sub == "push":
+        return PUSH
+    if sub == "stash":
+        return STASH
     if sub == "reset" and "--hard" in args:
         return "git reset --hard loses work; stop and report instead."
     if sub in ("merge", "pull"):
         return _merge_reason(args, defaults)
-    if sub == "push":
-        return _push_reason(args, defaults)
     return None
 
 
@@ -74,24 +107,6 @@ def _merge_reason(args, defaults):
         name = re.sub(r"^(refs/heads/|refs/remotes/\w+/|\w+/)", "", a)
         if name in defaults:
             return f"Do not merge {name} into a branch; rebase onto the base branch instead."
-    return None
-
-
-def _push_reason(args, defaults):
-    """Why a night must not run a git push with `args`: a force push with no branch named, or
-    to a protected branch."""
-    force = any(a in ("-f", "--force") or a.startswith("--force-with-lease") for a in args)
-    refs = [a for a in args if not a.startswith("-")][1:]  # first non-flag is the remote
-    if any(r.startswith("+") for r in refs):
-        force = True
-    if not force:
-        return None
-    if not refs:
-        return "Force push without a branch name; name the branch explicitly."
-    for r in refs:
-        dst = r.split(":")[-1]
-        if protected(dst, defaults):
-            return f"Force push to protected branch {dst.lstrip('+')} is blocked."
     return None
 
 

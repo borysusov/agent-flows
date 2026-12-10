@@ -60,6 +60,12 @@ class AgentRun(unittest.TestCase):
         self.assertEqual(self.n.lines, ["#1 build run started", "#1 build run: $0.50"])
         self.n.view.spend.assert_called_once_with(1, 0.5)
 
+    def test_a_run_whose_cost_is_null_logs_no_cost(self):
+        # #484 L5: claude -p may print "total_cost_usd": null; the night goes on
+        out = self.ask(claude_out({**DONE_OUT, "total_cost_usd": None}))
+        self.assertEqual(out["status"], "done")
+        self.assertEqual(self.n.lines, ["#1 build run started", "#1 build run: $0.00"])
+
     def test_a_ticket_s_own_settings_make_its_command(self):
         self.ask(cfg={**nf.DEFAULTS, "model": nf.SONNET})
         self.assertEqual(self.launch.calls[0].model, nf.SONNET)
@@ -144,6 +150,18 @@ class AgentRun(unittest.TestCase):
         done = {**FORCED_BLOCKED, "structured_output": DONE_OUT["structured_output"]}
         self.assertEqual(self.ask(claude_out(done))["status"], "done")
         self.assertEqual(len(self.launch.calls), 1)
+
+    def test_a_run_past_its_time_limit_is_retried_once_then_stops_its_ticket(self):
+        # #465: a run the launch stopped at its time limit is a failed run
+        late = nf.Ran("", "", -15, 1000, late=True)
+        self.assertEqual(self.ask(late, claude_out(DONE_OUT))["status"], "done")
+        self.assertEqual(self.paused, [nf.AGENT_RETRY])
+        self.assertIn("ran past its time limit", self.n.lines[1])
+        with self.assertRaises(nf.TicketStop) as e:
+            self.ask(late, late)
+        reason = nf.reason_of(e.exception)
+        self.assertEqual(reason.kind, "agent-error")
+        self.assertIn("code agent run failed twice: claude -p ran past its time limit", reason)
 
     def test_signed_out_still_stops_the_night(self):
         self.signed_in = False
@@ -278,6 +296,21 @@ print(json.dumps({{"structured_output": {{"status": "done", "message": "ok"}}}})
         self.assertEqual((r.stdout, r.stderr, r.code), ("", "boom", 2))
         self.assertGreaterEqual(r.wall_ms, 300)
         self.assertLess(r.wall_ms, 60000)
+
+    def test_a_run_past_its_time_limit_is_stopped_with_what_it_started(self):
+        # #465: a stalled claude -p (a hung stream, an MCP server that never starts) would
+        # hold its ticket forever
+        agent = self.AGENT.replace("print(", "import time; time.sleep(60); print(")
+        with mock.patch.object(nf.agent_launch, "AGENT_TIME_LIMIT", 1):
+            r = self.launch(3, agent)
+        self.assertTrue(r.late)
+        self.assertNotEqual(r.code, 0)
+        self.assertLess(r.wall_ms, 30000)
+        self.assertTrue(all(self.gone(p) for p in self.kids()), self.kids())
+        self.assertEqual(self.n.agent_runs.launch.agents, {})
+
+    def test_a_run_within_its_time_limit_is_not_late(self):
+        self.assertFalse(self.launch(3, "print('{}')").late)
 
     def test_a_stopped_ticket_cleans_up_too(self):
         wt = Path(tempfile.mkdtemp())
