@@ -12,7 +12,7 @@ from ..kinds import StopKind
 from ..process import failed, retrying
 from ..stops import NetworkError, NightStop, Reason
 from ..text import clip
-from .landed import landed, writes
+from .landed import went_through, writes
 from .outage import READ, WRITE, Outage, Wait
 
 
@@ -86,7 +86,7 @@ class GitHub:
         itself (#454). Before a write is sent again, a look at GitHub says whether it went
         through: return its output then, else None to send it. A write not safe to repeat
         with no way to look fails unsent after one wait."""
-        check = landed(self, args) if wait.kind == WRITE else None
+        check = went_through(self, args) if wait.kind == WRITE else None
         while True:
             self.outage.wait_out(wait, err, None if wait.kind == WRITE else self.answers)
             if check is None:

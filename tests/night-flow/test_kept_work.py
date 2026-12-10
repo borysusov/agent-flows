@@ -95,35 +95,48 @@ class KeptInTheReport(unittest.TestCase):
         )
 
 
-class KeptFromEarlierNights(unittest.TestCase):
-    def test_the_latest_record_of_each_ticket_says_whether_its_work_is_kept(self):
+def kept_work(n):
+    """The repo's kept work beside night parts `n`'s folder, as the next night reads it."""
+    return nf.KeptWork(n.folder.kept_work, n.tickets.lock)
+
+
+class KeptAcrossNights(unittest.TestCase):
+    """#482: kept work lives beside the nights, so cleaning a night's folder never loses it."""
+
+    def test_it_survives_cleaning_the_night_that_kept_it(self):
         root = Path(tempfile.mkdtemp())
-        nights = {
-            "2026-12-04": {"4": {**DOWN, "kept": {"branch": "t/4", "pr": None}}, "5": dict(DOWN)},
-            "2026-12-05": {
-                "5": {**DOWN, "kept": {"branch": "t/5", "pr": "u/5"}},
-                "6": {**DOWN, "kept": {"branch": "t/6", "pr": None}},
-            },
-            "2026-12-06": {"6": {"status": "merged"}},  # a later night merged it
-            "2026-12-07": {"4": {"status": "running"}},  # tonight
-        }
-        for name, results in nights.items():
-            (root / name).mkdir()
-            (root / name / "results.json").write_text(json.dumps(results))
-        found = nf.kept_work(root, "2026-12-07")
-        self.assertEqual(sorted(found), ["4", "5"])
-        self.assertEqual(found["5"]["kept"], {"branch": "t/5", "pr": "u/5"})
+        n = fix_night(state=root / "2026-12-06", results={"4": dict(DOWN)})
+        n.ticket_branch.open_pr_of = lambda branch: PR
+        n.ticket_branch.pushed = lambda branch: True
+        with mock.patch.object(nf.process, "try_run", mock.Mock()):
+            n.cleanup.clean_stopped()
+        n.folder.results.unlink()  # `night-flow clean`
+        tonight = fix_night(state=root / "2026-12-07")
+        tonight.opener.snap = {"tickets": [4, 5]}
+        found = tonight.opener.kept_work()
+        self.assertEqual(sorted(found), ["4"])
+        self.assertEqual(found["4"]["kept"]["pr"], "https://pr/9")
 
-
-class TonightsKeptWork(unittest.TestCase):
     def test_only_tickets_in_tonights_queue_are_picked_up(self):
         n = fix_night()
-        earlier = n.folder.path.parent / "2026-12-05"
-        earlier.mkdir()
         kept = {**DOWN, "kept": {"branch": "t/4", "pr": None}}
-        (earlier / "results.json").write_text(json.dumps({"4": kept, "7": kept}))
+        kept_work(n).keep(4, kept)
+        kept_work(n).keep(7, kept)
         n.opener.snap = {"tickets": [4, 5]}
         self.assertEqual(n.opener.kept_work(), {"4": kept})
+
+    def test_a_cut_off_pick_up_keeps_its_work_for_the_resumed_night(self):
+        running = {"status": "running", "branch": "t/4", "pr": "https://pr/9"}
+        github = FakeGitHub({"pr view": {"state": "OPEN"}})
+        n = fix_night(state=Path(tempfile.mkdtemp()), results={"4": running}, github=github)
+        kept_work(n).keep(4, {**DOWN, "kept": {"branch": "t/4", "pr": "https://pr/9"}})
+        git = mock.Mock()
+        with mock.patch.object(nf.process, "try_run", git):
+            n.cleanup.retry_cut_off()
+        self.assertEqual(github.sent("pr close"), [])
+        self.assertNotIn(mock.call("git", "push", "origin", "--delete", "t/4"), git.mock_calls)
+        self.assertNotIn("4", n.tickets.data)  # the resumed night picks it up again
+        self.assertIn("4", kept_work(n).all())
 
 
 class TheNextNight(unittest.TestCase):
@@ -141,8 +154,10 @@ class TheNextNight(unittest.TestCase):
 
     def pick_up(self, pr, pushed=True):
         record = {**DOWN, "title": "Sum", "summary": "adds sum", "protected": {"t.js": [["x"]]}}
+        record["pushed"] = ["p1"]  # #479: the heads night-flow pushed on its first try
         record["kept"] = {"branch": "t/4", "pr": pr and pr["url"], "base": "b0"}
         n = fix_night(github=FakeGitHub())
+        kept_work(n).keep(4, record)
         n.ticket_branch.open_pr_of = lambda branch: pr
         n.ticket_branch.pushed = lambda branch: pushed
         n.flow.merging.run = mock.Mock(return_value="https://pr/9")
@@ -165,10 +180,11 @@ class TheNextNight(unittest.TestCase):
         self.assertEqual((ticket.branch, ticket.pr), ("t/4", "https://pr/9"))
         self.assertEqual(ticket.kept_base, "b0")  # its rebase replays only its own commits
         self.assertEqual(tests, {"t.js": [["x"]]})
-        self.assertEqual(n.flow.merging.run.call_args.kwargs["own"], ["abc"])
+        self.assertEqual(n.flow.merging.run.call_args.kwargs["own"], ["p1", "abc"])
         self.assertEqual(n.tickets.get(4)["status"], "running")
         n.flow.ticket_flow.close.assert_called_once_with(4, "https://pr/9", "")
         self.assertIn(("git", "fetch", "origin", "t/4"), self.git)  # its worktree on the branch
+        self.assertEqual(kept_work(n).all(), {})  # merged: nothing kept any more
 
     def test_a_kept_branch_with_no_pr_opens_one(self):
         n, done = self.pick_up(None)
@@ -180,6 +196,7 @@ class TheNextNight(unittest.TestCase):
         n, done = self.pick_up(None, pushed=False)
         self.assertFalse(done)
         n.flow.merging.run.assert_not_called()
+        self.assertEqual(kept_work(n).all(), {})
 
 
 class KeptBase(unittest.TestCase):

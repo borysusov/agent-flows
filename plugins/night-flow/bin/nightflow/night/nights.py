@@ -69,19 +69,6 @@ def results_of(folder_path):
     return {}
 
 
-def kept_work(root, tonight):
-    """{number: record} of the tickets whose work an earlier night than `tonight` kept
-    (#448), each by its latest night's record: a later night that ran it decides."""
-    latest = {}
-    for name in night_names(root):
-        if night_order(name) >= night_order(tonight):
-            continue
-        for k, r in results_of(root / name).items():
-            if k != NIGHT:
-                latest[k] = r
-    return {k: r for k, r in latest.items() if r.get("kept")}
-
-
 def night_running(results):
     """The pid of a night-flow still running this night (another terminal), or None."""
     pid = results.get(NIGHT, {}).get("pid")

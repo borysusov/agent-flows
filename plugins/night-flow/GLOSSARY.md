@@ -117,7 +117,7 @@ One more go, once the queue ends, for each ticket stopped as GitHub down: from i
 _Avoid_: second pass
 
 **Kept work**:
-The branch and open PR of a ticket still stopped as GitHub down at the night's end, left on GitHub instead of undone, and recorded as `kept`. The next night picks the ticket up from them; a ticket stopped for its own reasons has none.
+The branch and open PR of a ticket still stopped as GitHub down at the night's end, left on GitHub instead of undone, and recorded as `kept`, also in `kept-work.json` beside the repo's nights, which no night's cleaning removes. The next night picks the ticket up from them; a ticket stopped for its own reasons has none.
 _Avoid_: leftover branch
 
 **Gap**:
