@@ -151,12 +151,11 @@ class AgentRuns:
     def stopped_late(self, label, wt, before, ran):
         """The launch stopped run `ran` at its time limit (#465): put back what it left half
         done in the worktree `wt` (in progress `before` it stays), so its retry starts clean,
-        and log it with its time."""
+        and log it with its time: a note, since its retry may still answer."""
         done = undo_half_done(wt, before)
         self.say.log(
             f"{label} run stopped at its time limit after {ran.wall_ms // 60000} min"
-            + (f"; {', '.join(done)}" if done else ""),
-            kind=StopKind.AGENT_ERROR,
+            + (f"; {', '.join(done)}" if done else "")
         )
 
     def failed(self, n, kind, error, before):

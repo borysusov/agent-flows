@@ -192,12 +192,19 @@ class AgentRun(unittest.TestCase):
             seen.append((self.rebasing(), (self.wt / ".git" / "index.lock").exists()))
             return claude_out(DONE_OUT)
 
-        seen = []
+        seen, kinds = [], {}
+
+        def log(msg, terminal=True, kind=None):
+            self.n.lines.append(msg)
+            kinds[msg] = kind
+
+        self.n.say.log = log
         self.assertEqual(self.ask(stalls, clean)["status"], "done")
         self.assertEqual(seen, [(False, False)])
         late = [x for x in self.n.lines if "time limit" in x]
         self.assertIn("#1 code agent run stopped at its time limit after 180 min", late[0])
         self.assertIn("removed git's index lock, aborted a rebase", late[0])
+        self.assertIsNone(kinds[late[0]])  # a note: its retry may still answer
 
     def test_a_rebase_the_script_started_before_the_run_stays_for_its_retry(self):
         # the rebase agent runs inside the script's rebase: its retry needs it
