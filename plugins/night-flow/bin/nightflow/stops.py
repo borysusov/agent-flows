@@ -20,6 +20,11 @@ class NetworkError(RuntimeError):
     timeout (#290)."""
 
 
+class GitHubDown(NetworkError):
+    """A gh call GitHub didn't answer for the whole outage wait (#447): it stops its ticket as
+    github-down, and the CI wait stops looking instead of running out its timeout."""
+
+
 class GitHubError(RuntimeError):
     """A gh command GitHub refused, not on the network: it stops the ticket it belongs to,
     never the night (#447)."""

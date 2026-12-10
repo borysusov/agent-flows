@@ -56,8 +56,15 @@ def build_parts(of, folder, view, tickets, github=None, launch=None):
     one) and the agent runs' `launch` (else the real claude -p). Return a NightParts."""
     lock = tickets.lock
     say = Say(view, folder, lock)  # night.log and the terminal
+
+    def stopping():  # Ctrl+C: no gh call waits (#481); the stops are made below, with GitHub
+        return stops.stopping()
+
     github = github or GitHub(
-        log=lambda msg: say.log(msg, kind=StopKind.GITHUB), too_late=too_late, waiting=view.waiting
+        log=lambda msg: say.log(msg, kind=StopKind.GITHUB),
+        too_late=too_late,
+        waiting=view.waiting,
+        stopping=stopping,
     )
     stops = NightStops(say, tickets, github, of.base, lock)
     # each claude -p, its temp folder, usage-limit waits
