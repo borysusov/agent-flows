@@ -1,6 +1,7 @@
 """The rebase step: resolve the conflicts of one branch's rebase onto the night branch."""
 
 from ... import process
+from ...git.held_changes import holds_change
 from ...kinds import StopKind
 from ...stops import Reason
 from ..agent_step import Step
@@ -33,11 +34,16 @@ def brief(ticket, onto, conflicts):
 
 def verify(ticket, before, answer):
     """The facts behind the rebase agent's answer: every commit of the branch at `before` is
-    still on it, by subject (#320). Whether the branch now sits on the night branch decides
+    still on it, by subject (#320), or its change is: git drops a commit whose change the night
+    branch already made (#484 L12). Whether the branch now sits on the night branch decides
     another try, in the flow's rebase."""
     wt = ticket.worktree
-    now = set(subjects(wt, f"{before}..HEAD"))
-    dropped = [s for s in subjects(wt, f"HEAD..{before}") if s not in now]
+    now = {s for _, s in commits_of(wt, f"{before}..HEAD")}
+    dropped = [
+        s
+        for sha, s in commits_of(wt, f"HEAD..{before}")
+        if s not in now and not holds_change(wt, sha)
+    ]
     if dropped:
         return Reason(
             STEP.stops_as, f"the {STEP.name} dropped the branch's commits: {'; '.join(dropped)}"
@@ -45,6 +51,7 @@ def verify(ticket, before, answer):
     return None
 
 
-def subjects(wt, commits):
-    """The subjects of the `commits` (a git range) in `wt`, oldest first."""
-    return process.run("git", "log", "--reverse", "--format=%s", commits, cwd=wt).splitlines()
+def commits_of(wt, commits):
+    """The `commits` (a git range) in `wt`, oldest first: (sha, subject) each."""
+    out = process.run("git", "log", "--reverse", "--format=%H %s", commits, cwd=wt)
+    return [(sha, subject) for sha, _, subject in (r.partition(" ") for r in out.splitlines())]

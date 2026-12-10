@@ -5,6 +5,7 @@ import shutil
 
 from .. import process
 from ..core import MAX_BODY, SPEC_FIELDS, TICKET_FIELDS, handoff
+from ..git.existing_lines import changes_lines_at
 from ..git.protected_lines import protected_md
 from ..git.which_tests import edited_tests
 from ..github.issues import (
@@ -113,16 +114,16 @@ class TicketFiles:
     def changed_tests(self, n, wt, start, protected):
         """Existing tests this ticket changed: the test files (by path, or named in the test
         writer's lines `protected`) that held tests where the ticket's own commits begin, and
-        those commits changed or deleted, by any agent: the test writer extending them (#253)
-        or fixing its test (#373), the build (none of the test writer's lines: broken()
-        checked). A test file the ticket added is none. Its commits begin where the branch
-        meets the night branch, after a rebase too (another ticket's change isn't its own),
-        else at `start`, where its work began. Recorded for the report, written for the
-        ticket review, and returned for the PR body."""
+        a line of which those commits removed or changed, by any agent: the test writer fixing
+        its test (#373), the build (none of the test writer's lines: broken() checked). A test
+        file the ticket added is none, and so is one it only added lines to (#452). Its
+        commits begin where the branch meets the night branch, after a rebase too (another
+        ticket's change isn't its own), else at `start`, where its work began. Recorded for
+        the report, written for the ticket review, and returned for the PR body."""
         meet = process.try_run("git", "merge-base", "HEAD", f"origin/{self.base}", cwd=wt)
-        files = edited_tests(
-            wt, meet.stdout.strip() if meet.returncode == 0 else start, "HEAD", protected
-        )
+        since = meet.stdout.strip() if meet.returncode == 0 else start
+        edited = edited_tests(wt, since, "HEAD", protected)
+        files = [f for f in edited if changes_lines_at(wt, since, since, f)]
         if files and files != self.tickets.data.get(str(n), {}).get("changedTests"):
             self.say.note(f"#{n} changed existing tests: {', '.join(files)}")
         self.tickets.note(n, changedTests=files)
@@ -130,8 +131,8 @@ class TicketFiles:
         if files:
             note.write_text(
                 "# Existing tests this ticket changed\n\n"
-                "These tests existed before this ticket. The test writer may have extended "
-                "them, and the builder may have changed them; the script checked that the test "
+                "These tests existed before this ticket, and it removed or changed some of "
+                "their lines: the test writer or the builder did; the script checked that the test "
                 "writer's own lines are intact. Check that each change is what the ticket asks "
                 "for; a check made weaker than the ticket says is a finding.\n\n"
                 + "".join(f"- {f}\n" for f in files)

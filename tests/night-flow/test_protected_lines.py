@@ -77,6 +77,86 @@ class TestGuard(unittest.TestCase):
         self.assertEqual(self.n.tickets.data["1"]["changedTests"], [self.FILE])
         self.assertIn(self.FILE, (self.wt / nf.handoff("changed-tests")).read_text())
 
+    def test_tests_only_appended_to_an_existing_file_are_no_changed_existing_test(self):
+        # #452: the test writer's new test below the older one changes no line of it
+        commit(self.wt, {"app.js": "x = 2\n"}, "build (#1)")
+        self.assertEqual(self.n.files.changed_tests(1, self.wt, self.start, self.protected), [])
+        self.assertEqual(self.n.tickets.data["1"]["changedTests"], [])
+        self.assertFalse((self.wt / nf.handoff("changed-tests")).exists())
+
+    def test_an_append_to_a_file_with_no_newline_at_its_end_changes_no_line(self):
+        # #452: git shows its last line removed and added back
+        commit(self.wt, {"test/c.test.js": "it('c')"}, "c, no newline at its end")
+        before = git("rev-parse", "HEAD", cwd=self.wt)
+        commit(self.wt, {"test/c.test.js": "it('c')\nit('d')\n"}, "fix: d")
+        self.assertFalse(nf.changes_lines_at(self.wt, before, before, "test/c.test.js"))
+
+    def inserted(self, text, files=None):
+        """Whether a commit that makes the file `text` changes the existing lines of the base's
+        test file; `files` the base's files, when not the one older test."""
+        wt = Path(tempfile.mkdtemp())
+        git("init", "-q", cwd=wt)
+        commit(wt, files or {self.FILE: OLD_TEST}, "base")
+        base = git("rev-parse", "HEAD", cwd=wt)
+        commit(wt, {self.FILE: text}, "change")
+        return nf.changes_lines_at(wt, base, base, self.FILE)
+
+    def test_an_early_return_inserted_in_an_existing_test_changes_it(self):
+        # the owner's rule (#452): an insert inside an existing test is a change
+        early = OLD_TEST.replace("{\n", "{\n  return\n", 1)
+        self.assertTrue(self.inserted(early))
+
+    def test_a_check_inserted_in_an_existing_test_changes_it(self):
+        self.assertTrue(self.inserted(OLD_TEST.replace("})\n", "  expect(x).toBe(1)\n})\n")))
+
+    def test_a_python_line_inserted_between_two_asserts_changes_its_test(self):
+        old = "def test_a():\n    assert a\n    assert b\n"
+        text = "def test_a():\n    assert a\n    return\n    assert b\n"
+        self.assertTrue(self.inserted(text, {self.FILE: old}))
+
+    def test_a_new_test_added_between_existing_ones_changes_none(self):
+        both = OLD_TEST + "\n" + "it('b', () => {\n  expect(b).toBe(1)\n})\n"
+        middle = OLD_TEST + "\n" + NEW_TEST + "\n" + "it('b', () => {\n  expect(b).toBe(1)\n})\n"
+        self.assertFalse(self.inserted(middle, {self.FILE: both}))
+
+    def test_a_new_python_test_function_or_class_in_the_middle_changes_none(self):
+        old = "def test_a():\n    assert a\n\n\ndef test_b():\n    assert b\n"
+        for new in (
+            "def test_new():\n    assert c\n\n\n",
+            "@pytest.mark.slow\ndef test_new():\n    assert c\n\n\n",
+            "class TestNew:\n    def test_c(self):\n        assert c\n\n\n",
+        ):
+            with self.subTest(new):
+                text = old.replace("def test_b", new + "def test_b")
+                self.assertFalse(self.inserted(text, {self.FILE: old}))
+
+    def test_a_skip_marker_added_above_an_existing_test_changes_it(self):
+        # a decorator or attribute alone is no new test: it marks the one below
+        junit = "@Test\nvoid a() {\n  check();\n}\n\n@Test\nvoid b() {\n  check();\n}\n"
+        nunit = "[Test]\nvoid A() {\n  Check();\n}\n\n[Test]\nvoid B() {\n  Check();\n}\n"
+        pytest = "def test_a():\n    assert a\n\n\ndef test_b():\n    assert b\n"
+        cases = (
+            (junit, "@Test\nvoid b", "@Disabled\n"),
+            (junit, "@Test\nvoid b", "@Ignore\n"),
+            (nunit, "[Test]\nvoid B", '[Ignore("later")]\n'),
+            (pytest, "def test_b", "@pytest.mark.skip\n"),
+        )
+        for old, at, marker in cases:
+            with self.subTest(marker):
+                text = old.replace(at, marker + at)
+                self.assertTrue(self.inserted(text, {self.FILE: old}))
+
+    def test_a_definition_inserted_mid_test_that_swallows_its_asserts_changes_it(self):
+        old = "def test_a():\n    assert a\n    assert b\n"
+        text = "def test_a():\n    assert a\ndef unused():\n    assert b\n"
+        self.assertTrue(self.inserted(text, {self.FILE: old}))
+
+    def test_a_line_inserted_in_a_test_added_after_the_start_changes_no_existing_test(self):
+        # #437: NEW_TEST came after `start`; its "})" only reads like the older test's
+        tonight = OLD_TEST + "\n" + NEW_TEST
+        commit(self.wt, {self.FILE: tonight.replace("toBe(3)\n", "toBe(3)\n  return\n")}, "fix")
+        self.assertFalse(nf.changes_lines_at(self.wt, self.start, self.head, self.FILE))
+
     def test_after_a_rebase_another_tickets_test_change_is_not_this_tickets(self):
         # the night branch moved on with #2's change to an older test; #1 rebased onto it
         other = "test/b.test.js"

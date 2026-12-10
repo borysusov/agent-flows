@@ -20,14 +20,15 @@ def git_diff(wt, *args):
 
 
 def changed_files(wt, since, until="HEAD"):
-    """The files the commits `since..until` added, changed or deleted, a rename as both."""
+    """The files the commits `since..until` added, changed or deleted, a rename as both: each
+    path as it is, never quoted (-z, #484 L4)."""
     try:
         names = process.run(
-            "git", "diff", "--name-only", "--no-renames", f"{since}..{until}", cwd=wt
+            "git", "diff", "--name-only", "-z", "--no-renames", f"{since}..{until}", cwd=wt
         )
     except RuntimeError as e:  # the protected lines are read from this list too
         raise DiffFailed(str(e)) from e
-    return [f for f in names.splitlines() if f]
+    return [f for f in names.split("\0") if f]
 
 
 def held(wt, ref, name):
@@ -39,14 +40,3 @@ def lines_at(wt, ref, name):
     """File `name`'s lines at commit `ref`, or none where it doesn't exist."""
     r = process.try_run("git", "show", f"{ref}:{name}", cwd=wt)
     return [] if r.returncode else r.stdout.splitlines()
-
-
-def changes_lines_at(wt, ref, since, name):
-    """The commits `since..HEAD` remove or change a line file `name` had at commit `ref`: a
-    line added after `ref` is not one of them (#437)."""
-    old = set(lines_at(wt, ref, name))
-    if not old:
-        return False
-    diff = git_diff(wt, "-U0", "--no-renames", f"{since}..HEAD", "--", name)
-    _, _, hunks = diff.partition("\n@@")  # past the header and its "--- a/<name>" line
-    return any(line[1:] in old for line in hunks.splitlines() if line.startswith("-"))

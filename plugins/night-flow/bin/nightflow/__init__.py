@@ -67,16 +67,22 @@ from .folder.night_log import *
 from .folder.tickets import *
 from .folder.timeline import *
 from .git import (
+    diff_text,
+    existing_lines,
     git_reads,
     half_done,
+    held_changes,
     protected_lines,
     red_flags,
     stale_docs,
     which_tests,
     worktrees,
 )
+from .git.diff_text import *
+from .git.existing_lines import *
 from .git.git_reads import *
 from .git.half_done import *
+from .git.held_changes import *
 from .git.protected_lines import *
 from .git.red_flags import *
 from .git.stale_docs import *

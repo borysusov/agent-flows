@@ -2,6 +2,16 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.11.14
+
+- "Changed existing tests" no longer counts a pure append (#452). A test file counts when the ticket removed or changed one of its lines from before the ticket, or inserted lines inside its tests (an extra check, an early `return`, a skip marker such as `@Disabled` or `[Ignore]` above a test, a definition that cuts a test in two). New lines after its last line don't count, nor a whole new test, function or class added between existing ones (its definition, with any decorator above it, below a line that closes a block), nor a last line git shows removed and re-added because it had no newline at its end. The fix steps' existing-test guard reads it the same way. The rule lives in the new `git/existing_lines.py`.
+- One red flag per file (#452): a changed check config wins over the test flag (a `playwright.config.ts` is both), and a file's new disable comments are one flag. JUnit's `@Disabled` and `@Ignore` and NUnit's `[Ignore]` are disable comments too.
+- The owner's git config no longer changes what the script reads (#474, #484 L4). Every git command runs with color off (`color.ui`, `color.diff`, `color.grep`), the `a/` and `b/` prefixes, `core.quotePath=false` and `log.showSignature=false`, and a diff, log or show without the owner's external diff or textconv; the changed-file lists use `-z`, so a path with non-ASCII letters or a quote mark reads as it is.
+- .NET, Xcode and JVM test layouts are tests (#475): `MyApp.Tests/` and `AppTests/` folders; `*Tests` files in .cs, .fs, .swift, .m, .java, .kt and .scala; `*Test` files in the same, except .swift; `Test*.java` and `Test*.cs`; `*Spec.kt` and `*Spec.scala`. The match is case-sensitive and limited to those languages, so `contests/`, `Latest.swift`, `ABTest.tsx` or `BackTest.py` stay code.
+- The stale-docs check no longer overflows the command line on a huge removal (#477): lockfiles and generated files (`*.lock`, `package-lock.json`, `go.sum`, `*.min.*`, `*.map`, generated protobuf code) name nothing, at most 10000 names are looked for, and they go to `git grep` in a file (`-f`).
+- A diff's content line starting with `-- ` or `++ ` (a SQL or Lua comment) is a line, not a file header (#484 L3), for the red flags and stale docs.
+- The rebase check no longer blames the rebase agent for a commit git dropped because the night branch already made its change (#484 L12). A dropped merge commit still stops it.
+
 ## 0.11.13
 
 - An agent's commits are never signed (#464). Agents run with `commit.gpgsign=false`, set through `GIT_CONFIG_COUNT` after any git config the owner set there, and through `GIT_CONFIG_PARAMETERS` for git before 2.31. A `GIT_CONFIG_COUNT` that isn't a number starts again at 0 instead of stopping the night. A gpg pinentry can no longer hang an agent's commit or its `git rebase --continue` after a conflict.

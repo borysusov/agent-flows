@@ -680,7 +680,9 @@ class ReviewFix(unittest.TestCase):
 class TestWriterExtends(unittest.TestCase):
     """#253: a fake night in a real repo where the test writer extends an existing test
     instead of adding a near-copy. The ticket goes on, its PR lists the test under "Changed
-    existing tests", and the guard protects only the lines the test writer wrote."""
+    existing tests" (a line inserted inside a test changes it; only a new test added after or
+    between the old ones doesn't, #452), and the guard protects only the lines the test writer
+    wrote."""
 
     FILE = "test/app.test.js"
     EXTRA = "  expect(size(big)).toBeLessThan(500)\n"
@@ -724,6 +726,22 @@ class TestWriterExtends(unittest.TestCase):
             "the test writer committed files that aren't tests: sum.js",
         )
         self.assertEqual([c.kind for c in n.agent_runs.launch.calls], ["tests"])
+
+    def test_a_changed_line_of_an_existing_test_is_listed_and_the_ticket_goes_on(self):
+        def tighten(num, wt, prompt, kind, **kw):
+            if kind == "tests":
+                commit(wt, {self.FILE: OLD_TEST.replace("500", "200")}, "test: #1")
+                return {"status": "done", "message": "ok", "findings": []}
+            answer = self.extend(num, wt, prompt, kind, **kw)
+            if kind == "ticket-review":  # the changed line is a red flag it explains
+                answer["redFlags"] = [{"flag": 1, "why": "the ticket lowers the cap"}]
+            return answer
+
+        n = self.night(tighten)
+        self.assertNotEqual(n.tickets.data["1"].get("status"), "stopped", n.tickets.data["1"])
+        body = n.flow.merging.run.call_args.args[1].body
+        self.assertIn(f"Changed existing tests: {self.FILE}", body)
+        self.assertEqual(n.tickets.data["1"]["changedTests"], [self.FILE])
 
     def test_an_extended_existing_test_is_listed_and_the_ticket_goes_on(self):
         n = self.night(self.extend)

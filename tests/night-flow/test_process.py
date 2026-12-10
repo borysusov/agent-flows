@@ -12,6 +12,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from fake_repo import commit, git, identity, owner_diff_tools
 from fakes import nf
 
 # a stand-in for gh or git: prints what it was run with, or does what FAKE_DO says
@@ -203,6 +204,37 @@ class GhAndGit(unittest.TestCase):
             fetch.start()
             fetch.join(5)
         self.assertTrue(done)
+
+
+class PinnedGit(unittest.TestCase):
+    """#474: git's output reads the same whatever color and prefix config the owner has."""
+
+    def test_diff_and_grep_output_has_no_color_and_the_usual_prefixes(self):
+        identity(self)
+        wt = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, wt, ignore_errors=True)
+        git("init", "-q", cwd=wt)
+        for key in ("color.diff", "color.grep", "color.ui"):
+            git("config", key, "always", cwd=wt)
+        git("config", "diff.mnemonicPrefix", "true", cwd=wt)
+        commit(wt, {"a.py": "x = 1\n"}, "base")
+        (wt / "a.py").write_text("x = 2\n")
+        diff = nf.run("git", "diff", cwd=wt)
+        self.assertNotIn("\x1b", diff)
+        self.assertIn("diff --git a/a.py b/a.py", diff)
+        self.assertEqual(nf.run("git", "grep", "-n", "x", cwd=wt), "a.py:1:x = 2")
+
+    def test_a_parsed_diff_skips_the_owners_external_diff_and_textconv(self):
+        identity(self)
+        wt = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, wt, ignore_errors=True)
+        git("init", "-q", cwd=wt)
+        owner_diff_tools(wt)
+        commit(wt, {"a.py": "x = 1\n"}, "base")
+        commit(wt, {"a.py": "x = 2\n"}, "change")
+        diff = nf.git_diff(wt, "HEAD~1..HEAD")
+        self.assertIn("-x = 1\n+x = 2\n", diff)
+        self.assertNotIn("OWNER", diff)
 
 
 if __name__ == "__main__":
