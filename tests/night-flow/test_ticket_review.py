@@ -118,18 +118,22 @@ class RedFlags(unittest.TestCase):
 
     def test_a_flag_answered_with_a_finding_is_not_accepted(self):
         """#484 L6: "finding 2" makes the flag a finding, not a risk the review accepted."""
-        flags = ["`a`: x", "`b`: y", "`c`: z"]
-        answer = {
-            "redFlags": [
-                {"flag": 1, "why": "finding 2"},
-                {"flag": 2, "why": "Finding: 1, the ticket doesn't ask for it"},
-                {"flag": 3, "why": "findings so far show the ticket asks for it"},
-            ]
-        }
+        whys = [
+            "finding 2",
+            "Finding: 1, the ticket doesn't ask for it",
+            "findings 2, 3",
+            "see finding 2",
+            "a finding #2: the ticket keeps the old rule",
+            "finding",
+            "findings so far show the ticket asks for it",
+            "the ticket asks for it (no finding)",
+        ]
+        flags = [f"`{i}`: x" for i in range(len(whys))]
+        answer = {"redFlags": [{"flag": i, "why": w} for i, w in enumerate(whys, 1)]}
         self.assertEqual(ticket_review.unexplained(flags, answer), [])
         self.assertEqual(
-            ticket_review.accepted(flags, answer),
-            [{"flag": "`c`: z", "why": "findings so far show the ticket asks for it"}],
+            [x["why"] for x in ticket_review.accepted(flags, answer)],
+            ["findings so far show the ticket asks for it", "the ticket asks for it (no finding)"],
         )
 
 

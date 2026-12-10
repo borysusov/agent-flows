@@ -77,8 +77,9 @@ def unexplained(flags, answer):
     return [flag for i, flag in enumerate(flags, 1) if i not in said]
 
 
-# a red flag's why that makes it a finding ("finding 2"), as the skill asks, not a reason
-AS_FINDING = re.compile(r"finding\b", re.I)
+# a red flag's why that makes it a finding, as the skill asks, not a reason: one that names a
+# finding by its number ("finding 2", "see findings 2, 3", "finding #2") or is "finding" alone
+AS_FINDING = re.compile(r"\bfindings?\s*(?::|no\.)?\s*#?\d|^finding\b", re.I)
 
 
 def accepted(flags, answer):
@@ -89,7 +90,7 @@ def accepted(flags, answer):
     for x in answer.get("redFlags") or []:
         i = x.get("flag") if isinstance(x, dict) else None
         why = str(x.get("why", "")).strip() if isinstance(x, dict) else ""
-        if isinstance(i, int) and 1 <= i <= len(flags) and why and not AS_FINDING.match(why):
+        if isinstance(i, int) and 1 <= i <= len(flags) and why and not AS_FINDING.search(why):
             out.append({"flag": flags[i - 1], "why": why})
     return out
 

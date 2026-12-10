@@ -302,6 +302,42 @@ class ReviewTestWrong(OneTicket):
         self.assertIn("sums", self.seen[4][2])  # the review its answer
         self.assertEqual(n.flow.merging.run.call_args.args[2], {FILE: [RIGHT.splitlines()]})
 
+    def reviews_seeing_checks(self, test_answer):
+        """The check record each ticket review reads, when the build recorded `npm test` and the
+        first review sends a test back to the test writer, who answers `test_answer`."""
+        seen = []
+
+        def builds(wt):
+            check = {"command": "npm test", "exit": 0, "tail": "1 passed"}
+            return {**self.builds(wt), "checks": [check]}
+
+        def review(answer):
+            def run(wt):
+                seen.append(handed(wt, "checks"))
+                return answer
+
+            return run
+
+        done = {"status": "done", "message": "# Review", "findings": []}
+        self.night(
+            {
+                "tests": [self.writes(WRONG), test_answer],
+                "build": [builds],
+                "ticket-review": [review(self.slow(None)), review(done)],
+            }
+        )
+        return seen
+
+    def test_a_fixed_test_leaves_the_review_no_stale_check_record(self):
+        # the record says the old test passed: the second look runs the checks itself
+        first, second = self.reviews_seeing_checks(self.writes(RIGHT))
+        self.assertIn("npm test", first)
+        self.assertIsNone(second)
+
+    def test_a_defended_test_keeps_the_check_record(self):
+        first, second = self.reviews_seeing_checks(self.defends)
+        self.assertEqual(first, second)
+
     def test_a_review_test_wrong_after_the_build_s_stops_the_ticket_naming_both(self):
         n = self.night(
             {
@@ -533,13 +569,28 @@ class Words(unittest.TestCase):
         text = (self.SKILLS / "tests" / "SKILL.md").read_text()
         self.assertNotIn("Don't run, fix or judge them", text)
         for words in (
-            "Run your new tests once",
+            "Run your new fast tests once",
             "fails on a failed assertion, or because the code the ticket asks for doesn't exist",
             "under 30 seconds",
+            "`timeout 120 <the test command>`",
+            "a test that hits the limit is too slow",
             "fix it and run it again",
             "answer `blocked`, naming the test and why",
         ):
             self.assertIn(words, text)
+        self.assertNotIn("an end-to-end test runs once too", text)
+
+    def test_the_test_writer_runs_no_e2e_test_as_the_shared_rules_say(self):
+        # #451 review: the run-once rule must not contradict "never run e2e, start no server"
+        text = (self.SKILLS / "tests" / "SKILL.md").read_text()
+        step = next(x for x in text.splitlines() if x.startswith("3. "))
+        for words in (
+            "Don't run an end-to-end test",
+            f"`{nf.ALLOWED_CHECK}` line",
+            "never a reason for `blocked`",
+        ):
+            self.assertIn(words, step)
+        self.assertIn("never run them yourself, and start no server", nf.NIGHT_RULES)
         mode = text[text.index("## Fix mode") :]
         self.assertIn("too slow or at the wrong level", mode)
 

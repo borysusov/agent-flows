@@ -457,7 +457,8 @@ class TicketFlow:
         build's check record `checks` (the first look's only: the fix changes the code after
         it); return (its answer, the test writer's lines `tests`). A test-wrong on them (too
         slow, the wrong level, or against the ticket) gets the test writer's one answer, then
-        the review runs again (#451). A red flag its answer leaves unexplained stops the ticket
+        the review runs again (#451), without the check record once the test writer changed its
+        test. A red flag its answer leaves unexplained stops the ticket
         (#420). With `findings`, the second look: it checks only whether those still stand."""
         while True:
             # what a test-wrong undoes back to; with no test writer's lines, none is answered
@@ -475,6 +476,8 @@ class TicketFlow:
             if problem.kind != StopKind.TEST_WRONG or not tests:  # no test writer's to answer
                 raise TicketStop(problem)
             tests = self.answer_test_wrong(ticket, fixes, tests, problem, start)
+            if head(ticket.worktree) != start.commit:  # the test changed: the record is stale
+                checks = ()  # so the review runs the quick checks itself
         self.red_flags_explained(ticket, diff, answer, findings is None)
         return answer, tests
 
