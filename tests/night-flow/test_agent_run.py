@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 from fake_launch import BUDGET, CRASH, DONE_OUT, FORCED_BLOCKED, FakeLaunch, claude_out, limited
+from fake_repo import commit, git, identity
 from fakes import PLUGIN, agent_runs_night, fix_night, issue, nf
 
 T0 = datetime.datetime(2026, 12, 7, 3, 0)
@@ -156,12 +157,56 @@ class AgentRun(unittest.TestCase):
         late = nf.Ran("", "", -15, 1000, late=True)
         self.assertEqual(self.ask(late, claude_out(DONE_OUT))["status"], "done")
         self.assertEqual(self.paused, [nf.AGENT_RETRY])
-        self.assertIn("ran past its time limit", self.n.lines[1])
+        self.assertIn("run stopped at its time limit", self.n.lines[1])
+        self.assertIn("ran past its time limit", self.n.lines[2])
         with self.assertRaises(nf.TicketStop) as e:
             self.ask(late, late)
         reason = nf.reason_of(e.exception)
         self.assertEqual(reason.kind, "agent-error")
         self.assertIn("code agent run failed twice: claude -p ran past its time limit", reason)
+
+    def conflicted_repo(self):
+        """self.wt as a repo on a branch whose rebase onto main stops on a conflict."""
+        identity(self)
+        git("init", "-q", "-b", "main", cwd=self.wt)
+        commit(self.wt, {"a.txt": "1\n"}, "one")
+        git("checkout", "-qb", "b", cwd=self.wt)
+        commit(self.wt, {"a.txt": "2\n"}, "two")
+        git("checkout", "-q", "main", cwd=self.wt)
+        commit(self.wt, {"a.txt": "3\n"}, "three")
+        git("checkout", "-q", "b", cwd=self.wt)
+
+    def rebasing(self):
+        return (self.wt / ".git" / "rebase-merge").exists()
+
+    def test_the_retry_of_a_run_past_its_time_limit_starts_from_a_clean_worktree(self):
+        # #465: the stopped run may leave git's index lock and a rebase it started
+        self.conflicted_repo()
+
+        def stalls(_):
+            subprocess.run(["git", "rebase", "main"], check=False, cwd=self.wt, capture_output=True)
+            (self.wt / ".git" / "index.lock").write_text("")
+            return nf.Ran("", "", -15, 3 * 60 * 60 * 1000, late=True)
+
+        def clean(_):
+            seen.append((self.rebasing(), (self.wt / ".git" / "index.lock").exists()))
+            return claude_out(DONE_OUT)
+
+        seen = []
+        self.assertEqual(self.ask(stalls, clean)["status"], "done")
+        self.assertEqual(seen, [(False, False)])
+        late = [x for x in self.n.lines if "time limit" in x]
+        self.assertIn("#1 code agent run stopped at its time limit after 180 min", late[0])
+        self.assertIn("removed git's index lock, aborted a rebase", late[0])
+
+    def test_a_rebase_the_script_started_before_the_run_stays_for_its_retry(self):
+        # the rebase agent runs inside the script's rebase: its retry needs it
+        self.conflicted_repo()
+        subprocess.run(["git", "rebase", "main"], check=False, cwd=self.wt, capture_output=True)
+        late = nf.Ran("", "", -15, 1000, late=True)
+        seen = []
+        self.ask(late, lambda _: seen.append(self.rebasing()) or claude_out(DONE_OUT))
+        self.assertEqual(seen, [True])
 
     def test_signed_out_still_stops_the_night(self):
         self.signed_in = False

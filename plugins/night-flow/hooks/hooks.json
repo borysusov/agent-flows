@@ -1,5 +1,5 @@
 {
-  "description": "For a night agent or inside a night's worktree, blocks every git push and gh pr merge, git stash, git reset --hard and merging the default branch into a branch; in a prep session, any push to the default branch. For a night agent, also keeps the command each Bash call starts, for the live board.",
+  "description": "For a night agent or inside a night's worktree, blocks the git push, gh pr merge and git stash commands it can see, git reset --hard and merging the default branch into a branch; in a prep session, any push to the default branch. For a night agent, also keeps the command each Bash call starts, for the live board.",
   "hooks": {
     "PreToolUse": [
       {
