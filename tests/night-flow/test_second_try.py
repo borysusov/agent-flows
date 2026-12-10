@@ -86,6 +86,24 @@ class SecondTryRun(unittest.TestCase):
         self.assertEqual(n.stops.reasons, [])  # never the night
 
 
+class SecondTryWhileGitHubIsStillDown(unittest.TestCase):
+    def test_a_ticket_github_still_doesnt_answer_for_keeps_its_work_and_the_night_goes_on(self):
+        for broken in ("open_pr_of", "pushed"):
+            with self.subTest(broken):
+                n = fix_night(results={"3": dict(DOWN)}, github=FakeGitHub())
+                n.ticket_branch.open_pr_of = lambda branch: None
+                n.ticket_branch.pushed = lambda branch: True
+                setattr(n.ticket_branch, broken, mock.Mock(side_effect=nf.NetworkError("x")))
+                n.cleanup.undo = mock.Mock(return_value=False)
+                n.flow.ticket_flow.finish = mock.Mock()
+                self.assertFalse(n.flow.second_try.run())
+                n.cleanup.undo.assert_not_called()  # its work stays, for the next night
+                n.flow.ticket_flow.finish.assert_not_called()
+                r = n.tickets.get(3)
+                self.assertEqual((r["status"], r["kind"]), ("stopped", "github-down"))
+                self.assertEqual(n.stops.reasons, [])
+
+
 class Finish(unittest.TestCase):
     def test_it_takes_the_ticket_from_its_open_pr_to_merged(self):
         record = {**DOWN, "title": "Sum", "summary": "adds sum", "protected": {"t.js": [["x"]]}}

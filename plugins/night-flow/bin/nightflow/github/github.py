@@ -8,9 +8,10 @@ import typing
 
 from .. import process
 from ..core import LIMIT_WAITS, RATE_LIMITED, SECONDARY_WAIT, TRANSIENT
+from ..kinds import StopKind
 from ..process import failed, retrying
-from ..stops import NetworkError
-from .outage import Outage
+from ..stops import NightStop, Reason
+from .outage import Outage, Wait
 
 
 class GitHubSeam(typing.Protocol):
@@ -26,6 +27,8 @@ class GitHubSeam(typing.Protocol):
     def try_gh(self, *args, safe_to_repeat=True): ...
 
     def down(self): ...
+
+    def waited(self): ...
 
 
 class GitHub:
@@ -49,10 +52,10 @@ class GitHub:
         A network error or a 5xx gets GH_TRIES tries only when `safe_to_repeat`: a comment or
         a new PR that may have gone through is not sent twice. One that still fails is GitHub
         down: waited out (Outage), then tried again only when `safe_to_repeat` (#447). Raises
-        like process.run (a NetworkError when the network is why, or GitHub stayed down, or
-        the limit resets too late).
+        like process.run (a NetworkError when the network is why, or GitHub stayed down), or
+        NightStop if the limit resets too late.
         """
-        waits = 0
+        waits, wait = 0, Wait()  # rate-limit waits; its own wait for GitHub down
         what = " ".join(map(str, ("gh", *args[:2])))
 
         def attempt():
@@ -65,7 +68,7 @@ class GitHub:
                 return r.stdout.strip()
             err = (r.stderr or r.stdout).strip()
             if TRANSIENT.search(err):
-                self.outage.wait_out(err, self.answers)
+                self.outage.wait_out(wait, err, self.answers)
                 if safe_to_repeat:
                     continue
                 raise failed(("gh", *args), err)
@@ -75,17 +78,19 @@ class GitHub:
             self._wait_out(err)
 
     def _wait_out(self, err):
-        """Wait until the rate limit named in `err` resets; if that's too late, the call fails
-        as GitHub down: its ticket stops, never the night (#447)."""
+        """Wait until the rate limit named in `err` resets, or stop the night if that's too
+        late: no ticket would get far before it resets."""
         seconds = limit_wait(err, self)
         until = process.now() + datetime.timedelta(seconds=seconds)
         late = self.too_late(until)
         if late:
-            raise NetworkError(f"GitHub rate limit, resets at {until:%H:%M}{late}")
+            raise NightStop(
+                Reason(StopKind.GITHUB, f"GitHub rate limit, resets at {until:%H:%M}{late}")
+            )
         wait = f"GitHub rate limit, retrying at {until:%H:%M}"
         self.log(wait)
         with self.waiting(wait):
-            process.pause(seconds)
+            self.outage.pause(seconds)
 
     def json(self, *args):
         """gh() with its output parsed as JSON; None for no output."""
@@ -112,6 +117,11 @@ class GitHub:
     def down(self):
         """Whether GitHub isn't answering now: the queue starts no new ticket (#447)."""
         return self.outage.down()
+
+    def waited(self):
+        """Seconds this thread's calls waited for GitHub to answer so far: the CI wait leaves
+        them out of its timeout (#447)."""
+        return self.outage.waited()
 
     def try_gh(self, *args, safe_to_repeat=True):
         """gh() that never raises: its output, or "" with the error logged."""

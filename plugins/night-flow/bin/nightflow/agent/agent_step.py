@@ -19,7 +19,10 @@ from .brief import write_brief
 # `worktree`, its `branch` (None for the night review, which reads the night branch detached),
 # its `pr` once open (else None), and its `start`: the night start tag, where its steps
 # read which tests are existing ones (#437), else None
-Ticket = collections.namedtuple("Ticket", "number worktree branch pr start", defaults=(None,))
+# `kept_base`: the commit a kept branch sat on in its earlier night, for its rebase (#448)
+Ticket = collections.namedtuple(
+    "Ticket", "number worktree branch pr start kept_base", defaults=(None, None)
+)
 
 # what a step's run gives back: its agent's `answer`, and the `problem` its work shows (a
 # Reason), or None

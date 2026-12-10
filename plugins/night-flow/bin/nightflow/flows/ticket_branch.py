@@ -14,6 +14,21 @@ LOG_END = 20000  # the characters of a failed log the CI fix gets, from its end
 OWN_BRANCHES = ("ticket/", "review-fix/")
 
 
+def replay(ticket, onto):
+    """The rebase's arguments for `ticket`'s branch onto `onto`. A kept branch (#448) still on
+    the commit it sat on in its earlier night, which tonight's branch doesn't hold, moves only
+    its own commits from there: never the earlier night's other tickets."""
+    base, wt = ticket.kept_base, ticket.worktree
+    if base and ancestor(base, "HEAD", wt) and not ancestor(base, onto, wt):
+        return ("--onto", onto, base)
+    return (onto,)
+
+
+def ancestor(commit, of, wt):
+    """Whether `commit` is in the history of `of`, in worktree `wt`."""
+    return process.try_run("git", "merge-base", "--is-ancestor", commit, of, cwd=wt).returncode == 0
+
+
 class TicketBranch:
     """A ticket's branch, as the glossary's ticket branch: each method
     does one thing to it outside an agent run (a rebase, a push, its PR, its failed checks'
@@ -31,7 +46,7 @@ class TicketBranch:
         self.view.doing(f"rebasing onto {self.base}")
         process.run("git", "fetch", "origin", self.base)
         onto, wt = f"origin/{self.base}", ticket.worktree
-        if process.try_run("git", "rebase", onto, cwd=wt).returncode == 0:
+        if process.try_run("git", "rebase", *replay(ticket, onto), cwd=wt).returncode == 0:
             return None
         return process.run("git", "diff", "--name-only", "--diff-filter=U", cwd=wt).split()
 

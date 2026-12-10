@@ -8,7 +8,7 @@ from ..folder.night_files import read_night
 from ..folder.tickets import BY_YOU
 from ..github.preflight import branch_line
 from ..settings import setup_text
-from ..text import cut, elapsed, step_name
+from ..text import cut, elapsed, pr_number, step_name
 from .report_gaps import gap_lines, gaps
 
 
@@ -18,9 +18,16 @@ def next_step(entry):
         return "; `night-flow start --resume` runs it again"
     kept = entry.get("kept")
     if kept:  # #448
-        what = f"PR {kept['pr']}" if kept.get("pr") else f"branch {kept['branch']}"
-        return f"; kept for the next night: {what}"
+        return f"; kept for the next night: {kept_what(kept)}"
     return "; the next night redoes it" if entry.get("cleaned") else ""
+
+
+def kept_what(kept):
+    """A ticket's kept work (#448) in a few words: "PR #9, green", else "branch ticket/9-x"."""
+    if not kept.get("pr"):
+        return f"branch {kept['branch']}"
+    ci = f", {kept['ci']}" if kept.get("ci") else ""
+    return f"PR #{pr_number(kept['pr'])}{ci}"
 
 
 def ticket_notes(v):

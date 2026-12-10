@@ -9,8 +9,9 @@ import subprocess
 import threading
 import time
 
-from .core import GH_BACKOFF, GH_TRIES, MAX_WAIT, NETWORK_GIT, TRANSIENT
-from .stops import GitHubError, NetworkError, Stopped
+from .core import GH_BACKOFF, GH_TRIES, MAX_WAIT, NETWORK_GIT, SIGNED_OUT, TRANSIENT
+from .kinds import StopKind
+from .stops import GitHubError, NetworkError, NightStop, Reason, Stopped
 
 GIT_LOCK = threading.Lock()  # one git command at a time: worktrees share refs
 
@@ -113,13 +114,16 @@ def online(cmd):
 
 def failed(cmd, err):
     """The error for a command that failed: a NetworkError when it talks to GitHub and the
-    network is why; else a GitHubError for gh (#447)."""
-    kind = RuntimeError
+    network is why; a NightStop when gh is no longer signed in, since every later call would
+    fail too; else a GitHubError for gh (#447)."""
+    text = f"{' '.join(map(str, cmd))} failed: {err[-500:]}"
     if online(cmd) and TRANSIENT.search(err):
-        kind = NetworkError
-    elif cmd[0] == "gh":
-        kind = GitHubError
-    return kind(f"{' '.join(map(str, cmd))} failed: {err[-500:]}")
+        return NetworkError(text)
+    if cmd[0] == "gh" and SIGNED_OUT.search(err):
+        return NightStop(
+            Reason(StopKind.GITHUB, f"gh isn't signed in, run `gh auth login`: {text}")
+        )
+    return GitHubError(text) if cmd[0] == "gh" else RuntimeError(text)
 
 
 def run(*cmd, cwd=None, env=None, strip=True):

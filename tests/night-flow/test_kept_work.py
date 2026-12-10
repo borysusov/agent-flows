@@ -9,10 +9,15 @@ from pathlib import Path
 from unittest import mock
 
 from fake_github import FakeGitHub
+from fake_repo import cloned, commit, git
 from fakes import fix_night, issue, nf, night_state
 
 DOWN = {"status": "stopped", "kind": "github-down", "reason": "network error", "branch": "t/4"}
 PR = {"url": "https://pr/9", "statusCheckRollup": []}
+CHECK = {"__typename": "CheckRun", "name": "test", "status": "COMPLETED", "workflowName": "ci"}
+GREEN = [{**CHECK, "conclusion": "SUCCESS"}]
+RED = [{**CHECK, "conclusion": "FAILURE"}]
+PENDING = [{**CHECK, "status": "IN_PROGRESS"}]
 
 
 class KeepAtTheEnd(unittest.TestCase):
@@ -38,14 +43,26 @@ class KeepAtTheEnd(unittest.TestCase):
         self.assertNotIn(mock.call("git", "push", "origin", "--delete", "t/4"), self.git.mock_calls)
         self.assertFalse((n.state / "wt" / "4").exists())  # the worktree may go
         saved = json.loads((n.state / "results.json").read_text())["4"]
-        self.assertEqual(saved["kept"], {"branch": "t/4", "pr": "https://pr/9"})
+        self.assertEqual(
+            saved["kept"], {"branch": "t/4", "pr": "https://pr/9", "ci": "no CI", "base": None}
+        )
         self.assertTrue(saved["cleaned"])
+
+    def test_a_kept_pr_records_its_ci_state(self):
+        for checks, ci in ((GREEN, "green"), (RED, "red"), (PENDING, "CI running"), ([], "no CI")):
+            with self.subTest(ci):
+                pr = {**PR, "statusCheckRollup": checks}
+                n = self.night({"4": dict(DOWN)}, pr=pr, pushed=True)
+                n.cleanup.clean_stopped()
+                self.assertEqual(n.tickets.get(4)["kept"]["ci"], ci)
 
     def test_a_pushed_branch_with_no_pr_stays_on_github(self):
         n = self.night({"4": dict(DOWN)}, pr=None, pushed=True)
         n.cleanup.clean_stopped()
         self.assertNotIn(mock.call("git", "push", "origin", "--delete", "t/4"), self.git.mock_calls)
-        self.assertEqual(n.tickets.get(4)["kept"], {"branch": "t/4", "pr": None})
+        self.assertEqual(
+            n.tickets.get(4)["kept"], {"branch": "t/4", "pr": None, "ci": None, "base": None}
+        )
 
     def test_nothing_usable_left_is_undone_as_any_stop(self):
         n = self.night({"4": dict(DOWN)}, pr=None, pushed=False)
@@ -64,13 +81,14 @@ class KeepAtTheEnd(unittest.TestCase):
 
 class KeptInTheReport(unittest.TestCase):
     def test_the_report_and_the_night_pr_say_it_is_kept_for_the_next_night(self):
-        kept = {"title": "a", **DOWN, "cleaned": True, "kept": {"branch": "t/4", "pr": "u/9"}}
+        kept = {"branch": "t/4", "pr": "https://github.com/o/r/pull/9", "ci": "green"}
+        kept = {"title": "a", **DOWN, "cleaned": True, "kept": kept}
         state = night_state({"4": kept, "5": {**DOWN, "title": "b", "cleaned": True}})
         nf.NightFolder(state).log.write_text("")
         report = nf.render_report(state)
-        self.assertIn("network error; kept for the next night: PR u/9", report)
+        self.assertIn("network error; kept for the next night: PR #9, green", report)
         body = nf.night_pr_body(state)
-        self.assertIn("kept for the next night: PR u/9", body)
+        self.assertIn("kept for the next night: PR #9, green", body)
         self.assertEqual(
             nf.next_step({**DOWN, "kept": {"branch": "t/4", "pr": None}}),
             "; kept for the next night: branch t/4",
@@ -123,7 +141,7 @@ class TheNextNight(unittest.TestCase):
 
     def pick_up(self, pr, pushed=True):
         record = {**DOWN, "title": "Sum", "summary": "adds sum", "protected": {"t.js": [["x"]]}}
-        record["kept"] = {"branch": "t/4", "pr": pr and pr["url"]}
+        record["kept"] = {"branch": "t/4", "pr": pr and pr["url"], "base": "b0"}
         n = fix_night(github=FakeGitHub())
         n.ticket_branch.open_pr_of = lambda branch: pr
         n.ticket_branch.pushed = lambda branch: pushed
@@ -145,6 +163,7 @@ class TheNextNight(unittest.TestCase):
         self.assertIn(("pr", "edit", "https://pr/9", "--base", "night/2026-12-06"), n.github.calls)
         ticket, _, tests, _ = n.flow.merging.run.call_args.args
         self.assertEqual((ticket.branch, ticket.pr), ("t/4", "https://pr/9"))
+        self.assertEqual(ticket.kept_base, "b0")  # its rebase replays only its own commits
         self.assertEqual(tests, {"t.js": [["x"]]})
         self.assertEqual(n.flow.merging.run.call_args.kwargs["own"], ["abc"])
         self.assertEqual(n.tickets.get(4)["status"], "running")
@@ -161,6 +180,44 @@ class TheNextNight(unittest.TestCase):
         n, done = self.pick_up(None, pushed=False)
         self.assertFalse(done)
         n.flow.merging.run.assert_not_called()
+
+
+class KeptBase(unittest.TestCase):
+    """The next night rebases a kept branch onto its night branch with only the ticket's own
+    commits: never the earlier night's other tickets, whose night PR may not be merged yet."""
+
+    def setUp(self):
+        # night 12-06: another ticket merged, then #4's branch from there, kept at its end
+        _, _, self.top = cloned(self, {"a.txt": "base\n"}, push=("main", "night/2026-12-06"))
+        commit(self.top, {"other.txt": "x\n"}, "other ticket")
+        git("push", "-q", "origin", "HEAD:night/2026-12-06", cwd=self.top)
+        self.old_base = git("rev-parse", "HEAD", cwd=self.top)
+        git("switch", "-qc", "t/4", cwd=self.top)
+        commit(self.top, {"four.txt": "4\n"}, "ticket 4")
+        git("push", "-q", "origin", "t/4", cwd=self.top)
+        git("switch", "-q", "main", cwd=self.top)
+
+    def test_the_night_end_records_the_commit_a_kept_branch_sits_on(self):
+        n = fix_night(state=Path(tempfile.mkdtemp()) / "2026-12-06", results={"4": dict(DOWN)})
+        n.ticket_branch.open_pr_of = lambda branch: PR
+        n.ticket_branch.pushed = lambda branch: True
+        n.cleanup.clean_stopped()
+        self.assertEqual(n.tickets.get(4)["kept"]["base"], self.old_base)
+
+    def test_its_rebase_onto_tonight_replays_only_the_tickets_own_commits(self):
+        # night 12-07 starts from main: the night PR of 12-06 isn't merged
+        git("push", "-q", "origin", "main:night/2026-12-07", cwd=self.top)
+        wt = self.top.parent / "wt4"
+        git("worktree", "add", "-q", str(wt), "t/4", cwd=self.top)
+        n = fix_night(date="2026-12-07")
+        ticket = nf.Ticket(4, wt, "t/4", None, kept_base=self.old_base)
+        self.assertIsNone(n.ticket_branch.rebase_onto_night(ticket))
+        mine = git("log", "--format=%s", "origin/night/2026-12-07..HEAD", cwd=wt).split("\n")
+        self.assertEqual(mine, ["ticket 4"])
+        # once it sits on tonight's branch, a later rebase is a plain one
+        self.assertIsNone(n.ticket_branch.rebase_onto_night(ticket))
+        mine = git("log", "--format=%s", "origin/night/2026-12-07..HEAD", cwd=wt).split("\n")
+        self.assertEqual(mine, ["ticket 4"])
 
 
 ISSUE = {

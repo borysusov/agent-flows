@@ -183,6 +183,16 @@ def pr_checks(rollup):
     return [rollup_check(c) for c in rollup or []]
 
 
+def ci_state(rollup):
+    """A PR's CI in a word, from its statusCheckRollup: red, CI running, green or no CI."""
+    buckets = {c["bucket"] for c in pr_checks(rollup)}
+    if buckets & {"fail", "cancel"}:
+        return "red"
+    if "pending" in buckets:
+        return "CI running"
+    return "green" if buckets else "no CI"
+
+
 def rollup_name(c):
     """A rollup entry's name: a check run's name or a commit status's context."""
     return c.get("name") or c.get("context")

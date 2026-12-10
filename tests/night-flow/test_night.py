@@ -234,16 +234,45 @@ class QueueReadFails(unittest.TestCase):
 
 
 class GitHubDown(unittest.TestCase):
-    def test_github_refusing_a_queue_read_never_stops_the_night(self):
-        # #447: it ends the queue like any read that starts nothing
-        n = queue_night([1])
-        n.queue.candidates = mock.Mock(side_effect=nf.GitHubError("gh issue view 1 failed: x"))
+    def queue_read_fails(self, e):
+        """A night of #1 whose queue reads all fail with `e` once #2 ran tonight: return it and
+        how many reports its end wrote."""
+        n = queue_night([1], results={"2": {"status": "merged"}})
+        n.queue.candidates = mock.Mock(side_effect=e)
+        reports = []
         with (
-            mock.patch.object(nf.end_report, "render_report", lambda state: ""),
+            mock.patch.object(nf.end_report, "render_report", lambda s: reports.append(1) or ""),
             contextlib.redirect_stdout(io.StringIO()),
         ):
-            self.assertEqual(n.flow.run(), 0)
+            n.flow.run()
+        return n, len(reports)
+
+    def test_github_refusing_a_queue_read_with_nothing_running_stops_the_night_with_a_report(self):
+        n, reports = self.queue_read_fails(nf.GitHubError("gh issue view 1 failed: x"))
+        self.assertEqual([r.kind for r in n.stops.reasons], ["github"])
+        self.assertIn("gh issue view 1 failed: x", n.stops.reasons[0])
+        self.assertEqual(reports, 1)
+
+    def test_github_down_on_a_queue_read_after_a_ticket_ran_ends_the_queue_not_the_night(self):
+        # #447: the night's end runs: the second try, the night PR, the report
+        n, reports = self.queue_read_fails(nf.NetworkError("GitHub didn't answer for 1 h: x"))
         self.assertEqual(n.stops.reasons, [])
+        self.assertEqual(reports, 1)
+
+    def test_a_rate_limit_that_resets_too_late_on_a_queue_read_ends_the_night_with_a_report(self):
+        n = queue_night([1])
+        late = nf.NightStop(nf.Reason(nf.StopKind.GITHUB, "GitHub rate limit, resets at 10:00"))
+        n.queue.candidates = mock.Mock(side_effect=late)
+        reports = []
+        with (
+            mock.patch.object(
+                nf.end_report, "render_report", lambda state: reports.append(1) or ""
+            ),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            n.flow.run()
+        self.assertEqual([r.kind for r in n.stops.reasons], ["github"])
+        self.assertEqual(reports, [1])
 
     def test_while_github_is_down_no_ticket_starts_and_the_board_says_why(self):
         # #447: running tickets go on, none starts until GitHub answers again
