@@ -129,7 +129,7 @@ The rest of the night goes on. A stopped ticket gets a comment (its reason, and 
 - a `claude -p` run failed twice in a row (a crash, the network, an API error): a failed run runs once more after a minute first;
 - CI takes over an hour, or GitHub refuses to merge a green PR (a rule that asks for a review, say);
 - a PR shows no CI check at all for 5 minutes;
-- GitHub doesn't answer for an hour (a 5xx, "Something went wrong", a timeout, a network error, a secondary rate limit), or its rate limit resets more than 5 hours away. Before that night-flow waits: 30 s, 1, 2, 5, then every 10 minutes, starting no new ticket meanwhile while the running ones go on, and goes on as soon as GitHub answers. Such a ticket gets one second try once the queue ends: its open PR's CI wait and merge, its PR opened if only its branch was pushed, else the whole ticket again. A ticket that stopped for its own reasons never does.
+- GitHub doesn't answer for an hour (a 5xx, "Something went wrong", a timeout, a network error, a secondary rate limit), or its rate limit resets more than 5 hours away. Before that night-flow waits: 30 s, 1, 2, 5, then every 10 minutes, starting no new ticket meanwhile while the running ones go on, and goes on as soon as GitHub answers. Such a ticket gets one second try once the queue ends: its open PR's CI wait and merge, its PR opened if only its branch was pushed, else the whole ticket again. A ticket that stopped for its own reasons never does. One still stopped this way at the night's end keeps its branch and open PR on GitHub, and the next night goes on from them: the open PR retargeted to its night branch and merged once green, or a PR opened from the branch.
 
 ## Before the night
 

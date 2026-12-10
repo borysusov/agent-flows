@@ -21,6 +21,7 @@ from ..github.preflight import (
 from ..github.repo_facts import protection_checks
 from ..kinds import StopKind
 from ..settings import add_checks, settings_lines
+from . import nights
 from .queue_rules import lane_label
 
 # origin's branches and night-flow's own tags: never all tags, since a tag the owner moved on
@@ -90,6 +91,13 @@ class NightOpen:
         found = protection_checks(self.of.repo, base, self.github)
         if add_checks(self.of.cfg, self.of.sources, found, "branch protection"):
             self.say.log(f"branch protection on {base} requires: {', '.join(found)}")
+
+    def kept_work(self):
+        """{number: record} of the tickets in tonight's queue whose work an earlier night kept
+        (#448): the ticket flow picks each up from it."""
+        tonight = {str(n) for n in (self.snap or {}).get("tickets", [])}
+        found = nights.kept_work(self.folder.path.parent, self.of.date)
+        return {k: r for k, r in found.items() if k in tonight}
 
     def open(self):
         """The night branch, made from the default branch unless an earlier start made it, and

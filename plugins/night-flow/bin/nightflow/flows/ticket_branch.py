@@ -99,6 +99,11 @@ class TicketBranch:
         )
         return found[0] if found else None
 
+    def retarget(self, url):
+        """Point the open PR at `url` at tonight's night branch: a kept PR from an earlier
+        night merges into this one (#448)."""
+        self.github.gh("pr", "edit", url, "--base", self.base)
+
     def pushed(self, branch):
         """Whether `branch` is on GitHub (#447)."""
         return bool(process.run("git", "ls-remote", "origin", f"refs/heads/{branch}").strip())
