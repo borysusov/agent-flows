@@ -994,6 +994,13 @@ class NightBranch(unittest.TestCase):
         self.assertIn("isn't on", morning)
         self.assertIn("conflict", morning)
 
+    def test_morning_marks_the_night_s_draft_pr_ready_instead_of_opening_one(self):
+        # #440: the night opened the PR as a draft; the morning marks it ready, never merges
+        morning = (PLUGIN / "skills" / "morning" / "SKILL.md").read_text()
+        self.assertIn("`gh pr ready <url>`", morning)
+        self.assertNotIn("offer to open the PR", morning)
+        self.assertIn("Never merge it", morning)
+
 
 if __name__ == "__main__":
     unittest.main()

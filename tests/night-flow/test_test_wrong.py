@@ -293,7 +293,7 @@ class CiTestWrong(OneTicket):
         self.at_wait, left = [], list(results)
         origin = self.top.parent / "origin"
 
-        def wait(ticket, settle=False, own=None):
+        def wait(ticket, settle=False, own=None, merge=True):
             self.at_wait.append(git("show", f"refs/heads/{ticket.branch}:{FILE}", cwd=origin))
             return left.pop(0)
 
@@ -437,7 +437,7 @@ class CiTestWrong(OneTicket):
         n = fix_night(state=self.top.parent / "state", github=FakeGitHub())
         fake_agents(n, {"status": nf.TEST_WRONG, "message": COMPLAINT})
         (self.top / ".night-flow").mkdir()
-        night = nf.Ticket("night", self.top, "review-fix/x", None)
+        night = nf.Ticket("night", self.top, "night/x", None)
         reason = raised(
             lambda: n.flow.merging.fix_ci(
                 night, RED.failed, {FILE: [["x"]]}, nf.TicketFixes(n.of.cfg, nf.FixBudget(1, 2))

@@ -1,5 +1,5 @@
 """A branch's flow to merged: rebase it, push it, open its PR, the CI wait, and its CI fix and
-rebase tries, for a ticket and for the night fix."""
+rebase tries, for a ticket; its CI wait and CI fix serve the night PR too."""
 
 import collections
 
@@ -54,8 +54,9 @@ def red_too(others):
 
 
 class MergeFlow:
-    """A branch (a ticket's, or the night fix's) from its last commit to its merged PR: every
-    rebase, push, CI wait, CI fix and rebase try, on the branch's own TicketFixes."""
+    """A ticket's branch from its last commit to its merged PR (its wait and CI fix also take
+    the night PR to green): every rebase, push, CI wait, CI fix and rebase try, on the branch's
+    own TicketFixes."""
 
     def __init__(self, parts, of):
         # each part a field of its own, by name, so a reader sees where each one comes from
@@ -123,11 +124,11 @@ class MergeFlow:
             self.say.log(f"{who(ticket.number)} PR {pr}")
         return ticket
 
-    def wait_parked(self, ticket, settle, own):
+    def wait_parked(self, ticket, settle, own, merge=True):
         """The CI wait, with the ticket's machine slot free meanwhile; a fix or a rebase after
-        it takes the slot back first."""
+        it takes the slot back first. Not `merge`: the night PR's, which ends green."""
         with self.queue.parked_while(ticket.number):
-            result = self.wait(ticket, settle, own or None)
+            result = self.wait(ticket, settle, own or None, merge)
         if isinstance(result, (ci_wait.Red, ci_wait.Conflict)):  # a fix or a rebase runs here
             self.queue.take_slot(ticket.number)
         return result
@@ -220,14 +221,14 @@ class MergeFlow:
             return answer(ticket, fixes, tests, problem, start)
         raise TicketStop(Reason(problem.kind, f"{what}; {problem}"))
 
-    def wait(self, ticket, settle=False, own=None):
+    def wait(self, ticket, settle=False, own=None, merge=True):
         """The CI wait on `ticket`'s PR (ci_wait.CiWait): its result. `settle`: a poll first;
-        `own`: the head commits night-flow pushed."""
+        `own`: the head commits night-flow pushed; not `merge`: green ends it, unmerged."""
         n, of = ticket.number, self.of
         snapshot = (self.opener.snap or {}).get("bodies", {}).get(str(n))
         pr = ci_wait.WaitPr(ticket.pr, n, snapshot)
         required = of.cfg["requiredChecks"] or []
-        gates = ci_wait.Gates(required, self.no_ci_wait, of.methods)
+        gates = ci_wait.Gates(required, self.no_ci_wait, of.methods if merge else None)
 
         def outside(checks):  # the checks outside the gate, for the report
             if isinstance(n, int):

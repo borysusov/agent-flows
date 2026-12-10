@@ -16,7 +16,7 @@ from ..git.git_reads import changed_files
 from ..git.protected_lines import added_lines, after_fix
 from ..git.stale_docs import stale_docs
 from ..git.worktrees import copy_env_files, free_branch, head, mark, open_worktree, undo_to
-from ..github.issues import all_by_hand, merged_comment, signed
+from ..github.issues import all_by_hand, by_hand_checks, merged_comment, signed
 from ..kinds import StopKind
 from ..process import ran_over
 from ..report.view import TAGS
@@ -79,8 +79,8 @@ def kept_claim(claim, answer):
 
 
 def resolve_follow_ups(tickets, folder, n):
-    """Ticket `n`'s PR merged ("night": the night fix's): the follow-ups its runs resolved
-    count now (#320)."""
+    """Ticket `n`'s PR merged ("night": the night fix's commits pushed): the follow-ups its runs
+    resolved count now (#320)."""
     with tickets.lock:
         folder.resolve_follow_ups(n)
 
@@ -110,6 +110,7 @@ class TicketFlow:
         problem = files.write_ticket(n, wt, self.opener.snap)
         if problem:
             raise TicketStop(problem)
+        self.keep_by_hand(n, wt)
         problem = run_setup(wt, self.of, self.view, self.agent_runs, self.stops)
         if problem:  # a failed setup stops the night
             raise NightStop(Reason(problem.kind, f"#{n} {problem}"))
@@ -136,6 +137,13 @@ class TicketFlow:
         )
         pr = self.merging.run(ticket, draft, tests, fixes, answer)
         self.close(n, pr, partial)
+
+    def keep_by_hand(self, n, wt):
+        """Ticket `n`'s criteria the owner checks by hand, with their commands, from its ticket
+        file in `wt`: the night PR's checklist (#440)."""
+        found = by_hand_checks((wt / handoff("ticket")).read_text())
+        if found:
+            self.tickets.note(n, byHand=found)
 
     def open_ticket(self, issue):
         """Record the ticket as started, assign it, open its worktree on a new branch from the
@@ -244,7 +252,13 @@ class TicketFlow:
         if partial:
             self.tickets.note(ticket.number, partial=partial)
         checks = steps.build.check_record(answer)
-        self.tickets.note(ticket.number, checks=checks)  # kept with the ticket (#424)
+        # kept with the ticket: the check record (#424), and for the night PR what it built
+        # and the choices it made that the ticket didn't settle (#440)
+        summary = str(answer.get("message", "")).strip()
+        self.tickets.note(ticket.number, checks=checks, summary=summary)
+        decided = steps.build.decisions(answer)
+        if decided:
+            self.tickets.note(ticket.number, decisions=decided)
         return Built(answer, partial, tests, checks)
 
     def answer_test_wrong(self, ticket, fixes, tests, complaint, start):
@@ -374,7 +388,8 @@ class TicketFlow:
         )
         if problem:
             raise TicketStop(problem)
-        left = steps.ticket_review.unexplained(steps.ticket_review.flags(ticket, diff), answer)
+        flags = steps.ticket_review.flags(ticket, diff)
+        left = steps.ticket_review.unexplained(flags, answer)
         if left:
             raise TicketStop(
                 Reason(
@@ -382,6 +397,8 @@ class TicketFlow:
                     f"the ticket review left red flags unexplained: {'; '.join(left)}",
                 )
             )
+        if findings is None and flags:  # the first look's reasons, for the night PR (#440)
+            self.tickets.note(ticket.number, redFlags=steps.ticket_review.accepted(flags, answer))
         return answer
 
     def close(self, n, pr, partial):

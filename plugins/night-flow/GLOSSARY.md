@@ -29,8 +29,16 @@ What takes a ticket's PR from open to merged, or to the reason it can't be: it l
 _Avoid_: shipping, Shipper
 
 **Ticket branch**:
-A ticket's own branch (or the night fix's), and what the script does to it outside an agent run: rebase it onto the night branch, push it, open its PR, read its failed checks' logs, and remove it, on GitHub too, with its worktree once the CI wait merged it. The flow takes a branch to merged through these and the CI wait.
+A ticket's own branch, and what the script does to it outside an agent run: rebase it onto the night branch, push it, open its PR, read its failed checks' logs, and remove it, on GitHub too, with its worktree once the CI wait merged it. The flow takes a branch to merged through these and the CI wait.
 _Avoid_: ship, Shipper
+
+**Night PR**:
+The one PR from the night branch into the default branch. The night opens it as a draft once its review's fix is on the night branch (or finds the one an earlier start opened), waits for its CI with a CI fix on red, and writes its description when the night ends: the summary, each ticket's before → after, the decisions made without the owner, the risks, the owner's checklist and the follow-ups. `/night-flow:morning` marks it ready; night-flow never merges it.
+_Avoid_: release PR, merge PR
+
+**Decision**:
+A choice the code agent made that its ticket and spec didn't settle, in its answer's `decisions`. The night PR lists each one, for the owner to check.
+_Avoid_: assumption
 
 **Night folder**:
 A night's own folder under ~/.night-flow/<owner>-<repo>/, named by its id: its records (results.json, snapshot.json, review.md, fix.json), night.log, each agent run's file, its worktrees and temp folders, and the report. Past nights' folders still read.
