@@ -26,6 +26,9 @@ from ..text import cut
 from .fix_budget import TicketFixes
 from .merge_flow import PrDraft
 
+# what a kept ticket's record carries to the night that picks it up (#448)
+CARRIED = ("summary", "partial", "protected", "tests", "changedTests", "checks", "decisions")
+
 __all__ = ["Built", "TicketFlow", "kept_claim", "kept_findings", "resolve_follow_ups", "run_setup"]
 
 # what a ticket's build leaves: its agent's `answer`, why the ticket is only partly done or ""
@@ -102,8 +105,12 @@ class TicketFlow:
     def run(self, issue):
         """Ticket `issue` (a Candidate), on its own thread: open it, the test writer (unless
         the ticket's tests are off), the build, the ticket review and one fix try, then take it
-        to merged and close its issue. A problem anywhere raises a TicketStop, a failed setup a
-        NightStop: the queue records the stop."""
+        to merged and close its issue. A ticket whose work an earlier night kept goes on from
+        it (#448). A problem anywhere raises a TicketStop, a failed setup a NightStop: the
+        queue records the stop."""
+        kept = self.tickets.night.get("keptWork", {}).get(str(issue.number))
+        if kept and self.pick_up(issue, kept):
+            return
         ticket, fixes, setup = self.open_ticket(issue)
         n, wt, files, cfg = ticket.number, ticket.worktree, self.files, fixes.cfg
 
@@ -145,8 +152,39 @@ class TicketFlow:
         wt = self.folder.worktree(n)
         ticket = Ticket(n, wt, record["branch"], pr, night_start_tag(self.of.date))
         labels = self.github.json("issue", "view", str(n), "--json", "labels")["labels"]
-        fixes = TicketFixes.of(ticket_cfg(self.of.cfg, [x["name"] for x in labels]))
         self.tickets.again(n)
+        self.take_on(ticket, record, [x["name"] for x in labels])
+
+    def pick_up(self, issue, record):
+        """Ticket `issue`, whose work an earlier night kept (its `record`, #448), goes on from
+        it: its open PR, retargeted to tonight's night branch, else a PR opened from its kept
+        branch; the CI wait rebases it onto the night branch and merges it. Return False when
+        nothing usable is left: the ticket then runs from the start."""
+        n, branch = issue.number, record["kept"]["branch"]
+        pr = self.ticket_branch.open_pr_of(branch)
+        if not pr and not self.ticket_branch.pushed(branch):
+            self.say.log(f"#{n} its kept work is gone: running it from the start")
+            return False
+        url = pr["url"] if pr else None
+        setup = ticket_setup(ticket_cfg(self.of.cfg, issue.labels), issue.labels)
+        carried = {k: record[k] for k in CARRIED if k in record}
+        self.tickets.start(n, title=issue.title, branch=branch, setup=setup, pr=url, **carried)
+        self.say.log(f"#{n} picking up its kept {f'PR {url}' if url else f'branch {branch}'}")
+        self.github.gh("issue", "edit", str(n), "--add-assignee", "@me")
+        process.run("git", "fetch", "origin", self.of.base)
+        process.run("git", "fetch", "origin", branch)
+        ticket = Ticket(n, self.folder.worktree(n), branch, url, night_start_tag(self.of.date))
+        self.open_worktree(ticket, f"origin/{branch}")
+        if url:
+            self.ticket_branch.retarget(url)
+        self.take_on(ticket, record, issue.labels)
+        return True
+
+    def take_on(self, ticket, record, labels):
+        """`ticket`, with its work done (its `record`) and its branch pushed, from where it is
+        to merged: its PR (`ticket.pr`, else opened now), the CI wait, the merge (#447)."""
+        n, wt = ticket.number, ticket.worktree
+        fixes = TicketFixes.of(ticket_cfg(self.of.cfg, labels))
         partial = record.get("partial", "")
         changed = record.get("changedTests", [])
         body = self.files.pr_body(n, wt, record.get("summary", ""), changed, partial)
@@ -192,11 +230,12 @@ class TicketFlow:
         self.say.log(f"#{n} {setup_text(setup)}")
         return ticket, TicketFixes.of(cfg), setup
 
-    def open_worktree(self, ticket):
-        """Open `ticket`'s worktree on its branch, new from the night branch, once a worktree
+    def open_worktree(self, ticket, start=None):
+        """Open `ticket`'s worktree on its branch, new from the night branch (or `start`, its
+        kept branch: #448), once a worktree
         an earlier night left with that branch checked out is gone. One with uncommitted
         changes, or a worktree git won't add, stops this ticket only, not the night (#436)."""
-        root, base = self.folder.worktrees, f"origin/{self.of.base}"
+        root, base = self.folder.worktrees, start or f"origin/{self.of.base}"
         try:
             kept = free_branch(ticket.branch, root)
             if not kept:

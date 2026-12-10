@@ -16,6 +16,10 @@ def next_step(entry):
     """What happens to a stopped ticket, after its reason in the report."""
     if entry.get("reason") == BY_YOU:
         return "; `night-flow start --resume` runs it again"
+    kept = entry.get("kept")
+    if kept:  # #448
+        what = f"PR {kept['pr']}" if kept.get("pr") else f"branch {kept['branch']}"
+        return f"; kept for the next night: {what}"
     return "; the next night redoes it" if entry.get("cleaned") else ""
 
 

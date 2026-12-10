@@ -135,6 +135,8 @@ class Cleanup:
         for k, r in self.tickets.stopped_items():
             if r.get("reason") == BY_YOU or r.get("cleaned"):
                 continue
+            if r.get("kind") == StopKind.GITHUB_DOWN and self.keep(k, r):
+                continue
             if self.undo(k, r):
                 self.say.log(f"#{k} stopped, but its PR merged: only its branches and worktree go")
                 continue
@@ -142,6 +144,27 @@ class Cleanup:
             self.say.log(
                 f"#{k}: unassigned, its branch and worktree removed; the next night redoes it"
             )
+
+    def keep(self, k, r):
+        """A ticket stopped as GitHub down keeps its work for the next night (#448): its open
+        PR stays open and its branch on GitHub; only its worktree goes. Return whether it had
+        work to keep. GitHub still not answering keeps the branch: nothing is lost."""
+        branch = r.get("branch")
+        if not branch:
+            return False
+        try:
+            pr = self.ticket_branch.open_pr_of(branch)
+            if not pr and not self.ticket_branch.pushed(branch):
+                return False
+            url = pr["url"] if pr else None
+        except RuntimeError:
+            url = r.get("pr")
+        self.ticket_branch.remove(None, self.folder.worktree(k))
+        self.github.try_gh("issue", "edit", k, "--remove-assignee", "@me")
+        self.tickets.note(int(k), kept={"branch": branch, "pr": url}, cleaned=True)
+        what = f"PR {url}" if url else f"branch {branch}"
+        self.say.log(f"#{k} stopped as GitHub down: its {what} kept for the next night")
+        return True
 
     def clear_labels(self, snap):
         """The night is over: its labels leave every ticket of its queue (`snap`, the queue as

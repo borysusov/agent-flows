@@ -37,6 +37,7 @@ class Queue:
         now."""
         branches = process.run("git", "ls-remote", "--heads", "origin", "ticket/*")
         taken = {int(m) for m in re.findall(r"refs/heads/ticket/(\d+)-", branches)}
+        taken -= {int(k) for k in self.tickets.night.get("keptWork", {})}  # #448: picked up
         return [
             Candidate.read(
                 self.github.json("issue", "view", str(n), "--json", READY_FIELDS),

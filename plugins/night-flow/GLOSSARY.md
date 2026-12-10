@@ -116,6 +116,10 @@ _Avoid_: GitHub outage stop
 One more go, once the queue ends, for each ticket stopped as GitHub down: from its open PR, from opening its PR, or from the start. A ticket stopped for its own reasons gets none. In code, `flows/second_try.py`.
 _Avoid_: second pass
 
+**Kept work**:
+The branch and open PR of a ticket still stopped as GitHub down at the night's end, left on GitHub instead of undone, and recorded as `kept`. The next night picks the ticket up from them; a ticket stopped for its own reasons has none.
+_Avoid_: leftover branch
+
 **Gap**:
 Something that went wrong in night-flow itself during a night, as opposed to in the code it built.
 _Avoid_: bug, incident
