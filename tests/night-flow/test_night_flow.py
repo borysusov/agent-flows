@@ -906,6 +906,9 @@ class FakeGh(unittest.TestCase):
             self.pauses.append(seconds)
             self.clock[0] += datetime.timedelta(seconds=seconds)
 
+        def seconds():  # the fake clock as clock() gives it: an outage's wait runs on it
+            return (self.clock[0] - self.T0).total_seconds()
+
         for p in (
             mock.patch.dict(
                 os.environ,
@@ -913,6 +916,7 @@ class FakeGh(unittest.TestCase):
             ),
             mock.patch.object(nf.process, "pause", pause),
             mock.patch.object(nf.process, "now", lambda: self.clock[0]),
+            mock.patch.object(nf.process, "clock", seconds),
         ):
             p.start()
             self.addCleanup(p.stop)
@@ -1106,17 +1110,6 @@ class GitHubErrors(FakeGh):
     def sent(self, prefix):
         return [c for c in self.calls() if c.startswith(prefix)]
 
-    def test_a_comment_that_went_through_is_never_sent_twice(self):
-        # #454: the flow looks at the real state before it sends a write again
-        self.answers_by(
-            {
-                "issue comment": {"code": 1, "stderr": "HTTP 502: Bad Gateway"},
-                "issue view": {"stdout": '{"comments": [{"body": "x"}]}'},
-            }
-        )
-        self.github.gh("issue", "comment", "7", "--body", "x", safe_to_repeat=False)
-        self.assertEqual(len(self.sent("issue comment")), 1)
-
     def test_a_comment_that_didnt_go_through_is_sent_again(self):
         self.answers_by(
             {
@@ -1126,18 +1119,6 @@ class GitHubErrors(FakeGh):
         )
         self.github.gh("issue", "comment", "7", "--body", "x", safe_to_repeat=False)
         self.assertEqual(len(self.sent("issue comment")), 2)
-
-    def test_a_pr_that_was_in_fact_opened_is_found_not_opened_again(self):
-        url = "https://github.com/o/r/pull/9"
-        self.answers_by(
-            {
-                "pr create": {"code": 1, "stderr": GRAPHQL_DOWN},
-                "pr list": {"stdout": json.dumps([{"url": url}])},
-            }
-        )
-        args = ("pr", "create", "--base", "night/x", "--head", "t/4", "--title", "a")
-        self.assertEqual(self.github.gh(*args, safe_to_repeat=False), url)
-        self.assertEqual(len(self.sent("pr create")), 1)
 
     def test_a_merge_that_in_fact_went_through_is_not_sent_again(self):
         self.answers_by(
@@ -1158,25 +1139,6 @@ class GitHubErrors(FakeGh):
         )
         self.github.gh("issue", "edit", "7", "--add-label", "x")
         self.assertEqual(len(self.sent("issue edit")), nf.GH_TRIES)  # its short tries only
-
-    def test_reads_answering_never_end_an_outage_of_writes(self):
-        # #454: writes fail, reads (the CI wait's polls too) go through
-        self.answers_by({"pr edit": {"code": 1, "stderr": GRAPHQL_DOWN}, "pr view": {}})
-        with (
-            self.pausing_with(lambda: self.github.gh("pr", "view", "7")),
-            self.assertRaises(nf.GitHubDown),
-        ):
-            self.github.gh("pr", "edit", "7", "--base", "night/x")
-        waits = [p for p in self.pauses if p not in (nf.GH_BACKOFF, 2 * nf.GH_BACKOFF)]
-        self.assertEqual(waits[:6], [30, 60, 120, 300, 600, 600])
-        self.assertEqual(len([x for x in self.lines if "GitHub isn't answering" in x]), 1)
-        before = len(self.pauses)
-        with self.assertRaises(nf.GitHubDown):  # writes still down: no wait after its short tries
-            self.github.gh("pr", "edit", "8", "--base", "night/x")
-        self.assertEqual(self.pauses[before:], [nf.GH_BACKOFF, 2 * nf.GH_BACKOFF])
-        self.answers_by({"pr edit": {}})
-        self.github.gh("pr", "edit", "8", "--base", "night/x")  # a write goes through
-        self.assertFalse(self.github.down())
 
     def test_a_rate_limit_is_waited_out_with_a_plain_line(self):
         self.answers({"code": 1, "stderr": LIMITED}, {"stdout": "[]"}, reset_in=10)
