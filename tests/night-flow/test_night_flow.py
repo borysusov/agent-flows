@@ -474,7 +474,9 @@ class StaleDocs(unittest.TestCase):
             return {"status": "done", "message": "ok", "findings": []}
 
         fake_agents(n, agent)
-        n.flow.ticket_flow.reviewed(nf.Ticket(1, self.wt, "ticket/1-x", None), n.of.cfg)
+        n.flow.ticket_flow.reviewed(
+            nf.Ticket(1, self.wt, "ticket/1-x", None), nf.TicketFixes.of(n.of.cfg), {}
+        )[0]
         return seen[0]
 
     def test_a_removed_field_still_named_in_a_doc_is_a_finding_naming_the_line(self):
@@ -514,7 +516,9 @@ class RedFlagsReachTheReview(unittest.TestCase):
             return {"status": "done", "message": "ok", "findings": [], **answer}
 
         fake_agents(n, agent)
-        n.flow.ticket_flow.reviewed(nf.Ticket(1, self.wt, "ticket/1-x", None), n.of.cfg)
+        n.flow.ticket_flow.reviewed(
+            nf.Ticket(1, self.wt, "ticket/1-x", None), nf.TicketFixes.of(n.of.cfg), {}
+        )[0]
         return seen[0]
 
     def test_a_red_flag_the_review_explains_lets_the_ticket_go_on(self):
@@ -3221,6 +3225,10 @@ class PrepSkill(unittest.TestCase):
         self.assertIn(f"`{nf.DOCS_LINE}", self.text)
         self.assertIn(f"`{nf.ALLOWED_CHECK} <command> on <data>; may start <server>`", self.text)
 
+    def test_prep_writes_an_owner_check_line_for_each_check_only_the_owner_runs(self):
+        # #450: the script reads it into the night PR's checklist, whatever the criterion says
+        self.assertIn(f"`{nf.OWNER_CHECK} <criterion>`", self.text)
+
     def test_prep_asks_about_a_brief_that_clashes_with_its_criteria(self):
         # #421
         self.assertIn("triage or agent-brief comment", self.text)
@@ -3254,6 +3262,12 @@ class AgentRulesFromPrep(unittest.TestCase):
     def test_a_check_the_ticket_needs_and_the_agent_cannot_run_is_blocked(self):
         self.assertIn(
             "A check your ticket needs that you can't run: stop as `blocked`", nf.NIGHT_RULES
+        )
+
+    def test_an_owner_check_is_the_owner_s_not_a_blocked_check(self):
+        # #450
+        self.assertIn(
+            f"An `{nf.OWNER_CHECK}` line names a check only the owner runs", nf.NIGHT_RULES
         )
 
     def test_the_rules_point_at_the_docs_prep_named(self):
@@ -3370,7 +3384,9 @@ class Attribution(unittest.TestCase):
         wt = Path(tempfile.mkdtemp())
         (wt / ".night-flow").mkdir()
         with mock.patch.object(nf.process, "run", lambda *c, cwd=None: ""):
-            answer = n.flow.ticket_flow.reviewed(nf.Ticket(3, wt, "ticket/3-x", None), n.of.cfg)
+            answer = n.flow.ticket_flow.reviewed(
+                nf.Ticket(3, wt, "ticket/3-x", None), nf.TicketFixes.of(n.of.cfg), {}
+            )[0]
         self.assertEqual(answer["findings"], [finding])
         prompt = bare(launch.calls[-1].prompt)
         self.assertEqual(prompt, "/night-flow:ticket-review 3")  # the skill above is its prompt

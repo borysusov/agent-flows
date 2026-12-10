@@ -12,6 +12,7 @@ from ..folder.tickets import BY_YOU
 from ..git import worktrees
 from ..git.protected_lines import merge_protected
 from ..git.worktrees import exclude_worktree_extras, head, open_worktree
+from ..github.issues import quiet
 from ..kinds import StopKind
 from ..report.report import fix_body, proved
 from ..stops import NightStop, Reason, TicketStop, stop_of
@@ -233,7 +234,7 @@ class ReviewFlow:
         save(verified=checked)
         draft = PrDraft(
             f"Fixes from the review of {self.of.base}",
-            fix_body(self.of.base, findings, answer, checked),
+            quiet(fix_body(self.of.base, findings, answer, checked)),  # #484 L7
             lambda pr: save(pr=pr),
         )
         # a budget of its own, like a ticket's, on the night's settings

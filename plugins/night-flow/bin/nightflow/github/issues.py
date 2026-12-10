@@ -65,6 +65,7 @@ def all_by_hand(text):
 
 CODE = re.compile(r"`([^`]+)`")  # a command written in backticks
 ALLOWED = re.compile(r"^\s*Allowed check:\s*(.+)$", re.M | re.I)  # a ticket notes' check line
+OWNER = re.compile(r"^\s*Owner check:\s*(.+)$", re.M | re.I)  # one only the owner runs (#450)
 
 
 def command_in(text):
@@ -74,19 +75,26 @@ def command_in(text):
 
 
 def by_hand_checks(text):
-    """Each acceptance criterion of a ticket's `text` the owner checks by hand, as
-    {criterion, command}: the command in backticks in the criterion, else the one `Allowed
-    check:` line of its ticket notes when they have exactly one, else "" (#440)."""
+    """Each check of a ticket's `text` only the owner runs, as {criterion, command}, once per
+    check: every acceptance criterion marked by hand, its command the one in backticks in it,
+    else the one `Allowed check:` line of its ticket notes when they have exactly one, else ""
+    (#440); then every `Owner check:` line of its ticket notes, whatever its criterion's tag
+    (#450)."""
     allowed = [
         command_in(x) or re.split(r" on |;", x, maxsplit=1)[0].strip()
         for x in ALLOWED.findall(text)
     ]
     other = allowed[0] if len(allowed) == 1 else ""
-    return [
+    found = [
         {"criterion": c, "command": command_in(c) or other}
         for c in criteria(text)
         if BY_HAND.search(c)
     ]
+    for c in (x.strip() for x in OWNER.findall(text)):
+        cmd = command_in(c)
+        if not any(c == f["criterion"] or (cmd and cmd == f["command"]) for f in found):
+            found.append({"criterion": c, "command": cmd})
+    return found
 
 
 def parent_number(issue):
@@ -131,15 +139,31 @@ CLOSING = re.compile(
 )
 
 
+# an @-mention GitHub notifies: a user or an org's team, not an email's "a@b.io"
+MENTION = re.compile(r"(?<![\w`@])@[A-Za-z0-9][A-Za-z0-9-]*(?:/[A-Za-z0-9][\w.-]*)?")
+CODE_SPAN = re.compile(r"(```.*?```|`[^`\n]*`)", re.S)  # Markdown code: GitHub reads none of it
+
+
+def quiet(text):
+    """Agent-written `text` as night-flow puts it in a PR body (#484 L7): each @-mention in
+    backticks, so it notifies no one, and each closing keyword before an issue reference
+    broken by "issue", so it closes nothing ("Fixes issue #9"). Code spans stay as written."""
+    parts = CODE_SPAN.split(text)
+    for i in range(0, len(parts), 2):  # the even parts are outside code
+        said = MENTION.sub(lambda m: f"`{m.group(0)}`", parts[i])
+        parts[i] = CLOSING.sub(lambda m: f"{m.group(0).rstrip()} issue ", said)
+    return "".join(parts)
+
+
 def ticket_body(n, base, text, images=(), changed=(), partial=False):
-    """A ticket PR's body: Closes, the agent's text (pr.md or its done summary), the existing
-    tests it changed, its images (kept in the night folder), and the line that night-flow
-    opened it. A `partial` ticket's body closes nothing: "Part of" instead, and no closing
-    keyword left in the agent's text (#251)."""
+    """A ticket PR's body: Closes, the agent's text (pr.md or its done summary) made quiet(),
+    the existing tests it changed, its images (kept in the night folder), and the line that
+    night-flow opened it. A `partial` ticket's body closes nothing: "Part of" instead, and no
+    closing keyword left in the agent's text (#251)."""
     if partial:
-        parts = [f"Part of #{n}", CLOSING.sub("Part of ", text.strip())]
+        parts = [f"Part of #{n}", quiet(CLOSING.sub("Part of ", text.strip()))]
     else:
-        parts = [f"Closes #{n}", text.strip()]
+        parts = [f"Closes #{n}", quiet(text.strip())]
     if changed:
         parts.append(
             f"Changed existing tests: {', '.join(changed)} (the test writer's own lines are "

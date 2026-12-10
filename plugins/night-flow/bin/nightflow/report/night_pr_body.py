@@ -4,6 +4,7 @@ the night's files (#440)."""
 from ..folder.follow_ups import follow_up_line, merged_follow_ups
 from ..folder.night_files import read_night
 from ..folder.tickets import night_stop_reasons
+from ..github.issues import quiet
 from ..text import elapsed
 from .report import ci_state, fix_done, fix_state, next_step, not_started, total_cost
 
@@ -16,7 +17,8 @@ CUT = "\n\n… cut here to fit a PR body: the whole night is in report.md, in th
 
 def night_pr_body(folder_path):
     """The night PR's body for the night in `folder_path`: Summary, Before → after, the
-    decisions made without the owner, Risks, the owner's checklist and Follow-ups."""
+    decisions made without the owner, Risks, the owner's checklist and Follow-ups. Agents
+    wrote much of it, so it is quiet(): it notifies no one and closes no issue."""
     t = read_night(folder_path)
     tickets = sorted(t.results.items(), key=lambda kv: int(kv[0]))
     merged = [(k, v) for k, v in tickets if v.get("status") == "merged"]
@@ -29,7 +31,7 @@ def night_pr_body(folder_path):
         ("Follow-ups", [f"- {follow_up_line(f)}" for f in merged_follow_ups(t.follow)]),
     ]
     text = "\n\n".join(f"## {head}\n\n" + ("\n".join(lines) or "None.") for head, lines in sections)
-    return capped(text)
+    return capped(quiet(text))  # agents' text mentions no one and closes nothing (#484 L7)
 
 
 def capped(text):
