@@ -93,6 +93,26 @@ class ReadBack(unittest.TestCase):
             [nf.Piece("build", 79201, 79501, 0.5), nf.Piece("CI", 79502, 79740, None)],
         )
 
+    def test_brackets_in_a_title_are_not_its_labels(self):
+        """#484 L2: only a lane and solo are labels; a title's own brackets are its title."""
+        lines = written(
+            lambda log: (
+                log.started(1, "Fix the [api] bug", ""),
+                log.started(2, "Fix the bug [api]", ""),
+                log.started(3, "Fix the bug [api]", "lane:ui"),
+                log.started(4, "Allow [x, y]", "solo"),
+            )
+        )
+        self.assertEqual(
+            [nf.event(x) for x in lines],
+            [
+                nf.StartLine("1", None),
+                nf.StartLine("2", None),
+                nf.StartLine("3", "lane:ui"),
+                nf.StartLine("4", "solo"),
+            ],
+        )
+
     def test_a_ticket_run_again_is_timed_from_its_last_start(self):
         def log(at):
             at("22:00:00").started(2, "b", "")

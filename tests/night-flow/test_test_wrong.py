@@ -55,7 +55,7 @@ class OneTicket(unittest.TestCase):
         def agent(asked):
             wt = asked.worktree
             self.seen.append((asked.kind, handed(wt, "test-wrong"), handed(wt, "test-answer")))
-            if asked.kind == "ticket-review":
+            if asked.kind == "ticket-review" and not left.get(asked.kind):
                 return {"status": "done", "message": "# Review", "findings": []}
             return left[asked.kind].pop(0)(wt)
 
@@ -275,6 +275,74 @@ class TestWrongRetry(OneTicket):
 RED = nf.ci_wait.Red([{"name": "e2e", "link": "x/runs/5/job/1"}])
 
 
+class ReviewTestWrong(OneTicket):
+    """#451: the ticket review's test-wrong (a test that contradicts the ticket, is too slow or
+    sits at the wrong level) gets the test writer's one answer too, then the review again."""
+
+    SLOW = f"{FILE} 'sums' runs the whole app twice (5 min) in the unit suite"
+
+    def slow(self, wt):
+        return {"status": nf.TEST_WRONG, "message": self.SLOW}
+
+    def test_the_test_writer_answers_once_and_the_review_runs_again(self):
+        n = self.night(
+            {
+                "tests": [self.writes(WRONG), self.writes(RIGHT)],
+                "build": [self.builds],
+                "ticket-review": [self.slow],
+            }
+        )
+        record = n.tickets.data["1"]
+        self.assertNotEqual(record.get("status"), "stopped", record)
+        self.assertEqual(
+            [s[0] for s in self.seen],
+            ["tests", "build", "ticket-review", "tests", "ticket-review"],
+        )
+        self.assertIn(self.SLOW, self.seen[3][1])  # the test writer reads the complaint
+        self.assertIn("sums", self.seen[4][2])  # the review its answer
+        self.assertEqual(n.flow.merging.run.call_args.args[2], {FILE: [RIGHT.splitlines()]})
+
+    def test_a_review_test_wrong_after_the_build_s_stops_the_ticket_naming_both(self):
+        n = self.night(
+            {
+                "tests": [self.writes(WRONG), self.defends],
+                "build": [self.complains, self.builds],
+                "ticket-review": [self.slow],
+            }
+        )
+        record = n.tickets.data["1"]
+        self.assertEqual((record["status"], record["kind"]), ("stopped", "test-wrong"))
+        self.assertEqual(
+            record["reason"],
+            f"the ticket review says a test is wrong: {self.SLOW}, after the test writer's "
+            f"answer: the implementer says a test is wrong: {COMPLAINT}; the test writer says "
+            "its test is right: criterion 2 says 4",
+        )
+
+    def test_the_review_s_second_test_wrong_stops_the_ticket(self):
+        n = self.night(
+            {
+                "tests": [self.writes(WRONG), self.defends],
+                "build": [self.builds],
+                "ticket-review": [self.slow, self.slow],
+            }
+        )
+        record = n.tickets.data["1"]
+        self.assertEqual((record["status"], record["kind"]), ("stopped", "test-wrong"))
+        self.assertIn("criterion 2 says 4", record["reason"])
+        self.assertEqual(
+            [s[0] for s in self.seen],
+            ["tests", "build", "ticket-review", "tests", "ticket-review"],
+        )
+
+    def test_with_tests_off_a_review_test_wrong_stops_at_once(self):
+        n = self.night(
+            {"build": [self.builds], "ticket-review": [self.slow]}, labels=[nf.TESTS_OFF]
+        )
+        self.assertEqual(n.tickets.data["1"]["kind"], "test-wrong")
+        self.assertEqual([s[0] for s in self.seen], ["build", "ticket-review"])
+
+
 class CiTestWrong(OneTicket):
     """#359: CI is red only on the test writer's protected tests, and the CI fix answers
     test-wrong: the same one answer as the implementer's, then the branch goes on to merged."""
@@ -459,6 +527,28 @@ class Words(unittest.TestCase):
         mode = text[text.index("## Fix mode") :]
         for words in (nf.handoff("test-wrong"), "`done`", f"`{nf.test_answer.TEST_RIGHT}`"):
             self.assertIn(words, mode)
+
+    def test_the_test_writer_runs_its_new_tests_once_and_fixes_or_blocks_a_bad_one(self):
+        # #451: a test that fails for its own reason, or takes minutes, is caught before commit
+        text = (self.SKILLS / "tests" / "SKILL.md").read_text()
+        self.assertNotIn("Don't run, fix or judge them", text)
+        for words in (
+            "Run your new tests once",
+            "fails on a failed assertion, or because the code the ticket asks for doesn't exist",
+            "under 30 seconds",
+            "fix it and run it again",
+            "answer `blocked`, naming the test and why",
+        ):
+            self.assertIn(words, text)
+        mode = text[text.index("## Fix mode") :]
+        self.assertIn("too slow or at the wrong level", mode)
+
+    def test_the_ticket_review_sends_a_slow_or_misplaced_protected_test_back(self):
+        # #451
+        text = (self.SKILLS / "ticket-review" / "SKILL.md").read_text()
+        line = next(x for x in text.splitlines() if "return `test-wrong`" in x)
+        for words in ("too slow", "wrong level", "naming the test and the problem", "once"):
+            self.assertIn(words, line)
 
     def test_the_implementer_reads_the_answer_and_knows_a_second_stops(self):
         text = (self.SKILLS / "ticket" / "SKILL.md").read_text()

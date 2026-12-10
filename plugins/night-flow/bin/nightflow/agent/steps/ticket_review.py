@@ -1,5 +1,7 @@
 """The ticket review step: find the problems in one ticket's change, before its push."""
 
+import re
+
 from ...core import REVIEW_SCHEMA
 from ...git.git_reads import lines_at
 from ...git.red_flags import red_flags, red_flags_md
@@ -75,14 +77,19 @@ def unexplained(flags, answer):
     return [flag for i, flag in enumerate(flags, 1) if i not in said]
 
 
+# a red flag's why that makes it a finding ("finding 2"), as the skill asks, not a reason
+AS_FINDING = re.compile(r"finding\b", re.I)
+
+
 def accepted(flags, answer):
     """The red `flags` the review's `answer` gives a reason for, each as {flag, why}: the
-    ones it accepted, for the night PR's risks (#440)."""
+    ones it accepted, for the night PR's risks (#440). One it made a finding is no risk the
+    review accepted (#484 L6)."""
     out = []
     for x in answer.get("redFlags") or []:
         i = x.get("flag") if isinstance(x, dict) else None
         why = str(x.get("why", "")).strip() if isinstance(x, dict) else ""
-        if isinstance(i, int) and 1 <= i <= len(flags) and why:
+        if isinstance(i, int) and 1 <= i <= len(flags) and why and not AS_FINDING.match(why):
             out.append({"flag": flags[i - 1], "why": why})
     return out
 

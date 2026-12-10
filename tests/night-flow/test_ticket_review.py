@@ -116,6 +116,22 @@ class RedFlags(unittest.TestCase):
         self.assertEqual(ticket_review.unexplained([], {}), [])
         self.assertEqual(ticket_review.unexplained(["`a`: x"], {}), ["`a`: x"])
 
+    def test_a_flag_answered_with_a_finding_is_not_accepted(self):
+        """#484 L6: "finding 2" makes the flag a finding, not a risk the review accepted."""
+        flags = ["`a`: x", "`b`: y", "`c`: z"]
+        answer = {
+            "redFlags": [
+                {"flag": 1, "why": "finding 2"},
+                {"flag": 2, "why": "Finding: 1, the ticket doesn't ask for it"},
+                {"flag": 3, "why": "findings so far show the ticket asks for it"},
+            ]
+        }
+        self.assertEqual(ticket_review.unexplained(flags, answer), [])
+        self.assertEqual(
+            ticket_review.accepted(flags, answer),
+            [{"flag": "`c`: z", "why": "findings so far show the ticket asks for it"}],
+        )
+
 
 class Skill(unittest.TestCase):
     SKILL = PLUGIN / "skills" / "ticket-review" / "SKILL.md"

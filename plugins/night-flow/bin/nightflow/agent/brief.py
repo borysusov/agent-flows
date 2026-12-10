@@ -33,10 +33,12 @@ class Brief:
 
 # prep's notes on one ticket: a comment on it starting with TICKET_NOTES, which reaches its
 # agents in ticket.md, with a DOCS_LINE (the repo docs it needs, #421) and an ALLOWED_CHECK line
-# per check that may start a server (#418). The prep skill writes this form.
+# per check that may start a server (#418), and an OWNER_CHECK line per check only the owner
+# runs, which the night PR's checklist lists (#450). The prep skill writes this form.
 TICKET_NOTES = "## night-flow ticket notes"
 DOCS_LINE = "Docs:"
 ALLOWED_CHECK = "Allowed check:"
+OWNER_CHECK = "Owner check:"  # github/issues.py's OWNER reads it
 
 
 # what every night agent shares, added once to each prompt (#208): its skill says the rest
@@ -55,7 +57,8 @@ them (tickets run at once, and their servers would fight over ports). An `{ALLOW
 line in `.night-flow/ticket.md` wins over this rule for its check: run it as written, the \
 server it needs included, and stop that server when the check ends.
 - A check your ticket needs that you can't run: stop as `blocked`, naming the check and what \
-it needs.
+it needs. An `{OWNER_CHECK}` line names a check only the owner runs, in the morning: it is \
+neither yours to run nor a reason to stop.
 - Run every check in the foreground and wait for it to finish, even a slow one: never run it \
 in the background, and never end your turn while a background command is still running. A \
 turn that ends early ends your run, and your work with it.

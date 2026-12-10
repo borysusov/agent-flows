@@ -71,11 +71,17 @@ StopLine = collections.namedtuple("StopLine", "ticket reason")
 NightStopLine = collections.namedtuple("NightStopLine", "reason")
 
 
+# what a start line's [...] holds (Candidate.tags): a lane, solo, or both; any other
+# bracketed text is the title's own (#484 L2)
+LABEL = r"(?:lane:[^,\]]+|solo)"
+LABELS = rf"{LABEL}(?:, {LABEL})*"
+
+
 def event(msg):
     """The machine-read line `msg` (a Line's msg) as one of the events above, else None."""
     m = re.match(r"start #(\d+) ", msg)
     if m:
-        labels = re.fullmatch(r"start #\d+ .*\[([^\]]*)\]", msg)
+        labels = re.fullmatch(rf"start #\d+ .* \[({LABELS})\]", msg)
         return StartLine(m.group(1), labels.group(1) if labels else None)
     m = re.fullmatch(r"#(\d+) merged", msg)
     if m:

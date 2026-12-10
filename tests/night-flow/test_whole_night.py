@@ -300,6 +300,39 @@ class OwnersGitConfig(Night):
         self.assert_all_merged(whole_night(self, team=FakeTeam(code=code)))
 
 
+class LoudTeam(FakeTeam):
+    """A team whose code agent writes mentions and closing keywords in its answer (#484 L7)."""
+
+    SAID = "Thanks @alice and @acme/web; see `@keep/me`. Fixes #9, closes acme/app#8, mail a@b.io"
+
+    def build(self, asked):
+        super().build(asked)
+        return {"status": "done", "message": self.SAID, "decisions": [f"Resolves #7: {self.SAID}"]}
+
+    def job(self, asked):
+        if asked.kind == "night-review":
+            return {"status": "done", "message": "one", "findings": [self.SAID], "covered": []}
+        return super().job(asked)
+
+
+class QuietPrBodies(Night):
+    """#484 L7: what agents write goes into PR bodies without notifying anyone or closing an
+    issue night-flow didn't name."""
+
+    def test_agents_text_mentions_no_one_and_closes_nothing_in_either_pr(self):
+        night = whole_night(self, team=LoudTeam(), cap=1)
+        self.assert_all_merged(night)
+        bodies = [(p["head"], p["body"]) for p in night.world.prs.values()]
+        for head, body in bodies:
+            self.assertIn("`@alice` and `@acme/web`; see `@keep/me`", body)
+            self.assertIn("mail a@b.io", body)
+            self.assertNotRegex(body, r"(?<![`\w])@\w")
+            closes = nf.CLOSING.findall(body)
+            self.assertEqual(closes, ["Closes "] if head.startswith("ticket/") else [], body)
+        heads = sorted(h.split("/")[0] for h, _ in bodies)  # 3 tickets, the fix, the night
+        self.assertEqual(heads, ["night", "review-fix", "ticket", "ticket", "ticket"])
+
+
 class Clocks(unittest.TestCase):
     def test_each_thread_waits_on_its_own_time_and_retry_after_on_the_shared_one(self):
         clock = ThreadClock()

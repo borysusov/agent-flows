@@ -2,6 +2,15 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.11.12
+
+- The night PR's checklist lists every check the ticket notes give to the owner (#450). Prep writes an `Owner check: <criterion>` line in a ticket's notes for each check only the owner runs, whatever its criterion's tag or wording (a slow or repo-specific check); the script keeps each beside the criteria marked by hand, one line per ticket and check, so "Your checklist" and the risks' count include it. Agents neither test it, run it nor stop on it.
+- The test writer runs its new tests once before it commits (#451). Each must fail on a failed assertion or on the missing code, never on its own code (a syntax error, a wrong import, a type error), and the fast ones must take under 30 seconds in all; otherwise it fixes them, or answers `blocked` naming the test. The "don't run, fix or judge them" line is gone.
+- The ticket review still reviews the protected tests, for cost and placement too (#451). Its `test-wrong` (a test that contradicts the ticket, is too slow or sits at the wrong level) now gets the test writer's one answer, as the implementer's does, and the review runs again; a second `test-wrong` in the ticket, from any agent, stops it naming both and the answer.
+- A start line's labels are only a lane and solo (L2 of #484): a title that ends in brackets ("Fix the bug [api]") no longer shows its bracketed text as the ticket's labels.
+- A red flag the ticket review made a finding ("finding 2") is no longer listed in the night PR's risks as accepted (L6 of #484).
+- What agents write goes into PR bodies quietly (L7 of #484): an `@user` or `@org/team` goes in backticks, so it notifies no one, and a closing keyword before an issue reference ("fixes #9") becomes "fixes issue #9", so it closes nothing. Code spans stay as written; night-flow's own `Closes #n` in a ticket's PR stays.
+
 ## 0.11.10
 
 - A failed command's message is short and holds no argument's value (#449). It names the command's first words (`gh pr create`, `git push`), then the end of its error, at most 300 characters in all, so a PR body or title no longer fills night.log, the stop comment, report.md and the night PR's description. Which error it raises (network, GitHub, other) still reads the whole command. results.json keeps each night stop as one `{text, kind}` entry instead of a `kinds` map keyed by the stop's text; the report, its page and the night PR read both shapes, so an older night still reads.

@@ -1103,6 +1103,34 @@ class NightPrFacts(unittest.TestCase):
             [{"criterion": "Checked by hand on the real data", "command": "npm run bench"}],
         )
 
+    def test_each_owner_check_of_the_ticket_notes_is_kept_whatever_its_criterion_says(self):
+        """#450: prep gives the owner a check its criterion doesn't call by hand; it is kept,
+        once per ticket and check, beside the criteria marked by hand."""
+        ticket = (
+            "# #1 Sum\n\n## Acceptance criteria\n\n- [ ] `sum(1, 2)` returns 3\n"
+            "- [ ] [slow] `npm run e2e` passes on the full data\n"
+            "- [ ] Checked by hand: `npm run demo` shows the sum\n\n"
+            "## Comment by owner\n\n## night-flow ticket notes\n"
+            "Owner check: [slow] `npm run e2e` passes on the full data\n"
+            "Owner check: `npm run demo` shows the sum\n"
+            "Owner check: the chart reads well on a phone\n"
+        )
+        n = self.built({"message": "ok"}, files={nf.handoff("ticket"): ticket})
+        self.assertEqual(
+            n.tickets.data["1"]["byHand"],
+            [
+                {
+                    "criterion": "Checked by hand: `npm run demo` shows the sum",
+                    "command": "npm run demo",
+                },
+                {
+                    "criterion": "[slow] `npm run e2e` passes on the full data",
+                    "command": "npm run e2e",
+                },
+                {"criterion": "the chart reads well on a phone", "command": ""},
+            ],
+        )
+
 
 class PartialTicket(unittest.TestCase):
     """#251: the build agent marks a ticket partial; its PR closes nothing, its issue stays
@@ -1498,7 +1526,6 @@ class FastChecksOnly(unittest.TestCase):
 
     def test_the_test_writer_only_writes_its_tests(self):
         text = (PLUGIN / "skills" / "tests" / "SKILL.md").read_text()
-        self.assertIn("Don't run, fix or judge them", text)
         self.assertNotRegex(text, r"(?i)\brun the (suite|tests)\b")
 
 
@@ -1791,8 +1818,8 @@ class TicketReview(unittest.TestCase):
         n = fix_night(state=wt, results={})
         n.flow.ticket_flow.reviewed = mock.Mock(
             side_effect=[
-                {"message": "# Review", "findings": first or [self.F1]},
-                {"message": "# Review", "findings": second_look},
+                ({"message": "# Review", "findings": first or [self.F1]}, {"t.js": [["x"]]}),
+                ({"message": "# Review", "findings": second_look}, {"t.js": [["x"]]}),
             ]
         )
         fake_agents(n, {"status": fix_status, "message": "1 is wrong"})
@@ -1800,7 +1827,11 @@ class TicketReview(unittest.TestCase):
             nf.process, "run", lambda *c, cwd=None: "0" if "rev-list" in c else ""
         ):
             ticket = nf.Ticket(1, wt, "ticket/1-x", None)
-            return n, raised(lambda: n.flow.ticket_flow.review(ticket, n.of.cfg, {"t.js": [["x"]]}))
+            return n, raised(
+                lambda: n.flow.ticket_flow.review(
+                    ticket, nf.TicketFixes.of(n.of.cfg), {"t.js": [["x"]]}
+                )
+            )
 
     def test_a_fix_agent_may_decline_a_wrong_finding_and_the_second_look_decides(self):
         n, reason = self.review_with_no_fix_commit(second_look=[])
@@ -1838,7 +1869,9 @@ class TicketReview(unittest.TestCase):
             return next(heads) if c[1] == "rev-parse" else ""
 
         with mock.patch.object(nf.process, "run", fake_run), self.assertRaises(nf.TicketStop) as e:
-            n.flow.ticket_flow.reviewed(nf.Ticket(1, wt, "ticket/1-x", None), n.of.cfg)
+            n.flow.ticket_flow.reviewed(
+                nf.Ticket(1, wt, "ticket/1-x", None), nf.TicketFixes.of(n.of.cfg), {}
+            )[0]
         self.assertIn("the ticket review committed; it may only read the code", str(e.exception))
 
     def test_a_tree_already_dirty_before_the_review_is_not_its_doing(self):
@@ -1852,9 +1885,9 @@ class TicketReview(unittest.TestCase):
 
         with mock.patch.object(nf.process, "run", dirty):
             self.assertEqual(
-                n.flow.ticket_flow.reviewed(nf.Ticket(1, wt, "ticket/1-x", None), n.of.cfg)[
-                    "findings"
-                ],
+                n.flow.ticket_flow.reviewed(
+                    nf.Ticket(1, wt, "ticket/1-x", None), nf.TicketFixes.of(n.of.cfg), {}
+                )[0]["findings"],
                 [],
             )
 
@@ -1867,7 +1900,9 @@ class TicketReview(unittest.TestCase):
             mock.patch.object(nf.process, "run", lambda *c, cwd=None: "x"),
             self.assertRaises(nf.TicketStop) as e,
         ):
-            n.flow.ticket_flow.reviewed(nf.Ticket(1, wt, "ticket/1-x", None), n.of.cfg)
+            n.flow.ticket_flow.reviewed(
+                nf.Ticket(1, wt, "ticket/1-x", None), nf.TicketFixes.of(n.of.cfg), {}
+            )[0]
         self.assertIn("ticket review says blocked: empty diff", str(e.exception))
 
 
