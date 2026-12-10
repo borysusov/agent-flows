@@ -9,7 +9,7 @@ import threading
 from .. import process
 from ..core import ISSUE_POLL, POLL, QUEUE_LIMIT, READY_FIELDS, SOLO, TONIGHT
 from ..kinds import StopKind
-from ..stops import NetworkError, NightStop, Reason, Stopped, TicketStop, stop_of
+from ..stops import GitHubError, NetworkError, NightStop, Reason, Stopped, TicketStop, stop_of
 from .queue_rules import Candidate, fits, not_ready, plan
 
 # what the queue reads besides its parts: its `agent_runs` (their usage-limit pause, each
@@ -73,10 +73,14 @@ class Queue:
 
     def show_pause(self):
         """Show on the board why no ticket starts now, if one may not. Return whether tickets
-        may start (no night stop); a usage-limit pause still lets the night wait for it."""
+        may start (no night stop, GitHub answering); a usage-limit pause still lets the night
+        wait for it. While GitHub is down the running tickets go on (#447)."""
         may_start = not self.stops.reasons
         if not may_start:
             self.view.queue({})  # nothing more starts: no ticket is waiting for a slot
+        if may_start and self.github.down():
+            self.view.doing("GitHub isn't answering: no ticket starts until it does")
+            return False
         if may_start and self.agent_runs.paused():
             self.view.doing(
                 f"usage limit: no ticket starts before {self.agent_runs.paused_until:%H:%M}"
@@ -86,18 +90,18 @@ class Queue:
         return may_start
 
     def try_start(self, snap, woke, checked, ticket, idle):
-        """start_ready() unless a usage limit pauses agents. A rate limit that resets too late
-        stops the night; a network error with a ticket still `idle` is tried again later.
-        Return the started numbers."""
-        if self.agent_runs.paused():
+        """start_ready() unless a usage limit pauses agents or GitHub is down. A network error
+        with a ticket still running (not `idle`) is tried again later, and GitHub refusing a
+        queue read too: no GitHub error stops the night (#447). Return the started numbers."""
+        if self.agent_runs.paused() or self.github.down():
             return []
         try:
             return self.start_ready(snap, woke, checked, ticket)
-        except NightStop as e:  # GitHub's rate limit resets too late
-            self.stops.stop_night(stop_of(e))
         except NetworkError as e:  # #237: with nothing running the night is cut off
             if idle:
                 raise
+            self.say.log(f"queue read failed, trying again later: {e}", kind=StopKind.GITHUB)
+        except GitHubError as e:
             self.say.log(f"queue read failed, trying again later: {e}", kind=StopKind.GITHUB)
         return []
 
@@ -194,12 +198,13 @@ class Queue:
                 self.wake.set()
 
     def stop(self, n, e):
-        """Ticket `n` ended with `e`. A TicketStop, or a network error that outlasted its tries
-        (#237), stops this ticket only; a NightStop or any surprise stops the night."""
+        """Ticket `n` ended with `e`. A TicketStop, a network error that outlasted its tries
+        (#237) or GitHub's wait, or any gh command GitHub refused (#447), stops this ticket
+        only; a NightStop or any other surprise stops the night."""
         reason = stop_of(e, self.stops.stopping())
         if reason is None:
             return
-        if isinstance(e, (TicketStop, NetworkError)):
+        if isinstance(e, (TicketStop, NetworkError, GitHubError)):
             self.stops.stop_ticket(n, reason)
         elif isinstance(e, NightStop):
             self.stops.stop_night(reason, n)

@@ -108,6 +108,14 @@ _Avoid_: context, payload
 The end of a ticket, or of the whole night, before it is done, with a reason the owner reads.
 _Avoid_: failure, abort, block
 
+**GitHub down**:
+A while GitHub or the network doesn't answer a `gh` call (a 5xx, "Something went wrong", a timeout, a secondary rate limit). Each call waits it out with growing pauses, and no new ticket starts meanwhile; after an hour the call's ticket stops with the `github-down` kind. In code, `github/outage.py`.
+_Avoid_: GitHub outage stop
+
+**Second try**:
+One more go, once the queue ends, for each ticket stopped as GitHub down: from its open PR, from opening its PR, or from the start. A ticket stopped for its own reasons gets none. In code, `flows/second_try.py`.
+_Avoid_: second pass
+
 **Gap**:
 Something that went wrong in night-flow itself during a night, as opposed to in the code it built.
 _Avoid_: bug, incident

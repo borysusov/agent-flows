@@ -17,6 +17,7 @@ class StopKind(str, enum.Enum):
     UNFINISHED = "unfinished"
     CRASH = "crash"
     GITHUB = "github"
+    GITHUB_DOWN = "github-down"
     USAGE = "usage"
     NEW_ISSUES = "new-issues"
     SETUP = "setup"
@@ -69,6 +70,12 @@ GAPS = {  # StopKind -> Gap, in the order the report lists them
         "Run `gh api rate_limit` at the start and the end of the next night of the same size: "
         "the drop is the night's GitHub calls.",
         "night-flow: fewer GitHub calls per night",
+    ),
+    StopKind.GITHUB_DOWN: Gap(
+        "GitHub or the network didn't answer for a while",
+        "Find the `GitHub isn't answering` note in night.log and compare its time with "
+        "githubstatus.com's history: a stop after an hour of waiting got one second try.",
+        "night-flow: tickets GitHub's outages stop",
     ),
     StopKind.USAGE: Gap(
         "A usage limit stopped or paused the night",

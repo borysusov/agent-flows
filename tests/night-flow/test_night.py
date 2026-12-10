@@ -233,6 +233,33 @@ class QueueReadFails(unittest.TestCase):
         self.assertEqual(n.stops.reasons, [])
 
 
+class GitHubDown(unittest.TestCase):
+    def test_github_refusing_a_queue_read_never_stops_the_night(self):
+        # #447: it ends the queue like any read that starts nothing
+        n = queue_night([1])
+        n.queue.candidates = mock.Mock(side_effect=nf.GitHubError("gh issue view 1 failed: x"))
+        with (
+            mock.patch.object(nf.end_report, "render_report", lambda state: ""),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(n.flow.run(), 0)
+        self.assertEqual(n.stops.reasons, [])
+
+    def test_while_github_is_down_no_ticket_starts_and_the_board_says_why(self):
+        # #447: running tickets go on, none starts until GitHub answers again
+        n = queue_night([1])
+        n.github.is_down = True
+        lines = []
+        n.view.doing = lines.append
+        snap = {"started": "x", "tickets": [1]}
+        self.assertFalse(n.queue.show_pause())
+        self.assertEqual(n.queue.try_start(snap, True, {}, n.flow.ticket, False), [])
+        self.assertEqual(n.started, {})
+        self.assertEqual(lines, ["GitHub isn't answering: no ticket starts until it does"])
+        n.github.is_down = False
+        self.assertTrue(n.queue.show_pause())
+
+
 class Waiting(unittest.TestCase):
     def test_a_freed_slot_and_the_review_do_not_wait_for_the_poll(self):
         n = queue_night([1, 2])

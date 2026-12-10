@@ -917,6 +917,10 @@ class FakeGh(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
 
+        self.status = "none"  # githubstatus.com's indicator, as the fake status page says
+        status = mock.patch.object(nf.outage, "status_page", lambda: self.status)
+        status.start()
+        self.addCleanup(status.stop)
         self.github = nf.GitHub(log=self.lines.append)  # the real one, on the fake gh
 
     def answers(self, *answers, reset_in=None):
@@ -949,6 +953,10 @@ class FakeGh(unittest.TestCase):
 NO_HOST = "Post https://api.github.com/graphql: dial tcp: lookup api.github.com: no such host"
 DOWN = {"code": 1, "stderr": NO_HOST}  # a gh call that fails on the network
 LIMITED = "GraphQL: API rate limit already exceeded for user ID 1."
+GRAPHQL_DOWN = (
+    "GraphQL: Something went wrong while executing your query on 2026-12-10T01:02:03Z. Please "
+    "include `ABCD:1234` when reporting this issue."
+)
 
 
 class GitHubErrors(FakeGh):
@@ -958,18 +966,66 @@ class GitHubErrors(FakeGh):
         self.assertEqual(self.pauses, [nf.GH_BACKOFF])
         self.assertIn("trying again", self.lines[0])
 
-    def test_a_5xx_gets_three_tries_then_fails(self):
-        self.answers(*[{"code": 1, "stderr": "HTTP 502: Bad Gateway"}] * 3)
-        with self.assertRaises(RuntimeError):
-            self.github.gh("issue", "view", "7")
-        self.assertEqual(len(self.calls()), nf.GH_TRIES)
+    def test_a_5xx_after_three_tries_is_waited_out_then_tried_again(self):
+        # #447: GitHub down for a while is waited out, not a stop
+        self.answers(*[{"code": 1, "stderr": "HTTP 502: Bad Gateway"}] * 3, {"stdout": "ok"})
+        self.assertEqual(self.github.gh("issue", "view", "7"), "ok")
+        self.assertEqual(self.pauses, [nf.GH_BACKOFF, 2 * nf.GH_BACKOFF, 30])
+        self.assertIn("api rate_limit", self.calls())  # the probe: GitHub answers again
+
+    def test_graphql_something_went_wrong_is_github_down(self):
+        # #447: the error a real night met for 3 minutes, on merges, new PRs and issue edits
+        self.answers(*[{"code": 1, "stderr": GRAPHQL_DOWN}] * 3, {"stdout": "ok"})
+        self.assertEqual(self.github.gh("pr", "view", "7"), "ok")
+        self.assertEqual(self.pauses[-1], 30)
+
+    def test_github_down_logs_one_note_with_the_status_page(self):
+        self.status = "minor (Partial System Outage)"
+        self.answers(*[{"code": 1, "stderr": GRAPHQL_DOWN}] * 6, {"stdout": "ok"})
+        self.github.gh("pr", "view", "7")
+        notes = [x for x in self.lines if "GitHub isn't answering" in x]
+        self.assertEqual(len(notes), 1)
+        self.assertIn("no new ticket starts", notes[0])
+        self.assertIn("githubstatus.com: minor (Partial System Outage)", notes[0])
+
+    def test_the_waits_grow_and_after_an_hour_only_the_call_fails(self):
+        self.answers_by({"pr view": {"code": 1, "stderr": GRAPHQL_DOWN}})  # the probe answers
+        with self.assertRaises(nf.NetworkError) as e:
+            self.github.gh("pr", "view", "7")
+        waits = [p for p in self.pauses if p not in (nf.GH_BACKOFF, 2 * nf.GH_BACKOFF)]
+        self.assertEqual(waits[:6], [30, 60, 120, 300, 600, 600])
+        self.assertGreaterEqual(sum(self.pauses), 3600)  # about an hour, its short tries too
+        self.assertLessEqual(sum(self.pauses), 3700)
+        reason = nf.stop_of(e.exception)
+        self.assertEqual(reason.kind, "github-down")  # a ticket's stop, for the second try
+        self.assertIn("GitHub didn't answer for 1 h", reason)
+
+    def test_while_github_is_down_the_queue_knows(self):
+        seen = []
+        self.answers(*[{"code": 1, "stderr": GRAPHQL_DOWN}] * 3, {"stdout": "ok"})
+        pause = nf.process.pause
+        with mock.patch.object(
+            nf.process, "pause", lambda s: (seen.append(self.github.down()), pause(s))
+        ):
+            self.github.gh("pr", "view", "7")
+        self.assertEqual(seen, [False, False, True])  # the short tries, then the wait
+        self.assertFalse(self.github.down())
+
+    def test_a_call_not_safe_to_repeat_waits_for_github_then_fails_unsent(self):
+        # a merge or a new PR may have gone through: the flow looks before it tries again
+        self.answers({"code": 1, "stderr": GRAPHQL_DOWN}, {"stdout": "ok"})
+        with self.assertRaises(nf.NetworkError):
+            self.github.gh("pr", "create", "--title", "x", safe_to_repeat=False)
+        sent = [c for c in self.calls() if c.startswith("pr create")]
+        self.assertEqual(sent, ["pr create --title x"])
+        self.assertEqual(self.pauses, [30])
 
     def test_a_comment_is_never_sent_twice(self):
         # the first one may have gone through
         self.answers({"code": 1, "stderr": "HTTP 502: Bad Gateway"}, {})
         with self.assertRaises(RuntimeError):
             self.github.gh("issue", "comment", "7", "--body", "x", safe_to_repeat=False)
-        self.assertEqual(len(self.calls()), 1)
+        self.assertEqual(len([c for c in self.calls() if c.startswith("issue comment")]), 1)
 
     def test_a_rate_limit_is_waited_out_with_a_plain_line(self):
         self.answers({"code": 1, "stderr": LIMITED}, {"stdout": "[]"}, reset_in=10)
@@ -978,14 +1034,15 @@ class GitHubErrors(FakeGh):
         self.assertEqual(self.pauses, [605])
         self.assertIn("api rate_limit", self.calls())
 
-    def test_a_secondary_rate_limit_waits_a_minute(self):
-        self.answers({"code": 1, "stderr": "You have exceeded a secondary rate limit"}, {})
-        self.github.gh("pr", "merge", "7", "--rebase", "--auto")
-        self.assertEqual(self.pauses, [nf.SECONDARY_WAIT])
+    def test_a_secondary_rate_limit_is_waited_out_like_github_down(self):
+        self.answers(*[{"code": 1, "stderr": "You have exceeded a secondary rate limit"}] * 3, {})
+        self.github.gh("pr", "view", "7")
+        self.assertEqual(self.pauses, [nf.GH_BACKOFF, 2 * nf.GH_BACKOFF, 30])
 
-    def test_a_rate_limit_more_than_5_hours_away_stops_the_night(self):
+    def test_a_rate_limit_more_than_5_hours_away_stops_only_the_call(self):
+        # #447: never the night
         self.answers({"code": 1, "stderr": LIMITED}, reset_in=360)
-        with self.assertRaises(nf.NightStop) as e:
+        with self.assertRaises(nf.NetworkError) as e:
             nf.GitHub(too_late=nf.too_late).gh("issue", "list", "--limit", "5")
         self.assertEqual(str(e.exception), "GitHub rate limit, resets at 10:00, more than 5 h away")
         self.assertEqual(self.pauses, [])
@@ -1960,7 +2017,8 @@ class NetworkDrops(GhClock):
         self.assertEqual(n.stops.reasons, [])  # the night goes on: #8 keeps running, more may start
         self.assertEqual(n.queue.running, {8: "#8"})
         r = n.tickets.data["7"]
-        self.assertEqual((r["status"], r["kind"]), ("stopped", "github"))
+        # an outside reason: the second try runs it again (#447)
+        self.assertEqual((r["status"], r["kind"]), ("stopped", "github-down"))
         self.assertIn("git fetch origin night/2026-12-07 failed", r["reason"])
         self.assertIn("Could not resolve host", r["reason"])
         self.assertEqual(len(self.git_calls()), nf.GH_TRIES)

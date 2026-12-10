@@ -336,13 +336,19 @@ MOVED = re.compile(r"(head|base) branch was modified", re.I)
 UNMERGEABLE = re.compile(r"is not mergeable|merge commit cannot be cleanly created", re.I)
 
 
-# a network-class error of gh or git: DNS, a refused or reset connection, a timeout, a GitHub 5xx
+# a network-class error of gh or git: DNS, a refused or reset connection, a timeout, a GitHub 5xx,
+# GitHub's own "something went wrong" and its secondary rate limit (#447)
 TRANSIENT = re.compile(
     r"HTTP 5\d\d|returned error: 5\d\d|timeout|timed out|connection (reset|refused)"
     r"|could not resolve|no such host|failed to connect|unexpected EOF|early EOF"
-    r"|remote end hung up|TLS handshake|network is unreachable|broken pipe",
+    r"|remote end hung up|TLS handshake|network is unreachable|broken pipe"
+    r"|something went wrong while executing your query|secondary rate limit",
     re.I,
 )
+
+# GitHub down (#447): the pauses between looks, the last one again until OUTAGE_LIMIT seconds
+OUTAGE_PAUSES = (30, 60, 120, 300, 600)
+OUTAGE_LIMIT = 3600
 
 # the git commands that talk to GitHub: a network error gets GH_TRIES tries (#237)
 NETWORK_GIT = ("fetch", "push", "ls-remote")

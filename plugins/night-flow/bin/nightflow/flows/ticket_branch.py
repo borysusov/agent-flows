@@ -83,6 +83,26 @@ class TicketBranch:
             safe_to_repeat=False,
         )
 
+    def open_pr_of(self, branch):
+        """The open PR of `branch` ({url, statusCheckRollup}), or None (#447)."""
+        found = self.github.json(
+            "pr",
+            "list",
+            "--head",
+            branch,
+            "--state",
+            "open",
+            "--limit",
+            "1",
+            "--json",
+            "url,statusCheckRollup",
+        )
+        return found[0] if found else None
+
+    def pushed(self, branch):
+        """Whether `branch` is on GitHub (#447)."""
+        return bool(process.run("git", "ls-remote", "origin", f"refs/heads/{branch}").strip())
+
     def edit_body(self, ticket, body):
         """Replace the body of `ticket`'s open PR with `body`."""
         self.github.gh("pr", "edit", ticket.pr, "--body", signed(body))

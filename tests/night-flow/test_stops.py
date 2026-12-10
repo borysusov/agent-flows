@@ -31,10 +31,16 @@ class StopOf(unittest.TestCase):
         # #200: a stop from before kinds (0.4.18)
         self.assertEqual(nf.stop_of(nf.TicketStop("boom")).kind, "stop")
 
-    def test_a_network_error_is_github(self):
+    def test_a_network_error_is_github_down(self):
+        # #447: an outside reason, which the second try runs again
         reason = nf.stop_of(nf.NetworkError("gh pr view 9 failed: connection reset"))
         self.assertEqual(reason, "network error: gh pr view 9 failed: connection reset")
-        self.assertEqual(reason.kind, "github")
+        self.assertEqual(reason.kind, "github-down")
+
+    def test_a_gh_command_github_refused_is_a_github_error(self):
+        e = nf.process.failed(("gh", "pr", "create"), "GraphQL: Head sha can't be blank")
+        self.assertIsInstance(e, nf.GitHubError)
+        self.assertEqual(nf.stop_of(e).kind, "github")
 
     def test_any_other_error_is_a_crash(self):
         reason = nf.stop_of(KeyError("boom"))
@@ -74,6 +80,12 @@ class TicketEnds(unittest.TestCase):
         n.stop_ticket.assert_called_once_with(
             7, "network error: gh pr view 9 failed: connection reset"
         )
+        n.stop_night.assert_not_called()
+
+    def test_a_gh_command_github_refused_stops_the_ticket_only(self):
+        # #447: no GitHub error stops the night
+        n = self.end(nf.GitHubError("gh pr create failed: GraphQL: Head sha can't be blank"))
+        n.stop_ticket.assert_called_once()
         n.stop_night.assert_not_called()
 
     def test_a_night_stop_stops_the_night_on_this_ticket(self):

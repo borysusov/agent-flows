@@ -7,6 +7,7 @@ import os
 from .merge_flow import MergeFlow
 from .night_pr import NightPr
 from .review_flow import ReviewFlow
+from .second_try import SecondTry
 from .ticket_flow import TicketFlow
 
 __all__ = ["Flow", "FlowParts"]
@@ -38,12 +39,16 @@ class Flow:
         self.night_pr = NightPr(parts, of, self.merging)
         self.review_flow = ReviewFlow(parts, of, self.merging, self.night_pr)
         self.ticket = self.ticket_flow.run  # one ticket, on its queue thread
+        self.second_try = SecondTry(parts, self.ticket_flow)
         self.night_review = self.review_flow.run
 
     def run(self):
-        """The whole night: open it, run its queue, end it. Return the exit code."""
+        """The whole night: open it, run its queue, give the tickets GitHub stopped their
+        second try (#447), end it. Return the exit code."""
         snap = self.open_night()
         self.queue.run_queue(snap, self.ticket)
+        if not self.stops.reasons and self.second_try.run():
+            self.queue.run_queue(snap, self.ticket)
         return self.end()
 
     def open_night(self):
