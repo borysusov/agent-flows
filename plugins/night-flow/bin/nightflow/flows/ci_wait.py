@@ -17,7 +17,7 @@ from ..folder.night_log import WAITING_FOR_CI
 from ..github.issues import body_hash
 from ..github.repo_facts import pr_checks, runs_going
 from ..kinds import StopKind
-from ..stops import NetworkError, Reason, Stopped
+from ..stops import GitHubDown, NetworkError, Reason, Stopped
 from ..text import clip, names, pr_number, pr_repo, run_ids, who
 from .ticket_branch import foreign
 
@@ -160,7 +160,8 @@ class CiWait:
         another head is a person's, and the PR never merges. `settle`: a poll first (after a
         rebase for a conflict, or one that moved the branch, GitHub may still say dirty).
         Return Merged (Green when `gates` has no merge methods: #440), Conflict, Red or Stop.
-        Raises Stopped on Ctrl+C."""
+        Raises Stopped on Ctrl+C, and GitHubDown once GitHub didn't answer for its whole
+        outage wait."""
         now = self.clock.now()
         watch = Watch(pr.url, own, deadline=now + CI_TIMEOUT, seen=now, since=now)
         if settle:
@@ -173,6 +174,8 @@ class CiWait:
             waited = self.github.waited()
             try:  # a closed lid or a drop: look again, until CI_TIMEOUT (#290)
                 watch, result = self.look(watch, pr, gates)
+            except GitHubDown:  # waited out for an hour already: the ticket stops (#447)
+                raise
             except NetworkError as e:  # the look didn't happen: the watch stays as it was
                 watch = watch.skip(self.github.waited() - waited)
                 self.offline(pr.url, e)

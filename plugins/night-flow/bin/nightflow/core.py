@@ -296,7 +296,9 @@ LIMIT_WAITS = 5  # rate-limit waits for one gh command before the night stops
 USAGE_WAITS = 3  # usage-limit waits for one agent run before the night stops
 
 
-SECONDARY_WAIT = 60  # seconds to wait out a secondary rate limit, which has no reset time
+SECONDARY_WAIT = 60  # seconds to wait out a secondary rate limit at least: it has no reset time
+# how long GitHub asks a client to wait, when its error says (a secondary limit, #483)
+RETRY_AFTER = re.compile(r"retry[- ]after\D{0,3}(\d+)", re.I)
 
 
 MAX_WAIT = datetime.timedelta(hours=5)  # the longest wait for a limit to reset
@@ -340,12 +342,12 @@ UNMERGEABLE = re.compile(r"is not mergeable|merge commit cannot be cleanly creat
 
 
 # a network-class error of gh or git: DNS, a refused or reset connection, a timeout, a GitHub 5xx,
-# GitHub's own "something went wrong" and its secondary rate limit (#447)
+# GitHub's own "something went wrong" (#447); a secondary rate limit is a rate limit (#483)
 TRANSIENT = re.compile(
     r"HTTP 5\d\d|returned error: 5\d\d|timeout|timed out|connection (reset|refused)"
     r"|could not resolve|no such host|failed to connect|unexpected EOF|early EOF"
     r"|remote end hung up|TLS handshake|network is unreachable|broken pipe"
-    r"|something went wrong while executing your query|secondary rate limit",
+    r"|something went wrong while executing your query",
     re.I,
 )
 

@@ -734,6 +734,13 @@ class NetworkDrops(Wait):
         result = self.wait([DOWN])
         self.assertEqual(result.reason.kind, "slow-ci")
 
+    def test_github_down_for_the_whole_outage_wait_stops_the_ticket_as_github_down(self):
+        # #447: never slow-ci, whose cleanup would close a PR that may be green
+        down = nf.GitHubDown("GitHub didn't answer for 1 h: HTTP 502")
+        with self.assertRaises(nf.GitHubDown) as e:
+            self.wait([down])
+        self.assertEqual(nf.stop_of(e.exception).kind, "github-down")
+
 
 class PersonDuringNight(Wait):
     """#146: a person's commit or issue edit stops only that ticket."""

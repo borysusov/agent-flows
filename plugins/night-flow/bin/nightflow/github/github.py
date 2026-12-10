@@ -7,11 +7,13 @@ import json
 import typing
 
 from .. import process
-from ..core import LIMIT_WAITS, RATE_LIMITED, SECONDARY_WAIT, TRANSIENT
+from ..core import LIMIT_WAITS, RATE_LIMITED, RETRY_AFTER, SECONDARY_WAIT, TRANSIENT
 from ..kinds import StopKind
 from ..process import failed, retrying
-from ..stops import NightStop, Reason
-from .outage import Outage, Wait
+from ..stops import NetworkError, NightStop, Reason
+from ..text import clip
+from .landed import landed, writes
+from .outage import READ, WRITE, Outage, Wait
 
 
 class GitHubSeam(typing.Protocol):
@@ -39,11 +41,12 @@ class GitHub:
     night builds its own; outside a night, GitHub() prints. Tests use FakeGitHub in fake_github.py.
     """
 
-    def __init__(self, log=None, too_late=None, waiting=None):
+    def __init__(self, log=None, too_late=None, waiting=None, stopping=None):
         self.log = log or (lambda msg: print(msg, flush=True))
         self.too_late = too_late or (lambda at: None)
         self.waiting = waiting or (lambda text: contextlib.nullcontext())
-        self.outage = Outage(self.log)  # GitHub not answering: waited out (#447)
+        self.stopping = stopping or (lambda: False)  # Ctrl+C: no call waits (#481)
+        self.outage = Outage(self.log, self.stopping)  # GitHub not answering (#447)
 
     def gh(self, *args, safe_to_repeat=True):
         """Run gh and return its output.
@@ -51,11 +54,11 @@ class GitHub:
         A rate limit is waited out for any command: GitHub refused it, so nothing happened.
         A network error or a 5xx gets GH_TRIES tries only when `safe_to_repeat`: a comment or
         a new PR that may have gone through is not sent twice. One that still fails is GitHub
-        down: waited out (Outage), then tried again only when `safe_to_repeat` (#447). Raises
-        like process.run (a NetworkError when the network is why, or GitHub stayed down), or
-        NightStop if the limit resets too late.
+        down: waited out (Outage, after_outage()). Raises like process.run (a NetworkError when
+        the network is why, a GitHubDown when GitHub stayed down), or NightStop if the limit
+        resets too late.
         """
-        waits, wait = 0, Wait()  # rate-limit waits; its own wait for GitHub down
+        waits, wait = 0, Wait(WRITE if writes(args) else READ)  # its own wait for GitHub down
         what = " ".join(map(str, ("gh", *args[:2])))
 
         def attempt():
@@ -64,18 +67,36 @@ class GitHub:
         while True:
             r = retrying(attempt, what, self.log) if safe_to_repeat else attempt()
             if not r.returncode:
-                self.outage.answered()
+                self.outage.answered(wait.kind)
                 return r.stdout.strip()
             err = (r.stderr or r.stdout).strip()
             if TRANSIENT.search(err):
-                self.outage.wait_out(wait, err, self.answers)
-                if safe_to_repeat:
-                    continue
-                raise failed(("gh", *args), err)
+                done = self.after_outage(args, wait, err, safe_to_repeat)
+                if done is not None:
+                    return done
+                continue
             if not (RATE_LIMITED.search(err) and waits < LIMIT_WAITS):
                 raise failed(("gh", *args), err)
             waits += 1
             self._wait_out(err)
+
+    def after_outage(self, args, wait, err, safe_to_repeat):
+        """GitHub didn't answer the call `args` (its Wait `wait`) with `err`: wait it out.
+        A read goes on once `gh api rate_limit` answers; a write only once it goes through
+        itself (#454). Before a write is sent again, a look at GitHub says whether it went
+        through: return its output then, else None to send it. A write not safe to repeat
+        with no way to look fails unsent after one wait."""
+        check = landed(self, args) if wait.kind == WRITE else None
+        while True:
+            self.outage.wait_out(wait, err, None if wait.kind == WRITE else self.answers)
+            if check is None:
+                if safe_to_repeat:
+                    return None
+                raise failed(("gh", *args), err)
+            try:
+                return check()
+            except NetworkError:  # GitHub can't tell yet: wait again, unsent
+                continue
 
     def _wait_out(self, err):
         """Wait until the rate limit named in `err` resets, or stop the night if that's too
@@ -83,6 +104,8 @@ class GitHub:
         seconds = limit_wait(err, self)
         until = process.now() + datetime.timedelta(seconds=seconds)
         late = self.too_late(until)
+        if self.stopping():  # Ctrl+C: no wait (#481)
+            raise NetworkError(f"GitHub rate limit and the night is stopping: {clip(err)}")
         if late:
             raise NightStop(
                 Reason(StopKind.GITHUB, f"GitHub rate limit, resets at {until:%H:%M}{late}")
@@ -135,10 +158,14 @@ class GitHub:
 def limit_wait(err, github):
     """Seconds to wait out the rate limit named in the gh error `err`.
 
-    Until it resets, plus 5. SECONDARY_WAIT when `github` can't tell when it resets.
+    Until it resets, plus 5. When `github` can't tell when it resets (a secondary limit), as
+    long as `err` asks (Retry-After), at least SECONDARY_WAIT (#483).
     """
     at = github_reset(err, github)
-    return SECONDARY_WAIT if at is None else max((at - process.now()).total_seconds(), 0) + 5
+    if at is None:
+        asked = RETRY_AFTER.search(err)
+        return max(SECONDARY_WAIT, int(asked.group(1)) if asked else 0)
+    return max((at - process.now()).total_seconds(), 0) + 5
 
 
 # a rate_limit answer github_reset can't read: a missing or odd field, or a reset that
