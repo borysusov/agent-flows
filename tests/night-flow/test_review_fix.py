@@ -77,6 +77,14 @@ class ReviewFixVerify(unittest.TestCase):
         ticket = self.ticket._replace(start=self.start)
         self.assertIsNone(review_fix.verify(ticket, before, DONE))
 
+    def test_lines_an_earlier_ticket_added_tonight_to_an_existing_test_may_change(self):
+        # #437: an existing test's lines are those it had at the night's start (`start`)
+        ticket = self.ticket._replace(start=self.start)
+        commit(self.wt, {TEST: OLD_TEST + "\n" + NEW_TEST.replace("3)", "3.0)")}, "fix")
+        self.assertIsNone(review_fix.verify(ticket, self.before, DONE))
+        commit(self.wt, {TEST: OLD_TEST.replace("500", "5000")}, "fix")  # the start's lines
+        self.assertEqual(review_fix.verify(ticket, self.before, DONE).kind, "tests-changed")
+
     def test_its_brief_names_the_findings_and_the_pr_body(self):
         brief = review_fix.brief(self.ticket, ["app.js:1 wrong"])
         handed = {"review-findings": nf.findings_md("#1", ["app.js:1 wrong"])}

@@ -20,6 +20,7 @@ class StopKind(str, enum.Enum):
     USAGE = "usage"
     NEW_ISSUES = "new-issues"
     SETUP = "setup"
+    WORKTREE = "worktree"
     QUESTION = "question"
     CI = "ci"
     REBASE = "rebase"
@@ -84,6 +85,13 @@ GAPS = {  # StopKind -> Gap, in the order the report lists them
         "The repo's setup failed",
         "Run the config's `setup` in a fresh worktree of the night branch.",
         "night-flow: check `setup` before the first ticket starts",
+    ),
+    StopKind.WORKTREE: Gap(
+        "A ticket's worktree didn't open",
+        "Run `git worktree list` in the checkout: a worktree with uncommitted changes, or one "
+        "outside night-flow's folders, that has the ticket's branch checked out keeps it from "
+        "opening. Commit or discard its changes, or remove it.",
+        "night-flow: tickets whose worktree won't open",
     ),
     StopKind.QUESTION: Gap(
         "Prep let through a ticket that stopped on a question or a blocker",

@@ -1064,15 +1064,65 @@ class ReviewFixOutsideBudget(unittest.TestCase):
 
 
 class TicketStart(unittest.TestCase):
-    """#321: every step of a ticket runs on a record whose start is the night branch, so a
-    fix step tells the tests the ticket found from those it added."""
+    """#321, #437: every step of a ticket runs on a record whose start is the night start tag,
+    so a fix step tells the tests the night found from those it (or an earlier ticket) added."""
 
-    def test_each_step_of_a_ticket_starts_from_the_night_branch(self):
+    def test_each_step_of_a_ticket_starts_from_the_night_start_tag(self):
         n = build(reviews=(["a.js:1 wrong"], []))
         steps = [c.args[0].STEP.run for c in n.steps_run]
         self.assertEqual(steps, ["tests", "build", "ticket-review", "review-fix", "ticket-review"])
         starts = {c.args[1].start for c in n.steps_run}
-        self.assertEqual(starts, {f"origin/{n.of.base}"})
+        self.assertEqual(starts, {nf.night_start_tag(n.of.date)})
+
+
+class SameNightTests(unittest.TestCase):
+    """#437: a test file an earlier ticket of the night added is no existing test: a later
+    ticket's fix that extends it goes on, and the ticket review still sees it as a red flag."""
+
+    EARLIER = "test/earlier.test.js"
+
+    def setUp(self):
+        _, _, self.top = cloned(self, {"app.js": "x = 1\n"})
+        git("tag", nf.night_start_tag("2026-12-06"), cwd=self.top)  # as the night's open does
+        commit(self.top, {self.EARLIER: NEW_TEST}, "#1 (merged tonight)")
+        git("push", "-q", "origin", "HEAD:refs/heads/night/2026-12-06", cwd=self.top)
+        nf.exclude_worktree_extras()
+        self.flags = []
+
+    def agent(self, num, wt, prompt, kind, **kw):
+        out = {"status": "done", "message": "ok", "findings": []}
+        if kind == "tests":
+            commit(wt, {"test/two.test.js": NEW_TEST}, "test: #2")
+        elif kind == "build":
+            commit(wt, {"app.js": "x = 2\n"}, "build (#2)")
+        elif kind == "review-fix":  # #1's test changes for #2
+            commit(wt, {self.EARLIER: NEW_TEST.replace("toBe(3)", "toEqual(3)")}, "fix")
+        elif kind == "ticket-review" and not self.flags:
+            self.flags.append("")
+            out["findings"] = ["app.js:1 x should be 2 for #2"]
+        elif kind == "ticket-review":
+            self.flags.append((wt / nf.handoff("red-flags")).read_text())
+            out["redFlags"] = [{"flag": 1, "why": "#2 extends #1's test"}]
+        return out
+
+    def test_a_fix_that_extends_an_earlier_tickets_test_goes_on_and_shows_as_a_red_flag(self):
+        n = fix_night(state=self.top.parent / "state", results={}, github=FakeGitHub())
+        n.say.warn = lambda *a, **k: None
+
+        def write_ticket(num, wt, snap):
+            (wt / ".night-flow").mkdir()
+            (wt / nf.handoff("ticket")).write_text(TESTABLE_TICKET)
+
+        n.files.write_ticket = write_ticket
+        fake_agents(n, answering(self.agent))
+        n.flow.merging.run = mock.Mock(return_value="https://pr/2")
+        ticket_on(n, nf.Candidate(2, "Two"))
+        self.assertEqual(n.tickets.data["2"]["status"], "merged", n.tickets.data["2"])
+        self.assertIn(
+            f"`{self.EARLIER}`: removes or changes 1 line of a test an earlier ticket added "
+            "tonight",
+            self.flags[-1],
+        )
 
 
 class FixRunsOnTheTicketsSettings(unittest.TestCase):

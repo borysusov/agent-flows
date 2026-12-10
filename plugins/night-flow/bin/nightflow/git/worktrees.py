@@ -114,6 +114,42 @@ def open_worktree(wt, root, *add):
     process.run("git", "worktree", "add", *add[:-1], str(wt), add[-1])
 
 
+def holders(branch):
+    """The folders of the worktrees that have `branch` checked out."""
+    found, path = [], None
+    for line in process.run("git", "worktree", "list", "--porcelain").splitlines():
+        if line.startswith("worktree "):
+            path = Path(line[len("worktree ") :])
+        elif line == f"branch refs/heads/{branch}":
+            found.append(path)
+    return found
+
+
+def earlier_nights(wt, root):
+    """`wt` is a worktree an earlier night left in its own wt/: a folder in a wt/ beside
+    tonight's `root`, under the same repo's night folders, but not in `root` itself."""
+    wt, root = Path(wt).resolve(), Path(root).resolve()
+    theirs = wt.parent
+    return (
+        theirs != root and theirs.name == root.name and theirs.parent.parent == root.parent.parent
+    )
+
+
+def free_branch(branch, root):
+    """Free `branch` for a worktree in tonight's `root` (<night folder>/wt/): a worktree an
+    earlier night left that has it checked out goes, unless it has uncommitted changes (#436).
+    Return the folder of the one kept, or None. A worktree outside the night folders is the
+    owner's own: it stays, and `git worktree add` says so."""
+    process.run("git", "worktree", "prune")
+    for wt in holders(branch):
+        if not earlier_nights(wt, root):
+            continue
+        if process.run("git", "status", "--porcelain", cwd=wt):
+            return wt
+        process.run("git", "worktree", "remove", "--force", str(wt))
+    return None
+
+
 def repo_top():
     """The root folder of the repo the command runs in."""
     return Path(process.run("git", "rev-parse", "--show-toplevel"))

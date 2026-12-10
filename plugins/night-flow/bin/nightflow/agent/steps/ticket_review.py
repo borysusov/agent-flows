@@ -1,6 +1,7 @@
 """The ticket review step: find the problems in one ticket's change, before its push."""
 
 from ...core import REVIEW_SCHEMA
+from ...git.git_reads import lines_at
 from ...git.red_flags import red_flags, red_flags_md
 from ...kinds import StopKind
 from ..agent_step import Step, read_only, undo_rewrites
@@ -36,10 +37,19 @@ def brief(ticket, diff, stale="", partial="", findings=None, checks=()):
             "stale-docs": stale or None,
             "partial": claim if partial else None,
             "review-findings": findings_md(f"#{ticket.number}", findings) if findings else None,
-            "red-flags": red_flags_md(red_flags(diff)),
+            "red-flags": red_flags_md(flags(ticket, diff)),
             "checks": checks_md(checks),
         },
     )
+
+
+def flags(ticket, diff):
+    """The red flags in `ticket`'s `diff` (#420), each test read against what it was at the
+    ticket's start, the night start tag: a test an earlier ticket of the night added is named
+    as that, not as an existing one (#437). With no ticket or start, every test is existing."""
+    if ticket is None or not ticket.start:
+        return red_flags(diff)
+    return red_flags(diff, lambda path: lines_at(ticket.worktree, ticket.start, path))
 
 
 def checks_md(checks):

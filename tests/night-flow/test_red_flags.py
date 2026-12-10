@@ -97,6 +97,43 @@ class WeakenedTests(unittest.TestCase):
         )
 
 
+class SameNightTests(unittest.TestCase):
+    """#437: a test is existing by what it was at the night's start; one an earlier ticket of
+    the night added or extended is still a red flag, by its own words."""
+
+    TONIGHT = "removes or changes 1 line of a test an earlier ticket added tonight"
+
+    def flags(self, diff):
+        start = {"src/app.test.ts": ["it('a')", "  expect(x).toBe(2)"]}  # the tests at the start
+        return red_flags(diff, lambda path: start.get(path, []))
+
+    def test_changed_lines_of_a_test_added_tonight_are_its_own_red_flag(self):
+        diff = changed("src/new.test.ts", "-  expect(y).toBe(1)", "+  expect(y).toBe(2)")
+        self.assertEqual(
+            self.flags(diff),
+            [f"`src/new.test.ts`: {self.TONIGHT}"],
+        )
+
+    def test_a_deleted_test_file_added_tonight_is_one_too(self):
+        diff = changed("src/new.test.ts", "-it('y')", deleted=True)
+        self.assertEqual(
+            self.flags(diff), ["`src/new.test.ts`: deletes a test an earlier ticket added tonight"]
+        )
+
+    def test_changed_lines_an_earlier_ticket_added_to_an_existing_test_are_tonights(self):
+        diff = changed("src/app.test.ts", "-  expect(z).toBe(9)", "+  expect(z).toBe(8)")
+        self.assertEqual(
+            self.flags(diff),
+            [f"`src/app.test.ts`: {self.TONIGHT}"],
+        )
+
+    def test_a_changed_line_from_the_nights_start_is_an_existing_test(self):
+        diff = changed("src/app.test.ts", "-  expect(x).toBe(2)", "+  expect(x).toBeTruthy()")
+        self.assertEqual(
+            self.flags(diff), ["`src/app.test.ts`: removes or changes 1 line of an existing test"]
+        )
+
+
 class Handoff(unittest.TestCase):
     def test_the_review_gets_them_numbered_with_what_to_do(self):
         text = nf.red_flags_md(["`a`: x", "`b`: y"])

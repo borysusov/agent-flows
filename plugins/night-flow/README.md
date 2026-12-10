@@ -61,7 +61,7 @@ What used to be settings is fixed:
 
 ## Ticket labels
 
-Prep proposes these, and adds them once you agree. When a night ends (not after Ctrl+C, which `--resume` continues), the script removes the night's label and these from every ticket in its queue, merged, stopped or not run, and deletes each it made (the night's label, `night-flow:*`, and a `lane:*` prep created) from the repo once no open issue uses it. The report says which. Your own labels and the stop label `night-flow:stopped` stay; an issue still carrying `night-flow-stopped` (its old name) gets `night-flow:stopped` instead, and the old label leaves the repo. Prep adds them again for the next night.
+Prep proposes these, and adds them once you agree. When a night ends (not after Ctrl+C, which `--resume` continues), the script removes the night's label and these from every ticket in its queue, merged, stopped or not run (a night that stopped keeps them on the tickets it never started, so a rerun picks them up), and deletes each it made (the night's label, `night-flow:*`, and a `lane:*` prep created) from the repo once no open issue uses it. The report says which. Your own labels and the stop label `night-flow:stopped` stay; an issue still carrying `night-flow-stopped` (its old name) gets `night-flow:stopped` instead, and the old label leaves the repo. Prep adds them again for the next night.
 
 | Label | Effect |
 |---|---|
@@ -111,7 +111,8 @@ The rest of the night goes on. A stopped ticket gets a comment (its reason, and 
 - the ticket review's findings survive one fix try;
 - the script can't read the test writer's commits with `git diff`, so it can't tell which lines to protect;
 - an agent changed or removed a line the test writer wrote. A test moved unchanged to another file is fine. Other lines, in the same test files too, the implementer may change (say the ticket tightens an existing check); the PR and the report list each existing test it changed;
-- a CI fix, review fix or night fix changed or deleted a test file (or a conftest, test tool config, fixture, mock, Go `testdata/` file or Jest snapshot) that was there before the ticket (for the night fix, the night) began, or touched `.github/workflows/`. Tests the ticket or night added it may fix, and new ones add;
+- a CI fix, review fix or night fix changed or deleted a line of a test file (or a conftest, test tool config, fixture, mock, Go `testdata/` file or Jest snapshot) as it was when the night started (its `night-start-<id>` tag), or touched `.github/workflows/`. Tests the ticket, the night or an earlier ticket of the night added it may fix, and new ones add; the ticket review still gets a change to an earlier ticket's test as a red flag;
+- its worktree doesn't open. A worktree an earlier night left with the ticket's branch checked out is removed first; one with uncommitted changes is kept, and the stop names its folder;
 - the issue was edited after the night started (checked when the ticket starts, and again before its PR merges);
 - its branch has a commit night-flow didn't push (a person's), checked before each push and before the merge;
 - an agent run hit `maxBudgetUsd`;

@@ -45,10 +45,12 @@ def files_of(diff):
     return files
 
 
-def red_flags(diff):
+def red_flags(diff, at_start=None):
     """The red flags in a ticket's `diff`, one line each: a changed check config, a new
-    disable comment (not one the diff only moves), a deleted existing test file, or removed
-    or changed lines of one. A new file is no existing test."""
+    disable comment (not one the diff only moves), a deleted test file, or removed or changed
+    lines of one. A new file is no test it weakens. `at_start(path)`: the file's lines at the
+    night's start ([] if it had none), so a test an earlier ticket added or extended tonight is
+    named as that, not as an existing test (#437); None counts every test as existing."""
     flags = []
     for path, new, deleted, added, removed in files_of(diff):
         if is_check_config(path):
@@ -59,12 +61,22 @@ def red_flags(diff):
             for line in added
             if DISABLE.search(line) and line.strip() not in moved
         ]
-        if is_test(path) and not new and deleted:
-            flags.append(f"`{path}`: deletes an existing test file")
-        elif is_test(path) and not new and removed:
-            many = "line" if len(removed) == 1 else "lines"
-            flags.append(f"`{path}`: removes or changes {len(removed)} {many} of an existing test")
+        if is_test(path) and not new and (deleted or removed):
+            flags.append(test_flag(path, deleted, removed, at_start))
     return flags
+
+
+def test_flag(path, deleted, removed, at_start):
+    """The red flag of a test file `path` the diff deletes or whose `removed` lines it removes
+    or changes: an existing test's when a removed line was in it at the night's start."""
+    existing = at_start is None or bool(set(removed) & set(at_start(path)))
+    if deleted:
+        return f"`{path}`: deletes " + (
+            "an existing test file" if existing else "a test an earlier ticket added tonight"
+        )
+    many = "line" if len(removed) == 1 else "lines"
+    whose = "an existing test" if existing else "a test an earlier ticket added tonight"
+    return f"`{path}`: removes or changes {len(removed)} {many} of {whose}"
 
 
 def red_flags_md(flags):
