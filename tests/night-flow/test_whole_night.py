@@ -105,9 +105,7 @@ class GitHubFails(Night):
 
         self.assert_all_merged(whole_night(self, setup=setup))
 
-    # #486: GitHub's "Could not resolve to an issue" counts as a network error, so the night is
-    # cut off; #470: one ticket that can't be read stops the queue
-    @unittest.expectedFailure
+    @unittest.expectedFailure  # #470: one ticket that can't be read stops the queue
     def test_an_issue_deleted_during_the_night(self):
         def setup(world, _):
             world.when("pr create", lambda: world.delete(3))
@@ -277,11 +275,9 @@ class OwnersGitConfig(Night):
     def hostile(self, *knobs, **kw):
         return whole_night(self, setup=lambda w, top: hostile_config(top, *knobs), **kw)
 
-    @unittest.expectedFailure  # #464: the owner's failing hooks block the script's push
     def test_hooks_that_fail(self):
         self.assert_all_merged(self.hostile("hooks"))
 
-    @unittest.expectedFailure  # #464: a rebase re-signs commits with the owner's gpg
     def test_commit_signing_that_fails(self):
         code = {n: {"src/app.js": f"export const app = {n}0\n"} for n in (1, 2, 3)}
         self.assert_all_merged(self.hostile("gpgsign", team=FakeTeam(code=code)))
@@ -292,7 +288,6 @@ class OwnersGitConfig(Night):
             self.hostile("noprefix", "color", "quotepath", team=FakeTeam(code=code))
         )
 
-    @unittest.expectedFailure  # #466: a non-UTF-8 file in a diff stops the night
     def test_a_latin_1_file(self):
         code = {1: {"data/prices.csv": LATIN_1, "src/t1.js": "export const t1 = () => 1\n"}}
         self.assert_all_merged(whole_night(self, team=FakeTeam(code=code)))
@@ -323,7 +318,6 @@ class OneCall(unittest.TestCase):
         patched(self, nf.process, "pause", clock.sleep)
         self.github = nf.GitHub(log=lambda msg: None)
 
-    @unittest.expectedFailure  # #486: "Could not resolve to an issue" reads as a network error
     def test_a_deleted_issue_is_no_network_error_and_is_asked_once(self):
         self.world.delete(3)
         with self.assertRaises(RuntimeError) as e:

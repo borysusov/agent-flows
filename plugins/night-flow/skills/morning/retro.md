@@ -3,7 +3,7 @@
 Every stop, finding and failed run of the night is a **lesson**. Turn each into a proposed change to this repo's agent **environment** (its checks, rules and docs), so tomorrow's agents don't repeat the mistake. You propose; you change nothing, file nothing. Your brief gives the night folder, the night's report, and what the owner found this morning.
 
 1. **Read the lessons**, in the night folder:
-   - stops: each stopped ticket's `reason` and its `kind` in `results.json`, and `_night.stops` with their kinds in `_night.kinds`. A kind is a short tag (`ci`, `rebase`, `tests-changed`, `test-wrong`, `closed`, `changed-by-person`, …), the same as the report's Gaps use; sort by it, not by the reason's words;
+   - stops: each stopped ticket's `reason` and its `kind` in `results.json`, and `_night.stops`: each a `{text, kind}` entry (an older night: plain text, its kind in `_night.kinds`). A kind is a short tag (`ci`, `rebase`, `tests-changed`, `test-wrong`, `closed`, `changed-by-person`, …), the same as the report's Gaps use; sort by it, not by the reason's words;
    - ticket reviews: each ticket's `review` (the findings its fix try had to fix) and `reviewAfterFix` (those that still stopped it);
    - the night review: the findings in `review.md`, and in `fix.json` which ones its fix left and why;
    - red CI and conflicts: the `night.log` lines tagged `[ci]` and `[rebase]` after the time (`22:05:00 [ci] #3 CI red …`);

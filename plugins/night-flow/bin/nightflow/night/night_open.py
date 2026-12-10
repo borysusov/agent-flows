@@ -114,6 +114,7 @@ class NightOpen:
             process.run(
                 "git",
                 "push",
+                "--no-verify",  # no owner's hook (#464)
                 "origin",
                 f"{sha}:refs/tags/{night_start_tag(date)}",
                 f"{sha}:refs/heads/{base}",

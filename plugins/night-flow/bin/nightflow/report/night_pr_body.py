@@ -3,6 +3,7 @@ the night's files (#440)."""
 
 from ..folder.follow_ups import follow_up_line, merged_follow_ups
 from ..folder.night_files import read_night
+from ..folder.tickets import night_stop_reasons
 from ..text import elapsed
 from .report import ci_state, fix_done, fix_state, next_step, not_started, total_cost
 
@@ -55,7 +56,7 @@ def summary(t, tickets):
         if v.get("status") == "stopped"
     ]
     lines += [f"- Not started: #{n}" + (f" ({why})" if why else "") for n, why in rest]
-    lines += [f"- Night stopped: {s}" for s in t.night.get("stops", [])]
+    lines += [f"- Night stopped: {s}" for s in night_stop_reasons(t.night)]
     return lines
 
 

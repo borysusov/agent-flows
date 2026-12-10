@@ -46,7 +46,9 @@ class TicketBranch:
         self.view.doing(f"rebasing onto {self.base}")
         process.run("git", "fetch", "origin", self.base)
         onto, wt = f"origin/{self.base}", ticket.worktree
-        if process.try_run("git", "rebase", *replay(ticket, onto), cwd=wt).returncode == 0:
+        # never the owner's commit signing or hooks: either can wait on a person (#464)
+        rebase = ("git", "-c", "commit.gpgsign=false", "rebase", "--no-verify")
+        if process.try_run(*rebase, *replay(ticket, onto), cwd=wt).returncode == 0:
             return None
         return process.run("git", "diff", "--name-only", "--diff-filter=U", cwd=wt).split()
 
@@ -79,7 +81,16 @@ class TicketBranch:
             )
         self.view.doing("pushing" if ticket.pr else "pushing and opening its PR")
         branch = f"HEAD:refs/heads/{ticket.branch}"
-        process.run("git", "push", "--force-with-lease", "origin", branch, cwd=ticket.worktree)
+        # --no-verify: no owner's pre-push hook, which can fail or wait on a person (#464)
+        process.run(
+            "git",
+            "push",
+            "--no-verify",
+            "--force-with-lease",
+            "origin",
+            branch,
+            cwd=ticket.worktree,
+        )
         return process.run("git", "rev-parse", "HEAD", cwd=ticket.worktree)
 
     def open_pr(self, ticket, title, body):
@@ -138,7 +149,7 @@ class TicketBranch:
         git won't delete a branch a worktree has checked out (#179). One already gone is no
         matter; no `branch` (a ticket stopped before it had one) leaves only the worktree."""
         if branch:
-            process.try_run("git", "push", "origin", "--delete", branch)
+            process.try_run("git", "push", "--no-verify", "origin", "--delete", branch)
         worktrees.close_worktree(worktree, self.folder.worktrees)
         if branch:
             process.try_run("git", "branch", "-D", branch)

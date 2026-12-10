@@ -229,7 +229,7 @@ class ReviewBudgetCap(unittest.TestCase):
         ]
         ReviewFix.fix(ReviewFix(), n)
         night = json.loads((n.state / "results.json").read_text())["_night"]
-        self.assertEqual(night["kinds"], {"usage limit, resets 9:00": "usage"})
+        self.assertEqual(night["stops"], [{"text": "usage limit, resets 9:00", "kind": "usage"}])
         self.assertEqual(json.loads((n.state / "fix.json").read_text())["kind"], "usage")
 
 
@@ -757,7 +757,7 @@ class TestWriterExtends(unittest.TestCase):
             ticket_on(n, nf.Candidate(2, "Two"))
         one = n.tickets.data["1"]
         self.assertEqual((one["status"], one["kind"]), ("stopped", "test-guard"))
-        self.assertIn("test/t1.test.js", one["reason"])
+        self.assertIn("git diff failed", one["reason"])  # #449: no file path, no value
         self.assertIn("fatal: bad object", one["reason"])
         self.assertEqual(n.stops.reasons, [])  # the night goes on
         self.assertEqual(n.tickets.data["2"]["status"], "merged")
@@ -845,7 +845,7 @@ class CiTries(unittest.TestCase):
         # ever being a candidate again
         _, reason = self.to_merged([nf.ci_wait.Merged()])
         self.assertIsNone(reason)
-        delete = mock.call("git", "push", "origin", "--delete", "ticket/1-x")
+        delete = mock.call("git", "push", "--no-verify", "origin", "--delete", "ticket/1-x")
         self.assertIn(delete, self.tried.mock_calls)
 
     def test_a_branch_still_red_stays_on_github(self):

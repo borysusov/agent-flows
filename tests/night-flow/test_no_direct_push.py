@@ -16,12 +16,21 @@ ALLOWED = {
     """process.run(
                 "git",
                 "push",
+                "--no-verify",  # no owner's hook (#464)
                 "origin",
                 f"{sha}:refs/tags/{night_start_tag(date)}",
                 f"{sha}:refs/heads/{base}",
             )""",
-    'process.run("git", "push", "--force-with-lease", "origin", branch, cwd=ticket.worktree)',
-    'process.try_run("git", "push", "origin", "--delete", branch)',
+    """process.run(
+            "git",
+            "push",
+            "--no-verify",
+            "--force-with-lease",
+            "origin",
+            branch,
+            cwd=ticket.worktree,
+        )""",
+    'process.try_run("git", "push", "--no-verify", "origin", "--delete", branch)',
 }
 
 

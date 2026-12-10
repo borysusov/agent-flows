@@ -1696,6 +1696,23 @@ class Gaps(unittest.TestCase):
             ["- review failed: boom (night.log 23:00:00)"],
         )
 
+    def test_a_night_stop_is_filed_under_its_kind_in_the_report_and_the_night_pr(self):
+        # #449: one {text, kind} entry per night stop, no map keyed by its text
+        reason = "gh pr create failed: HTTP 502"
+        state = night_state(
+            {
+                "_night": {"stops": [{"text": reason, "kind": "github"}]},
+                "1": {"title": "a", "status": "merged", "cost": None},
+            },
+            log=lambda at: at("22:00:00").night_stopped(nf.Reason(nf.StopKind.GITHUB, reason)),
+        )
+        report = nf.render_report(state)
+        github = gaps_of(report)["GitHub's rate limit or errors stopped or slowed the night"]
+        self.assertIn(f"- night: {reason} (night.log 22:00:00)", github)
+        self.assertIn(f"Night stopped: {reason}\n", report)
+        self.assertIn(f"- Night stopped: {reason}\n", nf.night_pr_body(state))
+        self.assertIn(f"Night stopped: {reason}<", nf.render_html(state))
+
     def test_a_rate_limit_crash_night_waits_review_and_multiline_lines_are_found(self):
         reason = "#2 error: gh pr view 9 failed: API rate limit exceeded for user"
         state = night_state(
@@ -1909,7 +1926,7 @@ class ToMergedLimits(unittest.TestCase):
         local = iter([0, 1])  # the first push's rebase is clean, the conflict's isn't
 
         def git(*args, **kw):
-            code = next(local) if args[1] == "rebase" and args[2] != "--abort" else 0
+            code = next(local) if "rebase" in args and "--abort" not in args else 0
             return subprocess.CompletedProcess(args, code, "", "")
 
         wt = Path(tempfile.mkdtemp())
@@ -2153,6 +2170,8 @@ NO_GIT_HOST = (
 FAKE_GIT = """
 import json, os, sys
 d = os.environ["FAKE_GH"]
+if sys.argv[1] == "config":  # the owner's core.sshCommand, read before a network call: none
+    sys.exit(1)
 with open(os.path.join(d, "git-calls"), "a") as f:
     f.write(" ".join(sys.argv[1:]) + "\\n")
 with open(os.path.join(d, "git-queue")) as f:
@@ -2206,7 +2225,7 @@ class NetworkDrops(GhClock):
         r = n.tickets.data["7"]
         # an outside reason: the second try runs it again (#447)
         self.assertEqual((r["status"], r["kind"]), ("stopped", "github-down"))
-        self.assertIn("git fetch origin night/2026-12-07 failed", r["reason"])
+        self.assertIn("git fetch failed", r["reason"])
         self.assertIn("Could not resolve host", r["reason"])
         self.assertEqual(len(self.git_calls()), nf.GH_TRIES)
 
@@ -2547,7 +2566,7 @@ class Resume(RepoAndHome):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             self.assertEqual(nf.Night(n).run(), 1)
-        self.assertIn("git ls-remote --heads origin ticket/* failed", out.getvalue())
+        self.assertIn("git ls-remote failed", out.getvalue())
         self.assertIn("`night-flow start --resume` continues this night", out.getvalue())
         self.assertFalse((folder / "report.md").exists())
         self.assertEqual(self.start(resume=True).parts.of.date, "2026-12-06")
@@ -2728,10 +2747,10 @@ class Resume(RepoAndHome):
                 *nf.signed("x").splitlines()[1:],  # the fake gh logs each line of the body
             ],
         )
-        self.assertIn("git push origin --delete ticket/3-c", git)
+        self.assertIn("git push --no-verify origin --delete ticket/3-c", git)
         self.assertIn("git branch -D ticket/2-b", git)
         # #385: #5 merged, so its branch goes from GitHub too, or reopened it never runs again
-        self.assertIn("git push origin --delete ticket/5-e", git)
+        self.assertIn("git push --no-verify origin --delete ticket/5-e", git)
         saved = json.loads(n.folder.results.read_text())
         self.assertEqual(set(saved), {"_night", "1", "4", "5"})  # #2 and #3 are queued again
         self.assertEqual(saved["5"]["status"], "merged")
@@ -3115,7 +3134,8 @@ class TicketRecord(unittest.TestCase):
         t.note_night(pid=1)
         t.stop_night(nf.Reason(nf.StopKind.NEW_ISSUES, "new issues"))
         self.assertEqual(t.items(), [("1", {"pr": "x"})])
-        self.assertEqual(t.night["kinds"], {"new issues": "new-issues"})
+        self.assertEqual(nf.night_stop_reasons(t.night), ["new issues"])
+        self.assertEqual(nf.night_stop_reasons(t.night)[0].kind, nf.StopKind.NEW_ISSUES)
         self.assertTrue(t.any_stop())
 
     def test_an_old_status_file_reads_as_before(self):

@@ -342,11 +342,12 @@ UNMERGEABLE = re.compile(r"is not mergeable|merge commit cannot be cleanly creat
 
 
 # a network-class error of gh or git: DNS, a refused or reset connection, a timeout, a GitHub 5xx,
-# GitHub's own "something went wrong" (#447); a secondary rate limit is a rate limit (#483)
+# GitHub's own "something went wrong" (#447); a secondary rate limit is a rate limit (#483).
+# DNS only: GitHub's "Could not resolve to an issue" is its answer, not the network's (#486)
 TRANSIENT = re.compile(
     r"HTTP 5\d\d|returned error: 5\d\d|status code: 5\d\d"
     r"|timeout|timed out|connection (reset|refused)"
-    r"|could not resolve|no such host|failed to connect|unexpected EOF|early EOF"
+    r"|could not resolve (host|proxy)|no such host|failed to connect|unexpected EOF|early EOF"
     r"|remote end hung up|TLS handshake|network is unreachable|broken pipe"
     r"|something went wrong while executing your query",
     re.I,
