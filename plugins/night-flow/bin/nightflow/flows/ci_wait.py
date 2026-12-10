@@ -132,6 +132,18 @@ class Watch:
         """A copy a look changes: a look that fails on the network leaves this one as it was."""
         return dataclasses.replace(self, stale=dict(self.stale))
 
+    def skip(self, seconds):
+        """This watch with `seconds` of waiting for GitHub left out of its clocks: GitHub
+        down is no slow CI (#447)."""
+        if not seconds:
+            return self
+        return dataclasses.replace(
+            self,
+            deadline=self.deadline + seconds,
+            seen=self.seen + seconds,
+            since=self.since + seconds,
+        )
+
 
 class CiWait:
     """Takes a ticket's PR from open to merged, or to the reason it can't be: one look at the
@@ -158,9 +170,11 @@ class CiWait:
                 raise Stopped
             if self.clock.now() >= watch.deadline:  # no look once the wait is over
                 return timed_out(pr.url, watch.held)
+            waited = self.github.waited()
             try:  # a closed lid or a drop: look again, until CI_TIMEOUT (#290)
                 watch, result = self.look(watch, pr, gates)
             except NetworkError as e:  # the look didn't happen: the watch stays as it was
+                watch = watch.skip(self.github.waited() - waited)
                 self.offline(pr.url, e)
                 continue
             if result is not None:
@@ -171,8 +185,9 @@ class CiWait:
 
     def look(self, watch, pr, gates):
         """One look: what GitHub says, the table's decision, and its re-run or merge. Return
-        (the watch after it, a result or None). A NetworkError on any call throws."""
-        asked = self.clock.now()
+        (the watch after it, a result or None). A NetworkError on any call throws. A wait
+        for GitHub during it doesn't count against the CI timeout (#447)."""
+        asked, waited = self.clock.now(), self.github.waited()
         v = self.github.json(
             "pr",
             "view",
@@ -181,6 +196,7 @@ class CiWait:
             "state,mergeStateStatus,mergeable,headRefOid,statusCheckRollup",
         )
         now = self.clock.now()
+        watch = watch.skip(self.github.waited() - waited)
         after, action = decide(watch, v, now, now - asked, gates)
         # the run list is asked only of a red look to re-run, or a green one
         held = None

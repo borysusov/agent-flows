@@ -4,6 +4,7 @@
 from ..core import STOP_LABEL
 from ..github.repo_facts import pr_checks
 from ..kinds import StopKind
+from ..stops import NetworkError
 
 __all__ = ["MERGE", "OPEN_PR", "REDO", "SecondTry", "second_step"]
 
@@ -57,10 +58,15 @@ class SecondTry:
 
     def try_again(self, n, record):
         """Ticket `n`'s second try, from its `record`. Return whether it was undone for the
-        queue to run again."""
+        queue to run again. A ticket GitHub still doesn't answer for stays stopped as GitHub
+        down: the night's end keeps its work."""
         branch = record.get("branch")
-        pr = self.ticket_branch.open_pr_of(branch) if branch else None
-        step = second_step(pr, bool(branch) and self.ticket_branch.pushed(branch))
+        try:
+            pr = self.ticket_branch.open_pr_of(branch) if branch else None
+            step = second_step(pr, bool(branch) and self.ticket_branch.pushed(branch))
+        except NetworkError as e:  # still down: the night's end keeps its work (#448)
+            self.say.log(f"#{n} stopped as GitHub down: no second try, GitHub still down: {e}")
+            return False
         self.say.log(f"#{n} stopped as GitHub down: second try, {SAYS[step]}")
         self.github.try_gh("issue", "edit", str(n), "--remove-label", STOP_LABEL)
         if step == REDO:

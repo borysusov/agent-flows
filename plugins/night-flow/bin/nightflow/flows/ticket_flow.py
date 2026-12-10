@@ -173,7 +173,8 @@ class TicketFlow:
         self.github.gh("issue", "edit", str(n), "--add-assignee", "@me")
         process.run("git", "fetch", "origin", self.of.base)
         process.run("git", "fetch", "origin", branch)
-        ticket = Ticket(n, self.folder.worktree(n), branch, url, night_start_tag(self.of.date))
+        wt, start = self.folder.worktree(n), night_start_tag(self.of.date)
+        ticket = Ticket(n, wt, branch, url, start, record["kept"].get("base"))
         self.open_worktree(ticket, f"origin/{branch}")
         if url:
             self.ticket_branch.retarget(url)

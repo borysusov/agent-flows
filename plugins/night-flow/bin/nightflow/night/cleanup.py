@@ -9,6 +9,7 @@ from ..core import OLD_STOP_LABEL, STOP_LABEL, night_start_tag
 from ..folder.tickets import BY_YOU
 from ..git import worktrees
 from ..github.issues import merged_comment, signed
+from ..github.repo_facts import ci_state
 from ..kinds import StopKind
 from ..settings import made_by_night, night_labels
 
@@ -156,15 +157,25 @@ class Cleanup:
             pr = self.ticket_branch.open_pr_of(branch)
             if not pr and not self.ticket_branch.pushed(branch):
                 return False
-            url = pr["url"] if pr else None
+            url, ci = (pr["url"], ci_state(pr["statusCheckRollup"])) if pr else (None, None)
         except RuntimeError:
-            url = r.get("pr")
+            url, ci = r.get("pr"), None
+        kept = {"branch": branch, "pr": url, "ci": ci, "base": self.sits_on(branch)}
         self.ticket_branch.remove(None, self.folder.worktree(k))
         self.github.try_gh("issue", "edit", k, "--remove-assignee", "@me")
-        self.tickets.note(int(k), kept={"branch": branch, "pr": url}, cleaned=True)
-        what = f"PR {url}" if url else f"branch {branch}"
+        self.tickets.note(int(k), kept=kept, cleaned=True)
+        what = f"PR {url} ({ci})" if url else f"branch {branch}"
         self.say.log(f"#{k} stopped as GitHub down: its {what} kept for the next night")
         return True
+
+    def sits_on(self, branch):
+        """The commit of the night branch that `branch` (as pushed, else as here) sits on: the
+        next night's rebase moves only the commits after it (#448). None if git can't tell."""
+        for ref in (f"origin/{branch}", branch):
+            r = process.try_run("git", "merge-base", ref, f"origin/{self.base}")
+            if r.returncode == 0:
+                return r.stdout.strip()
+        return None
 
     def clear_labels(self, snap):
         """The night is over: its labels leave every ticket of its queue (`snap`, the queue as

@@ -345,6 +345,34 @@ class WaitTable(Wait):
         self.assertEqual(result.reason.kind, "slow-ci")
         self.assertEqual(self.merges(), [])
 
+    def test_time_spent_waiting_for_github_does_not_count_against_the_timeout(self):
+        # #447: a look that waited out GitHub down for over an hour still merges a green PR
+        clock = FakeClock()
+        looks = iter([GREEN, GREEN, MERGED])
+
+        def after_an_outage(args):
+            if not self.github.outage_waits:
+                clock.at += nf.CI_TIMEOUT + 60
+                self.github.outage_waits = nf.CI_TIMEOUT + 60
+            return next(looks)
+
+        result = self.wait([None], answers={"pr view": after_an_outage}, clock=clock)
+        self.assertEqual(result, ci_wait.Merged())
+
+    def test_a_look_that_fails_after_waiting_for_github_does_not_use_up_the_timeout(self):
+        clock = FakeClock()
+        looks = iter([DOWN, GREEN, GREEN, MERGED])
+
+        def down_for_an_hour(args):
+            answer = next(looks)
+            if answer is DOWN:
+                clock.at += nf.CI_TIMEOUT + 60
+                self.github.outage_waits = nf.CI_TIMEOUT + 60
+            return answer
+
+        result = self.wait([None], answers={"pr view": down_for_an_hour}, clock=clock)
+        self.assertEqual(result, ci_wait.Merged())
+
     def test_a_settled_wait_polls_first(self):
         self.wait([MERGED], settle=True)
         self.assertEqual(self.clock.slept, [nf.POLL])

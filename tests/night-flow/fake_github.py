@@ -20,6 +20,7 @@ class FakeGitHub:
         self.log = log or (lambda msg: None)
         self.calls, self.once = [], []
         self.is_down = False  # GitHub not answering: the queue starts no new ticket
+        self.outage_waits = 0  # seconds its calls waited for GitHub to answer: a test sets it
 
     def gh(self, *args, safe_to_repeat=True):
         line = " ".join(map(str, args))
@@ -61,6 +62,9 @@ class FakeGitHub:
 
     def down(self):
         return self.is_down
+
+    def waited(self):
+        return self.outage_waits
 
     def sent(self, prefix):
         """The args of each call that starts with `prefix`, such as "pr merge" or "issue

@@ -7,7 +7,7 @@ import re
 import threading
 
 from .. import process
-from ..core import ISSUE_POLL, POLL, QUEUE_LIMIT, READY_FIELDS, SOLO, TONIGHT
+from ..core import ISSUE_POLL, NIGHT, POLL, QUEUE_LIMIT, READY_FIELDS, SOLO, TONIGHT
 from ..kinds import StopKind
 from ..stops import GitHubError, NetworkError, NightStop, Reason, Stopped, TicketStop, stop_of
 from .queue_rules import Candidate, fits, not_ready, plan
@@ -91,20 +91,33 @@ class Queue:
         return may_start
 
     def try_start(self, snap, woke, checked, ticket, idle):
-        """start_ready() unless a usage limit pauses agents or GitHub is down. A network error
-        with a ticket still running (not `idle`) is tried again later, and GitHub refusing a
-        queue read too: no GitHub error stops the night (#447). Return the started numbers."""
+        """start_ready() unless a usage limit pauses agents or GitHub is down. A queue read
+        that fails is tried again later while a ticket runs (not `idle`), else read_failed()
+        decides. A rate limit resetting too late stops the night with a report. Return the
+        started numbers."""
         if self.agent_runs.paused() or self.github.down():
             return []
         try:
             return self.start_ready(snap, woke, checked, ticket)
-        except NetworkError as e:  # #237: with nothing running the night is cut off
-            if idle:
-                raise
-            self.say.log(f"queue read failed, trying again later: {e}", kind=StopKind.GITHUB)
-        except GitHubError as e:
-            self.say.log(f"queue read failed, trying again later: {e}", kind=StopKind.GITHUB)
+        except NightStop as e:  # GitHub's rate limit resets too late, or gh is signed out
+            self.stops.stop_night(stop_of(e))
+        except (NetworkError, GitHubError) as e:
+            self.read_failed(e, idle)
         return []
+
+    def read_failed(self, e, idle):
+        """The queue read failed with `e`: tried again later while a ticket runs (not `idle`).
+        With nothing running, GitHub down (a NetworkError) ends the queue once a ticket ran
+        tonight, so the night's end takes care of its work (#447); before any did, it cuts the
+        night off for `--resume` (#237). GitHub refusing the read stops the night."""
+        if not idle:
+            self.say.log(f"queue read failed, trying again later: {e}", kind=StopKind.GITHUB)
+        elif isinstance(e, NetworkError):
+            if not self.tickets.data.keys() - {NIGHT}:
+                raise e
+            self.say.log(f"queue read failed, the queue ends: {e}", kind=StopKind.GITHUB_DOWN)
+        else:
+            self.stops.stop_night(Reason(StopKind.GITHUB, f"queue read failed: {e}"))
 
     def due(self, checked, key):
         """True once every ISSUE_POLL seconds per key, and the first time."""

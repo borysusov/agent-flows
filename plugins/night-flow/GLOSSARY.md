@@ -109,7 +109,7 @@ The end of a ticket, or of the whole night, before it is done, with a reason the
 _Avoid_: failure, abort, block
 
 **GitHub down**:
-A while GitHub or the network doesn't answer a `gh` call (a 5xx, "Something went wrong", a timeout, a secondary rate limit). Each call waits it out with growing pauses, and no new ticket starts meanwhile; after an hour the call's ticket stops with the `github-down` kind. In code, `github/outage.py`.
+A while GitHub or the network doesn't answer a `gh` call (a 5xx, "Something went wrong", a timeout, a secondary rate limit). Each call waits it out with growing pauses on its own clock, and no new ticket starts meanwhile; after an hour the call's ticket stops with the `github-down` kind. In code, `github/outage.py`.
 _Avoid_: GitHub outage stop
 
 **Second try**:

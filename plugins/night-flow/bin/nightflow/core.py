@@ -320,6 +320,9 @@ MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", 
 
 RATE_LIMITED = re.compile(r"rate limit|HTTP 429", re.I)
 
+# gh no longer signed in: every later gh call fails the same way, so the night stops
+SIGNED_OUT = re.compile(r"HTTP 401|bad credentials|gh auth login", re.I)
+
 
 # GitHub refusing a merge method: the repo's settings or a ruleset allow another one
 METHOD_REFUSED = re.compile(

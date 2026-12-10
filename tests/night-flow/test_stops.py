@@ -42,6 +42,19 @@ class StopOf(unittest.TestCase):
         self.assertIsInstance(e, nf.GitHubError)
         self.assertEqual(nf.stop_of(e).kind, "github")
 
+    def test_a_gh_that_is_no_longer_signed_in_stops_the_night(self):
+        # every later gh call would fail the same way: one ticket after another would stop
+        for err in (
+            "HTTP 401: Bad credentials (https://api.github.com/graphql)",
+            "To get started with GitHub CLI, please run:  gh auth login",
+        ):
+            with self.subTest(err):
+                e = nf.process.failed(("gh", "pr", "view", "7"), err)
+                self.assertIsInstance(e, nf.NightStop)
+                reason = nf.stop_of(e)
+                self.assertEqual(reason.kind, "github")
+                self.assertIn("gh auth login", reason)
+
     def test_any_other_error_is_a_crash(self):
         reason = nf.stop_of(KeyError("boom"))
         self.assertEqual((reason, reason.kind), ("error: 'boom'", "crash"))
