@@ -871,6 +871,21 @@ class TestWriterSwitch(unittest.TestCase):
             f"Closes #1\n\nok\n\n{REVIEWED}Opened by night-flow for night/2026-12-06.",
         )
 
+    def test_the_test_writers_seams_reach_the_implementer(self):
+        # #445: a criterion with no importable seam yet: the implementer creates the one named
+        seam = {"path": "scripts/frames.mjs", "export": "recorded", "why": "a plain script"}
+        seen = []
+
+        def agent(num, wt, prompt, kind, **kw):
+            if kind == "build":
+                seen.append((wt / nf.handoff("seams")).read_text())
+            seams = {"seams": [seam]} if kind == "tests" else {}
+            return {"status": "done", "message": "ok", **seams}
+
+        self.build(claude=agent)
+        self.assertEqual(len(seen), 1)
+        self.assertIn("`recorded` in `scripts/frames.mjs`", seen[0])
+
     def test_the_body_is_the_implementers_pr_md(self):
         def implementer(num, wt, prompt, kind, **kw):
             if kind == "build":

@@ -78,6 +78,10 @@ _Avoid_: claude call, agent call, Runner
 The lines the test writer's commits added to a ticket's tests, which no other agent may change: after every step the script checks they are still there, unchanged, and stops the ticket if not. In code, `git/protected_lines.py`; its stop and gap say "protected lines" (the stop kind's key stays `test-guard`, so old nights still read).
 _Avoid_: guarded tests, locked tests
 
+**Seam**:
+A module or export a test imports to reach the logic it checks. When a criterion's logic has none yet (it sits inside a plain script), the test writer tests a new one it names in its answer's `seams` (path, export, why), and the implementer creates it by moving the logic there, so the original caller imports it; it gets them in `seams.md`.
+_Avoid_: entry point
+
 **Existing test**:
 A test line that was there when the night started, at its night start tag. A fix step that changes or deletes one stops its ticket; a test the ticket, the night or an earlier ticket of the night added is not one, and a change to an earlier ticket's still shows to the ticket review as a red flag.
 _Avoid_: old test, original test

@@ -109,5 +109,24 @@ class TestWriterVerify(unittest.TestCase):
             )
 
 
+SEAM = {"path": "scripts/frames.mjs", "export": "recorded", "why": "it lives in a plain script"}
+
+
+class Seams(unittest.TestCase):
+    """#445: a criterion whose logic has no importable seam yet: the test writer tests a new
+    module or export it names, and says so in its answer."""
+
+    def test_its_answer_may_name_seams_with_a_path_an_export_and_why(self):
+        seams = test_writer.SCHEMA["properties"]["seams"]
+        self.assertEqual(seams["items"]["required"], ["path", "export", "why"])
+        self.assertNotIn("seams", test_writer.SCHEMA["required"])
+
+    def test_seams_keeps_only_whole_ones(self):
+        answer = {"seams": [SEAM, {"path": "a.js"}, {**SEAM, "export": " "}, "x"]}
+        self.assertEqual(test_writer.seams(answer), [SEAM])
+        self.assertEqual(test_writer.seams({"seams": "none"}), [])
+        self.assertEqual(test_writer.seams({}), [])
+
+
 if __name__ == "__main__":
     unittest.main()

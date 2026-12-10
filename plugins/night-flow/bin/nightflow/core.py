@@ -225,6 +225,7 @@ HANDOFF = {
     "findings": "findings.md",  # the night review's findings, for its fix agent
     "already-failing": "already-failing.md",  # failures on the default branch before tonight
     "no-test-writer": "no-test-writer.md",  # tells /night-flow:ticket to write the tests
+    "seams": "seams.md",  # the modules or exports the test writer's tests import, to create
     "pr": "pr.md",  # the ticket agent's PR body, if it wrote one
     "evidence": "evidence",  # the ticket agent's images, copied to the night folder's images/
     "setup-failed": "setup-failed.md",  # tells /night-flow:review to review by reading

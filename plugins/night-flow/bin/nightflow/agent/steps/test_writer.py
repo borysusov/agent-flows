@@ -1,6 +1,6 @@
 """The test writer step: commit failing acceptance tests for one ticket, before any code."""
 
-from ...core import STATUS_SCHEMA
+from ...core import STATUS_SCHEMA, STR, objects
 from ...git.git_reads import changed_files
 from ...git.which_tests import is_test
 from ...kinds import StopKind
@@ -17,6 +17,9 @@ SCHEMA = {
     "properties": {
         **STATUS_SCHEMA["properties"],
         "status": {**STATUS, "enum": [*STATUS["enum"], NO_TESTS]},
+        # and maybe the seams its tests import that don't exist yet: a new module or export,
+        # for the implementer to create by moving the logic there (#445)
+        "seams": objects(path=STR, export=STR, why=STR),
     },
 }
 
@@ -33,6 +36,15 @@ STEP = Step(
 def brief(ticket):
     """The `ticket`'s test writer runs its skill on the ticket files the script already wrote."""
     return Brief("tests")
+
+
+def seams(answer):
+    """The seams the test writer's `answer` names (#445): each with a path, an export and why."""
+    said = answer.get("seams")
+    if not isinstance(said, list):
+        return []
+    keys = ("path", "export", "why")
+    return [s for s in said if isinstance(s, dict) and all(str(s.get(k, "")).strip() for k in keys)]
 
 
 def verify(ticket, before, answer):
