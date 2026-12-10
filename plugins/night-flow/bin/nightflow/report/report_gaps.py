@@ -5,7 +5,7 @@ import re
 from ..agent import agent_processes
 from ..core import QUEUE_LIMIT
 from ..folder.night_log import is_stop, stop_line
-from ..folder.tickets import BY_YOU
+from ..folder.tickets import BY_YOU, night_stop_reasons
 from ..kinds import GAPS, StopKind
 from ..text import cut, elapsed
 
@@ -52,11 +52,10 @@ def logged(line):
 def stop_gaps(t):
     """The night's stops, each ticket's stop (by you: none), a ticket a dead night left
     `running`, the review and its fix."""
-    stops = t.night.get("stops", [])
-    kinds = t.night.get("kinds", {})
+    stops = night_stop_reasons(t.night)
     for reason in stops:
         at = logged(stop_line(t.log, night=reason))
-        yield kinds.get(reason, StopKind.STOP), f"night: {cut(reason)}{where(at)}"
+        yield reason.kind, f"night: {cut(reason)}{where(at)}"
     dead = not agent_processes.alive(t.night.get("pid"))
     for k, v in sorted(t.results.items(), key=lambda kv: int(kv[0])):
         reason = v.get("reason", "")

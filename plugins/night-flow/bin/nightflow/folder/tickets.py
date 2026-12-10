@@ -4,6 +4,8 @@ import json
 import threading
 
 from ..core import NIGHT
+from ..kinds import StopKind
+from ..stops import Reason
 from .night_folder import write_json
 
 BY_YOU = "stopped by you"  # the reason Ctrl+C gives each ticket in flight
@@ -100,11 +102,10 @@ class Tickets:
             self._save()
 
     def stop_night(self, reason):
-        """A night stop (a Reason): its text in the list, its kind in the map beside it."""
+        """A night stop (a Reason): one {text, kind} entry in the night's list (#449)."""
         with self.lock:
             night = self.data.setdefault(NIGHT, {})
-            night.setdefault("stops", []).append(reason)
-            night.setdefault("kinds", {})[reason] = reason.kind
+            night.setdefault("stops", []).append({"text": str(reason), "kind": reason.kind})
             self._save()
 
     # -- queries: the night's own entry is never a ticket
@@ -140,6 +141,24 @@ class Tickets:
     def any_stop(self):
         """A ticket stopped, or the night did, in this start or an earlier one."""
         return bool(self.night.get("stops")) or bool(self.numbers("stopped"))
+
+
+def night_stop_reasons(night):
+    """The stops in a night's entry of results.json (`night`), each a Reason. An older night
+    wrote each stop as plain text, its kind in a map keyed by that text (#449)."""
+    kinds = night.get("kinds", {})
+    return [
+        _reason(s.get("kind"), s.get("text", ""))
+        if isinstance(s, dict)
+        else _reason(kinds.get(s), s)
+        for s in night.get("stops", [])
+    ]
+
+
+def _reason(kind, text):
+    """A stop read back: a kind this version doesn't know files under the catch-all."""
+    known = kind in {k.value for k in StopKind}
+    return Reason(StopKind(kind) if known else StopKind.STOP, text)
 
 
 def final(entry):

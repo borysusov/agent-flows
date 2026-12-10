@@ -2,6 +2,13 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.11.10
+
+- A failed command's message is short and holds no argument's value (#449). It names the command's first words (`gh pr create`, `git push`), then the end of its error, at most 300 characters in all, so a PR body or title no longer fills night.log, the stop comment, report.md and the night PR's description. Which error it raises (network, GitHub, other) still reads the whole command. results.json keeps each night stop as one `{text, kind}` entry instead of a `kinds` map keyed by the stop's text; the report, its page and the night PR read both shapes, so an older night still reads.
+- A `gh` or `git` call can no longer wait forever (#464). Each runs with no stdin, `CI=1`, `GIT_TERMINAL_PROMPT=0` and ssh in batch mode (the owner's own ssh command kept), and is stopped after 10 minutes as timed out. The script's pushes skip the owner's hooks (`--no-verify`), and its rebase signs no commits (`-c commit.gpgsign=false`) and skips the pre-rebase hook, so a failing hook or a gpg prompt no longer stops a ticket. `git fetch`, `push` and `ls-remote` take a lock of their own (two fetches race on one remote ref) instead of the lock of local git commands, so one slow network call no longer holds up every other ticket's local git.
+- A file that isn't UTF-8 (a Latin-1 CSV) no longer stops the night (#466): command output is read with each odd byte replaced.
+- GitHub's "Could not resolve to an issue" (an issue deleted or moved during the night) is no longer read as a network error (#486): only "could not resolve host" or "proxy" is. It fails at once as GitHub's answer for its ticket, instead of being tried for an hour and cutting the night off.
+
 ## 0.11.9
 
 - A criterion whose logic has no importable seam yet no longer stops its ticket at the test writer (#445). The test writer tests it through a new module or export it names, and gives each in its answer's new optional `seams` (path, export, why); it answers blocked only when no seam could make the criterion testable. The script hands them to the implementer in `seams.md`, and the implementer creates each by moving the logic there, the original caller importing it, without duplicating it. When prep adds a criterion for a unit test, its comment now says where the code it tests lives or will live.

@@ -1,9 +1,10 @@
-"""Running commands: a git lock, tries again on a network drop, a time limit on a setup command,
-and the clock tests replace."""
+"""Running commands: a git lock, no prompt, a time limit, tries again on a network drop, a
+failed command's error, and the clock tests replace."""
 
 import contextlib
 import datetime
 import os
+import shlex
 import signal
 import subprocess
 import threading
@@ -13,23 +14,79 @@ from .core import GH_BACKOFF, GH_TRIES, MAX_WAIT, NETWORK_GIT, SIGNED_OUT, TRANS
 from .kinds import StopKind
 from .stops import GitHubError, NetworkError, NightStop, Reason, Stopped
 
-GIT_LOCK = threading.Lock()  # one git command at a time: worktrees share refs
+GIT_LOCK = threading.Lock()  # one local git command at a time: worktrees share refs
+# one network git command at a time: two fetches race on the same remote ref. Its own lock,
+# so a call waiting on GitHub holds up no local git command (#464)
+NETWORK_GIT_LOCK = threading.Lock()
+CALL_LIMIT = 10 * 60  # a gh or git call is stopped after this: nothing waits forever (#464)
+# no gh or git call can wait on a person: no credential prompt, a tool's CI mode (#464)
+NO_PROMPT = {"CI": "1", "GIT_TERMINAL_PROMPT": "0"}
 
 
 def _exec(cmd, cwd, shell, env=None):
     # `env` adds to the environment; a None value takes that variable out
+    if not shell:
+        env = {**NO_PROMPT, "GIT_SSH_COMMAND": _promptless_ssh(cmd, cwd), **(env or {})}
     env = {k: v for k, v in {**os.environ, **env}.items() if v is not None} if env else None
-    if not shell and cmd[0] == "git":
-        with GIT_LOCK:
-            r = subprocess.run(cmd, check=False, cwd=cwd, capture_output=True, text=True, env=env)  # noqa: S603
+    if shell or cmd[0] != "git":
+        r = _call(cmd, cwd, shell, env)
     else:
-        # a setup string from the owner's config runs through the shell on purpose
-        r = subprocess.run(  # noqa: S603
-            cmd, check=False, cwd=cwd, capture_output=True, text=True, shell=shell, env=env
-        )
+        with NETWORK_GIT_LOCK if online(cmd) else GIT_LOCK:
+            r = _call(cmd, cwd, shell, env)
     if r.returncode in (-signal.SIGINT, 128 + signal.SIGINT):
         raise Stopped  # Ctrl+C reached this command too: not a failure of the ticket
     return r
+
+
+def _call(cmd, cwd, shell, env):
+    """Run `cmd` with no stdin for at most CALL_LIMIT seconds; its output decoded with any
+    byte that isn't UTF-8 replaced (#466). One that ran over is killed and fails as timed out.
+    A setup string from the owner's config runs through the shell on purpose."""
+    with subprocess.Popen(  # noqa: S603
+        cmd,
+        cwd=cwd,
+        env=env,
+        shell=shell,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        errors="replace",
+    ) as p:
+        try:
+            out, err = p.communicate(timeout=CALL_LIMIT)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            out, err = _left_output(p)
+            err += f"\ntimed out: ran over {CALL_LIMIT // 60} minutes and was stopped"
+        except BaseException:  # Ctrl+C on this thread
+            p.kill()
+            raise
+    return subprocess.CompletedProcess(cmd, p.returncode, out, err)
+
+
+def _left_output(p):
+    """What the killed `p` wrote, unless something it started holds its pipes open."""
+    try:
+        return p.communicate(timeout=KILLED_OUTPUT_WAIT)
+    except subprocess.TimeoutExpired:
+        p.stdout.close()
+        p.stderr.close()
+        p.wait()
+        return "", ""
+
+
+def _promptless_ssh(cmd, cwd):
+    """The owner's ssh command (as git picks it), told never to ask: a passphrase or host key
+    prompt fails at once instead of waiting (#464). ssh reads an option's name in any case.
+    Only a network git call reads the repo's core.sshCommand; no other call uses ssh."""
+    ssh = os.environ.get("GIT_SSH_COMMAND")
+    if not ssh and os.environ.get("GIT_SSH"):
+        ssh = shlex.quote(os.environ["GIT_SSH"])
+    if not ssh and cmd[0] == "git" and online(cmd):
+        found = _call(("git", "config", "--get", "core.sshCommand"), cwd, False, None)
+        ssh = found.stdout.strip() if found.returncode == 0 else ""
+    return f"{ssh or 'ssh'} -o batchmode=yes"
 
 
 COMMAND_LIMIT = 30 * 60  # a setup command is stopped after this (#223)
@@ -112,11 +169,28 @@ def online(cmd):
     return cmd[0] == "gh" or (cmd[0] == "git" and len(cmd) > 1 and cmd[1] in NETWORK_GIT)
 
 
+FAILED_LENGTH = 300  # the most characters of a failed command's message (#449)
+
+
+def named(cmd):
+    """A command's first words, its tool and subcommand, up to its first flag: `gh pr create`,
+    `git push`. No word that could be a value, such as a branch or a title (#449)."""
+    words = [str(cmd[0])]
+    for word in map(str, cmd[1 : 3 if cmd[0] == "gh" else 2]):
+        if word.startswith("-"):
+            break
+        words.append(word)
+    return " ".join(words)
+
+
 def failed(cmd, err):
     """The error for a command that failed: a NetworkError when it talks to GitHub and the
     network is why; a NightStop when gh is no longer signed in, since every later call would
-    fail too; else a GitHubError for gh (#447)."""
-    text = f"{' '.join(map(str, cmd))} failed: {err[-500:]}"
+    fail too; else a GitHubError for gh (#447). Its message is the command's name and the
+    end of `err`, at most FAILED_LENGTH characters: never an argument's value, such as a PR
+    body, which would fill the log, the report and the stop comment (#449)."""
+    head = f"{named(cmd)} failed: "
+    text = head + err[len(head) - FAILED_LENGTH :]
     if online(cmd) and TRANSIENT.search(err):
         return NetworkError(text)
     if cmd[0] == "gh" and SIGNED_OUT.search(err):

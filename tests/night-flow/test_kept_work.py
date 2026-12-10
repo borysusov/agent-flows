@@ -44,7 +44,10 @@ class KeepAtTheEnd(unittest.TestCase):
         n.cleanup.clean_stopped()
         calls = [c.args for c in n.github.try_gh.call_args_list]
         self.assertNotIn(("pr", "close", "https://pr/9"), calls)
-        self.assertNotIn(mock.call("git", "push", "origin", "--delete", "t/4"), self.git.mock_calls)
+        self.assertNotIn(
+            mock.call("git", "push", "--no-verify", "origin", "--delete", "t/4"),
+            self.git.mock_calls,
+        )
         self.assertFalse((n.state / "wt" / "4").exists())  # the worktree may go
         saved = json.loads((n.state / "results.json").read_text())["4"]
         self.assertEqual(
@@ -63,7 +66,10 @@ class KeepAtTheEnd(unittest.TestCase):
     def test_a_pushed_branch_with_no_pr_stays_on_github(self):
         n = self.night({"4": dict(DOWN)}, pr=None, pushed=True)
         n.cleanup.clean_stopped()
-        self.assertNotIn(mock.call("git", "push", "origin", "--delete", "t/4"), self.git.mock_calls)
+        self.assertNotIn(
+            mock.call("git", "push", "--no-verify", "origin", "--delete", "t/4"),
+            self.git.mock_calls,
+        )
         self.assertEqual(
             n.tickets.get(4)["kept"], {"branch": "t/4", "pr": None, "ci": None, "base": None}
         )
@@ -71,7 +77,10 @@ class KeepAtTheEnd(unittest.TestCase):
     def test_nothing_usable_left_is_undone_as_any_stop(self):
         n = self.night({"4": dict(DOWN)}, pr=None, pushed=False)
         n.cleanup.clean_stopped()
-        self.assertIn(mock.call("git", "push", "origin", "--delete", "t/4"), self.git.mock_calls)
+        self.assertIn(
+            mock.call("git", "push", "--no-verify", "origin", "--delete", "t/4"),
+            self.git.mock_calls,
+        )
         self.assertNotIn("kept", n.tickets.get(4))
 
     def test_a_ticket_stopped_for_its_own_reason_is_undone(self):
@@ -156,7 +165,9 @@ class KeptAcrossNights(unittest.TestCase):
         with mock.patch.object(nf.process, "try_run", git):
             n.cleanup.clear_kept()
         self.assertEqual(github.sent("pr close"), [("pr", "close", "https://pr/9")])
-        self.assertIn(mock.call("git", "push", "origin", "--delete", "t/4"), git.mock_calls)
+        self.assertIn(
+            mock.call("git", "push", "--no-verify", "origin", "--delete", "t/4"), git.mock_calls
+        )
         self.assertEqual(sorted(kept_work(n).all()), ["5"])
 
     def test_kept_work_of_an_issue_that_cant_be_read_is_dropped_not_the_night(self):
@@ -184,7 +195,9 @@ class KeptAcrossNights(unittest.TestCase):
         with mock.patch.object(nf.process, "try_run", git):
             n.cleanup.retry_cut_off()
         self.assertEqual(github.sent("pr close"), [])
-        self.assertNotIn(mock.call("git", "push", "origin", "--delete", "t/4"), git.mock_calls)
+        self.assertNotIn(
+            mock.call("git", "push", "--no-verify", "origin", "--delete", "t/4"), git.mock_calls
+        )
         self.assertNotIn("4", n.tickets.data)  # the resumed night picks it up again
         self.assertIn("4", kept_work(n).all())
 

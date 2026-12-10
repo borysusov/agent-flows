@@ -53,7 +53,7 @@ class TestGuard(unittest.TestCase):
             return real(*cmd, **kw)
 
         failing = mock.patch.object(nf.process, "run", run)
-        with failing, self.assertRaisesRegex(nf.DiffFailed, "-U0.*bad object"):
+        with failing, self.assertRaisesRegex(nf.DiffFailed, "git diff failed: fatal: bad object"):
             nf.added_lines(self.wt, self.start)
 
     def test_a_failed_file_list_throws_the_guards_own_error(self):

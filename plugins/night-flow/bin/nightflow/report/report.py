@@ -5,7 +5,7 @@ import re
 from ..core import night_start_tag
 from ..folder.follow_ups import follow_up_line, merged_follow_ups
 from ..folder.night_files import read_night
-from ..folder.tickets import BY_YOU
+from ..folder.tickets import BY_YOU, night_stop_reasons
 from ..github.preflight import branch_line
 from ..settings import setup_text
 from ..text import cut, elapsed, pr_number, step_name
@@ -64,7 +64,7 @@ def render_report(folder_path):
         lines += [f"Night PR not opened: {pr['stopped']}", ""]
     lines += ticket_sections(t, costs)
     lines += not_started_lines(t.night, t.snap, t.results)
-    for s in t.night.get("stops", []):
+    for s in night_stop_reasons(t.night):
         lines += [f"Night stopped: {s}", ""]
     lines += follow_up_lines(t.follow)
     lines += night_notes(t.night)

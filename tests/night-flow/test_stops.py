@@ -167,10 +167,9 @@ class Recorded(unittest.TestCase):
             nf.Reason(nf.StopKind.NEW_ISSUES, "new issue(s) created during the night: #9")
         )
         night = json.loads((state / "results.json").read_text())["_night"]
-        self.assertEqual(night["stops"], ["new issue(s) created during the night: #9"])
-        self.assertEqual(
-            night["kinds"], {"new issue(s) created during the night: #9": "new-issues"}
-        )
+        text = "new issue(s) created during the night: #9"
+        self.assertEqual(night["stops"], [{"text": text, "kind": "new-issues"}])
+        self.assertNotIn("kinds", night)  # #449: no map keyed by the stop's text
 
     def test_a_plain_text_stop_files_under_stop_instead_of_raising(self):
         state = night_state({"1": {"title": "a", "status": "running"}})
@@ -178,7 +177,7 @@ class Recorded(unittest.TestCase):
         night_stops(state).stop_night("claude -p is gone")
         saved = json.loads((state / "results.json").read_text())
         self.assertEqual((saved["1"]["reason"], saved["1"]["kind"]), ("no PR", "stop"))
-        self.assertEqual(saved["_night"]["kinds"], {"claude -p is gone": "stop"})
+        self.assertEqual(saved["_night"]["stops"], [{"text": "claude -p is gone", "kind": "stop"}])
 
 
 class NeverDieSilently(unittest.TestCase):
@@ -260,7 +259,8 @@ class CleanStopped(unittest.TestCase):
             self.assertIn(("issue", "edit", k, "--remove-assignee", "@me"), calls)
             self.assertFalse((n.state / "wt" / k).exists())
         self.assertIn(
-            mock.call("git", "push", "origin", "--delete", "ticket/5-b"), git.call_args_list
+            mock.call("git", "push", "--no-verify", "origin", "--delete", "ticket/5-b"),
+            git.call_args_list,
         )
         self.assertIn(mock.call("git", "branch", "-D", "ticket/4-a"), git.call_args_list)
         self.assertNotIn(("issue", "edit", "6", "--remove-assignee", "@me"), calls)
@@ -287,7 +287,7 @@ class CleanStopped(unittest.TestCase):
             order[:4],
             [
                 ("gh", "pr", "close", "https://pr/9"),
-                ("git", "push", "origin", "--delete", "t/4"),
+                ("git", "push", "--no-verify", "origin", "--delete", "t/4"),
                 ("close_worktree",),
                 ("git", "branch", "-D", "t/4"),
             ],
@@ -303,7 +303,9 @@ class CleanStopped(unittest.TestCase):
         git = self.git(mock.Mock())
         n.cleanup.clean_stopped()
         self.assertFalse((n.state / "wt" / "4").exists())
-        self.assertIn(mock.call("git", "push", "origin", "--delete", "t/4"), git.call_args_list)
+        self.assertIn(
+            mock.call("git", "push", "--no-verify", "origin", "--delete", "t/4"), git.call_args_list
+        )
         self.assertIn(mock.call("git", "branch", "-D", "t/4"), git.call_args_list)
         calls = [c.args for c in n.github.try_gh.call_args_list]
         self.assertNotIn(("pr", "close", "https://pr/9"), calls)

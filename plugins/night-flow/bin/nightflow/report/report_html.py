@@ -10,6 +10,7 @@ from ..folder.follow_ups import follow_up_line, merged_follow_ups
 from ..folder.night_files import read_night
 from ..folder.night_folder import IMAGES, MORNING, MORNING_RISK, RAW, NightFolder
 from ..folder.night_log import labels_of
+from ..folder.tickets import night_stop_reasons
 from ..folder.timeline import timeline
 from ..text import elapsed, step_name
 from .report import fix_state, ticket_notes
@@ -321,7 +322,7 @@ def render_html(folder_path):
             v = {"title": titles.get(str(n), ""), "status": "not run"}
             page += card(t, str(n), v, [])[:-1]
             page += [f"<p>{esc(why)}</p>" if why else "", "</div>"]
-    for s in t.night.get("stops", []):
+    for s in night_stop_reasons(t.night):
         page.append(f'<p class="reason">Night stopped: {inline(s)}</p>')
     page += timeline_rows(t, steps)
     page += review_section(t)
