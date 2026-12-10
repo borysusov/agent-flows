@@ -56,6 +56,15 @@ class BuildVerify(unittest.TestCase):
         for text in build.NO_TEST_WRITER.values():
             self.assertIn("a unit test for each new helper or piece of logic you write", text)
 
+    def test_seams_the_test_writer_named_reach_the_implementer(self):
+        # #445: the tests import a module or export the implementer creates
+        seam = {"path": "scripts/frames.mjs", "export": "recorded", "why": "a plain script"}
+        text = build.brief(self.ticket, seams=[seam]).handoffs["seams"]
+        self.assertIn("`recorded` in `scripts/frames.mjs`: a plain script", text)
+        self.assertIn("move the logic there", text)
+        self.assertIn("don't duplicate", text)
+        self.assertEqual(build.brief(self.ticket, seams=[]), nf.Brief("ticket", "", {}))
+
 
 class CheckRecordRule(unittest.TestCase):
     def test_the_ticket_skill_asks_for_the_check_record(self):

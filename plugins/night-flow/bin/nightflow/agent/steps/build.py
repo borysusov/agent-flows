@@ -31,12 +31,28 @@ NO_TEST_WRITER = {
 }
 
 
-def brief(ticket, no_test_writer=None):
+# the seams the test writer's tests import that don't exist yet, as its seams.md tells the
+# implementer (#445)
+SEAMS = (
+    "# Seams to create\n\n"
+    "The test writer's tests import these, and they don't exist yet. Create each one: move the "
+    "logic there and make its original caller import it, so the tests pass through it; don't "
+    "duplicate the logic.\n\n"
+)
+
+
+def brief(ticket, no_test_writer=None, seams=()):
     """The `ticket`'s implementer runs its skill on the ticket files the script already wrote;
-    with `no_test_writer` (WITH_TESTS_OFF or ALL_BY_HAND) it is told why no test writer ran."""
-    if not no_test_writer:
-        return Brief("ticket")
-    return Brief("ticket", handoffs={"no-test-writer": NO_TEST_WRITER[no_test_writer]})
+    with `no_test_writer` (WITH_TESTS_OFF or ALL_BY_HAND) it is told why no test writer ran,
+    and with `seams` (the test writer's, #445) which ones to create."""
+    handoffs = {}
+    if no_test_writer:
+        handoffs["no-test-writer"] = NO_TEST_WRITER[no_test_writer]
+    if seams:
+        handoffs["seams"] = SEAMS + "".join(
+            f"- `{s['export']}` in `{s['path']}`: {s['why']}\n" for s in seams
+        )
+    return Brief("ticket", handoffs=handoffs)
 
 
 def check_record(answer):

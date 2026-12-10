@@ -8,6 +8,7 @@ night-flow versions. Numbers in brackets are issues in this repo.
 - A night agent can no longer use `git stash` (#453). Every worktree of a repo shares one stash stack, so a parallel ticket's run could apply or drop another's entry. The guard's message points to a WIP commit, or to `git worktree add --detach` of the base to compare.
 - Each `claude -p` may run for at most 3 hours (#465). One that stalls (a hung API stream, an MCP server that never starts) is stopped with everything it started; git's index lock and a rebase or merge it began are undone, and night.log says so with the run's time. It counts as a failed run: it runs once more, and a second failure stops its ticket, saying it ran past its time limit.
 - A run whose `total_cost_usd` is null logs $0.00 instead of stopping the night (L5 of #484).
+- A criterion whose logic has no importable seam yet no longer stops its ticket at the test writer (#445). The test writer tests it through a new module or export it names, and gives each in its answer's new optional `seams` (path, export, why); it answers blocked only when no seam could make the criterion testable. The script hands them to the implementer in `seams.md`, and the implementer creates each by moving the logic there, the original caller importing it, without duplicating it. When prep adds a criterion for a unit test, its comment now says where the code it tests lives or will live.
 
 ## 0.11.7
 

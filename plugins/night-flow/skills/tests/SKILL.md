@@ -9,6 +9,7 @@ Write the acceptance tests for GitHub issue #$ARGUMENTS of the repo in the curre
 1. Read the ticket from `.night-flow/ticket.md`, the spec it belongs to from `.night-flow/spec.md` (if there is one) and tonight's other tickets from `.night-flow/tonight.md` (run by hand with no such files: `gh issue view $ARGUMENTS --comments` and its parent issue). State its title. Write tests only for your own ticket's acceptance criteria; the spec and the other tickets tell you which interfaces they share. Your tests expect what `.night-flow/notes.md` decides, if there is one (shared errors, what a missing record returns). The worktree is set up: night-flow already ran the config's `setup` (for example `npm ci`), if it has one. Learn how the project tests: test config, existing tests, any end-to-end setup.
 2. Write one test per acceptance criterion a test can check. A criterion the ticket marks by hand (its text says "by hand" or "manual") gets no test: the owner checks it. Each test checks the behaviour from the outside, through the interface the ticket names (exported function, CLI, HTTP API, UI through the project's e2e tool), as a user of that interface sees it. Write it at the fastest level the agents can run locally (a unit or integration test through that interface): the next agents run only the fast tests, so a test they can't run is first seen red in CI. Use end-to-end only when nothing else covers that interface.
    - When an existing test already covers a criterion's area, extend that test with the new check (an assertion, a case, an input) instead of writing a near-copy, and keep every check already in it as it is. The PR lists it under "Changed existing tests"; your added lines are guarded like a new test's.
+   - When a criterion's logic has no interface a test can import yet (it sits inside a plain script, or in a function the module doesn't export), test it through a new module or export you name (a path and a function), and give each in your answer's `seams`: `{path, export, why}`. The implementer creates it by moving the logic there.
    - A variant of the same rule or a matrix of boundary values gets its own test only when the ticket lists it.
    - Run the project's own modules for real, and mock only what lives outside the project (network, clock, third-party services). Never mock a project module.
    - Comments describe only this ticket's behaviour: other tickets change during the night.
@@ -22,7 +23,7 @@ Never:
 
 Stop early, without guessing, and report it:
 - `no-tests`: you found nothing for a test to check. Commit nothing. The script runs you only when a criterion isn't marked by hand ("by hand" or "manual"), so it stops the ticket for the owner.
-- `blocked`: a criterion that isn't marked by hand can't be tested as written, or the ticket doesn't say which interface to test it through. Say exactly what's missing.
+- `blocked`: a criterion that isn't marked by hand can't be tested as written, and no new module or export (step 2) could make it testable. Say exactly what's missing.
 - `question`: the answer to a question would change the tests. Ask it in one or two sentences.
 
 Finish with status `done` and one line: which criterion each test covers.
