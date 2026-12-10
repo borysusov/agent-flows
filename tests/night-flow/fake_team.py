@@ -37,6 +37,12 @@ class FakeTeam:
     def __call__(self, asked):
         if asked.kind in self.fails:
             return self.fails[asked.kind]
+        try:
+            return self.job(asked)
+        except subprocess.CalledProcessError as e:  # an agent says so, and stops
+            return {"status": "blocked", "message": f"git failed: {e.stderr.strip()[-300:]}"}
+
+    def job(self, asked):
         job = {
             "tests": self.tests,
             "build": self.build,

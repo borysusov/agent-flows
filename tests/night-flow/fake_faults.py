@@ -26,6 +26,30 @@ SECONDARY_LIMIT = (
 )
 # a label edit GitHub refuses
 LABEL_FAILED = "failed to update https://github.com/o/app/issues/1: could not add label"
+# gh's own refusal before it merges (pr merge's blockedReason, gh 2.103), by merge state
+BLOCKED_REASONS = {
+    "BLOCKED": "the base branch policy prohibits the merge",
+    "BEHIND": "the head branch is not up to date with the base branch",
+    "DIRTY": "the merge commit cannot be cleanly created",
+}
+
+
+def not_mergeable(repo, n, why):
+    """What `gh pr merge` prints, exit 1, for PR `n` it won't merge for `why`."""
+    admin = (
+        ""
+        if why == BLOCKED_REASONS["DIRTY"]
+        else "\nTo use administrator privileges to immediately merge the pull request, add the "
+        "`--admin` flag."
+    )
+    return (
+        f"X Pull request {repo}#{n} is not mergeable: {why}.\n"
+        "To have the pull request merged after all the requirements have been met, add the "
+        "`--auto` flag." + admin
+    )
+
+
+# the merge mutation's refusals, in the race after a look said CLEAN:
 # a merge refused because the branch must be up to date with its base (strict checks, #471)
 OUT_OF_DATE = (
     "GraphQL: Head branch is out of date. Review and try the merge again. (mergePullRequest)"

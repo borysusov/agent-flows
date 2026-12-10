@@ -1,13 +1,12 @@
 """Whole fake nights on a FakeWorld: three tickets, cap 2, a real git origin, with GitHub
 failing the ways real nights met, and the owner's own git config."""
 
-import tempfile
+import threading
 import unittest
-from pathlib import Path
 
 import fake_faults as ff
 from fake_launch import FakeClock
-from fake_night import patched, statuses, whole_night, world_of
+from fake_night import ThreadClock, patched, statuses, whole_night, world_of
 from fake_repo import BINARY, LATIN_1, hostile_config
 from fake_team import FakeTeam
 from fake_world import behind_gh
@@ -138,9 +137,12 @@ class Checks(Night):
 
 
 class MergeRefusals(Night):
-    @unittest.expectedFailure  # #471: a PR behind its base under strict rules stops as unmerged
-    def test_strict_up_to_date_rules_make_prs_behind(self):
-        self.assert_all_merged(whole_night(self, setup=lambda w, _: setattr(w, "strict", True)))
+    def test_strict_up_to_date_rules_make_prs_behind_and_they_rebase(self):
+        # gh refuses a behind PR "is not mergeable: the head branch is not up to date", which
+        # the night reads as a conflict and rebases (#471, #489)
+        night = whole_night(self, setup=lambda w, _: setattr(w, "strict", True))
+        self.assert_all_merged(night)
+        self.assertTrue(any("rebasing" in x for x in night.lines))  # a PR was behind
 
     def test_a_conflict_with_the_night_branch_is_rebased_and_merges(self):
         code = {n: {"src/app.js": f"export const app = {n}0\n"} for n in (1, 2, 3)}
@@ -152,10 +154,18 @@ class MergeRefusals(Night):
             whole_night(self, setup=lambda w, _: w.fail("pr merge", ff.NOT_MERGEABLE))
         )
 
-    def test_a_ruleset_refusal_stops_only_its_ticket(self):
+    @unittest.expectedFailure  # #489: a merge a rule blocks is read as a conflict and rebased
+    def test_a_ruleset_refusal_stops_only_its_ticket_with_github_s_reason(self):
+        night = whole_night(self, setup=lambda w, _: setattr(w, "blocked", ("ticket/2-",)))
+        self.assertEqual(statuses(night), {1: "merged", 2: "stopped", 3: "merged"})
+        self.assertIn("the base branch policy prohibits the merge", night.report)
+        self.assertEqual(night.world.sent("pr merge")[-1][2], night.tickets["2"]["pr"])
+
+    def test_a_merge_refused_in_the_race_after_a_green_look_stops_only_its_ticket(self):
         night = whole_night(self, setup=lambda w, _: w.fail("pr merge", ff.RULESET))
         self.assertEqual(sorted(statuses(night).values()), ["merged", "merged", "stopped"])
         self.assertIn("Repository rule violations found", night.report)
+        self.assertEqual(night.code, 1)
         self.assertEqual(night.code, 1)
 
     @unittest.expectedFailure  # #487: a rejected push stops the whole night
@@ -214,6 +224,16 @@ class OwnersGitConfig(Night):
         self.assert_all_merged(whole_night(self, team=FakeTeam(code=code)))
 
 
+class Clocks(unittest.TestCase):
+    def test_each_thread_waits_on_its_own_time_and_retry_after_on_the_shared_one(self):
+        clock = ThreadClock()
+        clock.sleep(30)
+        other = threading.Thread(target=clock.sleep, args=(60,))
+        other.start()
+        other.join()
+        self.assertEqual((clock.now(), clock.shared()), (30, 90))
+
+
 class OneCall(unittest.TestCase):
     """One gh call through the real nf.GitHub, on the FakeWorld."""
 
@@ -233,20 +253,21 @@ class OneCall(unittest.TestCase):
         self.assertNotIsInstance(e.exception, nf.NetworkError)
         self.assertEqual(len(self.world.sent("issue view")), 1)
 
+    def preflight_stops(self):
+        home = self.top.parent / "home"
+        home.mkdir(exist_ok=True)
+        cfg = dict(nf.DEFAULTS)
+        of = nf.PreflightOf(self.world.repo, "2026-12-06", "main", cfg, ["rebase"], self.top, home)
+        return nf.run_preflight(of, self.github, signed_in).stops
+
+    def test_the_preflight_of_a_clone_whose_gh_repo_is_origin_s_has_no_stop(self):
+        self.assertEqual(self.preflight_stops(), [])
+
     @unittest.expectedFailure  # #473: a fork whose gh repo is not origin's is not caught
     def test_a_fork_whose_gh_repo_differs_from_origin_stops_the_preflight(self):
         self.world.fork, self.world.repo = True, "upstream/app"
-        of = nf.PreflightOf(
-            self.world.repo,
-            "2026-12-06",
-            "main",
-            dict(nf.DEFAULTS),
-            ["rebase"],
-            self.top,
-            Path(tempfile.mkdtemp()),
-        )
-        found = nf.run_preflight(of, self.github, signed_in)
-        self.assertTrue(any("origin" in s for s in found.stops), found.stops)
+        (stop,) = self.preflight_stops()
+        self.assertIn("origin", stop)
 
 
 if __name__ == "__main__":

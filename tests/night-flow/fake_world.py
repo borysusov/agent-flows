@@ -118,9 +118,10 @@ class FakeWorld:
     What a test switches on, besides fail() (fake_faults.py):
     - `lag`: {"pr": n, "merge": n, "checks": n, "label": n}: a new PR, a merge, a head's
       checks or an added label shows only after n reads of that PR or issue;
+    - `running`: reads a run shows queued, then in progress, before it completes (2);
     - `red`: {check: n}: its next n runs fail (a re-run is a run); `required`: checks a
       ruleset requires, which CI may never report (one not in `ci`); `strict`: a PR behind
-      its base can't merge;
+      its base can't merge; `blocked`: head branch prefixes a ruleset blocks from merging;
     - `fork`: gh's default repo is another than origin, with none of its branches;
     - delete(n): issue n is deleted or transferred; when(prefix, action): something a person
       does during the night; hang_cap: seconds a HANG holds a call."""
@@ -129,7 +130,8 @@ class FakeWorld:
         self.origin, self.repo, self.login, self.default = Origin(origin), repo, login, default
         self.issues, self.labels, self.prs = {}, {}, {}
         self.ci, self.red, self.required, self.strict, self.fork = ["test"], {}, [], False, False
-        self.lag = {}
+        self.blocked, self.lag, self.running = (), {}, 2
+        self.workflows = [{"path": ".github/workflows/ci.yml", "name": "CI"}]
         self.faults, self.calls, self.runs, self.hooks = [], [], {}, []
         self.lock = threading.RLock()
         self.clock = time.monotonic
@@ -230,24 +232,52 @@ class FakeWorld:
         return handler(args)
 
     def api(self, args):
+        """`gh api PATH`: the paths night-flow reads; any other one is a 404, as on GitHub."""
         path = args[1]
-        if path == "rate_limit":
-            reset = int(time.time()) + 3600
-            left = {"limit": 5000, "remaining": 4999, "reset": reset}
-            return {"resources": {"core": left, "graphql": left}}
-        if path == "user":
-            return self.login
-        if path.startswith(f"repos/{self.repo}/rules/branches/"):
-            return [
-                {
-                    "type": "required_status_checks",
-                    "parameters": {"required_status_checks": [{"context": c}]},
-                }
-                for c in self.required
-            ]
+        repo = f"repos/{self.repo}/"
+        routes = (
+            ("rate_limit", self.rate_limit),
+            ("user", lambda: self.login),
+            ("graphql", lambda: {"data": {"repository": {"branchProtectionRules": {"nodes": []}}}}),
+            (repo + "rules/branches/", self.branch_rules),
+            (repo + "rulesets?", lambda: []),
+            (repo + "actions/workflows?", lambda: {"workflows": self.workflows}),
+            (repo + "actions/runs?head_sha=", lambda: self.runs_of(path)),
+        )
+        for start, answer in routes:
+            if path.startswith(start):
+                return answer()
+        if path.startswith(repo + "commits/"):  # the default branch's: nothing failed
+            return {"statuses": [], "check_runs": []}
         if "/protection/" in path:
             raise GhError(f"HTTP 404: Branch not protected (https://api.github.com/{path})")
-        return {}
+        raise GhError(f"HTTP 404: Not Found (https://api.github.com/{path})")
+
+    def rate_limit(self):
+        left = {"limit": 5000, "remaining": 4999, "reset": int(time.time()) + 3600}
+        return {"resources": {"core": left, "graphql": left}}
+
+    def branch_rules(self):
+        return [
+            {
+                "type": "required_status_checks",
+                "parameters": {"required_status_checks": [{"context": c}]},
+            }
+            for c in self.required
+        ]
+
+    def runs_of(self, path):
+        """The workflow runs of the head commit `path` names (one page holds them all)."""
+        if int(flag(path.replace("&", " &").replace("=", " ").split(), "&page", "1")) > 1:
+            return {"workflow_runs": []}
+        sha = path.split("head_sha=", 1)[1].split("&", 1)[0]
+        return {
+            "workflow_runs": [
+                {"id": run["id"], "name": "CI", "status": self.status(run).lower()}
+                for (head, _), run in self.runs.items()
+                if head == sha
+            ]
+        }
 
     def repo_view(self, args):
         return pick(
@@ -428,30 +458,40 @@ class FakeWorld:
             return "DRAFT", "MERGEABLE"
         if self.strict and self.origin.behind(base, head):
             return "BEHIND", "MERGEABLE"
-        if self.blocking(p, head):
+        if self.blocking(p, head) or p["head"].startswith(self.blocked or ("\0",)):
             return "BLOCKED", "MERGEABLE"
         return "CLEAN", "MERGEABLE"
 
     def checks(self, p, head):
-        """{name: conclusion} of the checks GitHub shows now on `p`'s `head`."""
+        """{name: its run} of the checks GitHub shows now on `p`'s `head`."""
         seen = p["seen"].setdefault(head, p["reads"])
         if p["reads"] - seen < self.lag.get("checks", 0):
             return {}
-        return {name: self.run_of(head, name)["conclusion"] for name in self.ci}
+        return {name: self.run_of(p, head, name) for name in self.ci}
 
-    def run_of(self, head, name):
-        """The workflow run of check `name` on `head`: started on its first look."""
+    def run_of(self, p, head, name):
+        """The workflow run of check `name` on `head` of PR `p`: started on its first look."""
         if (head, name) not in self.runs:
-            self.runs[(head, name)] = {"id": len(self.runs) + 1, "attempt": 0}
-            self.conclude(self.runs[(head, name)], name)
+            self.runs[(head, name)] = {"id": len(self.runs) + 1, "attempt": 0, "pr": p}
+            self.start(self.runs[(head, name)], name)
         return self.runs[(head, name)]
 
-    def conclude(self, run, name):
-        """A run of check `name` ends: red while `red` still counts runs of it to fail."""
-        run["attempt"] += 1  # a re-run is a new attempt, with jobs of its own
+    def start(self, run, name):
+        """A run of check `name` starts (again, for a re-run, a new attempt with jobs of its
+        own): it fails while `red` still counts runs of it to fail."""
+        run["attempt"] += 1
+        run["at"] = run["pr"]["reads"]
         failing = self.red.get(name, 0) > 0
         self.red[name] = max(self.red.get(name, 0) - 1, 0)
         run["conclusion"] = "FAILURE" if failing else "SUCCESS"
+
+    def status(self, run):
+        """QUEUED, IN_PROGRESS, then COMPLETED, a read of its PR each."""
+        took = run["pr"]["reads"] - run["at"]
+        return "COMPLETED" if took >= self.running else ("QUEUED", "IN_PROGRESS")[min(took, 1)]
+
+    def conclusion(self, run):
+        return run["conclusion"] if self.status(run) == "COMPLETED" else None
 
     def rollup(self, p, head):
         return [
@@ -459,11 +499,11 @@ class FakeWorld:
                 "__typename": "CheckRun",
                 "name": name,
                 "workflowName": "CI",
-                "status": "COMPLETED",
-                "conclusion": conclusion,
+                "status": self.status(run),
+                "conclusion": self.conclusion(run),
                 "detailsUrl": self.job_link(head, name),
             }
-            for name, conclusion in self.checks(p, head).items()
+            for name, run in self.checks(p, head).items()
         ]
 
     def job_link(self, head, name):
@@ -473,7 +513,8 @@ class FakeWorld:
 
     def blocking(self, p, head):
         """The required checks that haven't passed on `head`."""
-        passed = {k for k, v in self.checks(p, head).items() if v == "SUCCESS"}
+        runs = self.checks(p, head).items()
+        passed = {k for k, run in runs if self.conclusion(run) == "SUCCESS"}
         return [c for c in self.required if c not in passed]
 
     def pr_list(self, args):
@@ -508,9 +549,9 @@ class FakeWorld:
         if p["state"] == "CLOSED":
             raise GhError(f"Pull request {self.repo}#{p['number']} is closed")
         head = self.origin.sha(p["head"])
-        if flag(args, "--match-head-commit", head) != head:
-            raise GhError(ff.HEAD_MODIFIED)
         self.refuse(p, head)
+        if flag(args, "--match-head-commit", head) != head:  # the mutation's own check
+            raise GhError(ff.HEAD_MODIFIED)
         method = next(m for m in ("rebase", "squash", "merge") if f"--{m}" in args)
         commits = self.origin.commits(p["base"], head)
         self.origin.merge(p["base"], head, method, f"{p['title']} (#{p['number']})")
@@ -519,23 +560,17 @@ class FakeWorld:
         return ""
 
     def refuse(self, p, head):
-        """Raise GitHub's refusal of a merge of `p` at `head`, if it refuses."""
-        base = self.origin.sha(p["base"])
-        if self.origin.conflicts(base, head):
-            raise GhError(ff.NOT_MERGEABLE)
-        if self.strict and self.origin.behind(base, head):
-            raise GhError(ff.OUT_OF_DATE)
-        missing = self.blocking(p, head)
-        if missing:
-            raise GhError(
-                "GraphQL: Repository rule violations found\n\n"
-                f'Required status check "{missing[0]}" is expected.\n\n (mergePullRequest)'
-            )
+        """gh reads the PR's merge state before it merges, and refuses a blocked, behind or
+        dirty one itself (gh 2.103, pr merge's canMerge). The mutation's GraphQL refusals come
+        only in the race after a clean look: fail() them."""
+        why = ff.BLOCKED_REASONS.get(self.merge_state(p, head)[0])
+        if why:
+            raise GhError(ff.not_mergeable(self.repo, p["number"], why))
 
     def run_rerun(self, args):
         for (_, name), run in self.runs.items():
             if str(run["id"]) == args[2]:
-                self.conclude(run, name)
+                self.start(run, name)
         return ""
 
 
