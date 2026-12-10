@@ -8,6 +8,10 @@ from .report import ci_state, fix_done, fix_state, next_step, not_started, total
 
 __all__ = ["night_pr_body"]
 
+# the body's characters at most: GitHub refuses a PR body over 65536, and `signed` adds a line
+LIMIT = 60000
+CUT = "\n\n… cut here to fit a PR body: the whole night is in report.md, in the night's folder."
+
 
 def night_pr_body(folder_path):
     """The night PR's body for the night in `folder_path`: Summary, Before → after, the
@@ -23,7 +27,15 @@ def night_pr_body(folder_path):
         ("Your checklist", checklist(merged) or ["Nothing to check by hand."]),
         ("Follow-ups", [f"- {follow_up_line(f)}" for f in merged_follow_ups(t.follow)]),
     ]
-    return "\n\n".join(f"## {head}\n\n" + ("\n".join(lines) or "None.") for head, lines in sections)
+    text = "\n\n".join(f"## {head}\n\n" + ("\n".join(lines) or "None.") for head, lines in sections)
+    return capped(text)
+
+
+def capped(text):
+    """`text`, or its first whole lines that fit LIMIT with a pointer to report.md."""
+    if len(text) <= LIMIT:
+        return text
+    return text[: LIMIT - len(CUT)].rsplit("\n", 1)[0] + CUT
 
 
 def summary(t, tickets):
@@ -49,7 +61,7 @@ def summary(t, tickets):
 
 def before_after(k, v):
     """A merged ticket: what it asked for, what its code agent says it built, its PR."""
-    after = v.get("summary") or "merged"
+    after = (v.get("summary") or "merged").strip().splitlines()[0]  # its first line only
     return f"- **#{k} {v.get('title', '')}** → {after}" + (f" ({v['pr']})" if v.get("pr") else "")
 
 

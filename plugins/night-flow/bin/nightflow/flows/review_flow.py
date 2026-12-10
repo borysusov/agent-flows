@@ -1,5 +1,7 @@
 """The night review's flow: review the whole night branch, one night fix of what it found
-committed straight onto it, then the night PR's CI to green (#440)."""
+taken to merged like a ticket's, then the night PR and its CI to green (#440)."""
+
+import datetime
 
 from .. import process
 from ..agent import steps
@@ -11,9 +13,10 @@ from ..git import worktrees
 from ..git.protected_lines import merge_protected
 from ..git.worktrees import exclude_worktree_extras, head, open_worktree
 from ..kinds import StopKind
-from ..report.report import proved
+from ..report.report import fix_body, proved
 from ..stops import NightStop, Reason, TicketStop, stop_of
 from .fix_budget import TicketFixes
+from .merge_flow import PrDraft
 from .ticket_flow import kept_findings, resolve_follow_ups, run_setup
 
 __all__ = ["ReviewFlow", "read_only_note"]
@@ -34,13 +37,13 @@ class ReviewFlow:
         self.folder, self.stops = parts.folder, parts.stops
         self.agent_runs, self.files = parts.agent_runs, parts.files
         self.of = of  # the night's settings: a NightOf
-        self.merging = merging  # a MergeFlow: the night PR's CI wait and CI fix
+        self.merging = merging  # a MergeFlow: the night fix's branch to merged
         self.night_pr = night_pr  # a NightPr: the night branch into the default branch
 
     def run(self):
-        """Review the whole night branch while the owner sleeps, fix what it found straight on
-        the night branch, then the night PR and its CI (#440); the report and the PR show it
-        all in the morning. Neither stopping loses the night's report."""
+        """Review the whole night branch while the owner sleeps, fix what it found through its
+        own PR into the night branch, then the night PR and its CI (#440); the report and the
+        PR show it all in the morning. Neither stopping loses the night's report."""
         with self.view.owner("night"):
             self.agent_runs.open_tmp("night")
             wt = None
@@ -48,7 +51,7 @@ class ReviewFlow:
                 self.view.doing("setting up the review")
                 wt = self.open_night_worktree()  # closed below, even if its setup runs over
                 setup_error = self.review_and_fix(wt)
-                self.night_ci(wt, setup_error)
+                self.night_ci(setup_error)
             except RuntimeError as e:  # a failed review must not lose the night's report
                 self.say.log(f"review failed: {e}", kind=StopKind.REVIEW_RUN)
             finally:
@@ -80,20 +83,18 @@ class ReviewFlow:
             self.say.log(f"review failed: {e}", kind=StopKind.REVIEW_RUN)
         return setup_error
 
-    def night_ci(self, wt, setup_error=None):
-        """The night PR, opened (or the open one found) once the review's fix is on the night
-        branch, so its CI runs once; then that CI to green, with a CI fix in `wt` on red, as a
-        ticket's, on the night's own fix budget (none when `setup` failed: `setup_error`). A
-        stop leaves the PR open, a draft, with why in the night's record. Not after Ctrl+C."""
+    def night_ci(self, setup_error=None):
+        """The night PR, opened (or the open one found) once the review's fix merged into the
+        night branch, so its CI runs once; then that CI to green, each CI fix on red through a
+        PR of its own into the night branch, on the night's own fix budget (none when `setup`
+        failed: `setup_error`). A stop leaves the PR open, a draft, with why in the night's
+        record. Not after Ctrl+C."""
         if self.stops.stopping():
             return
         url = None
         try:
             url = self.night_pr.open()
-            # its CI fixes start from what was pushed: never a stopped fix's commits
-            process.run("git", "fetch", "origin", self.of.base, cwd=wt)
-            process.run("git", "reset", "-q", "--hard", f"origin/{self.of.base}", cwd=wt)
-            ticket = Ticket("night", wt, self.of.base, url, night_start_tag(self.of.date))
+            ticket = Ticket("night", None, self.of.base, url, night_start_tag(self.of.date))
             fixes = TicketFixes.of(self.of.cfg)
             self.night_pr.to_green(ticket, self.protected(), fixes, setup_error)
         except Exception as e:  # a stopped CI must not lose the night's report
@@ -179,10 +180,10 @@ class ReviewFlow:
         return findings
 
     def fix_review(self, wt, findings, setup_error=None):
-        """One night fix of what it safely can of the review's findings, its commits pushed
-        straight onto the night branch (#440). fix.json says which findings were fixed and
-        which are left. The review already ran `setup` in `wt`; if it failed (`setup_error`),
-        the fix stops before it starts."""
+        """One night fix of what it safely can of the review's findings, on a branch from the
+        night branch, taken to merged like a ticket's. fix.json says which findings were fixed
+        and which are left. The review already ran `setup` in `wt`; if it failed
+        (`setup_error`), the fix stops before it starts."""
         fix = {"findings": findings, "status": "running", "left": {}}
 
         def save(**fields):
@@ -195,7 +196,7 @@ class ReviewFlow:
             try:
                 self.fix_findings(wt, findings, save)
             except Exception as e:  # a failed fix must not lose the night's report
-                # e.g. the fix agent hit maxBudgetUsd, or the push failed: only the fix stops
+                # e.g. the fix agent hit maxBudgetUsd, or its PR's CI stayed red: only the fix stops
                 reason = self.night_stop_of(e)
         if reason == BY_YOU:  # untagged, no kind: Ctrl+C is the owner's, not a gap
             save(status="stopped", reason=BY_YOU)
@@ -204,21 +205,23 @@ class ReviewFlow:
             save(status="stopped", reason=reason, kind=reason.kind)
             self.say.log(f"REVIEW FIX STOPPED: {reason}")
         else:
-            save(status="committed")
+            save(status="merged")
             resolve_follow_ups(self.tickets, self.folder, "night")
-            self.say.events.fix_committed()
+            self.say.events.fix_merged()
 
     def fix_findings(self, wt, findings, save):
-        """The night fix in `wt`, on the night branch, then its commits pushed onto it. Return
-        once pushed; a stop raises a TicketStop."""
+        """The night fix on a new branch in `wt`, then taken to merged. Return once its PR
+        merged; a stop raises a TicketStop."""
+        branch = f"review-fix/{self.of.date}-{datetime.datetime.now():%H%M%S}"
         # the night review's tidy already undid what its test run rewrote
+        process.run("git", "switch", "-C", branch, cwd=wt)
         tests = self.protected()
         before = head(wt)
-        self.say.events.fixing(len(findings), self.of.base)
+        self.say.events.fixing(len(findings), branch)
         if tests:
             self.files.protected_tests(wt, tests)
         facts = {"date": self.of.date, "base": self.of.base, "findings": findings}
-        ticket = Ticket("night", wt, self.of.base, None, night_start_tag(self.of.date))
+        ticket = Ticket("night", wt, branch, None, night_start_tag(self.of.date))
         answer, problem = self.agent_runs.step(steps.night_fix, ticket, tests=tests, facts=facts)
         if answer.get("status") == "done":
             left = {str(x["finding"]): x["why"] for x in answer["left"]}
@@ -226,5 +229,12 @@ class ReviewFlow:
         if problem:
             raise TicketStop(problem)
         # "fixed" only where the script sees a change for the finding (#136)
-        save(verified=fixed(ticket, before, answer, findings))
-        self.night_pr.push(wt)
+        checked = fixed(ticket, before, answer, findings)
+        save(verified=checked)
+        draft = PrDraft(
+            f"Fixes from the review of {self.of.base}",
+            fix_body(self.of.base, findings, answer, checked),
+            lambda pr: save(pr=pr),
+        )
+        # a budget of its own, like a ticket's, on the night's settings
+        self.merging.run(ticket, draft, tests, TicketFixes.of(self.of.cfg))

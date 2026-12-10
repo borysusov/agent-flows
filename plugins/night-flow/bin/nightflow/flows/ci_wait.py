@@ -420,8 +420,10 @@ def not_red(s, v, now, gate, gates, running):
     """No failed check: merge once green on GREEN_POLLS looks in a row (a look with a run
     still `running` is not green); no check at all for no_ci_wait is no CI; green with nothing
     changing for STALL_LIMIT stops; else poll."""
-    # a required or re-run check that hasn't shown yet is not green
-    missing = (set(gates.required) | set(s.stale.values())) - {c["name"] for c in gate}
+    # a required or re-run check that hasn't shown yet is not green; required gates a merge
+    # only: the night PR's (no methods: never merged) may skip drafts and never show (#440)
+    required = set(gates.required) if gates.methods is not None else set()
+    missing = (required | set(s.stale.values())) - {c["name"] for c in gate}
     green = bool(gate) and not missing and all(c["bucket"] == "pass" for c in gate)
     green = green and not running
     s.counted_green = green

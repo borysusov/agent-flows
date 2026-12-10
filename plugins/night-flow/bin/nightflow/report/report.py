@@ -1,4 +1,4 @@
-"""The morning report."""
+"""The morning report, and the review fix's PR body."""
 
 import re
 
@@ -46,9 +46,11 @@ def render_report(folder_path):
     lines = [f"# night-flow report {date}", ""]
     if t.night.get("nightBranch"):
         lines += [branch_line(t.night["nightBranch"]), ""]
-    if (t.night.get("nightPr") or {}).get("url"):
-        pr = t.night["nightPr"]
+    pr = t.night.get("nightPr") or {}
+    if pr.get("url"):
         lines += [f"Night PR {pr['url']}: CI {ci_state(pr)}", ""]
+    elif pr.get("stopped"):  # gh pr create failed: why, so the owner opens it by hand
+        lines += [f"Night PR not opened: {pr['stopped']}", ""]
     lines += ticket_sections(t, costs)
     lines += not_started_lines(t.night, t.snap, t.results)
     for s in t.night.get("stops", []):
@@ -63,7 +65,7 @@ def render_report(folder_path):
     if t.review is not None:
         lines += ["", "## Review", "", t.review.strip()]
     if t.fix:
-        lines += ["", *fix_lines(t.fix, f"night/{date}")]
+        lines += ["", *fix_lines(t.fix)]
     lines += ["", *gap_lines(gaps(t))]
     return "\n".join(lines)
 
@@ -201,11 +203,50 @@ def fix_state(i, done, checked):
     return "fixed" if checked is None or i in checked else "not verified"
 
 
-def fix_head(fix, base):
-    """The review fix's state in one line: its commits on the night branch `base` (#440), its
-    PR merged (a night from before 0.11.7), or why it stopped."""
-    if fix["status"] == "committed":
-        return f"Review fixes committed to {base}"
+def fix_body(base, findings, out, checked=None):
+    """The review-fix PR's body, from the fix agent's answer: a summary line, a table of the
+    findings, the checks it ran, what it left, the merge danger, and night-flow's note (#108)."""
+    fixed = {x["finding"]: x for x in out.get("fixed") or []}
+    left = {x["finding"]: x["why"] for x in out.get("left") or []}
+    # as in the report: a finding the agent didn't leave is fixed, if the script sees a change
+    # for it (`checked`), else not verified
+    done = [i for i in range(1, len(findings) + 1) if i not in left]
+    unsure = [i for i in done if fix_state(i, done, checked) == "not verified"]
+    rows = []
+    for i, f in enumerate(findings, 1):
+        x = fixed.get(i, {}) if i in done else {}
+        state = fix_state(i, done, checked)
+        rows.append(
+            f"| {i} | {cell(f)} | {state} | {cell(x.get('file', ''), 60)} | "
+            f"{cell(x.get('test', ''), 80)} |"
+        )
+    checks = [f"- `{c['command']}`: {c['result']}" for c in out.get("checks") or []]
+    morning = [
+        f"- {i}. {cut(findings[i - 1], 80)}: {left.get(i) or 'not fixed, no reason given'}"
+        for i in range(1, len(findings) + 1)
+        if i not in done
+    ]
+    parts = [
+        "## Summary",
+        f"{len(done) - len(unsure)} of {len(findings)} review findings fixed, "
+        + (f"{len(unsure)} not verified (no change to a file it names), " if unsure else "")
+        + f"{len(findings) - len(done)} left. {out.get('message', '').strip()}".strip(),
+        "## Findings",
+        "| # | Finding | Fixed | File | Test that shows the fix |\n|---|---|---|---|---|\n"
+        + "\n".join(rows),
+        "## Evidence",
+        "\n".join(checks) or "The fix agent named no checks.",
+        "## Left for the morning",
+        "\n".join(morning) or "Nothing: every finding is fixed.",
+        "## Merge danger",
+        (out.get("danger") or "").strip() or "The fix agent named none.",
+        f"Opened by night-flow: fixes for the review of {base}.",
+    ]
+    return "\n\n".join(parts)
+
+
+def fix_head(fix):
+    """The review fix's state in one line: its PR merged, or why it stopped."""
     if fix["status"] == "merged":
         return f"Fix PR {fix['pr']} merged"
     return f"Review fix {fix['status']}: {fix.get('reason', 'it did not finish')}" + (
@@ -214,15 +255,15 @@ def fix_head(fix, base):
 
 
 def fix_done(fix):
-    """Whether the review fix landed on the night branch: its findings it didn't leave count."""
-    return fix["status"] in ("committed", "merged")
+    """Whether the review fix's PR merged: its findings it didn't leave count."""
+    return fix["status"] == "merged"
 
 
-def fix_lines(fix, base="the night branch"):
-    """The review fix in the report: each finding fixed (its commits on the night branch `base`
-    and the agent didn't leave it) or left."""
+def fix_lines(fix):
+    """The review fix in the report: each finding fixed (its PR merged and the agent didn't
+    leave it) or left."""
     merged = fix_done(fix)
-    lines = ["## Review findings", "", fix_head(fix, base), ""]
+    lines = ["## Review findings", "", fix_head(fix), ""]
     checked = fix.get("verified")  # none in a fix.json from before #136
     for i, f in enumerate(fix["findings"], 1):
         why = fix["left"].get(str(i))
