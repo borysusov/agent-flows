@@ -2,6 +2,11 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.11.6
+
+- A worktree an earlier night left no longer stops a new night at its start (#436). Before it opens a ticket's worktree, the night removes an earlier night's worktree that has the ticket's branch checked out; one with uncommitted changes stays, and only that ticket stops, naming its folder. A worktree that won't open for any other reason stops its ticket, not the night, under the new `worktree` kind. A night that stops leaves the tickets it never started labelled as prep left them, so a rerun picks them up.
+- A test an earlier ticket of the same night added is no longer an existing test (#437). A CI fix, review fix or night fix stops its ticket only when it changes or deletes a test line that was there at the night start tag, so a later ticket may extend an earlier one's test. The ticket review still gets such a change as a red flag, worded as a test an earlier ticket added tonight.
+
 ## 0.11.5
 
 - A stopped night fix no longer crashes the night's end (#434). A stopped fix's record has no PR, and reading the night's own commits for the report raised an error, so the night PR and the report were never made. The night now ends as usual and the report says why the fix stopped.

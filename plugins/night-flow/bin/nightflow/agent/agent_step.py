@@ -6,7 +6,7 @@ import typing
 
 from .. import process
 from ..core import STATUS_SCHEMA, TEST_WRONG
-from ..git.git_reads import DiffFailed, changed_files, held
+from ..git.git_reads import DiffFailed, changed_files, changes_lines_at
 from ..git.protected_lines import broken
 from ..git.which_tests import WORKFLOWS, edited_tests
 from ..git.worktrees import head
@@ -17,8 +17,8 @@ from .brief import write_brief
 
 # what every step runs on: the ticket's `number` ("night" for the night's steps), its
 # `worktree`, its `branch` (None for the night review, which reads the night branch detached),
-# its `pr` once open (else None), and its `start`: the ref its own work branched from (the
-# night branch for a ticket, the night start tag for the night's steps), else None
+# its `pr` once open (else None), and its `start`: the night start tag, where its steps
+# read which tests are existing ones (#437), else None
 Ticket = collections.namedtuple("Ticket", "number worktree branch pr start", defaults=(None,))
 
 # what a step's run gives back: its agent's `answer`, and the `problem` its work shows (a
@@ -102,14 +102,16 @@ def undo_rewrites(ticket):
 def changed_tests(ticket, before, name):
     """The problem of a fix step, which may add tests but not weaken the ones it found: a
     tests-changed Reason, naming the step's agent `name`, when its commits since `before`
-    changed or deleted a test file that existed where the ticket's own work starts (its
-    `start`; with none, at `before`), or touched a CI workflow; else None. A skipped, loosened
-    or deleted test would merge once CI is green; a test the ticket (or the night) added
-    itself it may still fix."""
+    changed or deleted lines of a test file as it was at the ticket's `start` (the night start
+    tag; with none, at `before`), or touched a CI workflow; else None. A skipped, loosened or
+    deleted test would merge once CI is green; a test the ticket, the night or an earlier
+    ticket of the night added it may still fix (#437): the ticket review sees it as a red
+    flag."""
     wt = ticket.worktree
     base = work_start(ticket, before)
     workflows = [f for f in changed_files(wt, before) if f.startswith(WORKFLOWS)]
-    files = [f for f in edited_tests(wt, before) if held(wt, base, f)] + workflows
+    edited = edited_tests(wt, before)
+    files = [f for f in edited if changes_lines_at(wt, base, before, f)] + workflows
     if files:
         return Reason(
             StopKind.TESTS_CHANGED,

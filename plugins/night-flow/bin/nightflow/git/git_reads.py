@@ -39,3 +39,14 @@ def lines_at(wt, ref, name):
     """File `name`'s lines at commit `ref`, or none where it doesn't exist."""
     r = process.try_run("git", "show", f"{ref}:{name}", cwd=wt)
     return [] if r.returncode else r.stdout.splitlines()
+
+
+def changes_lines_at(wt, ref, since, name):
+    """The commits `since..HEAD` remove or change a line file `name` had at commit `ref`: a
+    line added after `ref` is not one of them (#437)."""
+    old = set(lines_at(wt, ref, name))
+    if not old:
+        return False
+    diff = git_diff(wt, "-U0", "--no-renames", f"{since}..HEAD", "--", name)
+    _, _, hunks = diff.partition("\n@@")  # past the header and its "--- a/<name>" line
+    return any(line[1:] in old for line in hunks.splitlines() if line.startswith("-"))

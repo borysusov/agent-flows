@@ -8,8 +8,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from fake_repo import commit, git, identity
-from fakes import fix_night, nf
+from fake_github import FakeGitHub
+from fake_launch import fake_agents
+from fake_repo import cloned, commit, git, identity
+from fakes import fix_night, nf, ticket_on
 
 
 class WorktreeFiles(unittest.TestCase):
@@ -239,6 +241,70 @@ class OpenAndClose(unittest.TestCase):
         self.assertTrue((linked / "a.txt").exists())
         with self.assertRaises(RuntimeError):
             nf.open_worktree(Path("."), root, "--detach", "main")
+
+
+class LeftoverOfAnEarlierNight(unittest.TestCase):
+    """#436: a worktree an earlier night left under its own wt/ still has a ticket's branch
+    checked out. Tonight's worktree for that ticket must not stop the night."""
+
+    BRANCH = "ticket/1-size-cap"
+
+    def setUp(self):
+        root, _, self.top = cloned(self, {"app.js": "x = 1\n"})
+        nf.exclude_worktree_extras()  # as the night's start does
+        self.state = root / "2026-12-06"  # tonight's night folder
+        self.old = root / "2026-11-30" / "wt" / "1"  # an earlier night's worktree of #1
+        git("worktree", "add", "-q", "-b", self.BRANCH, str(self.old), "main", cwd=self.top)
+
+    def night(self):
+        n = fix_night(state=self.state, results={}, github=FakeGitHub())
+        n.say.warn = lambda *a, **k: None
+
+        def write_ticket(num, wt, snap):
+            (wt / ".night-flow").mkdir()
+            (wt / nf.handoff("ticket")).write_text("# #1 Size cap\n\n- [ ] it caps\n")
+
+        def agent(asked):
+            if asked.kind in ("tests", "build"):
+                name = "test/cap.test.js" if asked.kind == "tests" else "app.js"
+                commit(asked.worktree, {name: "it('caps')\n"}, asked.kind)
+            return {"status": "done", "message": "ok", "findings": []}
+
+        n.files.write_ticket = write_ticket
+        fake_agents(n, agent)
+        n.flow.merging.run = mock.Mock(return_value="https://pr/1")
+        ticket_on(n, nf.Candidate(1, "Size cap"))
+        return n
+
+    def test_a_clean_leftover_goes_and_the_ticket_runs(self):
+        n = self.night()
+        self.assertEqual(n.tickets.data["1"]["status"], "merged", n.tickets.data["1"])
+        self.assertFalse(self.old.exists())
+        self.assertNotIn(str(self.old), git("worktree", "list", cwd=self.top))
+        self.assertEqual(n.stops.reasons, [])
+
+    def test_a_leftover_with_changes_stops_only_its_ticket_and_stays(self):
+        (self.old / "app.js").write_text("x = 'work in progress'\n")
+        n = self.night()
+        one = n.tickets.data["1"]
+        self.assertEqual((one["status"], one["kind"]), ("stopped", "worktree"))
+        self.assertIn(str(self.old.resolve()), one["reason"])
+        self.assertIn("uncommitted changes", one["reason"])
+        self.assertEqual(n.stops.reasons, [])  # the night goes on
+        self.assertEqual((self.old / "app.js").read_text(), "x = 'work in progress'\n")
+        n.flow.merging.run.assert_not_called()
+
+    def test_a_worktree_that_wont_open_stops_only_its_ticket(self):
+        # a checkout outside night-flow's folders holds the branch: git refuses, the night goes on
+        git("worktree", "remove", "--force", str(self.old), cwd=self.top)
+        own = Path(tempfile.mkdtemp()) / "own"
+        git("worktree", "add", "-q", str(own), self.BRANCH, cwd=self.top)
+        n = self.night()
+        one = n.tickets.data["1"]
+        self.assertEqual((one["status"], one["kind"]), ("stopped", "worktree"))
+        self.assertIn("already used by worktree", one["reason"])
+        self.assertEqual(n.stops.reasons, [])
+        self.assertTrue((own / "app.js").exists())
 
 
 if __name__ == "__main__":

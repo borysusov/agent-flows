@@ -9,14 +9,13 @@ from ..agent import steps
 from ..agent.agent_step import Ticket, guard_read
 from ..agent.findings import located as located_in
 from ..agent.findings import numbered
-from ..core import handoff
+from ..core import handoff, night_start_tag
 from ..folder.tickets import BY_YOU
 from ..git import worktrees
 from ..git.git_reads import changed_files
 from ..git.protected_lines import added_lines, after_fix
-from ..git.red_flags import red_flags
 from ..git.stale_docs import stale_docs
-from ..git.worktrees import copy_env_files, head, mark, open_worktree, undo_to
+from ..git.worktrees import copy_env_files, free_branch, head, mark, open_worktree, undo_to
 from ..github.issues import all_by_hand, merged_comment, signed
 from ..kinds import StopKind
 from ..process import ran_over
@@ -144,7 +143,8 @@ class TicketFlow:
         n = issue.number
         slug = re.sub(r"[^a-z0-9]+", "-", issue.title.lower()).strip("-")[:40]
         wt, branch = self.folder.worktree(n), f"ticket/{n}-{slug}"
-        ticket = Ticket(n, wt, branch, None, f"origin/{self.of.base}")
+        # its steps' existing tests: those at the night start, not an earlier ticket's (#437)
+        ticket = Ticket(n, wt, branch, None, night_start_tag(self.of.date))
         cfg = ticket_cfg(self.of.cfg, issue.labels)
         setup = ticket_setup(cfg, issue.labels)
         # recorded before it's assigned: a crash in between leaves a trace a resumed night clears
@@ -152,8 +152,7 @@ class TicketFlow:
         self.view.doing("setting up its worktree")
         self.github.gh("issue", "edit", str(n), "--add-assignee", "@me")
         process.run("git", "fetch", "origin", self.of.base)
-        base = f"origin/{self.of.base}"
-        open_worktree(ticket.worktree, self.folder.worktrees, "-B", ticket.branch, base)
+        self.open_worktree(ticket)
         unknown = unknown_labels(issue.labels)
         if unknown:
             self.say.note(
@@ -165,6 +164,26 @@ class TicketFlow:
             self.view.tags[n] = [TAGS[x] for x in issue.labels if x in TAGS]
         self.say.log(f"#{n} {setup_text(setup)}")
         return ticket, TicketFixes.of(cfg), setup
+
+    def open_worktree(self, ticket):
+        """Open `ticket`'s worktree on its branch, new from the night branch, once a worktree
+        an earlier night left with that branch checked out is gone. One with uncommitted
+        changes, or a worktree git won't add, stops this ticket only, not the night (#436)."""
+        root, base = self.folder.worktrees, f"origin/{self.of.base}"
+        try:
+            kept = free_branch(ticket.branch, root)
+            if not kept:
+                open_worktree(ticket.worktree, root, "-B", ticket.branch, base)
+        except RuntimeError as e:
+            raise TicketStop(Reason(StopKind.WORKTREE, f"its worktree didn't open: {e}")) from e
+        if kept:
+            raise TicketStop(
+                Reason(
+                    StopKind.WORKTREE,
+                    f"{ticket.branch} is checked out in {kept}, an earlier night's worktree "
+                    "with uncommitted changes: commit or discard them, or remove that worktree",
+                )
+            )
 
     def acceptance_tests(self, ticket, cfg, setup, start):
         """The ticket's acceptance tests, before any code (HEAD at `start`): the test writer's,
@@ -355,7 +374,7 @@ class TicketFlow:
         )
         if problem:
             raise TicketStop(problem)
-        left = steps.ticket_review.unexplained(red_flags(diff), answer)
+        left = steps.ticket_review.unexplained(steps.ticket_review.flags(ticket, diff), answer)
         if left:
             raise TicketStop(
                 Reason(

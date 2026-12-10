@@ -13,7 +13,7 @@ The branch a night merges its tickets into, so the default branch stays untouche
 _Avoid_: base branch, target branch
 
 **Ticket**:
-One GitHub issue in the night's queue, built as one pull request into the night branch. In code, a `Ticket` is also what a step runs on: the ticket's number, worktree, branch, PR and start (the ref its own work branched from: the night branch, or the night start tag for the night's steps). The night's steps (its review and its fix) run on one whose number is "night".
+One GitHub issue in the night's queue, built as one pull request into the night branch. In code, a `Ticket` is also what a step runs on: the ticket's number, worktree, branch, PR and start (the night start tag: what its steps count as existing tests). The night's steps (its review and its fix) run on one whose number is "night".
 _Avoid_: task, job, ticket record, context, target
 
 **Lane**:
@@ -70,12 +70,16 @@ _Avoid_: claude call, agent call, Runner
 The lines the test writer's commits added to a ticket's tests, which no other agent may change: after every step the script checks they are still there, unchanged, and stops the ticket if not. In code, `git/protected_lines.py`; its stop and gap say "protected lines" (the stop kind's key stays `test-guard`, so old nights still read).
 _Avoid_: guarded tests, locked tests
 
+**Existing test**:
+A test line that was there when the night started, at its night start tag. A fix step that changes or deletes one stops its ticket; a test the ticket, the night or an earlier ticket of the night added is not one, and a change to an earlier ticket's still shows to the ticket review as a red flag.
+_Avoid_: old test, original test
+
 **Check record**:
 The checks the implementer ran, in its answer: each command, its exit code and the tail of its output. The script keeps it with the ticket, and the ticket review starts from it instead of running those checks again.
 _Avoid_: check log
 
 **Red flag**:
-A place in a ticket's diff where the change may have lowered the bar to pass: a changed lint, type-check, test or CI config, a new disable comment, a deleted or weakened existing test. The script finds them by a rule; the ticket review makes each a finding or says why it is right, and one left without a reason stops the ticket. In code, `git/red_flags.py`.
+A place in a ticket's diff where the change may have lowered the bar to pass: a changed lint, type-check, test or CI config, a new disable comment, a deleted or weakened test (an existing one, or one an earlier ticket of the night added). The script finds them by a rule; the ticket review makes each a finding or says why it is right, and one left without a reason stops the ticket. In code, `git/red_flags.py`.
 _Avoid_: smell (a smell is the review's judgement call)
 
 **Agent's name**:

@@ -1143,6 +1143,35 @@ class ClearLabels(unittest.TestCase):
         self.assertEqual(saved["tickets"], [1, 2, 3, 5])
         self.assertEqual(saved["deleted"], deleted)
 
+    def test_a_stopped_night_leaves_the_tickets_it_never_started_as_prep_labelled_them(self):
+        # #436: a rerun picks them up without prep's plan restored by hand
+        labels = {
+            "1": ["night-flow:tonight", "lane:store"],  # merged
+            "2": ["night-flow:tonight", "lane:ui"],  # stopped
+            "3": ["night-flow:tonight", "lane:ui", "night-flow:solo"],  # never started
+        }
+        n = self.night(labels, used={"night-flow:tonight", "lane:ui", "night-flow:solo"})
+        n.tickets.start(1, title="a")
+        n.tickets.merged(1)
+        n.tickets.start(2, title="b")
+        n.tickets.stopped(2, nf.Reason(nf.StopKind.CI, "why"))
+        n.tickets.stop_night(nf.Reason(nf.StopKind.NEW_ISSUES, "new issue(s)"))
+        n.cleanup.clear_labels(n.snap)
+        edits = [c.args for c in n.github.try_gh.call_args_list if c.args[:2] == ("issue", "edit")]
+        self.assertEqual(
+            edits,
+            [
+                ("issue", "edit", "1", "--remove-label", "lane:store,night-flow:tonight"),
+                ("issue", "edit", "2", "--remove-label", "lane:ui,night-flow:tonight"),
+            ],
+        )
+        deleted = [
+            c.args[2] for c in n.github.try_gh.call_args_list if c.args[:2] == ("label", "delete")
+        ]
+        self.assertEqual(deleted, ["lane:store"])
+        saved = json.loads(n.folder.results.read_text())["_night"]["labels"]
+        self.assertEqual(saved["tickets"], [1, 2])
+
     def test_the_stop_label_stays_and_the_old_one_moves_to_it(self):
         # #228: the stop label is night-flow:stopped, like the other labels, yet stays for the
         # morning; an issue an older night stopped trades night-flow-stopped for it

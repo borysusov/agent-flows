@@ -147,10 +147,14 @@ class Cleanup:
         """The night is over: its labels leave every ticket of its queue (`snap`, the queue as
         the night started: None if it stopped before its queue) merged, stopped or not run, and
         each one no open issue uses any more leaves the repo. Prep adds them again for the next
-        night. Not after Ctrl+C: a resumed night still needs them."""
+        night. Not after Ctrl+C: a resumed night still needs them. A night that stopped leaves
+        the tickets it never started as prep labelled them, so a rerun picks them up (#436)."""
         removed, tickets = set(), []
         snap = snap or {}
+        stopped = bool(self.tickets.night.get("stops"))
         for n in snap.get("tickets", []):
+            if stopped and str(n) not in self.tickets.data:
+                continue
             info = self.github.json("issue", "view", str(n), "--json", "labels")
             mine = night_labels([x["name"] for x in info["labels"]])
             if mine:
