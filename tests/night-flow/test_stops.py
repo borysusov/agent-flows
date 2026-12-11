@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -217,6 +218,45 @@ class NeverDieSilently(unittest.TestCase):
         self.assertEqual(n.tickets.data["1"]["status"], "stopped")
         self.assertIn(("issue", "edit", "1", "--add-label", nf.STOP_LABEL), n.github.calls)
 
+    def run_crashing(self, n):
+        """Run night `n`, quiet; return its exit code."""
+        with (
+            mock.patch.object(nf.night_queue, "ISSUE_POLL", 0),
+            mock.patch.object(nf.night_queue, "POLL", 0.01),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            return nf.Night(n).run()
+
+    def test_a_ticket_merging_as_the_night_crashes_is_recorded_merged_before_the_end(self):
+        # #484 L11: the end chores wait for the ticket threads, so a merge in flight counts
+        n = queue_night([1, 2])
+        n.queue.cap = 2
+        reads = []
+
+        def candidates(ts):
+            reads.append(ts)
+            if len(reads) > 1:
+                raise KeyError("boom")
+            return [issue(1)]
+
+        def merging(i):  # inside `gh pr merge` as the night crashes
+            threading.Event().wait(0.5)
+            n.tickets.merged(i.number)
+
+        n.queue.candidates, n.flow.ticket = candidates, merging
+        self.assertEqual(self.run_crashing(n), 1)
+        self.assertEqual(n.tickets.data["1"]["status"], "merged")
+        self.assertNotIn(("issue", "edit", "1", "--add-label", nf.STOP_LABEL), n.github.calls)
+
+    def test_a_crash_inside_the_end_runs_no_end_chore_twice(self):
+        # #467: crashed() never runs the end again
+        n = queue_night([])
+        labels = []
+        n.cleanup.clear_labels = labels.append
+        n.end_report.write = mock.Mock(side_effect=KeyError("boom"))
+        self.assertEqual(self.run_crashing(n), 1)
+        self.assertEqual(len(labels), 1)
+
 
 class CleanStopped(unittest.TestCase):
     """#113: at the night's end every stopped ticket is undone, so the next night redoes it."""
@@ -278,7 +318,7 @@ class CleanStopped(unittest.TestCase):
         )
         order = []
         n.github.try_gh = lambda *a, **k: order.append(("gh", *a[:3]))
-        self.git(lambda *a, **k: order.append(a))
+        self.git(lambda *a, **k: (order.append(a), subprocess.CompletedProcess(a, 0, "", ""))[1])
         with mock.patch.object(
             nf.worktrees, "close_worktree", lambda *a: order.append(("close_worktree",))
         ):

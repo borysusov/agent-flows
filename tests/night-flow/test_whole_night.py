@@ -15,6 +15,13 @@ from fakes import nf
 from test_preflight import signed_in
 
 ALL_MERGED = {1: "merged", 2: "merged", 3: "merged"}
+# a plain refusal, no outage: the call fails at once
+NOT_ACCESSIBLE = "HTTP 403: Resource not accessible by integration (https://api.github.com/graphql)"
+
+
+def labels_of(world, n):
+    """The label names issue `n` has on the FakeWorld now."""
+    return [name for name, _ in world.issues[n]["labels"]]
 
 
 class Night(unittest.TestCase):
@@ -105,7 +112,7 @@ class GitHubFails(Night):
 
         self.assert_all_merged(whole_night(self, setup=setup))
 
-    @unittest.expectedFailure  # #470: one ticket that can't be read stops the queue
+    # #470: the deleted ticket is not ready, the others run
     def test_an_issue_deleted_during_the_night(self):
         def setup(world, _):
             world.when("pr create", lambda: world.delete(3))
@@ -114,6 +121,28 @@ class GitHubFails(Night):
         self.assertEqual(statuses(night).get(1), "merged", "\n".join(night.lines))
         self.assertEqual(statuses(night).get(2), "merged", "\n".join(night.lines))
         self.assert_ends_with_report(night)
+
+    def test_a_ticket_that_can_t_be_read_waits_and_the_others_run(self):
+        # #470: one queued issue GitHub refuses to show is not ready; the queue goes on
+        def setup(world, _):
+            world.fail("issue view 3", NOT_ACCESSIBLE, times=None)
+
+        night = whole_night(self, setup=setup, cap=1)
+        self.assertEqual(statuses(night), {1: "merged", 2: "merged"}, "\n".join(night.lines))
+        self.assertIn("can't be read", night.tickets["_night"]["notReady"]["3"])
+        self.assert_ends_with_report(night)
+        self.assertEqual(night.parts.stops.reasons, [])
+
+    def test_an_issue_deleted_at_the_night_s_end_still_ends_it_with_its_report(self):
+        # #467: the end's label read fails for #1; the other end chores and the report go on
+        def setup(world, _):
+            world.when("pr create --draft", lambda: world.delete(1))
+
+        night = whole_night(self, setup=setup)
+        self.assertEqual(statuses(night), ALL_MERGED, "\n".join(night.lines))
+        self.assert_ends_with_report(night)
+        self.assertNotIn(nf.TONIGHT, labels_of(night.world, 2))
+        self.assertFalse(list(night.parts.folder.worktrees.glob("*")))
 
 
 class GraphQLDown(Night):
@@ -253,6 +282,37 @@ def reject_pushes_to(prefix):
     return setup
 
 
+class SecondTries(Night):
+    """Tickets GitHub stopped get their second try on the queue, side by side (#463)."""
+
+    def test_tickets_a_merge_outage_stopped_merge_side_by_side_on_their_second_try(self):
+        down = [True]  # GitHub's merges are down until the queue ends
+
+        def setup(world, _):
+            world.fail(lambda a: a[:2] == ("pr", "merge") and down[0], ff.SOMETHING_WENT_WRONG)
+            world.faults[-1].times = None
+
+        second_try, finish, on = nf.SecondTry.run, nf.TicketFlow.finish, []
+
+        def back_as_the_queue_ends(self_):
+            down[0] = False
+            return second_try(self_)
+
+        def finish_on_its_thread(flow, n, *a):
+            on.append((n, threading.current_thread() is threading.main_thread()))
+            finish(flow, n, *a)
+
+        # other writes going through never make a waiting merge's trouble its own (#468)
+        patched(self, nf.outage, "OUTAGE_OWN", 2 * nf.OUTAGE_LIMIT)
+        patched(self, nf.SecondTry, "run", back_as_the_queue_ends)
+        patched(self, nf.TicketFlow, "finish", finish_on_its_thread)
+        night = whole_night(self, setup=setup)
+        self.assert_all_merged(night)
+        # each on its own queue thread, none on the main thread one after another
+        self.assertEqual(sorted(on), [(1, False), (2, False), (3, False)], night.lines)
+        self.assertEqual(night.tickets["_night"]["secondTry"], ["1", "2", "3"])
+
+
 class Resumed(Night):
     def test_ctrl_c_during_a_second_try_keeps_its_green_pr_for_the_resumed_night(self):
         # a start that Ctrl+C stopped while #3's second try waited on its green PR
@@ -375,6 +435,32 @@ class OneCall(unittest.TestCase):
             self.github.json("issue", "view", "3", "--json", "number")
         self.assertNotIsInstance(e.exception, nf.NetworkError)
         self.assertEqual(len(self.world.sent("issue view")), 1)
+
+    def test_within_a_budget_github_down_is_waited_out_only_until_it_ends(self):
+        # #463: the second tries share one budget, so it can't add an hour per ticket
+        self.world.fail("issue view", ff.SOMETHING_WENT_WRONG, times=None)
+        with self.github.waits_at_most(600):
+            with self.assertRaises(nf.GitHubDown) as e:
+                self.github.json("issue", "view", "1", "--json", "number")
+            self.assertLess(nf.process.clock(), 700)  # the budget, and gh's own quick retries
+            self.assertIn("10 min", str(e.exception))
+            spent = nf.process.clock()
+            with self.assertRaises(nf.GitHubDown):  # the budget is spent: no more waits
+                self.github.json("issue", "view", "3", "--json", "number")
+            self.assertLess(nf.process.clock() - spent, 60)  # gh's own quick retries only
+        self.world.faults.clear()
+        self.world.fail("issue view", ff.SOMETHING_WENT_WRONG, times=8)  # a blip after it
+        # waited out as before: the spent budget left no class failing at once
+        self.assertEqual(self.github.json("issue", "view", "3", "--json", "number"), {"number": 3})
+
+    def test_a_budget_counts_time_waited_not_time_passed(self):
+        # #463 review: a ticket redone in the second tries runs 40 min with GitHub answering,
+        # then GitHub drops a call for a minute: nothing was waited yet, so it waits it out
+        with self.github.waits_at_most(1800):
+            nf.process.pause(2400)
+            self.world.fail("issue view", ff.SOMETHING_WENT_WRONG, times=8)
+            got = self.github.json("issue", "view", "1", "--json", "number")
+        self.assertEqual(got, {"number": 1})
 
     def test_reads_answering_never_end_an_outage_of_writes(self):
         # #454: the label is read between tries, and only the write itself can end it

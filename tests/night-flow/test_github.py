@@ -46,7 +46,10 @@ class InMemoryGitHub(unittest.TestCase):
 
     def test_both_adapters_have_every_method_of_the_seam_with_its_arguments(self):
         members = [m for m in vars(nf.GitHubSeam) if not m.startswith("_")]
-        self.assertEqual(sorted(members), ["down", "gh", "json", "rate_limit", "try_gh", "waited"])
+        self.assertEqual(
+            sorted(members),
+            ["down", "gh", "json", "rate_limit", "try_gh", "waited", "waits_at_most"],
+        )
         for cls in (nf.GitHub, FakeGitHub):
             for name in members:
                 self.assertEqual(

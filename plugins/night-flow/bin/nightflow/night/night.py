@@ -35,6 +35,10 @@ from .night_queue import Queue, QueueOf
 from .night_stops import NightStops
 from .say import Say
 
+# seconds a crash waits for the ticket threads to end once their agents are stopped, so no
+# end chore runs beside a merge in flight (#484 L11)
+SETTLE = 60
+
 # how a start of a night goes: `continued`, the date of the cut-off night it continues, if
 # any; `default`, the repo's default branch, which each night starts from; `cap`, tickets at
 # once on the machine
@@ -176,11 +180,15 @@ class Night:
     def cut_off_by(self, e):
         """A network error outlasted its tries outside any ticket (#237): stop the agents and
         leave the night as Ctrl+C does, with no end report and the tickets in flight still
-        `running`, so `night-flow start --resume` continues it and runs them again."""
+        `running`, so `night-flow start --resume` continues it and runs them again. Before
+        the night has its queue (a snapshot) there is nothing to resume: `start` again."""
         self.halt()
         self.view.close()
         self.parts.say.log(f"NIGHT CUT OFF: network error: {e}", kind=StopKind.GITHUB)
-        self.view.print(next_line(" once GitHub answers"))
+        if self.folder.started():
+            self.view.print(next_line(" once GitHub answers"))
+        else:  # no queue yet: --resume would find no night to continue (#484 L10)
+            self.view.print("Next: `night-flow start` starts it again once GitHub answers.")
         return 1
 
     def crashed(self, e):
@@ -188,6 +196,7 @@ class Night:
         terminal; the agents stop, the tickets in flight stop with the label, the report says
         why."""
         _, flight = self.halt()
+        self.parts.queue.settle(SETTLE)  # a ticket inside `gh pr merge` ends first (#484 L11)
         with self.lock:
             append_raw(
                 self.folder.log, "".join(traceback.format_exception(type(e), e, e.__traceback__))
@@ -196,13 +205,15 @@ class Night:
         reason = crash(f"unexpected error: {clip(str(e))} (traceback in night.log)")
         stops = self.parts.stops
         stops.stop_night(reason)
-        for n in flight:
+        for n in flight:  # one that merged meanwhile stays merged: stop_ticket() refuses it
             stops.stop_ticket(
                 n,
                 reason,
                 f"night-flow stopped the night ({self.parts.of.base}) "
                 f"while on this ticket:\n\n{reason}",
             )
+        if self.parts.flow.ended:  # the end itself crashed: each chore already ran once (#467)
+            return 1
         return self.parts.flow.end(review=False)
 
     def halt(self):

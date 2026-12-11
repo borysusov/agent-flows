@@ -2,6 +2,17 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.11.16
+
+- Second tries run side by side (#463, L13 of #484). Each ticket stopped as GitHub down goes back to the queue once it ends, under the night's cap and lanes, beside the tickets undone to run again, instead of one after another on the main thread. All second tries share one wait for GitHub of at most 30 minutes in all (time spent waiting, not time passed), so a night with several of them can't add an hour each; once it is spent a call fails as GitHub down, and nothing of it lasts past the second tries. A second try keeps its stop label until the queue starts it.
+- A solo ticket no longer waits behind later tickets all night (#458). Later ready tickets start ahead of it for up to 10 minutes; then no new ticket starts until it has run alone. The board says which: "later tickets go first for up to 10 min", then "no new ticket starts until it does", and "waiting for solo #N to run first" for the others. The README and prep's run-alone step say so.
+- A queued issue GitHub won't show (deleted, moved, hidden) no longer stops the queue (#470). Each ticket is read on its own; one that can't be read is not ready, with "can't be read" and GitHub's words in the report.
+- The night's end always finishes with its report (#467). Each end chore (undoing stopped tickets, worktrees, labels, a person's commits, the night PR's description) runs on its own: one that fails is logged and the next goes on, and a ticket whose labels or PR can't be read is skipped alone. A crash during the end no longer runs the end again.
+- A crash waits up to a minute for the ticket threads to end before the end chores (L11 of #484), so a ticket inside its merge is recorded merged, not stopped with its branch deleted. A merge that lands after that wait logs the crash as why its ticket stays stopped.
+- A merged ticket's `#n merged` line is written first, a partial ticket's too (#476, L1 of #484): the timeline and report time it. Its issue's comment or close now uses the tolerant call: a failure is logged and the ticket stays merged.
+- A branch GitHub won't delete is tried once more, then logged with what it holds back: its ticket isn't ready while it stays (L9 of #484).
+- A night GitHub cuts off before it has its queue says `night-flow start` runs it again, not `--resume`, which would find nothing to continue (L10 of #484).
+
 ## 0.11.15
 
 - A merge GitHub refuses is told apart by its reason (#471, #489). A PR behind the night branch under strict "up to date" rules ("the head branch is not up to date with the base branch", or the merge's "Head branch is out of date") rebases and merges; a rebase that applies on its own takes no rebase try and leaves no gap, since each such refusal means another PR merged. A conflict rebases as before. A PR a ruleset or branch protection blocks ("the base branch policy prohibits the merge") stops at once as `unmerged` with GitHub's reason: no rebase try, and no report gap that proposes lanes. gh's advice lines (`--auto`, `--admin`) no longer end up in the reason.

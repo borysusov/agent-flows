@@ -721,12 +721,27 @@ class LiveView(unittest.TestCase):
         )
         self.assertEqual(
             waits([issue(2, solo=True), issue(3)], {1: "lane:x"}),
-            ([3], {2: "waiting to run alone"}),
+            ([3], {2: "waiting to run alone; later tickets go first for up to 10 min"}),
         )
         self.assertEqual(
             waits([issue(2), issue(3, blocked_by=[(1, "OPEN")])], {1: nf.SOLO}),
             ([], {2: "waiting for the solo ticket to end"}),  # a blocked ticket isn't waiting
         )
+
+    def test_a_solo_ticket_that_waited_its_turn_holds_back_every_later_one(self):
+        # #458: the slots drain for it, then it starts alone
+        cands = [issue(2, solo=True), issue(3)]
+        starts, waits = nf.plan(cands, {1: "lane:x"}, 2, "night-flow:tonight", drain={2})
+        self.assertEqual(starts, [])
+        self.assertEqual(
+            waits,
+            {
+                2: "waiting to run alone: no new ticket starts until it does",
+                3: "waiting for solo #2 to run first",
+            },
+        )
+        starts, _ = nf.plan(cands, {}, 2, "night-flow:tonight", drain={2})
+        self.assertEqual([c.number for c in starts], [2])
 
     def view(self):
         v, t = nf.View(live=False), [100.0]
@@ -2780,7 +2795,10 @@ class Resume(RepoAndHome):
         git, real = [], nf.try_run
 
         def try_run(*a, **k):  # gh goes to the fake gh; git is only written down
-            return real(*a, **k) if a[0] == "gh" else git.append(" ".join(a))
+            if a[0] == "gh":
+                return real(*a, **k)
+            git.append(" ".join(a))
+            return subprocess.CompletedProcess(a, 0, "", "")
 
         with mock.patch.object(nf.process, "try_run", try_run):
             n.cleanup.retry_cut_off()
