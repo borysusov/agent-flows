@@ -450,6 +450,23 @@ def filter_fix(name, text, base):
     return f"in {name}, {' and '.join(out)}"
 
 
+def skipped_warnings(files, base):
+    """A line for each workflow among `files` ((name, text) pairs) whose pull_request branch
+    filter leaves out `base` while another workflow counts as CI on the night (#498): its
+    tickets merge without it, and its failures wait in the night PR. With none counting, the
+    no-CI stop names them instead (#291)."""
+    counting = ci_files(files, base)
+    if not counting:
+        return []
+    fixes = [(n, filter_fix(n, text, base)) for n, text in files if n not in counting]
+    return [
+        f"{name} doesn't run on night PRs, so tickets merge without it and its failures wait "
+        f"in the night PR: {fix}"
+        for name, fix in fixes
+        if fix
+    ]
+
+
 def quoted(patterns):
     """Branch `patterns` as a workflow file writes them: 'night/**', 'n*'."""
     return ", ".join(f"'{p}'" for p in patterns)
@@ -509,7 +526,7 @@ def run_preflight(of, github, run_cmd=None):
     ci = [listed.get(n) for n in ci_names]
     default_ci = read_default_ci_or_none(repo, default, github)
     stops += red_gate_stops(default, cfg, ci if ci and all(ci) else None, default_ci)
-    warnings = warning_lines(run_cmd) + paths_warnings(files, base)
+    warnings = warning_lines(run_cmd) + paths_warnings(files, base) + skipped_warnings(files, base)
     warnings += rules.warnings + classic.warnings
     warnings += outside_actions(repo, default, cfg, github)
     warnings += unmerged_nights(default, base, github, run_cmd)
