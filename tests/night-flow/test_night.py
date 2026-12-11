@@ -622,6 +622,56 @@ class Terminal(unittest.TestCase):
             os.kill(pids[0], 0)
         self.assertIn("`night-flow review` runs", out.getvalue())
 
+    @unittest.skipUnless(hasattr(signal, "SIGHUP"), "no SIGHUP on Windows")
+    def test_a_hang_up_stops_the_agents_and_leaves_the_ticket_to_resume(self):
+        # #499: each agent runs in a session of its own, so the hang-up never reaches it
+        self.addCleanup(signal.signal, signal.SIGHUP, signal.getsignal(signal.SIGHUP))
+        signal.signal(signal.SIGHUP, signal.SIG_DFL)
+        n = agent_night()
+        n.tickets.data["1"] = {"title": "Sum", "branch": "ticket/1-sum", "status": "running"}
+        pids = []
+
+        class HangUp(threading.Event):
+            def wait(self, timeout=None):  # the terminal closes once the agent runs
+                end = time.time() + 10
+                while not n.agent_runs.launch.agents and time.time() < end:
+                    time.sleep(0.01)
+                pids.extend(n.agent_runs.launch.agents)
+                os.kill(os.getpid(), signal.SIGHUP)
+
+        n.queue.wake = HangUp()
+        n.queue.candidates = lambda ts: [issue(1)]
+        with (
+            mock.patch.object(nf.agent_run, "agent_cmd", agent_that("import time; time.sleep(60)")),
+            mock.patch.object(nf.cli, "quiet_output"),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            nf.cli.hang_up_as_ctrl_c()
+            self.assertEqual(nf.Night(n).run(), 130)
+            end = time.time() + 10
+            while n.queue.running and time.time() < end:
+                time.sleep(0.01)
+        self.assertEqual(len(pids), 1)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pids[0], 0)  # the agent is gone
+        self.assertEqual(n.tickets.data["1"]["reason"], "stopped by you")  # --resume runs it
+
+    @unittest.skipUnless(hasattr(signal, "SIGHUP"), "no SIGHUP on Windows")
+    def test_a_second_hang_up_cant_cut_the_stop_short(self):
+        self.addCleanup(signal.signal, signal.SIGHUP, signal.getsignal(signal.SIGHUP))
+        signal.signal(signal.SIGHUP, signal.SIG_DFL)
+        n = agent_night((), repo="o/app")
+        night = nf.Night(n)
+        halt = night.halt
+        night.halt = lambda: os.kill(os.getpid(), signal.SIGHUP) or halt()
+        with (
+            mock.patch.object(nf.cli, "quiet_output"),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            nf.cli.hang_up_as_ctrl_c()
+            self.assertEqual(night.stopped_by_you(), 130)
+        self.assertIn("Stopped by you", "\n".join(n.lines))
+
     def test_no_new_agent_starts_after_ctrl_c(self):
         n = agent_night()
         n.stops.ctrl_c = True

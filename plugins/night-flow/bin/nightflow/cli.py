@@ -26,6 +26,7 @@ import contextlib
 import datetime
 import os
 import re
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -201,6 +202,29 @@ def keep_awake(platform=sys.platform, popen=subprocess.Popen):
         popen(["caffeinate", "-i", "-w", str(os.getpid())])
 
 
+def quiet_output():
+    """Send what the script still prints to /dev/null: its terminal is gone, and a write to it
+    would fail before the night stops cleanly."""
+    null = os.open(os.devnull, os.O_WRONLY)
+    for fd in (1, 2):
+        os.dup2(null, fd)
+    os.close(null)
+
+
+def _hung_up(signum, frame):
+    quiet_output()
+    raise KeyboardInterrupt  # the Ctrl+C path: agents and calls stopped, the night resumable
+
+
+def hang_up_as_ctrl_c():
+    """Closing the terminal or dropping SSH (SIGHUP) stops the night as Ctrl+C does (#499):
+    each agent runs in a session of its own, so the hang-up never reaches it. Under `nohup`,
+    which ignores it, it stays ignored; Windows has no SIGHUP."""
+    hup = getattr(signal, "SIGHUP", None)
+    if hup is not None and signal.getsignal(hup) is not signal.SIG_IGN:
+        signal.signal(hup, _hung_up)
+
+
 def main(argv):
     try:
         return command(argv, GitHub())
@@ -299,6 +323,7 @@ def start_command(github, args):
     """`night-flow start`: run tonight's queue as a night."""
     cap, resume = start_args(args)
     keep_awake()
+    hang_up_as_ctrl_c()
     return start_night(github, cap=cap, resume=resume).run()
 
 

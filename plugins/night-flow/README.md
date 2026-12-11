@@ -175,6 +175,7 @@ The guard hook blocks the `git push`, `gh pr merge` and `git stash` commands it 
 - If `ANTHROPIC_API_KEY` is set, the runs bill the API instead of your subscription.
 - Python 3.9 or later, no packages.
 - It runs on your machine. On a Mac it stops idle sleep with `caffeinate`, but closing the lid still sleeps it, and the night doesn't continue on its own: keep the lid open and the charger in. On a Mac with a battery, `check` and `start` warn about it. Elsewhere, keep it awake yourself (on Linux, turn off suspend).
+- Keep the terminal open: closing it, or a dropped SSH connection, stops the night as Ctrl+C does (`night-flow start --resume` continues it). On a remote machine, run the night inside `tmux` or `screen`.
 - Nothing caps a whole night's cost. Ten tickets take 30 or more runs, each up to `maxBudgetUsd`.
 - Each PR's CI runs against the night branch as it was at push time. Add `night/**` to your CI's push trigger to test the merged result.
 
