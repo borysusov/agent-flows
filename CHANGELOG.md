@@ -4,7 +4,8 @@ night-flow versions. Numbers in brackets are issues in this repo.
 
 ## 0.12.1
 
-- A workflow whose `pull_request` branch filter leaves out `night/**` now warns even when another workflow runs on night PRs (#498). Before, `night-flow check` named it only when no workflow ran at all, so a repo with `lint.yml` on every PR and `test.yml` on `branches: [master]` merged each ticket on lint alone, and the tests first ran on the night PR. The warning names the file and the one-line edit, as the no-CI stop does; that stop is unchanged.
+- A workflow whose `pull_request` branch filter leaves out `night/**` now warns whenever the night starts (#498): when another workflow runs on ticket PRs, and when none does but `requiredChecks` lifts the no-CI stop. Before, `night-flow check` named it only in that stop, so a repo with `lint.yml` on every PR and `test.yml` on `branches: [master]` merged each ticket on lint alone, and the tests first ran on the night PR. The warning names the file once, with the one-line edit; a workflow that runs only on closed or labeled PRs gets none. The no-CI stop is unchanged.
+- A workflow file git can't show is left out of the preflight, instead of ending it.
 
 ## 0.12.0
 

@@ -223,16 +223,20 @@ def paths_warnings(files, base):
 
 def workflow_texts(ref, show):
     """The workflow files on `ref` as (file name, text) pairs, read through `show` (a git
-    command's output)."""
+    command's output). A file git can't show is left out (#498)."""
     try:
         names = show("git", "ls-tree", "--name-only", ref, ".github/workflows/").split()
     except RuntimeError:
         return []
-    return [
-        (n.rsplit("/", 1)[-1], show("git", "show", f"{ref}:{n}"))
-        for n in names
-        if n.endswith((".yml", ".yaml"))
-    ]
+    out = []
+    for n in names:
+        if not n.endswith((".yml", ".yaml")):
+            continue
+        try:
+            out.append((n.rsplit("/", 1)[-1], show("git", "show", f"{ref}:{n}")))
+        except RuntimeError:
+            continue
+    return out
 
 
 def assigned_elsewhere(issues, me):
@@ -430,9 +434,9 @@ def no_ci_stop(workflows, cfg, why=NO_WORKFLOW):
     return f"{why}; night-flow merges only what CI checked"
 
 
-def filter_fix(name, text, base):
-    """What to change in workflow file `name` (its `text`) so its pull_request trigger, whose
-    branch filter leaves out `base`, runs on PRs into it (#291); None without that trigger."""
+def filter_edit(text, base):
+    """What to change in a workflow file's `text` so its pull_request trigger, whose branch
+    filter leaves out `base`, runs on PRs into it (#291); None without that trigger."""
     block = trigger_block(text, "pull_request")
     if block is None:
         return None
@@ -440,31 +444,45 @@ def filter_fix(name, text, base):
     only = branch_list(block, "branches")
     if only is None:
         hit = [p for p in branch_list(block, "branches-ignore") or [] if glob_match(p, base)]
-        return f"in {name}, remove {quoted(hit)} from `branches-ignore:` {under}" if hit else None
+        return f"remove {quoted(hit)} from `branches-ignore:` {under}" if hit else None
     out = []
     if not any(glob_match(p, base) for p in only if not p.startswith("!")):
         out.append(f"add {quoted([NIGHT_BRANCHES])} to `branches:` {under}")
     hit = [p for p in only if p.startswith("!") and glob_match(p[1:], base)]
     if hit:
         out.append(f"remove {quoted(hit)} from `branches:` {under}")
-    return f"in {name}, {' and '.join(out)}"
+    return " and ".join(out)
 
 
-def skipped_warnings(files, base):
+def filter_fix(name, text, base):
+    """filter_edit, saying the file `name` it is in (#291); None without the trigger."""
+    edit = filter_edit(text, base)
+    return edit and f"in {name}, {edit}"
+
+
+# the pull_request activity types that run on a ticket PR's code: its opening and its pushes
+TICKET_PR_TYPES = ("opened", "synchronize")
+
+
+def checks_code(text):
+    """A workflow file's pull_request trigger runs on a PR's code: its `types:`, if any, name
+    an opening or a push, not only closed or labeled PRs."""
+    types = branch_list(trigger_block(text, "pull_request") or "", "types")
+    return types is None or any(t in TICKET_PR_TYPES for t in types)
+
+
+def skipped_warnings(files, base, cfg):
     """A line for each workflow among `files` ((name, text) pairs) whose pull_request branch
-    filter leaves out `base` while another workflow counts as CI on the night (#498): its
-    tickets merge without it, and its failures wait in the night PR. With none counting, the
-    no-CI stop names them instead (#291)."""
+    filter leaves out `base`, PRs into the night branch, while the night still starts (#498):
+    another workflow counts as CI on it, or `cfg`'s requiredChecks lifts the no-CI stop. Its
+    ticket PRs merge without it. With neither, the no-CI stop names them instead (#291)."""
     counting = ci_files(files, base)
-    if not counting:
+    if not counting and not cfg["requiredChecks"]:
         return []
-    fixes = [(n, filter_fix(n, text, base)) for n, text in files if n not in counting]
-    return [
-        f"{name} doesn't run on night PRs, so tickets merge without it and its failures wait "
-        f"in the night PR: {fix}"
-        for name, fix in fixes
-        if fix
+    edits = [
+        (n, filter_edit(text, base)) for n, text in files if n not in counting and checks_code(text)
     ]
+    return [f"{n} skips ticket PRs, so they merge without it: {edit}" for n, edit in edits if edit]
 
 
 def quoted(patterns):
@@ -526,7 +544,8 @@ def run_preflight(of, github, run_cmd=None):
     ci = [listed.get(n) for n in ci_names]
     default_ci = read_default_ci_or_none(repo, default, github)
     stops += red_gate_stops(default, cfg, ci if ci and all(ci) else None, default_ci)
-    warnings = warning_lines(run_cmd) + paths_warnings(files, base) + skipped_warnings(files, base)
+    warnings = warning_lines(run_cmd) + paths_warnings(files, base)
+    warnings += skipped_warnings(files, base, cfg)
     warnings += rules.warnings + classic.warnings
     warnings += outside_actions(repo, default, cfg, github)
     warnings += unmerged_nights(default, base, github, run_cmd)

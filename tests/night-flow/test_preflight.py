@@ -869,27 +869,29 @@ class PreFlight(unittest.TestCase):
         stop = self.ci_stop([("a.yml", main_only), ("b.yml", main_only)])
         self.assertIn("in a.yml, add 'night/**' to `branches:` under pull_request; in b.yml", stop)
 
-    def skip_warnings(self, files):
-        """`night-flow check`'s WARNING lines about workflows that skip night PRs, on `files`."""
+    def skip_warnings(self, files, cfg=None):
+        """`night-flow check`'s lines about workflows that skip ticket PRs, on `files`: the exit
+        code and its WARNING lines."""
         with mock.patch.object(nf.preflight, "workflow_texts", lambda ref, show: files):
-            code, lines, _ = self.machine()
-        self.assertEqual(code, 0)
-        return [x for x in lines if x.startswith("WARNING: ") and "night PRs" in x]
+            code, lines, _ = self.machine(cfg=cfg)
+        return code, [x for x in lines if x.startswith("WARNING: ") and "ticket PRs" in x]
 
-    def test_a_workflow_that_skips_night_prs_warns_when_another_runs_on_them(self):
+    def test_a_workflow_that_skips_ticket_prs_warns_when_another_runs_on_them(self):
         # #498: ticket PRs would merge on lint alone, and the night PR holds every failure
         files = [
             ("lint.yml", "on: pull_request\n"),
             ("test.yml", "on:\n  pull_request:\n    branches: [master]\n"),
             ("deploy.yml", "on:\n  push:\n    branches: [master]\n"),
         ]
-        (line,) = self.skip_warnings(files)
-        self.assertIn("test.yml doesn't run on night PRs", line)
-        self.assertIn("in test.yml, add 'night/**' to `branches:` under pull_request", line)
-        self.assertNotIn("lint.yml", line)
-        self.assertNotIn("deploy.yml", line)
+        code, (line,) = self.skip_warnings(files)
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            line,
+            "WARNING: test.yml skips ticket PRs, so they merge without it: "
+            "add 'night/**' to `branches:` under pull_request",
+        )
 
-    def test_each_workflow_that_skips_night_prs_warns_on_its_own_line(self):
+    def test_each_workflow_that_skips_ticket_prs_warns_on_its_own_line(self):
         # #498
         ignore = "on:\n  pull_request:\n    branches-ignore: ['night/**']\n"
         files = [
@@ -897,23 +899,53 @@ class PreFlight(unittest.TestCase):
             ("a.yml", "on:\n  pull_request:\n    branches: [main]\n"),
             ("b.yml", ignore),
         ]
-        a, b = self.skip_warnings(files)
-        self.assertIn("in a.yml, add 'night/**'", a)
-        self.assertIn("in b.yml, remove 'night/**' from `branches-ignore:`", b)
+        _, (a, b) = self.skip_warnings(files)
+        self.assertIn("a.yml skips ticket PRs, so they merge without it: add 'night/**'", a)
+        self.assertIn("b.yml skips ticket PRs, so they merge without it: remove 'night/**'", b)
 
-    def test_a_workflow_whose_push_runs_on_ticket_branches_gives_no_warning(self):
-        # #498: its pull_request filter skips night PRs, but every ticket push runs it
+    def test_when_every_workflow_runs_on_ticket_prs_nothing_warns(self):
+        # #498
         both = "on:\n  pull_request:\n    branches: [main]\n  push:\n    branches: ['ticket/**']\n"
-        files = [("lint.yml", "on: pull_request\n"), ("test.yml", both)]
-        self.assertEqual(self.skip_warnings(files), [])
+        files = [
+            ("lint.yml", "on: pull_request\n"),
+            ("test.yml", "on:\n  pull_request:\n    branches: ['night/**', main]\n"),
+            ("e2e.yml", both),  # its pull_request filter skips them, but every ticket push runs it
+        ]
+        self.assertEqual(self.skip_warnings(files), (0, []))
 
-    def test_with_no_workflow_on_night_prs_only_the_stop_names_the_edit(self):
+    def test_a_workflow_that_runs_on_neither_opened_nor_synchronize_gives_no_warning(self):
+        # #498: a job for closed or labeled PRs checks no ticket's code
+        files = [("lint.yml", "on: pull_request\n")]
+        for types in ("[closed]", "\n      - labeled\n      - closed"):
+            text = f"on:\n  pull_request:\n    branches: [main]\n    types: {types}\n"
+            self.assertEqual(self.skip_warnings([*files, ("tidy.yml", text)]), (0, []), types)
+        text = "on:\n  pull_request:\n    branches: [main]\n    types: [opened, closed]\n"
+        _, (line,) = self.skip_warnings([*files, ("test.yml", text)])
+        self.assertIn("test.yml skips ticket PRs", line)
+
+    def test_with_no_workflow_on_ticket_prs_only_the_stop_names_the_edit(self):
         # #498: the STOP (#291) stays the one line
         main_only = [("test.yml", "on:\n  pull_request:\n    branches: [main]\n")]
         self.assertIn("in test.yml, add 'night/**'", self.ci_stop(main_only))
-        with mock.patch.object(nf.preflight, "workflow_texts", lambda ref, show: main_only):
-            _, lines, _ = self.machine()
-        self.assertFalse([x for x in lines if x.startswith("WARNING: ") and "test.yml" in x])
+        self.assertEqual(self.skip_warnings(main_only)[1], [])
+
+    def test_with_no_workflow_on_ticket_prs_but_required_checks_each_one_warns(self):
+        # #498: requiredChecks lifts the no-CI stop, so the warning is all the owner sees
+        main_only = [("test.yml", "on:\n  pull_request:\n    branches: [main]\n")]
+        code, (line,) = self.skip_warnings(main_only, cfg={"requiredChecks": ["ci/circleci"]})
+        self.assertEqual(code, 0)
+        self.assertIn("test.yml skips ticket PRs, so they merge without it: add 'night/**'", line)
+
+    def test_a_workflow_file_git_cant_show_is_skipped(self):
+        # #498: one unreadable file doesn't end the preflight
+        def show(*cmd):
+            if cmd[1] == "ls-tree":
+                return ".github/workflows/bad.yml\n.github/workflows/ci.yml\n"
+            if cmd[-1].endswith("bad.yml"):
+                raise RuntimeError("git show failed")
+            return "on: pull_request\n"
+
+        self.assertEqual(nf.workflow_texts("origin/main", show), [("ci.yml", "on: pull_request\n")])
 
     def paths_warnings(self, files):
         """`night-flow check`'s WARNING lines about `paths` filters, on the workflow `files`."""
