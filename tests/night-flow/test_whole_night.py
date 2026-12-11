@@ -183,11 +183,21 @@ class Checks(Night):
 
 class MergeRefusals(Night):
     def test_strict_up_to_date_rules_make_prs_behind_and_they_rebase(self):
-        # gh refuses a behind PR "is not mergeable: the head branch is not up to date", which
-        # the night reads as a conflict and rebases (#471, #489)
+        # gh refuses a behind PR "is not mergeable: the head branch is not up to date": the
+        # ticket rebases onto the night branch and merges (#471)
         night = whole_night(self, setup=lambda w, _: setattr(w, "strict", True))
         self.assert_all_merged(night)
         self.assertTrue(any("rebasing" in x for x in night.lines))  # a PR was behind
+
+    def test_five_tickets_at_once_under_strict_rules_all_merge_with_no_rebase_try(self):
+        # each merge leaves the others behind: a rebase that applies cleanly is no conflict,
+        # so it takes no rebase try and proposes no lanes (#471)
+        night = whole_night(
+            self, tickets=(1, 2, 3, 4, 5), cap=5, setup=lambda w, _: setattr(w, "strict", True)
+        )
+        self.assertEqual(set(statuses(night).values()), {"merged"}, "\n".join(night.lines))
+        self.assertTrue(any("behind" in x for x in night.lines))
+        self.assertNotIn("conflicted", night.report)
 
     def test_a_conflict_with_the_night_branch_is_rebased_and_merges(self):
         code = {n: {"src/app.js": f"export const app = {n}0\n"} for n in (1, 2, 3)}
@@ -199,12 +209,14 @@ class MergeRefusals(Night):
             whole_night(self, setup=lambda w, _: w.fail("pr merge", ff.NOT_MERGEABLE))
         )
 
-    @unittest.expectedFailure  # #489: a merge a rule blocks is read as a conflict and rebased
     def test_a_ruleset_refusal_stops_only_its_ticket_with_github_s_reason(self):
         night = whole_night(self, setup=lambda w, _: setattr(w, "blocked", ("ticket/2-",)))
         self.assertEqual(statuses(night), {1: "merged", 2: "stopped", 3: "merged"})
         self.assertIn("the base branch policy prohibits the merge", night.report)
-        self.assertEqual(night.world.sent("pr merge")[-1][2], night.tickets["2"]["pr"])
+        self.assertNotIn("--auto", night.report)  # gh's advice for a person, not the reason
+        merges = [c for c in night.world.sent("pr merge") if c[2] == night.tickets["2"]["pr"]]
+        self.assertEqual(len(merges), 1)  # no rebase try, no second merge
+        self.assertNotIn("conflicted", night.report)  # no gap that proposes lanes
 
     def test_a_merge_refused_in_the_race_after_a_green_look_stops_only_its_ticket(self):
         night = whole_night(self, setup=lambda w, _: w.fail("pr merge", ff.RULESET))
@@ -213,11 +225,14 @@ class MergeRefusals(Night):
         self.assertEqual(night.code, 1)
         self.assertEqual(night.code, 1)
 
-    @unittest.expectedFailure  # #487: a rejected push stops the whole night
     def test_a_push_a_ruleset_rejects_stops_only_its_ticket(self):
         night = whole_night(self, setup=reject_pushes_to("ticket/2-"), cap=1)
         self.assertEqual(statuses(night), {1: "merged", 2: "stopped", 3: "merged"})
         self.assertEqual(night.parts.stops.reasons, [])
+        self.assertEqual(night.tickets["2"]["kind"], "push-rejected")
+        stop = night.tickets["2"]["reason"]
+        self.assertIn("Cannot force-push to this branch (non_fast_forward)", stop)  # GitHub's
+        self.assertIn("(pre-receive hook declined)", stop)  # and git's, in any order
 
 
 def reject_pushes_to(prefix):
@@ -399,7 +414,6 @@ class OneCall(unittest.TestCase):
     def test_the_preflight_of_a_clone_whose_gh_repo_is_origin_s_has_no_stop(self):
         self.assertEqual(self.preflight_stops(), [])
 
-    @unittest.expectedFailure  # #473: a fork whose gh repo is not origin's is not caught
     def test_a_fork_whose_gh_repo_differs_from_origin_stops_the_preflight(self):
         self.world.fork, self.world.repo = True, "upstream/app"
         (stop,) = self.preflight_stops()

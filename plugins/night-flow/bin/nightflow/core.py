@@ -336,11 +336,6 @@ METHOD_REFUSED = re.compile(
 MOVED = re.compile(r"(head|base) branch was modified", re.I)
 
 
-# GitHub refusing a merge because the PR conflicts, before it says so on the PR (#196): a
-# conflict, so the ticket rebases
-UNMERGEABLE = re.compile(r"is not mergeable|merge commit cannot be cleanly created", re.I)
-
-
 # a network-class error of gh or git: DNS, a refused, reset or cut connection (gh ends on a bare
 # "EOF"), a timeout, a GitHub 5xx,
 # GitHub's own "something went wrong" (#447); a secondary rate limit is a rate limit (#483).

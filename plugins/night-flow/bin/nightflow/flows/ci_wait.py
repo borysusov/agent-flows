@@ -1,6 +1,7 @@
 """The CI wait: takes a ticket's PR from open to merged, or to the reason it can't be."""
 
 import dataclasses
+import re
 
 from ..core import (
     CI_TIMEOUT,
@@ -11,7 +12,6 @@ from ..core import (
     POLL,
     SLOW_CALL,
     STALL_LIMIT,
-    UNMERGEABLE,
 )
 from ..folder.night_log import WAITING_FOR_CI
 from ..github.issues import body_hash
@@ -22,6 +22,30 @@ from ..text import clip, names, pr_number, pr_repo, run_ids, who
 from .ticket_branch import foreign
 
 __all__ = ["CiWait", "Gates", "Tell", "WaitPr"]
+
+
+# GitHub refusing a merge for a conflict, which a rebase onto the PR's target fixes: a PR it
+# calls not mergeable before it marks it as conflicting (#196), or gh's "the merge commit
+# cannot be cleanly created"
+CONFLICTS = re.compile(r"is not mergeable|cannot be cleanly created", re.I)
+# GitHub refusing a PR behind its target under strict "up to date" rules (#471), in gh's
+# words or the merge's: another PR merged first, and a rebase fixes it
+BEHIND = re.compile(r"not up to date with the base|head branch is out of date", re.I)
+# gh's refusal of a PR a ruleset or branch protection blocks (#489): no rebase fixes it
+POLICY = re.compile(r"policy prohibits the merge", re.I)
+# gh's own marks around a refusal it makes before it merges: its "X " and its advice for a
+# person at a terminal (`--auto`, `--admin`), which is no part of GitHub's reason
+GH_ADVICE = re.compile(r"^X |\n+To (have|use) [^\n]*`--(auto|admin)` flag\.", re.M)
+
+
+def rebase_for(refused):
+    """The Conflict a rebase fixes for GitHub's merge refusal `refused`: a PR behind its base,
+    or a conflict; None for a rule that blocks the merge, or any other refusal."""
+    if not refused or POLICY.search(refused):
+        return None
+    if BEHIND.search(refused):
+        return Conflict(behind=True)
+    return Conflict() if CONFLICTS.search(refused) else None
 
 
 # -- what it is given ---------------------------------------------------------------
@@ -67,7 +91,10 @@ class Green:
 
 @dataclasses.dataclass(frozen=True)
 class Conflict:
-    """The PR conflicts with the night branch."""
+    """The PR conflicts with the night branch, or is `behind` it where a rule asks for
+    up-to-date branches (#471): a rebase fixes both, but only a conflict is a rebase try."""
+
+    behind: bool = False
 
 
 @dataclasses.dataclass(frozen=True)
@@ -309,9 +336,9 @@ class CiWait:
             return watch, Stop(edited)
         refused = self.merge_call(pr.url, methods, sha)
         if refused:
-            # one that calls the PR not mergeable is a conflict, which the rebase that follows
-            # logs and handles: no gap of its own (#227)
-            kind = None if UNMERGEABLE.search(refused) else StopKind.UNMERGED
+            # one a rebase fixes is a conflict, which the rebase that follows logs and handles:
+            # no gap of its own (#227)
+            kind = None if rebase_for(refused) else StopKind.UNMERGED
             self.tell.note(f"{pr.url} merge refused: {refused}", warn=True, kind=kind)
         return after_merge(watch, refused)
 
@@ -347,7 +374,7 @@ class CiWait:
             except NetworkError:  # it may have gone through: the next look tells
                 raise
             except RuntimeError as e:
-                error = str(e).split(" failed: ", 1)[-1]
+                error = GH_ADVICE.sub("", str(e).split(" failed: ", 1)[-1]).strip()
             next_method = methods.refused(method) if METHOD_REFUSED.search(error) else None
             if next_method is None:
                 return clip(error)
@@ -464,12 +491,14 @@ def not_red(s, v, now, gate, gates, running):
 
 def after_merge(watch, refused):
     """After a merge call: GitHub's refusal, if any, decides. A head or base that moved under
-    it waits for the next look; a PR GitHub calls not mergeable conflicts, so it rebases
-    (#196); any other rule GitHub enforces stops (waiting won't help)."""
+    it waits for the next look; a PR GitHub calls not mergeable (#196) or behind its base
+    (#471) rebases; a rule GitHub enforces stops with its reason (waiting or a rebase won't
+    help, #489)."""
     s = watch.copy()
     s.refused = refused or watch.refused
-    if refused and UNMERGEABLE.search(refused):
-        return s, Conflict()
+    rebase = rebase_for(refused)
+    if rebase:
+        return s, rebase
     if refused and not MOVED.search(refused):
         why = f"{s.url} not merged: GitHub refused the merge: {refused}"
         return s, Stop(Reason(StopKind.UNMERGED, why))

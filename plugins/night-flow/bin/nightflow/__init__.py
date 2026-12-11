@@ -88,13 +88,14 @@ from .git.red_flags import *
 from .git.stale_docs import *
 from .git.which_tests import *
 from .git.worktrees import *
-from .github import github, issues, landed, outage, preflight, repo_facts
+from .github import github, issues, landed, outage, preflight, repo_facts, repo_rules
 from .github.github import *
 from .github.issues import *
 from .github.landed import *
 from .github.outage import *
 from .github.preflight import *
 from .github.repo_facts import *
+from .github.repo_rules import *
 from .kinds import *
 from .night import cleanup, night, night_open, night_queue, night_stops, nights, queue_rules, say
 from .night.cleanup import *

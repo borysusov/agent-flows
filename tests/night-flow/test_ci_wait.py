@@ -19,6 +19,8 @@ NOT_MERGEABLE = (
     "Pull request https://github.com/o/r/pull/7 is not mergeable: "
     "the merge commit cannot be cleanly created."
 )
+BEHIND = "the head branch is not up to date with the base branch"  # gh's reasons, by merge state
+POLICY = "the base branch policy prohibits the merge"
 DOWN = nf.NetworkError("gh pr view failed: dial tcp: lookup api.github.com: no such host")
 
 
@@ -676,6 +678,30 @@ class NotMergeable(Wait):
     def test_a_not_mergeable_refusal_is_a_conflict(self):
         self.assertEqual(self.wait([GREEN], merges=[refused(NOT_MERGEABLE)]), ci_wait.Conflict())
         self.assertEqual(self.told.notes, [(f"{PR} merge refused: {NOT_MERGEABLE}", True, None)])
+
+    def test_a_pr_behind_its_base_under_strict_rules_rebases(self):
+        # #471: gh refuses a PR that must be up to date with its base before it merges
+        behind = f"Pull request o/r#7 is not mergeable: {BEHIND}."
+        result = self.wait([GREEN], merges=[refused(behind)])
+        self.assertEqual(result, ci_wait.Conflict(behind=True))  # no conflict: no rebase try
+        self.assertEqual(self.told.notes, [(f"{PR} merge refused: {behind}", True, None)])
+
+    def test_the_merge_mutation_s_out_of_date_refusal_rebases(self):
+        out_of_date = "Head branch is out of date. Review and try the merge again."
+        result = self.wait([GREEN], merges=[refused(out_of_date)])
+        self.assertEqual(result, ci_wait.Conflict(behind=True))
+
+
+class PolicyBlocked(Wait):
+    """#489: a merge a ruleset or branch protection blocks is no conflict: the ticket stops
+    with GitHub's reason, and takes no rebase try."""
+
+    def test_a_policy_refusal_stops_with_github_s_reason_and_is_no_conflict(self):
+        blocked = f"Pull request o/r#7 is not mergeable: {POLICY}."
+        result = self.wait([GREEN], merges=[refused(blocked)])
+        self.assertEqual(result.reason.kind, "unmerged")
+        self.assertIn(POLICY, result.reason)
+        self.assertEqual(self.told.notes, [(f"{PR} merge refused: {blocked}", True, "unmerged")])
 
 
 class NightPrWait(Wait):

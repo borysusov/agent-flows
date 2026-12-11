@@ -111,10 +111,12 @@ class NightOpen:
             self.start_tag()  # the tags were just fetched
         else:
             sha = process.run("git", "rev-parse", f"origin/{self.of.default}")
+            # --atomic: both or neither, as a tag alone would look like a night begun
             process.run(
                 "git",
                 "push",
                 "--no-verify",  # no owner's hook (#464)
+                "--atomic",
                 "origin",
                 f"{sha}:refs/tags/{night_start_tag(date)}",
                 f"{sha}:refs/heads/{base}",

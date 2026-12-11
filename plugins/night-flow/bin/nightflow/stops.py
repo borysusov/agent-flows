@@ -30,6 +30,16 @@ class GitHubError(RuntimeError):
     never the night (#447)."""
 
 
+class CommandFailed(RuntimeError):
+    """A command other than gh that failed for no network reason: its short message (#449),
+    and its whole `output` for code that reads the command's answer, such as a rejected push's
+    GitHub lines (#487)."""
+
+    def __init__(self, text, output=""):
+        super().__init__(text)
+        self.output = output
+
+
 class TicketStop(RuntimeError):
     """Stop only this ticket (or the review, or its fix) with this reason, e.g. an agent run
     that hit maxBudgetUsd: one expensive ticket is not a problem with the night."""

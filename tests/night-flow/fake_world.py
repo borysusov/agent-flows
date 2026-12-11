@@ -280,9 +280,10 @@ class FakeWorld:
         }
 
     def repo_view(self, args):
+        named = args[2] if len(args) > 2 and not args[2].startswith("-") else None
         return pick(
             {
-                "nameWithOwner": self.repo,
+                "nameWithOwner": named or self.repo,  # another repo by name: as named
                 "defaultBranchRef": {"name": self.default},
                 "rebaseMergeAllowed": True,
                 "squashMergeAllowed": True,

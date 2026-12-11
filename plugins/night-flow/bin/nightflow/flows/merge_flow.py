@@ -89,7 +89,8 @@ class MergeFlow:
                 self.ticket_branch.merged(ticket)
                 return ticket.pr
             tests = self.after_wait(ticket, result, tests, fixes, answer)
-            conflict = isinstance(result, ci_wait.Conflict)
+            # a PR only behind the night branch rebases with no rebase try: another merged (#471)
+            conflict = isinstance(result, ci_wait.Conflict) and not result.behind
 
     def rebase_for(self, ticket, tests, fixes, conflict):
         """Rebase before a push. After a `conflict`, a rebase that went through without its
@@ -155,6 +156,9 @@ class MergeFlow:
                 )
             return self.fix_ci(ticket, result.failed, tests, fixes, answer)
         # a conflict: each rebase for one is a rebase try, and the next look waits a poll
+        if result.behind:  # no conflict, no gap (#471)
+            self.say.log(f"#{ticket.number} PR is behind {self.of.base}, rebasing")
+            return tests
         self.say.note(
             f"#{ticket.number} PR conflicts with {self.of.base}, rebasing", kind=StopKind.REBASE
         )
