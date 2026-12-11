@@ -223,20 +223,17 @@ def paths_warnings(files, base):
 
 def workflow_texts(ref, show):
     """The workflow files on `ref` as (file name, text) pairs, read through `show` (a git
-    command's output). A file git can't show is left out (#498)."""
+    command's output). No files when git can't list them or show one of them (#498): the one it
+    can't show may be the real CI, so the preflight counts the API's workflows instead."""
     try:
         names = show("git", "ls-tree", "--name-only", ref, ".github/workflows/").split()
+        return [
+            (n.rsplit("/", 1)[-1], show("git", "show", f"{ref}:{n}"))
+            for n in names
+            if n.endswith((".yml", ".yaml"))
+        ]
     except RuntimeError:
         return []
-    out = []
-    for n in names:
-        if not n.endswith((".yml", ".yaml")):
-            continue
-        try:
-            out.append((n.rsplit("/", 1)[-1], show("git", "show", f"{ref}:{n}")))
-        except RuntimeError:
-            continue
-    return out
 
 
 def assigned_elsewhere(issues, me):
