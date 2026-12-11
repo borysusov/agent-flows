@@ -696,6 +696,7 @@ class HangUp(unittest.TestCase):
     def test_a_hang_up_during_start_or_resume_ends_as_ctrl_c(self):
         signal.signal(signal.SIGHUP, signal.SIG_DFL)
         self.assertEqual(self.start(), 130)
+        signal.signal(signal.SIGHUP, signal.SIG_DFL)  # a new process: the hang-up not ignored yet
         self.assertEqual(self.start("--resume"), 130)
         self.quiet.assert_called()  # nothing more goes to the terminal that is gone
 
@@ -706,8 +707,24 @@ class HangUp(unittest.TestCase):
 
     def test_without_sighup_windows_starts_as_before(self):
         with mock.patch.object(nf.cli, "signal", mock.Mock(spec=["signal", "getsignal"])) as sig:
-            nf.cli.hang_up_as_ctrl_c()
+            nf.cli.hang_up_as_ctrl_c(mock.Mock())
         sig.signal.assert_not_called()
+
+    def test_a_hang_up_during_review_ends_as_ctrl_c(self):
+        # `night-flow review` runs the night review agent and its fix too
+        signal.signal(signal.SIGHUP, signal.SIG_DFL)
+        with (
+            mock.patch.object(nf.worktrees, "need_repo"),
+            mock.patch.object(nf.cli, "latest_night", return_value="2026-12-06"),
+            mock.patch.object(nf.nights, "nights_folder", return_value=Path("/nowhere")),
+            mock.patch.object(nf.cli, "start_night") as start,
+        ):
+            night = start.return_value
+            night.parts.flow.night_review.side_effect = lambda: os.kill(os.getpid(), signal.SIGHUP)
+            night.stopped_by_you.return_value = 130
+            self.assertEqual(nf.main(["night-flow", "review"]), 130)
+        night.stopped_by_you.assert_called_once_with()
+        self.assertTrue(night.hung_up)
 
 
 class LiveView(unittest.TestCase):

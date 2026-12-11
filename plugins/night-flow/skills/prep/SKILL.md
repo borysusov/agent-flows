@@ -22,9 +22,9 @@ A missing file is normal here, and a step that exits non-zero shows as an error,
          - run: <install command> && <test command>
    ```
 
-   **No test command.** When the repo has none (no `test` script, and no test framework in its config or docs), say so: a CI with no tests is green on every PR, and a test agent that adds a framework changes a non-test file, which stops its ticket. Propose one prefactor ticket that adds a test framework, one passing test and a `test` script, labelled `night-flow:tests-off` (its code agent adds the framework); every other ticket tonight is blocked by it (step 4 adds the links), and the workflow's test command runs that script (for example `npm test`).
+   The workflow edit or the new workflow is the owner's change, landed on the default branch the way the repo's rules say, not prep's; once it is there, prep runs again.
 
-   Either is the owner's change, landed on the default branch the way the repo's rules say, not prep's; once it is there, prep runs again.
+   **No test command.** When the repo has none (no `test` script, and no test framework in its config or docs), say so: a CI with no tests is green on every PR, and a test agent that adds a framework changes a non-test file, which stops its ticket. Propose one prefactor ticket that adds a test framework, one passing test and a `test` script, labelled `night-flow:tests-off` (its code agent adds the framework); every other ticket tonight is blocked by it (step 4 adds the links). The workflow's test command runs that script only once it exists (for example `npm run test --if-present`), so the owner's workflow lands green before the prefactor ticket adds the script.
 
 **One screen per round.** Whenever the owner decides, put it all on one screen: what you found, then every question numbered, each with your recommended answer, so the owner replies once (`1 B, 2 yes, 3 ok`). Ask again only about an answer that opens a new question. Never recommend an answer that needs what night agents can't do or breaks a repo rule.
 

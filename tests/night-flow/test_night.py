@@ -646,8 +646,9 @@ class Terminal(unittest.TestCase):
             mock.patch.object(nf.cli, "quiet_output"),
             contextlib.redirect_stdout(io.StringIO()),
         ):
-            nf.cli.hang_up_as_ctrl_c()
-            self.assertEqual(nf.Night(n).run(), 130)
+            night = nf.Night(n)
+            nf.cli.hang_up_as_ctrl_c(night)
+            self.assertEqual(night.run(), 130)
             end = time.time() + 10
             while n.queue.running and time.time() < end:
                 time.sleep(0.01)
@@ -655,22 +656,28 @@ class Terminal(unittest.TestCase):
         with self.assertRaises(ProcessLookupError):
             os.kill(pids[0], 0)  # the agent is gone
         self.assertEqual(n.tickets.data["1"]["reason"], "stopped by you")  # --resume runs it
+        self.assertIn("Stopped: the terminal closed", "\n".join(n.lines))
+        self.assertNotIn("Stopped by you", "\n".join(n.lines))
 
     @unittest.skipUnless(hasattr(signal, "SIGHUP"), "no SIGHUP on Windows")
     def test_a_second_hang_up_cant_cut_the_stop_short(self):
+        # a closing terminal often sends two: the second lands before the stop ignores signals
         self.addCleanup(signal.signal, signal.SIGHUP, signal.getsignal(signal.SIGHUP))
         signal.signal(signal.SIGHUP, signal.SIG_DFL)
         n = agent_night((), repo="o/app")
         night = nf.Night(n)
-        halt = night.halt
-        night.halt = lambda: os.kill(os.getpid(), signal.SIGHUP) or halt()
+        n.flow.run = lambda: os.kill(os.getpid(), signal.SIGHUP)
+        stop = night.stopped_by_you
+        night.stopped_by_you = lambda: os.kill(os.getpid(), signal.SIGHUP) or stop()
         with (
+            mock.patch.object(nf.process, "stop_calls") as stop_calls,
             mock.patch.object(nf.cli, "quiet_output"),
             contextlib.redirect_stdout(io.StringIO()),
         ):
-            nf.cli.hang_up_as_ctrl_c()
-            self.assertEqual(night.stopped_by_you(), 130)
-        self.assertIn("Stopped by you", "\n".join(n.lines))
+            nf.cli.hang_up_as_ctrl_c(night)
+            self.assertEqual(night.run(), 130)
+        stop_calls.assert_called_once_with()  # the night halted
+        self.assertIn("Stopped: the terminal closed", "\n".join(n.lines))
 
     def test_no_new_agent_starts_after_ctrl_c(self):
         n = agent_night()
