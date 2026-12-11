@@ -341,7 +341,8 @@ MOVED = re.compile(r"(head|base) branch was modified", re.I)
 UNMERGEABLE = re.compile(r"is not mergeable|merge commit cannot be cleanly created", re.I)
 
 
-# a network-class error of gh or git: DNS, a refused or reset connection, a timeout, a GitHub 5xx,
+# a network-class error of gh or git: DNS, a refused, reset or cut connection (gh ends on a bare
+# "EOF"), a timeout, a GitHub 5xx,
 # GitHub's own "something went wrong" (#447); a secondary rate limit is a rate limit (#483).
 # DNS only: GitHub's "Could not resolve to an issue" is its answer, not the network's (#486)
 TRANSIENT = re.compile(
@@ -349,6 +350,7 @@ TRANSIENT = re.compile(
     r"|timeout|timed out|connection (reset|refused)"
     r"|could not resolve (host|proxy)|no such host|failed to connect|unexpected EOF|early EOF"
     r"|remote end hung up|TLS handshake|network is unreachable|broken pipe"
+    r"|: EOF\s*\Z|server misbehaving|temporary failure in name resolution"
     r"|something went wrong while executing your query",
     re.I,
 )

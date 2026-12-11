@@ -7,6 +7,7 @@ import threading
 import traceback
 from pathlib import Path
 
+from .. import process
 from ..agent.agent_launch import mark_of
 from ..agent.agent_processes import stop_agent
 from ..agent.agent_run import AgentRuns, AgentRunsOf
@@ -212,6 +213,7 @@ class Night:
             flight = sorted(self.parts.queue.running)
         for a in agents:
             stop_agent(a.process)
+        process.stop_calls()  # gh and git calls run in groups of their own (#464)
         return agents, flight
 
     def stopped_by_you(self):

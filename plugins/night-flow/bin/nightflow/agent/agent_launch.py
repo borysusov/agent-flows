@@ -59,8 +59,24 @@ def run_mark(prefix, key=""):
 
 def agent_env(wt, setup=False):
     """What a command or agent run in the worktree `wt` runs with: its own venv (#116), and
-    CI=1, so test tools skip watch modes and prompts (#223)."""
-    return {**(setup_env(wt) if setup else worktree_env(wt)), "CI": "1"}
+    CI=1, so test tools skip watch modes and prompts (#223), and git that signs no commit."""
+    return {**(setup_env(wt) if setup else worktree_env(wt)), "CI": "1", **unsigned()}
+
+
+def unsigned():
+    """git config, added through the environment after any the owner set there, that signs no
+    commit: the owner's gpg would wait on a pinentry no one sees, in an agent's commit or its
+    `git rebase --continue` (#464). A count that isn't a number, which git refuses, starts
+    again at 0; git before 2.31 reads only GIT_CONFIG_PARAMETERS, so it goes there too."""
+    count = os.environ.get("GIT_CONFIG_COUNT", "")
+    n = int(count) if count.isdigit() else 0
+    owner = os.environ.get("GIT_CONFIG_PARAMETERS", "")
+    return {
+        "GIT_CONFIG_COUNT": str(n + 1),
+        f"GIT_CONFIG_KEY_{n}": "commit.gpgsign",
+        f"GIT_CONFIG_VALUE_{n}": "false",
+        "GIT_CONFIG_PARAMETERS": f"{owner} 'commit.gpgsign=false'".lstrip(),
+    }
 
 
 class ClaudeLaunch:

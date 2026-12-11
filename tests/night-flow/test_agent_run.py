@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 from fake_launch import BUDGET, CRASH, DONE_OUT, FORCED_BLOCKED, FakeLaunch, claude_out, limited
-from fake_repo import commit, git, identity
+from fake_repo import commit, git, hostile_config, identity
 from fakes import PLUGIN, agent_runs_night, fix_night, issue, nf
 
 T0 = datetime.datetime(2026, 12, 7, 3, 0)
@@ -420,6 +420,36 @@ print(json.dumps({{"structured_output": {{"status": "done", "message": "ok"}}}})
         self.assertEqual((wt / "env.txt").read_text(), "")
         self.assertEqual(self.n.agent_runs.env(wt)["CI"], "1")
         self.assertNotIn("PORT", self.n.agent_runs.env(wt, setup=True))
+
+    def test_an_agent_s_commit_signs_nothing_and_keeps_the_owner_s_other_config(self):
+        # #464: the owner's gpg would wait on a pinentry no one sees
+        identity(self)
+        wt = Path(tempfile.mkdtemp()) / "repo"
+        wt.mkdir()
+        git("init", "-q", cwd=wt)
+        hostile_config(wt, "gpgsign")
+        owner = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "x.y", "GIT_CONFIG_VALUE_0": "z"}
+        with mock.patch.dict(os.environ, owner):
+            env = {k: v for k, v in {**os.environ, **self.n.agent_runs.env(wt)}.items() if v}
+        run = {"cwd": wt, "env": env, "capture_output": True, "text": True}
+        made = subprocess.run(["git", "commit", "-qm", "a", "--allow-empty"], check=False, **run)
+        self.assertEqual(made.returncode, 0, made.stderr)
+        self.assertEqual(subprocess.run(["git", "config", "x.y"], check=True, **run).stdout, "z\n")
+
+    def test_an_older_git_signs_nothing_either_and_an_odd_count_is_no_crash(self):
+        # git before 2.31 reads no GIT_CONFIG_COUNT, only GIT_CONFIG_PARAMETERS
+        wt = Path(tempfile.mkdtemp())
+        owner = {"GIT_CONFIG_COUNT": "lots", "GIT_CONFIG_PARAMETERS": "'x.y=z'"}
+        with mock.patch.dict(os.environ, owner):
+            env = self.n.agent_runs.env(wt)
+        self.assertEqual(env["GIT_CONFIG_PARAMETERS"], "'x.y=z' 'commit.gpgsign=false'")
+        self.assertEqual(
+            (env["GIT_CONFIG_COUNT"], env["GIT_CONFIG_KEY_0"]), ("1", "commit.gpgsign")
+        )
+        with mock.patch.dict(os.environ, {}):
+            os.environ.pop("GIT_CONFIG_PARAMETERS", None)
+            env = self.n.agent_runs.env(wt)
+        self.assertEqual(env["GIT_CONFIG_PARAMETERS"], "'commit.gpgsign=false'")
 
     def test_an_agent_run_waits_for_long_checks_in_the_foreground(self):
         # #417: no background commands, and a foreground check may run up to 30 minutes

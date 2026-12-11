@@ -38,10 +38,36 @@ def _exec(cmd, cwd, shell, env=None):
     return r
 
 
+class _Calls:
+    """The gh and git calls running now, each in a process group of its own, so a time limit
+    stops what a call started (a hook, ssh) too. The terminal's Ctrl+C no longer reaches
+    them: stop() does, for the night."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.running = set()  # the Popen of each call running
+        self.stopped = set()  # the ones stop() stopped: Ctrl+C, not a failure
+
+    def stop(self):
+        with self.lock:
+            for p in self.running:
+                self.stopped.add(p)
+                _signal_group(p, signal.SIGINT)
+
+
+CALLS = _Calls()
+
+
+def stop_calls():
+    """Ctrl+C: stop every gh and git call running now, as the terminal's Ctrl+C would."""
+    CALLS.stop()
+
+
 def _call(cmd, cwd, shell, env):
     """Run `cmd` with no stdin for at most CALL_LIMIT seconds; its output decoded with any
-    byte that isn't UTF-8 replaced (#466). One that ran over is killed and fails as timed out.
-    A setup string from the owner's config runs through the shell on purpose."""
+    byte that isn't UTF-8 replaced (#466). One that ran over is killed with everything it
+    started and fails as timed out. A setup string from the owner's config runs through the
+    shell on purpose."""
     with subprocess.Popen(  # noqa: S603
         cmd,
         cwd=cwd,
@@ -52,17 +78,25 @@ def _call(cmd, cwd, shell, env):
         stderr=subprocess.PIPE,
         text=True,
         errors="replace",
+        start_new_session=True,
     ) as p:
+        with CALLS.lock:
+            CALLS.running.add(p)
         try:
             out, err = p.communicate(timeout=CALL_LIMIT)
         except subprocess.TimeoutExpired:
-            p.kill()
+            _kill_group(p)
             out, err = _left_output(p)
             err += f"\ntimed out: ran over {CALL_LIMIT // 60} minutes and was stopped"
         except BaseException:  # Ctrl+C on this thread
-            p.kill()
+            _kill_group(p)
             raise
-    return subprocess.CompletedProcess(cmd, p.returncode, out, err)
+        finally:
+            with CALLS.lock:
+                CALLS.running.discard(p)
+                stopped = p in CALLS.stopped
+                CALLS.stopped.discard(p)
+    return subprocess.CompletedProcess(cmd, -signal.SIGINT if stopped else p.returncode, out, err)
 
 
 def _left_output(p):
@@ -86,7 +120,22 @@ def _promptless_ssh(cmd, cwd):
     if not ssh and cmd[0] == "git" and online(cmd):
         found = _call(("git", "config", "--get", "core.sshCommand"), cwd, False, None)
         ssh = found.stdout.strip() if found.returncode == 0 else ""
-    return f"{ssh or 'ssh'} -o batchmode=yes"
+    return f"{ssh or 'ssh'} -o batchmode=yes" if openssh(ssh) else ssh
+
+
+PUTTY = ("plink", "tortoiseplink", "putty")  # ssh tools that take no OpenSSH `-o` option
+
+
+def openssh(ssh):
+    """Whether the ssh command `ssh` (none: git's `ssh`) is OpenSSH, by GIT_SSH_VARIANT or
+    else its program's name, as git tells them apart."""
+    variant = os.environ.get("GIT_SSH_VARIANT", "auto").lower()
+    try:
+        words = shlex.split(ssh or "")
+    except ValueError:  # a quote left open: git's shell would fail on it too
+        words = ssh.split()
+    name = os.path.basename(words[0]).lower() if words else "ssh"
+    return variant == "ssh" or (variant == "auto" and not name.startswith(PUTTY))
 
 
 COMMAND_LIMIT = 30 * 60  # a setup command is stopped after this (#223)
@@ -143,8 +192,13 @@ def ran_over():
 
 
 def _kill_group(p):
-    with contextlib.suppress(ProcessLookupError):
-        os.killpg(p.pid, signal.SIGKILL)
+    _signal_group(p, signal.SIGKILL)
+
+
+def _signal_group(p, sig):
+    """Send `sig` to the process group `p` leads: it and everything it started."""
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(p.pid, sig)
 
 
 def retrying(attempt, what, log=None):

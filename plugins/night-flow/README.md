@@ -160,6 +160,8 @@ GitHub not answering never stops the night: once no ticket runs and the queue ca
 
 Agents can't run `git push`, `gh pr merge`, `gh issue` or `gh api`. Each `claude -p` may run for at most 3 hours: one that stalls is stopped with what it started, the git lock, rebase or merge it left is undone, and it runs once more, then stops its ticket. They read the ticket from a file the script writes, which only includes comments from people with write access. They start with the repo's own settings, not your personal skills, hooks or MCP servers.
 
+Only the script pushes, and its pushes skip your git pre-push hooks (`git push --no-verify`): CI on the PR runs the checks instead. No commit a night makes is signed, so a gpg or ssh signing prompt can't hold it up.
+
 Each ticket's agents get a temp folder of their own (`TMPDIR`), which the script deletes when the ticket ends. After each agent run, the script stops every process that run left running.
 
 The guard hook blocks the `git push`, `gh pr merge` and `git stash` commands it can see in a Bash call: where the shell starts a command, also behind `git -C`, `env`, a path, `$(...)`, `bash -c` or `eval`, but not in quotes, a heredoc's text or another command's arguments (a script piped into `sh` it can't see). `git stash` is one stack for every worktree, so parallel tickets would share it. It also blocks `git reset --hard` and merging the default branch into a branch (the default branch from `origin/HEAD`; main and master when git doesn't say), only in a night: for an agent night-flow started, or in a night's worktree. Your other sessions, in this repo or any other, are left alone. In a session where you ran `/night-flow:prep`, it also blocks any push to the default branch: prep's repo changes go through a PR.
