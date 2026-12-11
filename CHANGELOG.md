@@ -2,6 +2,14 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.11.13
+
+- An agent's commits are never signed (#464). Agents run with `commit.gpgsign=false`, set through `GIT_CONFIG_COUNT` after any git config the owner set there, and through `GIT_CONFIG_PARAMETERS` for git before 2.31. A `GIT_CONFIG_COUNT` that isn't a number starts again at 0 instead of stopping the night. A gpg pinentry can no longer hang an agent's commit or its `git rebase --continue` after a conflict.
+- A `gh` or `git` call that runs over its 10 minutes is stopped with everything it started, a hook or ssh included (#464). Each call runs in a process group of its own, and Ctrl+C stops the calls running.
+- ssh's `-o batchmode=yes` is added only to OpenSSH (#464). An owner's plink or TortoisePlink (by `GIT_SSH_VARIANT`, or else the program's name) is left as set.
+- gh's bare `EOF` at the end of an error, `server misbehaving` and `Temporary failure in name resolution` count as network errors (#464).
+- The README says the script's pushes skip the owner's pre-push hooks.
+
 ## 0.11.12
 
 - The night PR's checklist lists every check the ticket notes give to the owner (#450). Prep writes an `Owner check: <criterion>` line in a ticket's notes for each check only the owner runs, whatever its criterion's tag or wording (a slow or repo-specific check); the script reads them from the latest notes comment only (never the issue's own text) and keeps each beside the criteria marked by hand, one line per ticket and check (the same criterion, its tags aside, is one check), so "Your checklist" and the risks' count include it. Agents neither test it, run it nor stop on it.

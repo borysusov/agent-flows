@@ -415,6 +415,13 @@ class Terminal(unittest.TestCase):
         self.assertIn("No ticket was in flight.", out[back:])
         self.assertIn("Next: `night-flow start --resume`", out[back:])
 
+    def test_ctrl_c_stops_the_gh_and_git_calls_running(self):
+        # each runs in a group of its own, which the terminal's Ctrl+C doesn't reach (#464)
+        n = agent_night((), repo="o/app")
+        with mock.patch.object(nf.process, "stop_calls") as stop_calls:
+            nf.Night(n).halt()
+        stop_calls.assert_called_once_with()
+
     def test_piped_every_line_as_before(self):
         n = agent_night((), repo="o/app")
         del n.say.log

@@ -3,6 +3,7 @@
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -19,12 +20,27 @@ import json, os, sys, time
 do = os.environ.get("FAKE_DO", "")
 if do == "hang":
     time.sleep(30)
+if do == "hook":  # a hook it started, which outlives it unless its group goes too
+    import subprocess
+    hook = subprocess.Popen(["sleep", "30"])
+    open(os.environ["FAKE_PID"], "w").write(str(hook.pid))
+    time.sleep(30)
 if do == "latin-1":
     sys.stdout.buffer.write("caf\\u00e9".encode("latin-1"))
     sys.exit(0)
 keys = ("CI", "GIT_TERMINAL_PROMPT", "GIT_SSH_COMMAND")
 print(json.dumps({{"env": {{k: os.environ.get(k) for k in keys}}, "stdin": sys.stdin.read()}}))
 """
+
+
+def alive(pid):
+    """Whether process `pid` still runs (a zombie, ended but not reaped, doesn't)."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, check=False)
+    return not state.stdout.strip().startswith(b"Z")
 
 
 class Commands(unittest.TestCase):
@@ -88,6 +104,18 @@ class FailedMessage(unittest.TestCase):
         self.assertIsInstance(signed_out, nf.NightStop)
 
 
+class NetworkWords(unittest.TestCase):
+    def test_gh_s_own_network_errors_are_network_errors(self):
+        for err in (
+            'Post "https://api.github.com/graphql": EOF',
+            "dial tcp: lookup api.github.com on 127.0.0.53:53: server misbehaving",
+            "fatal: unable to access: Temporary failure in name resolution",
+        ):
+            self.assertIsInstance(nf.failed(("gh", "pr", "view"), err), nf.NetworkError, err)
+        # an EOF inside GitHub's answer, not at its end, is no network error
+        self.assertNotIsInstance(nf.failed(("gh", "pr", "view"), "EOF in body: x"), nf.NetworkError)
+
+
 class GhAndGit(unittest.TestCase):
     """A gh or git call can't wait on a person: no stdin, no prompt, a time limit (#464)."""
 
@@ -110,6 +138,17 @@ class GhAndGit(unittest.TestCase):
             self.assertEqual(seen["env"]["GIT_TERMINAL_PROMPT"], "0")
             self.assertEqual(seen["env"]["GIT_SSH_COMMAND"], "ssh -i key -o batchmode=yes")
 
+    def test_an_ssh_that_isn_t_openssh_gets_no_openssh_option(self):
+        # plink would fail on `-o`; it has its own -batch the owner may give
+        for owner, kept in (
+            ({"GIT_SSH_COMMAND": "plink -batch"}, "plink -batch"),
+            ({"GIT_SSH_COMMAND": "", "GIT_SSH": "/p/TortoisePlink.exe"}, "/p/TortoisePlink.exe"),
+            ({"GIT_SSH_COMMAND": "/opt/wrap", "GIT_SSH_VARIANT": "putty"}, "/opt/wrap"),
+        ):
+            with mock.patch.dict(os.environ, owner):
+                seen = json.loads(nf.run("git", "status"))
+            self.assertEqual(seen["env"]["GIT_SSH_COMMAND"], kept)
+
     def test_a_call_that_hangs_is_stopped_at_its_limit(self):
         patch = mock.patch.object(nf.process, "CALL_LIMIT", 1)
         patch.start()
@@ -120,6 +159,37 @@ class GhAndGit(unittest.TestCase):
         self.assertLess(time.monotonic() - start, 10)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("timed out", r.stderr)
+
+    def test_a_call_that_hangs_is_stopped_with_what_it_started(self):
+        patch = mock.patch.object(nf.process, "CALL_LIMIT", 1)
+        patch.start()
+        self.addCleanup(patch.stop)
+        pid = Path(tempfile.mkdtemp()) / "pid"
+        with mock.patch.dict(os.environ, {"FAKE_DO": "hook", "FAKE_PID": str(pid)}):
+            nf.try_run("git", "rebase", "main")
+        hook = int(pid.read_text())
+        deadline = time.monotonic() + 5
+        while alive(hook) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertFalse(alive(hook))
+
+    def test_ctrl_c_stops_a_running_call(self):
+        # a call runs in a group of its own, which the terminal's Ctrl+C doesn't reach
+        stopped = []
+
+        def call():
+            try:
+                nf.try_run("gh", "pr", "view")
+            except nf.Stopped:
+                stopped.append(True)
+
+        with mock.patch.dict(os.environ, {"FAKE_DO": "hang"}):
+            t = threading.Thread(target=call)
+            t.start()
+            time.sleep(0.5)
+            nf.process.stop_calls()
+            t.join(10)
+        self.assertEqual(stopped, [True])
 
     def test_output_that_is_not_utf_8_reads_with_a_stand_in_for_each_odd_byte(self):
         # #466: a Latin-1 file in a diff
