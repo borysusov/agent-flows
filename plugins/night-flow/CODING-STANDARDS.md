@@ -10,6 +10,14 @@ How night-flow's code is shaped, so a person can read it like a story. The words
 4. **No mixins.** An object holds its parts as plain objects it was given or built, so a reader can see where each field comes from.
 5. **Each module's fields are set in its constructor.** No field appears later, and no code asks `hasattr` or `getattr` whether a field exists yet.
 
+## Failure review (every change answers these)
+
+A night runs unattended for hours against a real GitHub, a real git and real agents. Every PR body answers these three questions for its change, and the review checks the answers:
+
+1. **What if GitHub, git or an agent fails halfway?** A call can fail temporarily, fail only for writes, land and still return an error, hang, or be refused by a rule. An agent can stop, run past its limit, or leave a half-done rebase. Say what the change does in each case that applies, and name the test that shows it (the fake world in `tests/night-flow/fake_world.py` can switch each of these on).
+2. **What if two tickets run at the same time?** Name any state the change shares between ticket threads (files, counters, clocks, git refs, the queue) and what keeps it safe.
+3. **What does the owner see?** The night.log line, the report and the night PR, for success and for each failure above. A stop says why in a few words, never a whole command line or PR body.
+
 ## Layout (a test checks this)
 
 `bin/nightflow/` is in layers. Each layer imports only the basics and the layers below it, never one beside it or above it; `tests/night-flow/test_layers.py` names any import that does.

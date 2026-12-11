@@ -2,6 +2,13 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.12.0
+
+A release of the fixes in 0.11.8 to 0.11.16: a night now rides out GitHub outages and keeps finished work, no gh, git or agent call can hang it, the owner's git config and repo rules no longer break it, and one bad ticket or chore no longer stops the whole night.
+
+- The tests run against a realistic fake GitHub and git (#485): state, lag, temporary and write-only outages, writes that land and still error, secondary limits, never-reporting checks, merge refusals with gh's own words, rejected pushes, deleted issues, forks and the owner's hostile git config, with whole-night tests for each. No test can reach a real remote: every night-flow test refuses https and ssh git.
+- CODING-STANDARDS.md has a failure review: every change says what happens when GitHub, git or an agent fails halfway, when two tickets run at once, and what the owner sees; the review checks the answers.
+
 ## 0.11.16
 
 - Second tries run side by side (#463, L13 of #484). Each ticket stopped as GitHub down goes back to the queue once it ends, under the night's cap and lanes, beside the tickets undone to run again, instead of one after another on the main thread. All second tries share one wait for GitHub of at most 30 minutes in all (time spent waiting, not time passed), so a night with several of them can't add an hour each; once it is spent a call fails as GitHub down, and nothing of it lasts past the second tries. A second try keeps its stop label until the queue starts it.
