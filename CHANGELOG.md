@@ -2,6 +2,11 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.12.2
+
+- Closing the terminal or dropping SSH stops the night as Ctrl+C does (#499). Before, the script ended with no cleanup while its agents, each in a session of its own, kept running. Now the agents and the gh and git calls stop, the tickets in flight are stopped by you, and `night-flow start --resume` continues the night. Nothing more is printed to the terminal that is gone, and a second hang-up or Ctrl+C can't cut the stop short. Under `nohup` the hang-up stays ignored; Windows has no hang-up signal. The README and prep's last step say to run a night on a remote machine inside `tmux` or `screen`.
+- Prep has a path for a repo with no test command (#500). It says so and proposes one `night-flow:tests-off` prefactor ticket that adds a test framework and a `test` script, which every other ticket is blocked by; the CI sample runs that script.
+
 ## 0.12.1
 
 - A workflow whose `pull_request` branch filter leaves out `night/**` now warns whenever the night starts (#498): when another workflow runs on ticket PRs, and when none does but `requiredChecks` lifts the no-CI stop. Before, `night-flow check` named it only in that stop, so a repo with `lint.yml` on every PR and `test.yml` on `branches: [master]` merged each ticket on lint alone, and the tests first ran on the night PR. The warning names the file once, with the one-line edit; a workflow that runs only on closed or labeled PRs gets none. The no-CI stop is unchanged.

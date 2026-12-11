@@ -35,6 +35,10 @@ from .night_queue import Queue, QueueOf
 from .night_stops import NightStops
 from .say import Say
 
+# the signals that stop a night: Ctrl+C, and a closed terminal or a dropped SSH (#499), which
+# Windows hasn't got
+STOP_SIGNALS = (signal.SIGINT, *((signal.SIGHUP,) if hasattr(signal, "SIGHUP") else ()))
+
 # seconds a crash waits for the ticket threads to end once their agents are stopped, so no
 # end chore runs beside a merge in flight (#484 L11)
 SETTLE = 60
@@ -228,8 +232,10 @@ class Night:
         return agents, flight
 
     def stopped_by_you(self):
-        """After Ctrl+C: stop the agents, mark the tickets in flight stopped, say what's next."""
-        old = signal.signal(signal.SIGINT, signal.SIG_IGN)  # a second Ctrl+C can't cut this short
+        """After Ctrl+C or a hang-up: stop the agents, mark the tickets in flight stopped, say
+        what's next."""
+        # a second Ctrl+C or hang-up can't cut this short (#499)
+        old = {s: signal.signal(s, signal.SIG_IGN) for s in STOP_SIGNALS}
         try:
             agents, flight = self.halt()
             self.view.close()  # the tickets in flight are stopping: their lines would be stale
@@ -239,7 +245,8 @@ class Night:
             self.parts.cleanup.clean_stopped()
             self.view.print("\n".join(self.stop_lines(flight, agents)))
         finally:
-            signal.signal(signal.SIGINT, old)
+            for s, handler in old.items():
+                signal.signal(s, handler)
         return 130
 
     def stop_lines(self, flight, agents):

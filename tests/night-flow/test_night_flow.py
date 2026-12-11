@@ -6,6 +6,7 @@ import html
 import io
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -669,6 +670,44 @@ class KeepAwake(unittest.TestCase):
             night.return_value.run.return_value = 0
             self.assertEqual(nf.main(["night-flow", "start"]), 0)
         awake.assert_called_once_with()
+
+
+@unittest.skipUnless(hasattr(signal, "SIGHUP"), "no SIGHUP on Windows")
+class HangUp(unittest.TestCase):
+    """#499: closing the terminal or dropping SSH stops the night as Ctrl+C does."""
+
+    def setUp(self):
+        old = signal.getsignal(signal.SIGHUP)
+        self.addCleanup(signal.signal, signal.SIGHUP, old)
+        quiet = mock.patch.object(nf.cli, "quiet_output")  # the test's own terminal stays
+        self.quiet = quiet.start()
+        self.addCleanup(quiet.stop)
+
+    def start(self, *args):
+        with (
+            mock.patch.object(nf.worktrees, "need_repo"),
+            mock.patch.object(nf.cli, "keep_awake"),
+            mock.patch.object(nf.cli, "start_night") as night,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            night.return_value.run.side_effect = lambda: os.kill(os.getpid(), signal.SIGHUP) or 0
+            return nf.main(["night-flow", "start", *args])
+
+    def test_a_hang_up_during_start_or_resume_ends_as_ctrl_c(self):
+        signal.signal(signal.SIGHUP, signal.SIG_DFL)
+        self.assertEqual(self.start(), 130)
+        self.assertEqual(self.start("--resume"), 130)
+        self.quiet.assert_called()  # nothing more goes to the terminal that is gone
+
+    def test_under_nohup_a_hang_up_stays_ignored(self):
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        self.assertEqual(self.start(), 0)  # run() returned: the hang-up did nothing
+        self.quiet.assert_not_called()
+
+    def test_without_sighup_windows_starts_as_before(self):
+        with mock.patch.object(nf.cli, "signal", mock.Mock(spec=["signal", "getsignal"])) as sig:
+            nf.cli.hang_up_as_ctrl_c()
+        sig.signal.assert_not_called()
 
 
 class LiveView(unittest.TestCase):
