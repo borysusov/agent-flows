@@ -29,19 +29,20 @@ def second_step(pr, pushed):
 
 class SecondTry:
     """The tickets the night stopped for an outside reason, each tried once more after the
-    queue: never one stopped for its own reasons (blocked, tests changed, findings, ...)."""
+    queue: never one stopped for its own reasons (blocked, tests changed, findings, ...). Each
+    goes back to the queue, so they run side by side under the night's cap and lanes (#463)."""
 
     def __init__(self, parts, ticket_flow):
         # each part a field of its own, by name, so a reader sees where each one comes from
-        self.say, self.view, self.tickets = parts.say, parts.view, parts.tickets
+        self.say, self.tickets = parts.say, parts.tickets
         self.github, self.queue, self.cleanup = parts.github, parts.queue, parts.cleanup
         self.ticket_branch = parts.ticket_branch
         self.ticket_flow = ticket_flow  # a TicketFlow: finish() takes a ticket on to merged
 
     def run(self):
-        """Try each ticket stopped as GitHub down once more, once a night: one whose work is
-        done goes on from its PR here; any other is undone for the queue to run again.
-        Return whether one was undone: the queue then runs again."""
+        """Give each ticket stopped as GitHub down its second try, once a night: one whose
+        work is done goes back to the queue to go on from its PR; any other is undone for the
+        queue to run again. Return whether the queue has work again."""
         tried = self.tickets.night.get("secondTry", [])
         due = [
             (k, r)
@@ -58,9 +59,9 @@ class SecondTry:
         return again
 
     def try_again(self, n, record):
-        """Ticket `n`'s second try, from its `record`. Return whether it was undone for the
-        queue to run again. A ticket GitHub still doesn't answer for stays stopped as GitHub
-        down: the night's end keeps its work."""
+        """Ticket `n`'s second try, from its `record`. Return whether the queue runs it: from
+        its PR, or undone, from the start. A ticket GitHub still doesn't answer for stays
+        stopped as GitHub down: the night's end keeps its work."""
         branch = record.get("branch")
         try:
             pr = self.ticket_branch.open_pr_of(branch) if branch else None
@@ -69,16 +70,22 @@ class SecondTry:
             self.say.log(f"#{n} stopped as GitHub down: no second try, GitHub still down: {e}")
             return False
         self.say.log(f"#{n} stopped as GitHub down: second try, {SAYS[step]}")
-        self.github.try_gh("issue", "edit", str(n), "--remove-label", STOP_LABEL)
         if step == REDO:
+            self.unlabel(n)
             if self.cleanup.undo(str(n), record):
                 self.say.log(f"#{n} its PR merged meanwhile")
                 return False
             self.tickets.forget(n)
             return True
-        with self.view.owner(n):
-            try:
-                self.ticket_flow.finish(n, record, pr["url"] if pr else None)
-            except Exception as e:  # any ending is a stop, as on the queue's thread
-                self.queue.stop(n, e)
-        return False
+        url = pr["url"] if pr else None
+
+        def go_on(issue):  # on its queue thread: one the queue never starts keeps its label
+            self.unlabel(n)
+            self.ticket_flow.finish(n, record, url, issue.labels)
+
+        self.queue.add(n, go_on)
+        return True
+
+    def unlabel(self, n):
+        """Ticket `n` runs again: the stop label leaves its issue."""
+        self.github.try_gh("issue", "edit", str(n), "--remove-label", STOP_LABEL)

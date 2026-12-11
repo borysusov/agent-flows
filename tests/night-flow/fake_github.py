@@ -1,5 +1,6 @@
 """GitHub in memory for the tests: FakeGitHub, the other adapter of nightflow.GitHub's seam."""
 
+import contextlib
 import json
 
 CI = {"workflows": [{"path": ".github/workflows/ci.yml"}]}
@@ -62,6 +63,10 @@ class FakeGitHub:
 
     def down(self):
         return self.is_down
+
+    def waits_at_most(self, seconds):
+        """No wait here to cap: a test sets outage_waits."""
+        return contextlib.nullcontext()
 
     def waited(self):
         return self.outage_waits

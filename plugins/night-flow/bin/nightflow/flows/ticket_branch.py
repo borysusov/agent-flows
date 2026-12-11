@@ -9,6 +9,9 @@ from ..kinds import StopKind
 from ..stops import CommandFailed, NetworkError, Reason, TicketStop
 from ..text import clip, run_ids
 
+# git's word for deleting a branch GitHub doesn't have (any more)
+GONE = re.compile(r"remote ref does not exist", re.I)
+
 LOG_END = 20000  # the characters of a failed log the CI fix gets, from its end
 # the only branches night-flow pushes, each into the night branch by its PR (PRINCIPLES.md)
 OWN_BRANCHES = ("ticket/", "review-fix/")
@@ -161,10 +164,24 @@ class TicketBranch:
         git won't delete a branch a worktree has checked out (#179). One already gone is no
         matter; no `branch` (a ticket stopped before it had one) leaves only the worktree."""
         if branch:
-            process.try_run("git", "push", "--no-verify", "origin", "--delete", branch)
+            self.delete_on_github(branch)
         worktrees.close_worktree(worktree, self.folder.worktrees)
         if branch:
             process.try_run("git", "branch", "-D", branch)
+
+    def delete_on_github(self, branch):
+        """Delete `branch` on GitHub, with one more try. One GitHub keeps is logged, as it
+        keeps its ticket not ready while it stays (#484 L9)."""
+        for _ in range(2):
+            r = process.try_run("git", "push", "--no-verify", "origin", "--delete", branch)
+            err = str(r.stderr or r.stdout or "").strip()
+            if r.returncode == 0 or GONE.search(err):  # already gone: no matter
+                return
+        err = clip(err, 200)
+        self.github.log(
+            f"branch {branch} can't be deleted on GitHub ({err}): its ticket is not ready "
+            "while it stays; delete it by hand"
+        )
 
     def failed_logs(self, failed):
         """(check name, the end of its failed log) for each of the `failed` checks, in order

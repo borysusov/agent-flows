@@ -156,15 +156,15 @@ class TicketFlow:
         pr = self.merging.run(ticket, draft, tests, fixes, answer)
         self.close(n, pr, partial)
 
-    def finish(self, n, record, pr=None):
+    def finish(self, n, record, pr, labels):
         """Ticket `n`, stopped for an outside reason once its work was done (its `record`),
-        runs again from where it stopped (#447): from its open PR `pr`, else from opening it,
-        to merged, on its worktree and branch as they are. A stop raises like run()'s."""
+        runs again from where it stopped (#447), on its queue thread (#463): from its open PR
+        `pr`, else (None) from opening it, to merged, on its worktree and branch as they are;
+        `labels` its issue's now. A stop raises like run()'s."""
         wt = self.folder.worktree(n)
         ticket = Ticket(n, wt, record["branch"], pr, night_start_tag(self.of.date))
-        labels = self.github.json("issue", "view", str(n), "--json", "labels")["labels"]
         self.tickets.again(n)
-        self.take_on(ticket, record, [x["name"] for x in labels])
+        self.take_on(ticket, record, labels)
 
     def pick_up(self, issue, record):
         """Ticket `issue`, whose work an earlier night kept (its `record`, #448), goes on from
@@ -497,16 +497,19 @@ class TicketFlow:
             self.tickets.note(ticket.number, redFlags=steps.ticket_review.accepted(flags, answer))
 
     def close(self, n, pr, partial):
-        """Ticket `n`'s PR merged: record it, log it, and close its issue (a partial one's
-        stays open, with why)."""
-        if not self.tickets.merged(n):  # Ctrl+C stopped it first: a resumed night closes it
-            self.say.log(f"#{n} merged into {self.of.base}, but it stays {BY_YOU}")
+        """Ticket `n`'s PR merged: record it and log it, then close its issue (a partial one's
+        stays open, with why). The merge is written first: a comment or close GitHub fails
+        after it is logged, and the ticket stays merged (#476)."""
+        if not self.tickets.merged(n):  # Ctrl+C or a crash stopped it first
+            why = self.tickets.get(n).get("reason") or BY_YOU
+            stays = why if why == BY_YOU else f"stopped: {why}"
+            self.say.log(f"#{n} merged into {self.of.base}, but it stays {stays}")
             return
+        self.say.events.merged(n)  # a partial one too: the timeline times it (#484 L1)
         resolve_follow_ups(self.tickets, self.folder, n)
         comment = signed(merged_comment(self.of.base, pr, partial))
         if partial:  # its issue stays open, with why (#251)
-            self.github.gh("issue", "comment", str(n), "--body", comment, safe_to_repeat=False)
-            self.say.log(f"#{n} merged; partial, so its issue stays open")
+            self.github.try_gh("issue", "comment", str(n), "--body", comment, safe_to_repeat=False)
+            self.say.log(f"#{n} is partial, so its issue stays open")
             return
-        self.github.gh("issue", "close", str(n), "--comment", comment, safe_to_repeat=False)
-        self.say.events.merged(n)
+        self.github.try_gh("issue", "close", str(n), "--comment", comment, safe_to_repeat=False)

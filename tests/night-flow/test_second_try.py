@@ -3,11 +3,12 @@
 
 import contextlib
 import io
+import threading
 import unittest
 from unittest import mock
 
 from fake_github import FakeGitHub
-from fakes import fix_night, nf, queue_night
+from fakes import fix_night, issue, issue_json, nf, queue_night
 
 CHECK = {
     "__typename": "CheckRun",
@@ -46,24 +47,42 @@ class SecondTryRun(unittest.TestCase):
         n.ticket_branch.pushed = lambda branch: pushed
         n.cleanup.undo = mock.Mock(return_value=False)
         n.flow.ticket_flow.finish = mock.Mock()
+        n.queue.add = mock.Mock()  # the queue starts each one: SecondPassInTheNight
         return n
+
+    def started(self, n, num):
+        """Run the job the second try gave the queue for ticket `num`, as its thread does."""
+        (got, job), _ = n.queue.add.call_args
+        self.assertEqual(got, num)
+        n.queue.work(issue(num, lane="api"), job)
 
     def test_only_a_ticket_stopped_for_an_outside_reason_gets_it_once(self):
         own = {"status": "stopped", "kind": "review", "reason": "findings", "branch": "b/4"}
         n = self.night({"3": dict(DOWN), "4": own}, pr=OPEN)
-        self.assertFalse(n.flow.second_try.run())  # nothing to run again from the start
+        self.assertTrue(n.flow.second_try.run())  # the queue goes on from its PR
+        self.started(n, 3)
         finish = n.flow.ticket_flow.finish
-        finish.assert_called_once()
-        self.assertEqual((finish.call_args.args[0], finish.call_args.args[2]), (3, "https://pr/3"))
+        (num, _, pr, labels), _ = finish.call_args
+        self.assertEqual((num, pr, labels), (3, "https://pr/3", ("night-flow:tonight", "lane:api")))
         self.assertIn(
             ("issue", "edit", "3", "--remove-label", nf.STOP_LABEL), n.github.sent("issue edit")
         )
+        self.assertFalse(n.flow.second_try.run())  # once a night
+        n.queue.add.assert_called_once()
+
+    def test_a_second_try_keeps_its_stop_label_until_the_queue_starts_it(self):
+        # #463 review: one the queue never starts (the night stops first) stays labelled
+        n = self.night({"3": dict(DOWN)}, pr=OPEN)
         n.flow.second_try.run()
-        finish.assert_called_once()  # once a night
+        unlabel = ("issue", "edit", "3", "--remove-label", nf.STOP_LABEL)
+        self.assertNotIn(unlabel, n.github.sent("issue edit"))
+        self.started(n, 3)
+        self.assertIn(unlabel, n.github.sent("issue edit"))
 
     def test_a_pushed_branch_with_no_pr_goes_on_from_opening_it(self):
         n = self.night({"3": dict(DOWN)}, pr=None, pushed=True)
-        self.assertFalse(n.flow.second_try.run())
+        self.assertTrue(n.flow.second_try.run())
+        self.started(n, 3)
         self.assertIsNone(n.flow.ticket_flow.finish.call_args.args[2])
 
     def test_else_it_is_undone_and_the_queue_runs_it_again(self):
@@ -71,17 +90,18 @@ class SecondTryRun(unittest.TestCase):
         self.assertTrue(n.flow.second_try.run())
         n.cleanup.undo.assert_called_once()
         self.assertNotIn("3", n.tickets.data)
-        n.flow.ticket_flow.finish.assert_not_called()
+        n.queue.add.assert_not_called()
 
     def test_a_second_try_that_fails_stops_the_ticket_again(self):
         n = self.night({"3": dict(DOWN)}, pr=OPEN)
 
-        def finish(num, record, pr):
+        def finish(num, record, pr, labels):
             n.tickets.again(num)
             raise nf.NetworkError("GitHub didn't answer for 1 h: HTTP 502")
 
         n.flow.ticket_flow.finish = finish
         n.flow.second_try.run()
+        self.started(n, 3)
         self.assertEqual(n.tickets.get(3)["status"], "stopped")
         self.assertEqual(n.stops.reasons, [])  # never the night
 
@@ -120,12 +140,11 @@ class Finish(unittest.TestCase):
     def test_it_takes_the_ticket_from_its_open_pr_to_merged(self):
         record = {**DOWN, "title": "Sum", "summary": "adds sum", "protected": {"t.js": [["x"]]}}
         record["pushed"] = ["p1"]  # #479: the heads night-flow pushed on its first try
-        github = FakeGitHub({"issue view": {"labels": []}})
-        n = fix_night(results={"3": record}, github=github)
+        n = fix_night(results={"3": record}, github=FakeGitHub())
         n.flow.merging.run = mock.Mock(return_value="https://pr/3")
         n.flow.ticket_flow.close = mock.Mock()
         with mock.patch.object(nf.ticket_flow, "head", lambda wt: "abc"):
-            n.flow.ticket_flow.finish(3, record, "https://pr/3")
+            n.flow.ticket_flow.finish(3, record, "https://pr/3", [])
         ticket, draft, tests, _ = n.flow.merging.run.call_args.args
         self.assertEqual((ticket.number, ticket.branch, ticket.pr), (3, "b/3", "https://pr/3"))
         self.assertEqual(tests, {"t.js": [["x"]]})
@@ -160,6 +179,41 @@ class SecondPassInTheNight(unittest.TestCase):
         self.assertEqual(runs, [1, 2, 2])
         self.assertEqual(n.tickets.get(2)["status"], "merged")
         self.assertEqual(n.stops.reasons, [])
+
+    def test_second_tries_run_side_by_side_on_the_queue_beside_a_ticket_redone(self):
+        # #463: each second try is queue work under the cap and lanes, not one after another
+        # on the main thread; a ticket redone runs beside them
+        down = {k: {**DOWN, "branch": f"b/{k}"} for k in ("3", "4", "5")}
+        n = queue_night([], results=down)
+        n.queue.cap = 3
+        n.github.answers.update({f"issue view {k}": issue_json(int(k)) for k in down})
+        n.ticket_branch.open_pr_of = lambda branch: None if branch == "b/5" else OPEN
+        n.ticket_branch.pushed = lambda branch: False
+        n.cleanup.undo = mock.Mock(return_value=False)
+        n.opener.open = lambda: {"started": "x", "tickets": [5]}  # #5 is redone from its issue
+        together, threads = threading.Barrier(3, timeout=5), set()
+
+        def meet(num):
+            threads.add(threading.current_thread())
+            together.wait()  # all three at once, or the barrier breaks
+            n.tickets.merged(num)
+
+        def finish(num, record, pr, labels):
+            n.tickets.again(num)
+            meet(num)
+
+        n.flow.ticket_flow.finish = finish
+        n.flow.ticket = lambda i: (n.tickets.start(i.number), meet(i.number))
+        with (
+            mock.patch.object(nf.night_queue, "POLL", 0.01),
+            mock.patch.object(nf.end_report, "render_report", lambda state: ""),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            n.flow.run()
+        self.assertEqual(
+            {k: n.tickets.get(k)["status"] for k in (3, 4, 5)}, dict.fromkeys((3, 4, 5), "merged")
+        )
+        self.assertNotIn(threading.main_thread(), threads)
 
 
 if __name__ == "__main__":

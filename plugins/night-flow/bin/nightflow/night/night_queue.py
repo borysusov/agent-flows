@@ -5,12 +5,14 @@ import collections
 import contextlib
 import re
 import threading
+import time
 
 from .. import process
 from ..core import ISSUE_POLL, NIGHT, POLL, QUEUE_LIMIT, READY_FIELDS, SOLO, TONIGHT
 from ..kinds import StopKind
 from ..stops import GitHubError, NetworkError, NightStop, Reason, Stopped, TicketStop, stop_of
-from .queue_rules import Candidate, fits, not_ready, plan
+from ..text import clip
+from .queue_rules import SOLO_WAIT, Candidate, fits, not_ready, plan
 
 # what the queue reads besides its parts: its `agent_runs` (their usage-limit pause, each
 # ticket's temp folder), the night's `cap` (tickets at once on the machine) and its `lock`
@@ -31,6 +33,9 @@ class Queue:
         self.wanting = set()  # parked tickets waiting to take their slot back: they go first
         self.wake = threading.Event()  # a ticket thread ended: the loop need not sleep out its poll
         self.me = None  # the signed-in GitHub user, once asked (login)
+        # number -> its job: second tries the queue starts ahead of the others (#463)
+        self.jobs = {}
+        self.solo_since = {}  # number -> process.clock() a ready solo ticket first waited (#458)
 
     def candidates(self, tickets):
         """The `tickets` (numbers) not yet started tonight, each a Candidate as GitHub has it
@@ -39,14 +44,32 @@ class Queue:
         taken = {int(m) for m in re.findall(r"refs/heads/ticket/(\d+)-", branches)}
         taken -= {int(k) for k in self.tickets.night.get("keptWork", {})}  # #448: picked up
         return [
-            Candidate.read(
-                self.github.json("issue", "view", str(n), "--json", READY_FIELDS),
-                taken,
-                self.login(),
-            )
+            self.candidate(n, taken)
             for n in tickets
             if str(n) not in self.tickets.data and n not in self.running
         ]
+
+    def candidate(self, n, taken):
+        """Ticket `n` as GitHub has it now, `taken` the numbers with a ticket/* branch. One
+        GitHub refuses to show (deleted, moved, hidden) is not ready, so the others still start
+        (#470); GitHub down (a NetworkError) is the whole read's: read_failed() decides."""
+        try:
+            issue = self.github.json("issue", "view", str(n), "--json", READY_FIELDS)
+        except (NetworkError, NightStop):  # down, or gh signed out: the whole read's
+            raise
+        except RuntimeError as e:
+            return Candidate.unreadable(n, clip(str(e), 120))
+        return Candidate.read(issue, taken, self.login())
+
+    def add(self, n, job):
+        """Start ticket `n`, already in tonight's records, as `job(candidate)` on its own
+        thread, ahead of the tickets not started yet and under the same cap and lanes: a
+        second try (#463). Its own ticket/* branch is its work, so it never holds it back."""
+        self.jobs[n] = job
+
+    def held_over(self):
+        """The Candidates of the jobs not started yet (add()), each as GitHub has it now."""
+        return [self.candidate(n, ()) for n in self.jobs]
 
     def login(self):
         """The signed-in GitHub user, asked once."""
@@ -168,21 +191,33 @@ class Queue:
         if not free or not (woke or idle or self.due(checked, "queue")):
             return []
         checked["queue"] = process.clock()
-        cands = self.candidates(snap["tickets"])
+        cands = self.held_over() + self.candidates(snap["tickets"])
         # why the others can't start: the report lists a ticket that never did, and why
         waiting = {str(c.number): not_ready(c, {}, TONIGHT) for c in cands}
         self.tickets.note_night(notReady={k: v for k, v in waiting.items() if v})
+        drain = self.solo_turns(cands, waiting)
         with self.lock:
             active, held = self.on_machine()
-            starts, waits = plan(cands, active, self.cap, TONIGHT, held)
+            starts, waits = plan(cands, active, self.cap, TONIGHT, held, drain)
             for c in starts:
                 self.running[c.number] = c.slot
                 self.lanes[c.number] = c.lane
         self.view.queue(waits)
         for c in starts:
-            self.say.events.started(c.number, c.title, c.tags)
-            threading.Thread(target=self.work, args=(c, ticket), daemon=True).start()
+            job = self.jobs.pop(c.number, None)
+            if job is None:  # a second try's start was logged with its second try
+                self.say.events.started(c.number, c.title, c.tags)
+            threading.Thread(target=self.work, args=(c, job or ticket), daemon=True).start()
         return [c.number for c in starts]
+
+    def solo_turns(self, cands, waiting):
+        """The ready solo tickets among `cands` (`waiting`: why each can't start, None when
+        ready) that waited SOLO_WAIT since a queue read first found them ready: the slots
+        drain for them (#458)."""
+        now = process.clock()
+        ready = [c.number for c in cands if c.slot == SOLO and not waiting[str(c.number)]]
+        self.solo_since = {n: self.solo_since.get(n, now) for n in ready}
+        return {n for n, t in self.solo_since.items() if now - t >= SOLO_WAIT}
 
     def on_machine(self):
         """Under the lock: ({number: slot} of the tickets on the machine, the lanes of those
@@ -190,6 +225,17 @@ class Queue:
         parked = self.parked
         active = {k: v for k, v in self.running.items() if k not in parked}
         return active, {self.lanes.get(k, self.running[k]) for k in parked if k in self.running}
+
+    def settle(self, seconds):
+        """Wait up to `seconds` for every ticket thread to end, once the night stops: a ticket
+        inside a merge finishes it, and records it, before the end chores run (#484 L11)."""
+        until = time.monotonic() + seconds
+        while time.monotonic() < until:
+            with self.lock:
+                if not self.running:
+                    return
+            self.wake.wait(0.05)
+            self.wake.clear()
 
     # -- one ticket ----------------------------------------------------------
     def work(self, issue, ticket):

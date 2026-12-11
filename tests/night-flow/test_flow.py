@@ -2408,6 +2408,20 @@ class MergedBranchGoes(unittest.TestCase):
         self.merged(5, "ticket/5-x")  # the repo deletes head branches itself: no error
         self.assertIn("refs/heads/main", self.on_github())
 
+    def test_a_delete_github_refuses_is_logged_with_what_it_holds_back(self):
+        # #484 L9: a leftover branch keeps its ticket not ready, so the log says so
+        hook = self.top.parent / "origin" / "hooks" / "pre-receive"
+        hook.write_text("#!/bin/sh\necho 'error: deletes refused' >&2\nexit 1\n")
+        hook.chmod(0o755)
+        logged = []
+        self.n.github.log = logged.append
+        self.merged(5, "ticket/5-x")
+        self.assertIn("ticket/5-x", self.on_github())
+        (line,) = logged
+        self.assertIn("ticket/5-x", line)
+        self.assertIn("pre-receive hook declined", line)
+        self.assertIn("not ready", line)
+
 
 class DefaultBranch(unittest.TestCase):
     """#112: a repo whose default branch isn't `main`; its tests don't run here (#262)."""

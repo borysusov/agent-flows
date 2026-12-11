@@ -4,13 +4,18 @@ ticket_flow.py, a branch's way to merged merge_flow.py, the night review's revie
 import collections
 import os
 
+from ..stops import crash
+from ..text import clip
 from .merge_flow import MergeFlow
 from .night_pr import NightPr
 from .review_flow import ReviewFlow
 from .second_try import SecondTry
 from .ticket_flow import TicketFlow
 
-__all__ = ["Flow", "FlowParts"]
+__all__ = ["SECOND_TRY_WAIT", "Flow", "FlowParts"]
+
+# seconds all second tries together may wait for GitHub to answer, its tickets together (#463)
+SECOND_TRY_WAIT = 1800
 
 # the parts a night's flow is given: its lines (`say`), its `view`, its tickets' records
 # (`tickets`), `github`, its `folder`, its `stops`, its `agent_runs`, the `queue`, the
@@ -31,6 +36,7 @@ class Flow:
     def __init__(self, parts, of):
         # each part a field of its own, by name, so a reader sees where each one comes from
         self.say, self.view, self.tickets = parts.say, parts.view, parts.tickets
+        self.github = parts.github
         self.agent_runs, self.queue, self.stops = parts.agent_runs, parts.queue, parts.stops
         self.cleanup, self.opener, self.end_report = parts.cleanup, parts.opener, parts.end_report
         self.of = of  # the night's settings: a NightOf
@@ -41,14 +47,18 @@ class Flow:
         self.ticket = self.ticket_flow.run  # one ticket, on its queue thread
         self.second_try = SecondTry(parts, self.ticket_flow)
         self.night_review = self.review_flow.run
+        self.ended = False  # the end chores started: a crash after runs none twice (#467)
 
     def run(self):
         """The whole night: open it, run its queue, give the tickets GitHub stopped their
         second try (#447), end it. Return the exit code."""
         snap = self.open_night()
         self.queue.run_queue(snap, self.ticket)
-        if not self.stops.reasons and self.second_try.run():
-            self.queue.run_queue(snap, self.ticket)
+        if not self.stops.reasons:
+            # one budget for all second tries: they can't add an hour each (#463)
+            with self.github.waits_at_most(SECOND_TRY_WAIT):
+                if self.second_try.run():
+                    self.queue.run_queue(snap, self.ticket)
         return self.end()
 
     def open_night(self):
@@ -73,14 +83,29 @@ class Flow:
 
     def end(self, review=True):
         """The night's end: its review, fix and night PR if any ticket merged, the cleanup,
-        the night PR's description, then the report. Return the exit code."""
+        the night PR's description, then the report. Each end chore that fails is logged and
+        the next one goes on, so the night always ends with its report (#467). Return the exit
+        code."""
         if review and self.tickets.numbers("merged"):
             self.night_review()
-        self.cleanup.clean_stopped()
-        self.cleanup.clear_worktrees()
-        self.cleanup.clear_labels(self.opener.snap)
-        self.cleanup.person_commits()
-        self.agent_runs.clear_tmp()
-        self.end_report.branch_state(self.tickets)
-        self.end_report.describe(self.tickets)
+        self.ended = True  # a crash from here on runs no end chore twice (#467)
+        for chore in (
+            self.cleanup.clean_stopped,
+            self.cleanup.clear_worktrees,
+            lambda: self.cleanup.clear_labels(self.opener.snap),
+            self.cleanup.person_commits,
+            self.agent_runs.clear_tmp,
+            lambda: self.end_report.branch_state(self.tickets),
+            lambda: self.end_report.describe(self.tickets),
+        ):
+            self.chore(chore)
         return self.end_report.write(self.tickets, self.stops)
+
+    def chore(self, do):
+        """One end chore, `do()`: one that fails is logged with its error, and the end goes on.
+        Ctrl+C still stops the night."""
+        try:
+            do()
+        except Exception as e:  # any failure, GitHub's or a surprise: logged, never the end's end
+            reason = crash(f"an end chore failed: {clip(str(e))}")
+            self.say.log(reason, kind=reason.kind)

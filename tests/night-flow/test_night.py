@@ -92,6 +92,38 @@ class SoloTicket(unittest.TestCase):
         self.assertTrue(all(3 not in s for s in seen if s != [3]))
         self.assertIn(2, {len(s) for s in seen})  # the others still ran two at a time
 
+    def order(self, waited):
+        """The start order of solo #2 among #1, #3 and #4 (cap 2), once a solo ticket that
+        waited `waited` seconds or more stops later tickets from going first."""
+        n = queue_night([1, 2, 3, 4])
+        n.queue.cap = 2
+        n.queue.candidates = lambda ts: [
+            issue(t, f"l{t}", solo=t == 2)
+            for t in ts
+            if str(t) not in n.tickets.data and t not in n.queue.running
+        ]
+        order = []
+
+        def build_ticket(i):
+            order.append(i.number)
+            time.sleep(0.05)
+            n.tickets.data[str(i.number)] = {"status": "merged"}
+
+        n.flow.ticket = build_ticket
+        with (
+            mock.patch.object(nf.night_queue, "POLL", 0.01),
+            mock.patch.object(nf.night_queue, "SOLO_WAIT", waited),
+            mock.patch.object(nf.end_report, "render_report", lambda state: ""),
+        ):
+            n.flow.run()
+        return order
+
+    def test_later_tickets_go_ahead_of_a_solo_ticket_only_for_a_while(self):
+        # #458: after SOLO_WAIT no new ticket starts until the waiting solo ticket has run
+        self.assertEqual(sorted(self.order(3600)[:2]), [1, 3])  # the others go first meanwhile
+        drained = self.order(0)  # its wait is over: no later ticket starts before it
+        self.assertLess(drained.index(2), min(drained.index(3), drained.index(4)))
+
     def test_a_ticket_that_ends_while_the_queue_is_read_does_not_end_the_night(self):
         """#5 runs; the queue read leaves solo #3 waiting; #5 ends before the loop checks for
         an idle night. #3 must still start."""
@@ -204,6 +236,48 @@ class MergeBesideSolo(unittest.TestCase):
         self.assertEqual(order, ["#1 merged", "#2 merged"])
         took = nf.spans(nf.read_log(n.folder.log))
         self.assertLessEqual(took["1"], took["2"])
+
+
+class Close(unittest.TestCase):
+    """A ticket's PR merged: its merge is logged first, then its issue closed (#476)."""
+
+    def close(self, partial="", **answers):
+        n = queue_night([1])
+        lines = []
+        n.say.log = lambda msg, terminal=True, kind=None: lines.append(msg)
+        n.github.log = lines.append  # a night's GitHub logs through its say.log
+        n.github.answers.update(answers)
+        n.tickets.start(1)
+        n.flow.ticket_flow.close(1, "https://pr/1", partial)
+        return n, lines
+
+    def test_a_merge_after_a_crash_stopped_its_ticket_names_the_crash(self):
+        # #463 review: the merge lands after crashed() gave up waiting and stopped the ticket
+        n, lines = queue_night([1]), []
+        n.say.log = lambda msg, terminal=True, kind=None: lines.append(msg)
+        n.tickets.start(1)
+        n.tickets.stopped(1, nf.crash("unexpected error: boom"))
+        n.flow.ticket_flow.close(1, "https://pr/1", "")
+        (line,) = lines
+        self.assertIn("unexpected error: boom", line)
+        self.assertNotIn("by you", line)
+
+    def test_a_partial_ticket_s_merge_is_logged_as_merged(self):
+        # #484 L1: the timeline and report time it to its merge
+        n, lines = self.close("one criterion left")
+        self.assertEqual(lines[0], "#1 merged")
+        self.assertEqual(n.tickets.data["1"]["status"], "merged")
+
+    def test_a_failed_issue_close_after_the_merge_is_logged_and_the_ticket_stays_merged(self):
+        n, lines = self.close(**{"issue close": nf.GitHubError("gh issue close failed: 502")})
+        self.assertEqual(lines[0], "#1 merged")
+        self.assertIn("gh issue close failed: 502", lines)
+        self.assertEqual(n.tickets.data["1"]["status"], "merged")
+
+    def test_a_failed_comment_on_a_partial_ticket_is_logged(self):
+        _, lines = self.close("x", **{"issue comment": nf.GitHubError("gh issue comment: 502")})
+        self.assertEqual(lines[0], "#1 merged")
+        self.assertIn("gh issue comment: 502", lines)
 
 
 class QueueReadFails(unittest.TestCase):
@@ -341,6 +415,25 @@ class Terminal(unittest.TestCase):
             "Next: `night-flow start --resume` continues this night once GitHub answers; "
             "`night-flow report` shows the night so far.",
         )
+
+    def cut_off(self, n):
+        """What night `n` prints once GitHub is out of reach as it opens."""
+        n.flow.run = mock.Mock(side_effect=nf.NetworkError("GitHub didn't answer"))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(nf.Night(n).run(), 1)
+        return out.getvalue()
+
+    def test_cut_off_before_its_queue_the_night_says_start_not_resume(self):
+        # #484 L10: with no snapshot, --resume finds no night to continue
+        text = self.cut_off(queue_night([1]))
+        self.assertNotIn("--resume", text)
+        self.assertIn("`night-flow start` starts it again once GitHub answers", text)
+
+    def test_cut_off_after_its_queue_the_night_says_resume(self):
+        n = queue_night([1])
+        n.folder.write_snapshot({"started": "x", "tickets": [1]})
+        self.assertIn("`night-flow start --resume` continues this night", self.cut_off(n))
 
     def test_the_first_lines_say_where_the_log_and_state_are_and_how_to_stop(self):
         n = agent_night(())

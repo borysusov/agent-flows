@@ -154,7 +154,14 @@ class Cleanup:
             if r.get("kind") == StopKind.GITHUB_DOWN and self.keep(k, r):
                 continue
             self.kept_work.drop(k)  # a picked-up ticket's own stop: undone like any other
-            if self.undo(k, r):
+            try:
+                merged = self.undo(k, r)
+            except RuntimeError as e:  # its PR can't be read: the other tickets still go (#467)
+                self.say.log(
+                    f"#{k}: can't be undone now ({clip(str(e), 120)})", kind=StopKind.GITHUB
+                )
+                continue
+            if merged:
                 self.say.log(f"#{k} stopped, but its PR merged: only its branches and worktree go")
                 continue
             self.tickets.note(int(k), cleaned=True)
@@ -243,7 +250,14 @@ class Cleanup:
         for n in snap.get("tickets", []):
             if stopped and str(n) not in self.tickets.data:
                 continue
-            info = self.github.json("issue", "view", str(n), "--json", "labels")
+            try:
+                info = self.github.json("issue", "view", str(n), "--json", "labels")
+            except RuntimeError as e:  # gone or hidden now: the others' labels still go (#467)
+                self.say.log(
+                    f"#{n}: its labels can't be read ({clip(str(e), 120)}): left as they are",
+                    kind=StopKind.GITHUB,
+                )
+                continue
             mine = night_labels([x["name"] for x in info["labels"]])
             if mine:
                 self.github.try_gh("issue", "edit", str(n), "--remove-label", ",".join(mine))

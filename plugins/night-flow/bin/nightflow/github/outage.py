@@ -1,6 +1,7 @@
 """GitHub down: a while GitHub doesn't answer is waited out with growing pauses (#447)."""
 
 import collections
+import contextlib
 import json
 import threading
 import urllib.request
@@ -62,7 +63,21 @@ class Outage:
         self.noted = set()  # the classes whose outage has its note in the log
         self.given_up = set()  # classes a call waited OUTAGE_LIMIT for: their calls fail at once
         self.spent = collections.Counter()  # thread id -> seconds its calls waited for GitHub
+        # while a budget holds (#463): [seconds of outage waits left, its seconds], else None
+        self.budget = None
         self.lock = threading.Lock()
+
+    @contextlib.contextmanager
+    def waits_at_most(self, seconds):
+        """For its duration, the calls' waits for GitHub add up to `seconds` at most, all
+        calls together: one shared budget of time waited (not time passed), so a pass of
+        several tickets can't wait out an hour each (#463). A call it cuts short marks no
+        class given up, so nothing of it outlives the budget."""
+        self.budget = [seconds, seconds]
+        try:
+            yield
+        finally:
+            self.budget = None
 
     def down(self):
         """Whether a call waits for GitHub now: no new ticket starts. Once a wait ran out
@@ -123,6 +138,11 @@ class Outage:
         except NetworkError:
             if self.stopping():
                 raise not_waited(err) from None
+            budget = self.budget
+            if budget is not None and budget[0] <= 0:  # the budget ran out, not the hour
+                raise GitHubDown(
+                    f"GitHub didn't answer within its {budget[1] // 60} min budget: {clip(err)}"
+                ) from None
             with self.lock:
                 self.given_up.add(wait.cls)
             raise gave_up(err) from None
@@ -139,17 +159,32 @@ class Outage:
             f"githubstatus.com: {status}"
         )
 
+    def left(self):
+        """Seconds of waiting left in the budget that holds now (waits_at_most()), or
+        OUTAGE_LIMIT."""
+        budget = self.budget
+        return OUTAGE_LIMIT if budget is None else budget[0]
+
+    def spend(self, seconds):
+        """`seconds` of an outage wait: taken from the budget that holds now, if any."""
+        with self.lock:
+            if self.budget is not None:
+                self.budget[0] -= seconds
+
     def paused(self, wait, probe):
         """wait_out()'s pauses for one call: return after one, or once `probe()` answers;
-        raise a NetworkError once its `wait` reached OUTAGE_LIMIT or the night is stopping."""
+        raise a NetworkError once its `wait` reached OUTAGE_LIMIT, the budget is spent or the
+        night is stopping."""
         while True:
-            waited = process.clock() - wait.since
-            if waited >= OUTAGE_LIMIT or self.stopping():
+            waited, left = process.clock() - wait.since, self.left()
+            if waited >= OUTAGE_LIMIT or left <= 0 or self.stopping():
                 raise NetworkError
             seconds = OUTAGE_PAUSES[min(wait.pauses, len(OUTAGE_PAUSES) - 1)]
             wait.pauses += 1
             ends = OUTAGE_OWN if wait.answered and waited < OUTAGE_OWN else OUTAGE_LIMIT
-            self.pause(min(seconds, ends - waited))
+            seconds = min(seconds, ends - waited, left)
+            self.spend(seconds)
+            self.pause(seconds)
             if probe is None or probe():
                 return
 

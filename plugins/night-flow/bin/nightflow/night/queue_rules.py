@@ -6,7 +6,21 @@ import dataclasses
 
 from ..core import SOLO
 
-__all__ = ["Candidate", "Plan", "fits", "lane_label", "not_ready", "own_lane", "plan", "ready"]
+# seconds a ready solo ticket lets later tickets start ahead of it; then the slots drain for
+# it: no new ticket starts until it has (#458)
+SOLO_WAIT = 600
+
+__all__ = [
+    "SOLO_WAIT",
+    "Candidate",
+    "Plan",
+    "fits",
+    "lane_label",
+    "not_ready",
+    "own_lane",
+    "plan",
+    "ready",
+]
 
 
 def lane_label(labels):
@@ -32,6 +46,12 @@ class Candidate:
     blockers: tuple = ()  # numbers of the issues still open that block it
     has_branch: bool = False  # a ticket/<number>-* branch exists from an earlier run
     sub_issues: int = 0
+    unread: str = ""  # why GitHub couldn't show it on this read (#470): it waits
+
+    @classmethod
+    def unreadable(cls, n, why):
+        """Ticket `n`, which this read couldn't show for `why` (an error's text): not ready."""
+        return cls(number=n, title="", unread=why or "no answer")
 
     @classmethod
     def read(cls, issue, branches, me):
@@ -74,6 +94,8 @@ def not_ready(c, running, label):
     """Why candidate `c` can't start even with its lane and a slot free, or None."""
     if c.number in running:
         return "running"
+    if c.unread:
+        return f"can't be read: {c.unread}"
     if c.state != "OPEN":
         return "closed"
     if label not in c.labels:
@@ -110,15 +132,19 @@ def fits(n, running, parked, cap):
 Plan = collections.namedtuple("Plan", "starts waits")
 
 
-def plan(candidates, running, cap, label, held=()):
+def plan(candidates, running, cap, label, held=(), drain=()):
     """Who starts now of `candidates` (Candidates in queue order), and why each other ready one
     waits. `running`: {number: slot} of the tickets on the machine; `held`: the lanes of tickets
-    whose PR waits on CI (their slot is free, their lane isn't). A solo ticket starts only when
-    nothing runs, and nothing starts beside it; the others go ahead of it meanwhile."""
+    whose PR waits on CI (their slot is free, their lane isn't); `drain`: the solo tickets that
+    waited SOLO_WAIT. A solo ticket starts only when nothing runs, and nothing starts beside it;
+    the others go ahead of it meanwhile, until it has waited SOLO_WAIT: then no new ticket
+    starts until it has (#458)."""
     waiting = [c for c in candidates if ready(c, running, label)]
-    starts = [] if SOLO in running.values() else first_fits(waiting, running, cap, held)
+    first = next((c for c in waiting if c.slot == SOLO and c.number in drain), None)
+    turn = [first] if first else waiting  # a solo ticket whose turn came: the slots drain
+    starts = [] if SOLO in running.values() else first_fits(turn, running, cap, held)
     busy = set(running.values()) | set(held) | {c.slot for c in starts}
-    waits = {c.number: wait_for(c, busy) for c in waiting if c not in starts}
+    waits = {c.number: wait_for(c, busy, first) for c in waiting if c not in starts}
     return Plan(starts, waits)
 
 
@@ -142,12 +168,17 @@ def first_fits(waiting, running, cap, held):
     return starts
 
 
-def wait_for(c, busy):
-    """What ready candidate `c`, left out, waits for, with the lanes and slots `busy` taken."""
+def wait_for(c, busy, first=None):
+    """What ready candidate `c`, left out, waits for, with the lanes and slots `busy` taken and
+    `first` the solo ticket whose turn came, if any."""
     if SOLO in busy:
         return "waiting for the solo ticket to end"
+    if first is c:
+        return "waiting to run alone: no new ticket starts until it does"
+    if first:
+        return f"waiting for solo #{first.number} to run first"
     if c.slot == SOLO:
-        return "waiting to run alone"
+        return f"waiting to run alone; later tickets go first for up to {SOLO_WAIT // 60} min"
     if c.lane in busy:
         return f"waiting for a lane ({c.lane})"
     return "waiting for a free slot"

@@ -113,7 +113,7 @@ A while GitHub or the network doesn't answer a `gh` call (a 5xx, "Something went
 _Avoid_: GitHub outage stop
 
 **Second try**:
-One more go, once the queue ends, for each ticket stopped as GitHub down: from its open PR, from opening its PR, or from the start. A ticket stopped for its own reasons gets none. In code, `flows/second_try.py`.
+One more go, once the queue ends, for each ticket stopped as GitHub down: from its open PR, from opening its PR, or from the start, each on the queue under the night's cap and lanes. The second tries share one wait for GitHub (`SECOND_TRY_WAIT`). A ticket stopped for its own reasons gets none. In code, `flows/second_try.py`.
 _Avoid_: second pass
 
 **Kept work**:

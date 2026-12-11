@@ -30,6 +30,8 @@ class GitHubSeam(typing.Protocol):
 
     def down(self): ...
 
+    def waits_at_most(self, seconds): ...
+
     def waited(self): ...
 
 
@@ -142,6 +144,11 @@ class GitHub:
     def down(self):
         """Whether GitHub isn't answering now: the queue starts no new ticket (#447)."""
         return self.outage.down()
+
+    def waits_at_most(self, seconds):
+        """A context in which every call's wait for GitHub ends `seconds` from its start, all
+        calls together: the second tries' one budget (#463)."""
+        return self.outage.waits_at_most(seconds)
 
     def waited(self):
         """Seconds this thread's calls waited for GitHub to answer so far: the CI wait leaves
