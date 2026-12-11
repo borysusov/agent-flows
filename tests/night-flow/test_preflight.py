@@ -936,16 +936,21 @@ class PreFlight(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("test.yml skips ticket PRs, so they merge without it: add 'night/**'", line)
 
-    def test_a_workflow_file_git_cant_show_is_skipped(self):
-        # #498: one unreadable file doesn't end the preflight
+    def test_a_workflow_file_git_cant_show_falls_back_to_the_api_s_count(self):
+        # #498: the unreadable file may be the real CI, so the readable ones decide nothing
         def show(*cmd):
             if cmd[1] == "ls-tree":
-                return ".github/workflows/bad.yml\n.github/workflows/ci.yml\n"
-            if cmd[-1].endswith("bad.yml"):
+                return ".github/workflows/ci.yml\n.github/workflows/old.yml\n"
+            if cmd[-1].endswith("ci.yml"):
                 raise RuntimeError("git show failed")
-            return "on: pull_request\n"
+            return "on:\n  pull_request:\n    branches: [main]\n"
 
-        self.assertEqual(nf.workflow_texts("origin/main", show), [("ci.yml", "on: pull_request\n")])
+        real = nf.preflight.workflow_texts
+        with mock.patch.object(nf.preflight, "workflow_texts", lambda ref, _: real(ref, show)):
+            code, lines, _ = self.machine()
+        self.assertEqual(code, 0)
+        self.assertIn("CI: 1 GitHub Actions workflow", lines)
+        self.assertFalse([x for x in lines if "old.yml" in x or "no CI" in x], lines)
 
     def paths_warnings(self, files):
         """`night-flow check`'s WARNING lines about `paths` filters, on the workflow `files`."""
