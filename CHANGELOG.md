@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.12.1
+
+- A workflow whose `pull_request` branch filter leaves out `night/**` now warns even when another workflow runs on night PRs (#498). Before, `night-flow check` named it only when no workflow ran at all, so a repo with `lint.yml` on every PR and `test.yml` on `branches: [master]` merged each ticket on lint alone, and the tests first ran on the night PR. The warning names the file and the one-line edit, as the no-CI stop does; that stop is unchanged.
+
 ## 0.12.0
 
 A release of the fixes in 0.11.8 to 0.11.16: a night now rides out GitHub outages and keeps finished work, no gh, git or agent call can hang it, the owner's git config and repo rules no longer break it, and one bad ticket or chore no longer stops the whole night.

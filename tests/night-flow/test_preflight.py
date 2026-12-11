@@ -869,6 +869,52 @@ class PreFlight(unittest.TestCase):
         stop = self.ci_stop([("a.yml", main_only), ("b.yml", main_only)])
         self.assertIn("in a.yml, add 'night/**' to `branches:` under pull_request; in b.yml", stop)
 
+    def skip_warnings(self, files):
+        """`night-flow check`'s WARNING lines about workflows that skip night PRs, on `files`."""
+        with mock.patch.object(nf.preflight, "workflow_texts", lambda ref, show: files):
+            code, lines, _ = self.machine()
+        self.assertEqual(code, 0)
+        return [x for x in lines if x.startswith("WARNING: ") and "night PRs" in x]
+
+    def test_a_workflow_that_skips_night_prs_warns_when_another_runs_on_them(self):
+        # #498: ticket PRs would merge on lint alone, and the night PR holds every failure
+        files = [
+            ("lint.yml", "on: pull_request\n"),
+            ("test.yml", "on:\n  pull_request:\n    branches: [master]\n"),
+            ("deploy.yml", "on:\n  push:\n    branches: [master]\n"),
+        ]
+        (line,) = self.skip_warnings(files)
+        self.assertIn("test.yml doesn't run on night PRs", line)
+        self.assertIn("in test.yml, add 'night/**' to `branches:` under pull_request", line)
+        self.assertNotIn("lint.yml", line)
+        self.assertNotIn("deploy.yml", line)
+
+    def test_each_workflow_that_skips_night_prs_warns_on_its_own_line(self):
+        # #498
+        ignore = "on:\n  pull_request:\n    branches-ignore: ['night/**']\n"
+        files = [
+            ("ci.yml", "on:\n  push:\n    branches: ['ticket/**']\n"),
+            ("a.yml", "on:\n  pull_request:\n    branches: [main]\n"),
+            ("b.yml", ignore),
+        ]
+        a, b = self.skip_warnings(files)
+        self.assertIn("in a.yml, add 'night/**'", a)
+        self.assertIn("in b.yml, remove 'night/**' from `branches-ignore:`", b)
+
+    def test_a_workflow_whose_push_runs_on_ticket_branches_gives_no_warning(self):
+        # #498: its pull_request filter skips night PRs, but every ticket push runs it
+        both = "on:\n  pull_request:\n    branches: [main]\n  push:\n    branches: ['ticket/**']\n"
+        files = [("lint.yml", "on: pull_request\n"), ("test.yml", both)]
+        self.assertEqual(self.skip_warnings(files), [])
+
+    def test_with_no_workflow_on_night_prs_only_the_stop_names_the_edit(self):
+        # #498: the STOP (#291) stays the one line
+        main_only = [("test.yml", "on:\n  pull_request:\n    branches: [main]\n")]
+        self.assertIn("in test.yml, add 'night/**'", self.ci_stop(main_only))
+        with mock.patch.object(nf.preflight, "workflow_texts", lambda ref, show: main_only):
+            _, lines, _ = self.machine()
+        self.assertFalse([x for x in lines if x.startswith("WARNING: ") and "test.yml" in x])
+
     def paths_warnings(self, files):
         """`night-flow check`'s WARNING lines about `paths` filters, on the workflow `files`."""
         with mock.patch.object(nf.preflight, "workflow_texts", lambda ref, show: files):
