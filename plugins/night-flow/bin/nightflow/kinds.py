@@ -26,6 +26,7 @@ class StopKind(str, enum.Enum):
     CI = "ci"
     REBASE = "rebase"
     UNMERGED = "unmerged"
+    PUSH_REJECTED = "push-rejected"
     NO_CI = "no-ci"
     SLOW_CI = "slow-ci"
     AGENT_ERROR = "agent-error"
@@ -123,6 +124,13 @@ GAPS = {  # StopKind -> Gap, in the order the report lists them
         "Read GitHub's answer in the night.log line, then `gh pr view <pr> --json "
         "mergeStateStatus` and the repo's rules for night/**: a review or an up-to-date branch?",
         "night-flow: green PRs GitHub won't merge",
+    ),
+    StopKind.PUSH_REJECTED: Gap(
+        "GitHub rejected a ticket's push",
+        "Read GitHub's answer in the stop, then the repo's rulesets for ticket/** and "
+        "review-fix/** (Settings → Rules): one that blocks creating a branch, force pushes or "
+        "unsigned commits rejects the night's pushes. `night-flow check` names those it can read.",
+        "night-flow: ticket pushes GitHub's rules reject",
     ),
     StopKind.NO_CI: Gap(
         "A PR got no CI checks",

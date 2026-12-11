@@ -9,7 +9,7 @@ import shutil
 import sys
 
 from .. import process
-from ..core import NIGHT_START, QUEUE_LIMIT, STOP_LABEL, TONIGHT, night_start_tag
+from ..core import QUEUE_LIMIT, STOP_LABEL, TONIGHT, night_start_tag
 from ..settings import ignored_files
 from .repo_facts import (
     ACTIONS,
@@ -19,6 +19,7 @@ from .repo_facts import (
     protection_checks,
     ruleset_checks,
 )
+from .repo_rules import TICKET_BRANCH, glob_match, protection_lines, rule_lines
 
 MIN_GH = (2, 94, 0)  # the issue fields blockedBy, parent, subIssuesSummary in --json came in 2.94.0
 PASSED = ("success", "skipped", "neutral")  # a check's conclusion that is no failure
@@ -116,118 +117,6 @@ def gh_version_problem(text):
         f"gh {'.'.join(m.groups())} is older than {need}, the oldest night-flow works with. "
         "Update it: `brew upgrade gh` on a Mac, or see https://github.com/cli/cli#installation"
     )
-
-
-def glob_match(pattern, name):
-    """A GitHub ref pattern (fnmatch style; `*` stops at a slash, `**` doesn't) matches `name`."""
-    rx = re.escape(pattern).replace(r"\*\*", "\0").replace(r"\*", "[^/]*").replace("\0", ".*")
-    return re.fullmatch(rx.replace(r"\?", "[^/]"), name) is not None
-
-
-def in_ruleset(conditions, ref, default):
-    """A ruleset's `ref_name` conditions include the full ref `ref`. `~DEFAULT_BRANCH` is
-    `default`, `~ALL` every ref."""
-    names = (conditions or {}).get("ref_name") or {}
-
-    def hit(patterns):
-        for p in patterns or []:
-            if p == "~ALL" or (p == "~DEFAULT_BRANCH" and ref == f"refs/heads/{default}"):
-                return True
-            if glob_match(p, ref):
-                return True
-        return False
-
-    return hit(names.get("include")) and not hit(names.get("exclude"))
-
-
-BLOCKING = {  # a rule type on the night's branch or tag -> what it blocks
-    "creation": "creating it",
-    "update": "pushing to it",
-    "deletion": None,  # the night never deletes its branch or tag
-}
-
-
-def rule_blocks(rule):
-    """What a ruleset rule stops the night doing, or None."""
-    kind = rule.get("type")
-    if kind == "pull_request":
-        if (rule.get("parameters") or {}).get("required_approving_review_count"):
-            return "merging without an approving review"
-        return None
-    return BLOCKING.get(kind)
-
-
-def ruleset_stops(repo, base, tag, default, github):
-    """Lines for each ruleset that would block the night's merges into `base` or its tag
-    `tag`, unless the user may always bypass it. One call per ruleset that targets either."""
-    out = []
-    for r in github.json("api", f"repos/{repo}/rulesets?includes_parents=true") or []:
-        if r.get("target") not in ("branch", "tag") or r.get("enforcement") != "active":
-            continue
-        ref = f"refs/heads/{base}" if r["target"] == "branch" else f"refs/tags/{tag}"
-        full = github.json("api", f"repos/{repo}/rulesets/{r['id']}") or {}
-        if full.get("current_user_can_bypass") == "always":
-            continue
-        if not in_ruleset(full.get("conditions"), ref, default):
-            continue
-        blocks = sorted({b for b in map(rule_blocks, full.get("rules") or []) if b})
-        if blocks:
-            out.append(
-                f'the ruleset "{full.get("name", r["id"])}" on {ref.split("/", 2)[2]} blocks '
-                f"{' and '.join(blocks)}; exclude night/** and {NIGHT_START}* from it, or add "
-                "yourself to its bypass list"
-            )
-    return out
-
-
-PROTECTION_RULES = (
-    "query($owner:String!,$name:String!){repository(owner:$owner,name:$name){"
-    "branchProtectionRules(first:100){nodes{pattern requiresApprovingReviews "
-    "restrictsPushes}}}}"
-)
-
-
-def protection_stops(repo, base, github):
-    """Lines for classic branch protection (Settings → Branches) whose pattern matches `base`
-    and that asks for a review or limits who may push. A user who can't read the rules: none."""
-    owner, name = repo.split("/")
-    try:
-        data = github.json(
-            "api",
-            "graphql",
-            "-f",
-            f"query={PROTECTION_RULES}",
-            "-F",
-            f"owner={owner}",
-            "-F",
-            f"name={name}",
-        )
-    except RuntimeError:
-        return []
-    data = data if isinstance(data, dict) else {}
-    repo_data = (data.get("data") or {}).get("repository") or {}
-    rules = (repo_data.get("branchProtectionRules") or {}).get("nodes") or []
-    out = []
-    for r in rules:
-        if not glob_match(r.get("pattern") or "", base):  # `*` stops at a slash (#184)
-            continue
-        blocks = [
-            text
-            for key, text in (
-                ("requiresApprovingReviews", "merging without an approving review"),
-                ("restrictsPushes", "pushing to it"),
-            )
-            if r.get(key)
-        ]
-        if blocks:
-            out.append(
-                f'branch protection "{r["pattern"]}" on {base} blocks {" and ".join(blocks)}; '
-                "change it so night/** isn't protected"
-            )
-    return out
-
-
-TICKET_BRANCH = "ticket/1-x"  # the shape of a ticket's branch, ticket/<n>-<slug>
 
 
 def trigger_block(text, event):
@@ -402,10 +291,9 @@ def token_line(environ=os.environ):
     )
 
 
-def stop_lines(repo, base, tag, default, github, run_cmd=None):
-    """Why a night of `repo` can't work, one line each, before any agent runs: claude signed
-    out, gh too old or signed out (then nothing else is asked of GitHub), a rule that blocks the
-    night's merges into `base` or its tag `tag`."""
+def stop_lines(github, run_cmd=None):
+    """Why no night can run on this machine, one line each, before any agent runs: claude
+    signed out, gh too old or signed out (then nothing else is asked of GitHub)."""
     out = []
     if not claude_signed_in(run_cmd):
         out.append(
@@ -422,9 +310,53 @@ def stop_lines(repo, base, tag, default, github, run_cmd=None):
         github.gh("auth", "status", safe_to_repeat=False)
     except RuntimeError:
         return [*out, GH_SIGNED_OUT]
-    out += ruleset_stops(repo, base, tag, default, github)
-    out += protection_stops(repo, base, github)
     return out
+
+
+# a remote URL's owner/name: https://host/o/app(.git), ssh://git@host/o/app, git@host:o/app
+REMOTE_REPO = re.compile(
+    r"^(?:[a-z+]+://(?:[^@/]+@)?[^/]+/|[^@/:]+@[^:/]+:)([^/]+/[^/]+?)(?:\.git)?/?$", re.I
+)
+
+
+def origin_stops(repo, top, run_cmd, github):
+    """A line when the origin of the checkout in `top` isn't `repo`, the repo gh works on
+    (#473): the night pushes its branches to origin and opens their PRs in `repo`, so a clone
+    whose gh default repo is another (a fork's upstream) has PRs with no branch. Origin's
+    owner/name is GitHub's (a renamed or moved repo's old URL redirects), or as written when
+    GitHub can't say. No origin remote: a line too. An origin URL that names no owner/name (a
+    local path) has nothing to compare: no line."""
+    try:
+        url = run_cmd("git", "remote", "get-url", "origin", cwd=top).strip()
+    except RuntimeError:
+        return [
+            f"this checkout has no `origin` remote: night-flow pushes its branches to origin "
+            f"and opens their PRs in {repo}; add it with "
+            f"`git remote add origin https://github.com/{repo}.git`"
+        ]
+    m = REMOTE_REPO.match(url)
+    if not m:
+        return []
+    origin = github_name(m.group(1), github)
+    if origin.lower() == repo.lower():
+        return []
+    return [
+        f"origin is {origin}, but gh opens PRs in {repo} (its default repo), which wouldn't have "
+        f"the night's branches: run `gh repo set-default {origin}` for a night on {origin}, or "
+        f"`git remote set-url origin https://github.com/{repo}.git` for one on {repo}"
+    ]
+
+
+def github_name(written, github):
+    """The owner/name GitHub gives the repo `written` (a renamed or transferred repo's old
+    name redirects to it); `written` when GitHub can't say."""
+    try:
+        found = github.json("repo", "view", written, "--json", "nameWithOwner")
+    except RuntimeError:
+        return written
+    if not isinstance(found, dict):
+        return written
+    return found.get("nameWithOwner") or written
 
 
 def outside_actions(repo, default, cfg, github):
@@ -561,9 +493,12 @@ def run_preflight(of, github, run_cmd=None):
     the stop label, so prep can add them to tickets."""
     repo, day, default, cfg, methods, top, home = of
     base = f"night/{day}"
-    stops = stop_lines(repo, base, night_start_tag(day), default, github, run_cmd)
+    stops = stop_lines(github, run_cmd)
     if GH_SIGNED_OUT in stops:  # every check below asks GitHub
         return Preflight(stops, [], 0, [], [])
+    rules = rule_lines(repo, base, night_start_tag(day), default, methods, github)
+    classic = protection_lines(repo, base, github)
+    stops += rules.stops + classic.stops + origin_stops(repo, top, run_cmd, github)
     process.try_run("git", "fetch", "origin")  # the default branch and the earlier night branches
     listed = ci_workflow_files(repo, github)
     workflows = len(listed)
@@ -575,25 +510,12 @@ def run_preflight(of, github, run_cmd=None):
     default_ci = read_default_ci_or_none(repo, default, github)
     stops += red_gate_stops(default, cfg, ci if ci and all(ci) else None, default_ci)
     warnings = warning_lines(run_cmd) + paths_warnings(files, base)
+    warnings += rules.warnings + classic.warnings
     warnings += outside_actions(repo, default, cfg, github)
     warnings += unmerged_nights(default, base, github, run_cmd)
     if methods[0] != "rebase":
         warnings.append(f"rebase merging is off in this repo: night PRs merge with {methods[0]}")
-    warnings += ignored_files(top, home, repo)
-    queue = github.json(
-        "issue",
-        "list",
-        "--state",
-        "open",
-        "--label",
-        TONIGHT,
-        "--json",
-        "number,assignees",
-        "--limit",
-        str(QUEUE_LIMIT),
-    )
-    if any(i.get("assignees") for i in queue or []):
-        warnings += assigned_elsewhere(queue, github.gh("api", "user", "--jq", ".login"))
+    warnings += ignored_files(top, home, repo) + queue_warnings(github)
     machine = ["gh: signed in"]
     short = short_command_problem(home)
     if short:
@@ -609,6 +531,26 @@ def run_preflight(of, github, run_cmd=None):
         night_labels(github)
     known = known_failures(default_ci) if default_ci else None
     return Preflight(stops, warnings, workflows, machine, ci_names, known)
+
+
+def queue_warnings(github):
+    """Lines for tonight's queued issues assigned to someone else, read in one call (and one
+    more for the user's login when any is assigned)."""
+    queue = github.json(
+        "issue",
+        "list",
+        "--state",
+        "open",
+        "--label",
+        TONIGHT,
+        "--json",
+        "number,assignees",
+        "--limit",
+        str(QUEUE_LIMIT),
+    )
+    if not any(i.get("assignees") for i in queue or []):
+        return []
+    return assigned_elsewhere(queue, github.gh("api", "user", "--jq", ".login"))
 
 
 def read_default_ci_or_none(repo, default, github):

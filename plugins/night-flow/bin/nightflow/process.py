@@ -12,7 +12,7 @@ import time
 
 from .core import GH_BACKOFF, GH_TRIES, MAX_WAIT, NETWORK_GIT, SIGNED_OUT, TRANSIENT
 from .kinds import StopKind
-from .stops import GitHubError, NetworkError, NightStop, Reason, Stopped
+from .stops import CommandFailed, GitHubError, NetworkError, NightStop, Reason, Stopped
 
 GIT_LOCK = threading.Lock()  # one local git command at a time: worktrees share refs
 # one network git command at a time: two fetches race on the same remote ref. Its own lock,
@@ -275,7 +275,7 @@ def failed(cmd, err):
         return NightStop(
             Reason(StopKind.GITHUB, f"gh isn't signed in, run `gh auth login`: {text}")
         )
-    return GitHubError(text) if cmd[0] == "gh" else RuntimeError(text)
+    return GitHubError(text) if cmd[0] == "gh" else CommandFailed(text, err)
 
 
 def run(*cmd, cwd=None, env=None, strip=True):

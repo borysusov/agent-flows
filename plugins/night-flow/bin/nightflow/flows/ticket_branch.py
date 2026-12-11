@@ -6,12 +6,19 @@ from .. import process
 from ..git import worktrees
 from ..github.issues import signed
 from ..kinds import StopKind
-from ..stops import Reason
-from ..text import run_ids
+from ..stops import CommandFailed, NetworkError, Reason, TicketStop
+from ..text import clip, run_ids
 
 LOG_END = 20000  # the characters of a failed log the CI fix gets, from its end
 # the only branches night-flow pushes, each into the night branch by its PR (PRINCIPLES.md)
 OWN_BRANCHES = ("ticket/", "review-fix/")
+# git's words for a push GitHub's rules refused (a ruleset's GH013, protected branch GH006, a
+# hook that declined it): that branch's ticket can't go on, the others can (#487)
+RULE_REJECTED = re.compile(r"GH0\d\d|rule violations|declined|protected branch", re.I)
+# a --force-with-lease that no longer holds: the branch moved on GitHub since the last push
+STALE = re.compile(r"stale info|fetch first", re.I)
+# GitHub took the push and failed on its side (an internal error): no answer about the push
+SERVER_REJECTED = re.compile(r"\[remote rejected\]", re.I)
 
 
 def replay(ticket, onto):
@@ -82,15 +89,20 @@ class TicketBranch:
         self.view.doing("pushing" if ticket.pr else "pushing and opening its PR")
         branch = f"HEAD:refs/heads/{ticket.branch}"
         # --no-verify: no owner's pre-push hook, which can fail or wait on a person (#464)
-        process.run(
-            "git",
-            "push",
-            "--no-verify",
-            "--force-with-lease",
-            "origin",
-            branch,
-            cwd=ticket.worktree,
-        )
+        try:
+            process.run(
+                "git",
+                "push",
+                "--no-verify",
+                "--force-with-lease",
+                "origin",
+                branch,
+                cwd=ticket.worktree,
+            )
+        except NetworkError:
+            raise
+        except RuntimeError as e:
+            raise push_error(ticket.branch, e) from e
         return process.run("git", "rev-parse", "HEAD", cwd=ticket.worktree)
 
     def open_pr(self, ticket, title, body):
@@ -172,6 +184,40 @@ class TicketBranch:
                 continue
             out.append((c["name"], self.github.try_gh(*args)[-LOG_END:]))
         return out
+
+
+def push_error(branch, error):
+    """The error for a push of `branch` that failed with `error` (git's whole output): a
+    TicketStop when GitHub's rules refused it (#487), with GitHub's words, or when the branch
+    moved on GitHub since night-flow last pushed it; a NetworkError when GitHub failed on its
+    side; else `error` as it was."""
+    err = error.output if isinstance(error, CommandFailed) else str(error)
+    if RULE_REJECTED.search(err):
+        why = clip(push_answer(err))
+        return TicketStop(
+            Reason(StopKind.PUSH_REJECTED, f"GitHub rejected the push of {branch}: {why}")
+        )
+    if STALE.search(err):
+        return TicketStop(
+            Reason(
+                StopKind.CHANGED_BY_PERSON,
+                f"{branch} moved on GitHub since night-flow last pushed it, so its push "
+                "would overwrite someone's commits",
+            )
+        )
+    if SERVER_REJECTED.search(err):
+        return NetworkError(f"git push failed: {clip(push_answer(err))}")
+    return error
+
+
+def push_answer(text):
+    """What GitHub and git said in the output `text` of a rejected push, whatever the order
+    git prints it in: GitHub's `remote:` lines, then git's `! [remote rejected]` or
+    `! [rejected]` lines, joined; the whole text when it has neither."""
+    lines = [x.strip() for x in text.splitlines()]
+    remote = [x[len("remote:") :].strip() for x in lines if x.startswith("remote:")]
+    said = [x for x in remote if x] + [x for x in lines if x.startswith("!")]
+    return "; ".join(said) or text.strip()
 
 
 def foreign(url, sha):

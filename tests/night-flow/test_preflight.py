@@ -17,12 +17,16 @@ from fake_launch import FakeLaunch
 from fake_repo import cloned, commit, git
 from fakes import PLUGIN, fake_board, fix_night, nf, night_of, night_state
 
+ORIGIN = "https://github.com/o/app.git"  # the checkout's origin: the repo gh works on, o/app
+
 
 def signed_in(*cmd, cwd=None, env=None):
-    """`run` where claude is signed in; gh runs only through GitHub, which a FakeGitHub
-    answers: new enough and signed in unless told otherwise."""
+    """`run` where claude is signed in and the checkout's origin is o/app; gh runs only through
+    GitHub, which a FakeGitHub answers: new enough and signed in unless told otherwise."""
     if cmd[:1] == ("claude",):
         return '{"loggedIn": true}'
+    if cmd == ("git", "remote", "get-url", "origin"):
+        return ORIGIN
     raise RuntimeError(f"{' '.join(cmd)} failed")
 
 
@@ -180,8 +184,113 @@ class PreFlight(unittest.TestCase):
             github = FakeGitHub(
                 {"api repos/o/app/rulesets?": listed, "api repos/o/app/rulesets/7": ruleset}
             )
-            found = nf.ruleset_stops("o/app", "night/2026-12-06", "night-start-x", "main", github)
-            self.assertEqual(found, [], why)
+            found = nf.rule_lines(
+                "o/app", "night/2026-12-06", "night-start-x", "main", ["rebase"], github
+            )
+            self.assertEqual(found, ([], []), why)
+
+    def ruleset_lines(self, include, *rules, methods=("rebase", "squash"), **fields):
+        """rule_lines' (stops, warnings) for one active ruleset on branches `include` with
+        `rules` (a type, or a full rule), its other `fields` as given."""
+        ruleset = {
+            **BLOCKING_RULESET,
+            "conditions": {"ref_name": {"include": include, "exclude": []}},
+            "rules": [r if isinstance(r, dict) else {"type": r} for r in rules],
+            **fields,
+        }
+        listed = [{"id": 7, "target": "branch", "enforcement": "active"}]
+        github = FakeGitHub(
+            {"api repos/o/app/rulesets?": listed, "api repos/o/app/rulesets/7": ruleset}
+        )
+        return nf.rule_lines(
+            "o/app", "night/2026-12-06", "night-start-x", "main", list(methods), github
+        )
+
+    def test_a_ruleset_that_blocks_ticket_branches_stops_the_night(self):
+        # #472: the script creates and pushes ticket branches, and agents' commits are unsigned:
+        # each ticket would stop at its push after its agents ran
+        (line,), _ = self.ruleset_lines(["refs/heads/ticket/**"], "creation")
+        self.assertIn('the ruleset "protect all" on ticket/** blocks creating them', line)
+        self.assertIn("exclude ticket/** and review-fix/** from it", line)
+        (line,), _ = self.ruleset_lines(["refs/heads/review-fix/**"], "required_signatures")
+        self.assertIn("on review-fix/** blocks pushing the agents' unsigned commits", line)
+
+    def test_force_pushes_blocked_on_ticket_branches_only_warn(self):
+        # a common rule on every branch: only a ticket that rebases after its first push stops
+        stops, (line,) = self.ruleset_lines(["~ALL"], "non_fast_forward")
+        self.assertEqual(stops, [])
+        self.assertIn('the ruleset "protect all" on ticket/** and review-fix/** blocks', line)
+        self.assertIn("a ticket that rebases after its first push stops", line)
+
+    def test_required_signatures_stop_a_rebase_merge_but_not_a_squash_one(self):
+        # GitHub can't sign a rebase merge, and a merge commit brings the agents' unsigned
+        # commits; a squash merge is a commit GitHub signs
+        stops, _ = self.ruleset_lines(["refs/heads/night/**"], "required_signatures")
+        (line,) = stops
+        self.assertIn("on night/2026-12-06 blocks", line)
+        for methods in (("merge",), ("rebase", "squash", "merge")):
+            stops, _ = self.ruleset_lines(["~ALL"], "required_signatures", methods=methods)
+            self.assertEqual(len(stops), 2, methods)  # the night branch, the night's own
+        stops, _ = self.ruleset_lines(["~ALL"], "required_signatures", methods=("squash",))
+        (line,) = stops
+        self.assertIn('"protect all" on ticket/** and review-fix/** blocks pushing', line)
+
+    def test_force_pushes_blocked_on_night_branches_change_nothing(self):
+        # the night never force-pushes its own branch
+        self.assertEqual(self.ruleset_lines(["refs/heads/night/**"], "non_fast_forward"), ([], []))
+
+    def test_a_ruleset_the_user_is_exempt_from_changes_nothing(self):
+        found = self.ruleset_lines(["~ALL"], "creation", current_user_can_bypass="exempt")
+        self.assertEqual(found, ([], []))
+
+    def test_rulesets_github_wont_list_change_nothing(self):
+        for error in ("HTTP 403: Resource not accessible", "HTTP 404: Not Found"):
+            github = FakeGitHub(
+                {"api repos/o/app/rulesets?": RuntimeError(f"gh api failed: {error}")}
+            )
+            found = nf.rule_lines("o/app", "night/x", "night-start-x", "main", ["rebase"], github)
+            self.assertEqual(found, ([], []), error)
+
+    def test_strict_up_to_date_checks_on_the_night_branch_warn_and_dont_stop(self):
+        # #471: each merge leaves the other PRs behind; they rebase and wait for CI again
+        strict = {
+            "type": "required_status_checks",
+            "parameters": {
+                "strict_required_status_checks_policy": True,
+                "required_status_checks": [{"context": "test"}],
+            },
+        }
+        answers = {
+            "api repos/o/app/rulesets?": [{"id": 7, "target": "branch", "enforcement": "active"}],
+            "api repos/o/app/rulesets/7": {**BLOCKING_RULESET, "rules": [strict]},
+        }
+        n = self.night(answers)
+        n.opener.preflight()
+        (line,) = [w for w in n.warned if "up to date" in w]
+        self.assertIn("night/2026-12-06", line)
+        self.assertIn("rebases", line)
+        loose = {**strict, "parameters": {"strict_required_status_checks_policy": False}}
+        self.assertEqual(self.ruleset_lines(["~ALL"], loose), ([], []))
+
+    def test_classic_protection_is_read_once_for_its_stops_and_warnings(self):
+        rules = {
+            "nodes": [
+                {"pattern": "night/**", "requiresStrictStatusChecks": True},
+                {"pattern": "night/*", "requiresApprovingReviews": True},
+            ]
+        }
+        graphql = {"data": {"repository": {"branchProtectionRules": rules}}}
+        n = self.night({"api graphql": graphql})
+        (stop,) = self.stops(n)
+        self.assertIn('branch protection "night/*" on night/2026-12-06 blocks merging', stop)
+        self.assertEqual(len(n.github.sent("api graphql")), 1)
+        _, (warning,) = nf.protection_lines(
+            "o/app", "night/2026-12-06", FakeGitHub({"api graphql": graphql})
+        )
+        self.assertIn(
+            'branch protection "night/**" on night/2026-12-06 requires branches to be up to date',
+            warning,
+        )
 
     def test_classic_protection_on_night_branches_stops_it(self):
         rules = {"nodes": [{"pattern": "night/*", "requiresApprovingReviews": True}]}
@@ -192,15 +301,15 @@ class PreFlight(unittest.TestCase):
         github = FakeGitHub(
             {"api graphql": {"data": {"repository": {"branchProtectionRules": main_only}}}}
         )
-        self.assertEqual(nf.protection_stops("o/app", "night/2026-12-06", github), [])
+        self.assertEqual(nf.protection_lines("o/app", "night/2026-12-06", github), ([], []))
         # #184: in a classic rule `*` stops at a slash, as on GitHub
         star = {"nodes": [{"pattern": "*", "requiresApprovingReviews": True}]}
         github = FakeGitHub(
             {"api graphql": {"data": {"repository": {"branchProtectionRules": star}}}}
         )
-        self.assertEqual(nf.protection_stops("o/app", "night/2026-12-06", github), [])
+        self.assertEqual(nf.protection_lines("o/app", "night/2026-12-06", github), ([], []))
         unreadable = FakeGitHub({"api graphql": RuntimeError("HTTP 403")})
-        self.assertEqual(nf.protection_stops("o/app", "night/2026-12-06", unreadable), [])
+        self.assertEqual(nf.protection_lines("o/app", "night/2026-12-06", unreadable), ([], []))
 
     def test_every_stop_at_once_one_line_each(self):
         def out(*cmd, **k):
@@ -908,6 +1017,68 @@ class PreFlight(unittest.TestCase):
         self.assertIn("caffeinate", nf.awake_problem("darwin", lambda name: None))
 
 
+def origin_at(url):
+    """`run` where claude is signed in and origin is at `url` (None: no origin remote)."""
+
+    def run(*cmd, cwd=None, env=None):
+        if cmd == ("git", "remote", "get-url", "origin"):
+            if url is None:
+                raise RuntimeError("git remote get-url origin failed: error: No such remote")
+            return url
+        return signed_in(*cmd, cwd=cwd, env=env)
+
+    return run
+
+
+class Origin(unittest.TestCase):
+    """#473: branches go to origin and PRs to gh's default repo: the two must be one repo."""
+
+    def stops(self, url, moved=None):
+        """origin_stops for an origin at `url`, GitHub answering `moved` ({written: its
+        nameWithOwner now}) for a repo renamed or transferred, every other repo as written."""
+        moved = moved or {}
+
+        def view(args):
+            return {"nameWithOwner": moved.get(args[2], args[2])}
+
+        return nf.origin_stops("o/app", Path("."), origin_at(url), FakeGitHub({"repo view": view}))
+
+    def test_origin_of_gh_s_repo_by_https_ssh_or_another_case_has_no_stop(self):
+        for url in (
+            ORIGIN,
+            "https://github.com/o/app",
+            "git@github.com:o/app.git",
+            "ssh://git@github.com/O/App.git",
+            "https://token@github.com/o/app.git/",
+        ):
+            self.assertEqual(self.stops(url), [], url)
+
+    def test_an_origin_written_with_the_repo_s_old_name_has_no_stop(self):
+        # gh's repo is GitHub's name now; a renamed or transferred repo's old URL redirects
+        self.assertEqual(self.stops("https://github.com/o/old-app.git", {"o/old-app": "o/app"}), [])
+
+    def test_origin_of_another_repo_stops_with_the_commands_that_fix_it(self):
+        (line,) = self.stops("git@github.com:me/app.git")
+        self.assertIn("origin is me/app", line)
+        self.assertIn("`gh repo set-default me/app`", line)
+        self.assertIn("`git remote set-url origin https://github.com/o/app.git`", line)
+
+    def test_no_origin_remote_stops(self):
+        (line,) = self.stops(None)
+        self.assertIn("no `origin` remote", line)
+        self.assertIn("git remote add origin https://github.com/o/app.git", line)
+
+    def test_an_origin_that_names_no_github_repo_has_no_stop(self):
+        self.assertEqual(self.stops("/srv/git/app.git"), [])  # nothing to compare: no stop
+
+    def test_an_origin_github_cant_find_is_compared_as_written(self):
+        github = FakeGitHub({"repo view": RuntimeError("gh repo view failed: HTTP 404")})
+        (line,) = nf.origin_stops(
+            "o/app", Path("."), origin_at("git@github.com:me/app.git"), github
+        )
+        self.assertIn("origin is me/app", line)
+
+
 class NightBranch(unittest.TestCase):
     """#120: a merged ticket's issue closes, but its code is on the default branch only once
     the night branch is: the start, the report and the end box say when it isn't yet."""
@@ -932,7 +1103,8 @@ class NightBranch(unittest.TestCase):
         n = PreFlight.night(self, {"pr list": self.prs})
 
         def real_git(*cmd, **k):
-            return real(*cmd, **k) if cmd[0] == "git" else signed_in(*cmd, **k)
+            origin = cmd[:2] == ("git", "remote")  # its folder is no checkout: o/app's origin
+            return real(*cmd, **k) if cmd[0] == "git" and not origin else signed_in(*cmd, **k)
 
         with mock.patch.object(nf.process, "run", real_git):
             n.opener.preflight()

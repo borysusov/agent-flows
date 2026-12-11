@@ -99,8 +99,9 @@ class FailedMessage(unittest.TestCase):
         self.assertIsInstance(nf.failed(("git", "push", "origin", "t"), dns), nf.NetworkError)
         self.assertIsInstance(nf.failed(("gh", "pr", "view", "1"), "HTTP 502"), nf.NetworkError)
         local = nf.failed(("git", "-c", "commit.gpgsign=false", "rebase", "main"), "boom")
-        self.assertEqual(type(local), RuntimeError)
+        self.assertEqual(type(local), nf.CommandFailed)  # a RuntimeError, as every other
         self.assertEqual(str(local), "git failed: boom")
+        self.assertEqual(nf.failed(("git", "push"), "x" * 900).output, "x" * 900)  # all of it
         signed_out = nf.failed(("gh", "issue", "view", "1"), "HTTP 401: Bad credentials")
         self.assertIsInstance(signed_out, nf.NightStop)
 

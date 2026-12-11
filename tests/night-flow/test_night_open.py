@@ -176,6 +176,28 @@ class AMovedTag(unittest.TestCase):
         self.assertEqual(git("rev-parse", "HEAD", cwd=wt), self.night)
 
 
+class AtomicOpen(unittest.TestCase):
+    """L8 of #484: the night branch and its start tag land on GitHub together, or neither."""
+
+    def test_a_refused_night_branch_leaves_no_start_tag(self):
+        identity(self)
+        top = Path(tempfile.mkdtemp())
+        origin, clone = top / "origin.git", top / "clone"
+        git("init", "-q", "--bare", "-b", "main", str(origin), cwd=top)
+        git("clone", "-q", str(origin), str(clone), cwd=top)
+        commit(clone, {"a": "1\n"}, "one")
+        git("push", "-q", "origin", "HEAD:refs/heads/main", cwd=clone)
+        hook = origin / "hooks" / "update"  # refuses one ref, as a branch rule does
+        hook.write_text('#!/bin/sh\ncase "$1" in refs/heads/night/*) exit 1;; esac\n')
+        hook.chmod(0o755)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(clone)
+        o = opener(FakeGitHub({"issue list": []}))
+        with self.assertRaises(RuntimeError):
+            o.open()
+        self.assertEqual(git("ls-remote", "--tags", "origin", cwd=clone), "")
+
+
 class KnownFailures(unittest.TestCase):
     """#254: what already fails on the default branch, for every agent."""
 

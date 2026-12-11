@@ -2,6 +2,15 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.11.15
+
+- A merge GitHub refuses is told apart by its reason (#471, #489). A PR behind the night branch under strict "up to date" rules ("the head branch is not up to date with the base branch", or the merge's "Head branch is out of date") rebases and merges; a rebase that applies on its own takes no rebase try and leaves no gap, since each such refusal means another PR merged. A conflict rebases as before. A PR a ruleset or branch protection blocks ("the base branch policy prohibits the merge") stops at once as `unmerged` with GitHub's reason: no rebase try, and no report gap that proposes lanes. gh's advice lines (`--auto`, `--admin`) no longer end up in the reason.
+- The preflight warns about a ruleset or branch protection that requires PRs into the night branch to be up to date (#471): the night still runs, with a rebase and a CI run per behind PR.
+- The preflight reads rulesets on `ticket/**` and `review-fix/**` too (#472). It stops on one that blocks creating those branches, pushing to them or unsigned commits (`required_signatures`), and warns on one that blocks force pushes (`non_fast_forward`): only a ticket that rebases after its first push stops then. Signed commits on the night branch stop it unless the repo merges by squash, the one merge GitHub signs. A ruleset the user is exempt from counts as one they may bypass, and rulesets GitHub won't show (403, 404) give no line. Classic branch protection is read once for its stops and its warning.
+- The preflight stops when the checkout's `origin` isn't the repo `gh` works on, or there is no `origin` (#473): a fork whose gh default repo is its upstream opened PRs for branches that repo doesn't have. Origin's owner/name is the one GitHub gives (a renamed or moved repo's old URL is no mismatch). The stop gives both fixes: `gh repo set-default` for a night on origin, `git remote set-url origin` for one on gh's repo.
+- A push GitHub's rules reject stops only its ticket (#487), under the new `push-rejected` kind with GitHub's words; it used to stop the night. A push whose lease no longer holds (the branch moved on GitHub) stops its ticket as changed by a person, and one GitHub failed on its side (`[remote rejected]` with no rule) is a network error.
+- The night branch and its start tag are pushed with `--atomic` (L8 of #484): both land, or neither.
+
 ## 0.11.14
 
 - "Changed existing tests" no longer counts a pure append (#452). A test file counts when the ticket removed or changed one of its lines from before the ticket, or inserted lines inside its tests (an extra check, an early `return`, a skip marker such as `@Disabled` or `[Ignore]` above a test, a definition that cuts a test in two). New lines after its last line don't count, nor a whole new test, function or class added between existing ones (its definition, with any decorator above it, below a line that closes a block), nor a last line git shows removed and re-added because it had no newline at its end. The fix steps' existing-test guard reads it the same way. The rule lives in the new `git/existing_lines.py`.

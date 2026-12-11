@@ -2285,6 +2285,8 @@ class RepoAndHome(GhClock):
         self.top.mkdir()
         self.home.mkdir()
         (self.top / "package-lock.json").write_text("{}")
+        git("init", "-q", cwd=self.top)  # a checkout of o/app, as the preflight reads its origin
+        git("remote", "add", "origin", "https://github.com/o/app.git", cwd=self.top)
         claude = self.dir / "claude"
         claude.write_text(f"#!{sys.executable}\nprint('{{\"loggedIn\": true}}')\n")
         claude.chmod(0o755)
@@ -2388,7 +2390,9 @@ class FreshRepo(RepoAndHome):
         body = calls[calls.index(next(c for c in calls if c.startswith("pr create"))) + 1 :]
         self.assertIn(nf.ATTRIBUTION, body)  # the PR body night-flow opened ends signed (#119)
         self.assertFalse(any("--auto" in c or "--method" in c for c in calls), calls)
-        self.assertEqual(sorted(x.name for x in self.top.iterdir()), ["package-lock.json"])
+        self.assertEqual(
+            sorted(x.name for x in self.top.iterdir() if x.name != ".git"), ["package-lock.json"]
+        )
         shipped = [x for x in self.logged if not x.startswith("CI: ")]  # #238: start names CI
         self.assertEqual(shipped, [f"#1 PR {self.PR}"])
 
