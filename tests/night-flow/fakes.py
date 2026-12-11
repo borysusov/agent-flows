@@ -15,6 +15,11 @@ import uuid
 from pathlib import Path
 from unittest import mock
 
+# no test reaches a real remote: git, and every git it starts, may use local paths only, so a
+# push or branch delete that runs outside its test's repo fails at once instead of using the
+# owner's credentials on a real repo
+os.environ["GIT_ALLOW_PROTOCOL"] = "file"
+
 PLUGIN = Path(__file__).resolve().parents[2] / "plugins" / "night-flow"  # what the tests test
 BIN = PLUGIN / "bin"  # the launcher and the nightflow package
 

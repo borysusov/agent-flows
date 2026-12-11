@@ -1,8 +1,11 @@
 """The tests' real git repo: a clone of a bare origin, its first commit pushed."""
 
 import os
+import subprocess
+import time
 import unittest
 
+import fakes  # noqa: F401  # every night-flow test imports it, with its guard
 from fake_repo import cloned, git
 
 
@@ -27,6 +30,25 @@ class Cloned(unittest.TestCase):
         self.assertEqual(os.getcwd(), here)
         self.assertEqual(git("symbolic-ref", "HEAD", cwd=origin), "refs/heads/master")
         self.assertEqual(top.name, "top")
+
+
+class NoRealRemote(unittest.TestCase):
+    """No test reaches a real remote: a night's push or branch delete that runs outside its
+    test's repo fails at once instead of using the owner's credentials."""
+
+    def test_git_over_the_network_fails_at_once(self):
+        for url in ("https://github.com/o/app.git", "git@github.com:o/app.git"):
+            start = time.monotonic()
+            r = subprocess.run(
+                ["git", "ls-remote", url], capture_output=True, text=True, check=False
+            )
+            self.assertNotEqual(r.returncode, 0, url)
+            self.assertIn("not allowed", r.stderr, url)
+            self.assertLess(time.monotonic() - start, 5, url)
+
+    def test_a_local_origin_still_works(self):
+        _, origin, top = cloned(self, {"a": "1\n"}, push=("main",), chdir=False)
+        self.assertIn("refs/heads/main", git("ls-remote", str(origin), cwd=top))
 
 
 if __name__ == "__main__":

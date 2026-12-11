@@ -2300,8 +2300,13 @@ class RepoAndHome(GhClock):
         self.top.mkdir()
         self.home.mkdir()
         (self.top / "package-lock.json").write_text("{}")
-        git("init", "-q", cwd=self.top)  # a checkout of o/app, as the preflight reads its origin
-        git("remote", "add", "origin", "https://github.com/o/app.git", cwd=self.top)
+        git("init", "-q", cwd=self.top)
+        # its origin a local bare repo (gh names the repo o/app): the night's git runs here,
+        # never in this repo's own checkout, and pushes nowhere real
+        git("init", "-q", "--bare", str(root / "origin"), cwd=root)
+        git("remote", "add", "origin", str(root / "origin"), cwd=self.top)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.top)  # as start_night's own chdir, which is a no-op below
         claude = self.dir / "claude"
         claude.write_text(f"#!{sys.executable}\nprint('{{\"loggedIn\": true}}')\n")
         claude.chmod(0o755)

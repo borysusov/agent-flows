@@ -991,7 +991,8 @@ class ResolvedFollowUps(unittest.TestCase):
         n.folder.add_follow_ups([{**LINT, "ticket": 2}, pending])
         n.tickets.start(1, title="a", branch="ticket/1")
         n.tickets.note(1, pr="https://pr/1")
-        n.cleanup.retry_cut_off()
+        with mock.patch.object(nf.process, "try_run"):  # no git on the real repo
+            n.cleanup.retry_cut_off()
         self.assertEqual(self.open_titles(n), [])
 
     def test_one_an_undone_cut_off_run_resolved_stays_open_after_a_later_merge(self):
@@ -1242,7 +1243,8 @@ class PartialTicket(unittest.TestCase):
         n = fix_night(state=Path(tempfile.mkdtemp()), results={}, github=github)
         n.tickets.start(1, title="a", branch="ticket/1")
         n.tickets.note(1, pr="https://pr/1", partial=self.WHY)
-        n.cleanup.retry_cut_off()
+        with mock.patch.object(nf.process, "try_run"):  # no git on the real repo
+            n.cleanup.retry_cut_off()
         closes = [c for c in n.github.try_gh.call_args_list if c[0][:2] == ("issue", "close")]
         self.assertEqual(closes, [])
         self.assertEqual(n.tickets.data["1"]["status"], "merged")
