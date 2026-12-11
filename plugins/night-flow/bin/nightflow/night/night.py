@@ -144,6 +144,7 @@ class Night:
         self.parts, self.continued = parts, continued
         self.folder, self.view, self.tickets = parts.folder, parts.view, parts.tickets
         self.lock = parts.tickets.lock  # one lock for every part: the log, the results, the queue
+        self.hung_up = False  # the terminal closed (SIGHUP), not Ctrl+C: set by the cli (#499)
 
     @classmethod
     def open(cls, repo, date, cfg, sources, methods, start=None):
@@ -239,7 +240,7 @@ class Night:
         try:
             agents, flight = self.halt()
             self.view.close()  # the tickets in flight are stopping: their lines would be stale
-            self.parts.say.log("Stopped by you")
+            self.parts.say.log("Stopped: the terminal closed" if self.hung_up else "Stopped by you")
             for n in flight:
                 self.tickets.stopped_by_you(n)
             self.parts.cleanup.clean_stopped()

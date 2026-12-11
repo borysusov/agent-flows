@@ -211,18 +211,21 @@ def quiet_output():
     os.close(null)
 
 
-def _hung_up(signum, frame):
-    quiet_output()
-    raise KeyboardInterrupt  # the Ctrl+C path: agents and calls stopped, the night resumable
-
-
-def hang_up_as_ctrl_c():
-    """Closing the terminal or dropping SSH (SIGHUP) stops the night as Ctrl+C does (#499):
+def hang_up_as_ctrl_c(night):
+    """Closing the terminal or dropping SSH (SIGHUP) stops `night` as Ctrl+C does (#499):
     each agent runs in a session of its own, so the hang-up never reaches it. Under `nohup`,
     which ignores it, it stays ignored; Windows has no SIGHUP."""
     hup = getattr(signal, "SIGHUP", None)
-    if hup is not None and signal.getsignal(hup) is not signal.SIG_IGN:
-        signal.signal(hup, _hung_up)
+    if hup is None or signal.getsignal(hup) is signal.SIG_IGN:
+        return
+
+    def hung_up(signum, frame):
+        signal.signal(hup, signal.SIG_IGN)  # a closing terminal often sends a second one
+        night.hung_up = True
+        quiet_output()
+        raise KeyboardInterrupt  # the Ctrl+C path: agents and calls stopped, the night resumable
+
+    signal.signal(hup, hung_up)
 
 
 def main(argv):
@@ -323,8 +326,9 @@ def start_command(github, args):
     """`night-flow start`: run tonight's queue as a night."""
     cap, resume = start_args(args)
     keep_awake()
-    hang_up_as_ctrl_c()
-    return start_night(github, cap=cap, resume=resume).run()
+    night = start_night(github, cap=cap, resume=resume)
+    hang_up_as_ctrl_c(night)
+    return night.run()
 
 
 def clean_command(github, args):
@@ -354,6 +358,7 @@ def review_command(github, args):
         print("night-flow: nothing merged that night, nothing to review")
         return 0
     night = start_night(github, date)
+    hang_up_as_ctrl_c(night)
     try:
         night.parts.opener.protection()
         night.parts.flow.night_review()
