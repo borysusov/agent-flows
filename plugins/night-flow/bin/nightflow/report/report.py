@@ -8,7 +8,7 @@ from ..folder.night_files import read_night
 from ..folder.tickets import TERMINAL_STOPS, night_stop_reasons
 from ..github.preflight import branch_line
 from ..settings import setup_text
-from ..text import cut, elapsed, pr_number, step_name
+from ..text import cut, elapsed, pr_number, step_name, stopped_once
 from .report_gaps import gap_lines, gaps
 
 
@@ -260,9 +260,8 @@ def fix_head(fix):
     """The review fix's state in one line: its PR merged, or why it stopped."""
     if fix["status"] == "merged":
         return f"Fix PR {fix['pr']} merged"
-    return f"Review fix {fix['status']}: {fix.get('reason', 'it did not finish')}" + (
-        f" ({fix['pr']})" if fix.get("pr") else ""
-    )
+    why = stopped_once(fix.get("reason", "it did not finish"))
+    return f"Review fix {fix['status']}: {why}" + (f" ({fix['pr']})" if fix.get("pr") else "")
 
 
 def fix_done(fix):

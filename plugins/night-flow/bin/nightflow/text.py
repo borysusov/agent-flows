@@ -79,3 +79,9 @@ def pr_repo(url):
 def cut(text, n=160):
     text = " ".join(str(text).split())
     return text if len(text) <= n else text[: n - 1] + "…"
+
+
+def stopped_once(reason):
+    """`reason` after a line that already says "stopped:", without a "stopped: " of its own:
+    "Review stopped: the terminal closed", not "stopped: stopped: ..." (#504)."""
+    return reason[len("stopped: ") :] if reason.startswith("stopped: ") else reason
