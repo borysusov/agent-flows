@@ -75,6 +75,7 @@ from .git import (
     protected_lines,
     red_flags,
     stale_docs,
+    timeouts,
     which_tests,
     worktrees,
 )
@@ -86,6 +87,7 @@ from .git.held_changes import *
 from .git.protected_lines import *
 from .git.red_flags import *
 from .git.stale_docs import *
+from .git.timeouts import *
 from .git.which_tests import *
 from .git.worktrees import *
 from .github import github, issues, landed, outage, preflight, repo_facts, repo_rules

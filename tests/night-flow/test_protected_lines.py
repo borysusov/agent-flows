@@ -243,5 +243,175 @@ class TestGuard(unittest.TestCase):
         self.assertFalse(nf.intact(["a"], [["a", "b"]]))
 
 
+class TimeoutOnly(unittest.TestCase):
+    """#506: a fix may add or raise a protected test's own timeout (vitest/jest's per-test,
+    describe or hook timeout, pytest's timeout marker); every other change still stops."""
+
+    FILE = "test/app.test.js"
+    TEST = (
+        "describe('sum', () => {\n  it('sums', async () => {\n"
+        "    expect(sum(1, 2)).toBe(3)\n  }, 5000)\n})\n"
+    )
+
+    def setUp(self):
+        identity(self)
+        self.wt = Path(tempfile.mkdtemp())
+        git("init", "-q", cwd=self.wt)
+        commit(self.wt, {"app.js": "x = 1\n"}, "base")
+        self.start = git("rev-parse", "HEAD", cwd=self.wt)
+
+    def guard(self, test, fixed, name=None):
+        name = name or self.FILE
+        commit(self.wt, {name: test}, "test: acceptance tests for #1")
+        head = git("rev-parse", "HEAD", cwd=self.wt)
+        protected = nf.added_lines(self.wt, self.start)
+        commit(self.wt, {name: fixed}, "ci fix (#1)")
+        return nf.broken(self.wt, head, protected)
+
+    def test_a_raised_per_test_timeout_carries_on(self):
+        self.assertEqual(self.guard(self.TEST, self.TEST.replace("5000", "60_000")), [])
+
+    def test_a_timeout_added_to_a_test_suite_or_hook_carries_on(self):
+        plain = self.TEST.replace("}, 5000)", "})")
+        hook = "beforeAll(async () => {\n  program = build()\n})\n"
+        for test, fixed in (
+            (plain, plain.replace("  })", "  }, 10000)")),
+            (plain, plain.replace("  })", "  }, { timeout: 10000 })")),
+            (plain, plain.replace("it('sums', async", "it('sums', { timeout: 10000 }, async")),
+            (plain, plain.replace("describe('sum', ", "describe('sum', { timeout: 10000 }, ")),
+            (hook, hook.replace("})", "}, 60000)")),
+        ):
+            with self.subTest(fixed=fixed):
+                self.setUp()
+                self.assertEqual(self.guard(test, fixed), [])
+
+    def test_a_pytest_timeout_marker_added_or_raised_carries_on(self):
+        test = "@pytest.mark.slow\n@pytest.mark.timeout(5)\ndef test_a():\n    assert a\n"
+        for fixed in (
+            test.replace("timeout(5)", "timeout(30)"),
+            test.replace("@pytest.mark.slow\n", "@pytest.mark.slow\n@pytest.mark.timeout(30)\n"),
+            "@pytest.mark.timeout(30)\n" + test,
+        ):
+            with self.subTest(fixed=fixed):
+                self.setUp()
+                self.assertEqual(self.guard(test, fixed, "tests/test_a.py"), [])
+
+    def test_a_lowered_or_removed_timeout_stops(self):
+        for fixed in (self.TEST.replace("5000", "1000"), self.TEST.replace("}, 5000)", "})")):
+            with self.subTest(fixed=fixed):
+                self.setUp()
+                self.assertEqual(self.guard(self.TEST, fixed), [self.FILE])
+
+    def test_a_lowered_or_removed_pytest_timeout_stops(self):
+        test = "@pytest.mark.slow\n@pytest.mark.timeout(30)\ndef test_a():\n    assert a\n"
+        for fixed in (
+            test.replace("timeout(30)", "timeout(5)"),
+            test.replace("@pytest.mark.timeout(30)\n", ""),
+            test.replace("slow\n", "slow\n@pytest.mark.timeout(1)\n"),
+        ):
+            with self.subTest(fixed=fixed):
+                self.setUp()
+                self.assertEqual(self.guard(test, fixed, "tests/test_a.py"), ["tests/test_a.py"])
+
+    def test_a_raised_timeout_with_a_changed_check_stops(self):
+        fixed = self.TEST.replace("5000", "60000").replace("toBe(3)", "toBeTruthy()")
+        self.assertEqual(self.guard(self.TEST, fixed), [self.FILE])
+
+    def test_a_body_change_beside_a_raised_timeout_stops(self):
+        fixed = self.TEST.replace("5000", "60000").replace(
+            "    expect", "    program = shared()\n    expect"
+        )
+        self.assertEqual(self.guard(self.TEST, fixed), [self.FILE])
+
+    def test_a_raised_delay_inside_the_test_body_stops(self):
+        test = "it('waits', async () => {\n  setTimeout(() => {\n    done()\n  }, 100)\n})\n"
+        fixed = test.replace("}, 100)", "}, 1000)")
+        self.assertEqual(self.guard(test, fixed), [self.FILE])
+
+    def test_a_timeout_on_a_call_that_is_no_test_stops(self):
+        test = "it('finds', async () => {\n  await waitFor(found, { timeout: 1000 }, x)\n})\n"
+        fixed = test.replace("1000", "9000")
+        self.assertEqual(self.guard(test, fixed), [self.FILE])
+
+    def all_stop(self, cases, name=None):
+        name = name or self.FILE
+        for test, fixed in cases:
+            with self.subTest(fixed=fixed):
+                self.setUp()
+                self.assertEqual(self.guard(test, fixed, name), [name])
+
+    def test_a_test_writer_answer_after_a_raised_timeout_keeps_the_block_guarded(self):
+        test = (
+            "describe('f', () => {\n  it('a', async () => {\n    expect(f(1)).toBe(2)\n"
+            "  }, 5000)\n  it('b', () => {\n    expect(g(1)).toBe(3)\n  })\n})\n"
+        )
+        raised = test.replace("5000", "60000")
+        commit(self.wt, {self.FILE: test}, "test: acceptance tests for #1")
+        protected = nf.added_lines(self.wt, self.start)
+        commit(self.wt, {self.FILE: raised}, "ci fix (#1)")
+        before = git("rev-parse", "HEAD", cwd=self.wt)
+        commit(self.wt, {self.FILE: raised.replace("toBe(3)", "toBe(4)")}, "test: fix #1")
+        protected = nf.after_fix(self.wt, before, protected)
+        answered = git("rev-parse", "HEAD", cwd=self.wt)
+        weak = raised.replace("toBe(3)", "toBe(4)").replace("f(1)).toBe(2)", "true).toBe(true)")
+        commit(self.wt, {self.FILE: weak}, "ci fix (#1)")
+        self.assertEqual(nf.broken(self.wt, answered, protected), [self.FILE])
+
+    def test_options_anywhere_but_right_after_the_test_name_stop(self):
+        body = "it('x', () => load({ timeout: 1 }, url))\n"
+        poll = "it('x', () => poll(found, { timeout: 100 }, x))\n"
+        table = "test.each([[1, { timeout: 100 }, 2]])('x', (a, b, c) => run(a, b, c))\n"
+        name = "it('waits { timeout: 100 }, then', () => run())\n"
+        self.all_stop(
+            (
+                (body, body.replace("1 }", "5 }")),
+                ("it('x', () => load(url))\n", body),
+                (poll, poll.replace("100", "1000")),
+                (table, table.replace("100", "1000")),
+                (name, name.replace("100", "1000")),
+            )
+        )
+
+    def test_a_timeout_that_closes_an_inner_call_stops(self):
+        wait = "it('t', () => waitFor(() => {\n  expect(x)\n}, { timeout: 100 }))\n"
+        retry = "it('t', () => expect(retry(() => {\n  check()\n}))\n"
+        throws = "it('t', () => expect(() => {\n  run()\n}).toThrow('x'))\n"
+        var = "describe('d', () => {\n  test = withRetries(() => {\n    check()\n  }, 2)\n})\n"
+        quoted = "it('a)', () => retry(() => {\n  check()\n})\n)\n"
+        after = "it('a', () => {}); retry(() => {\n  check()\n})\n"
+        self.all_stop(
+            (
+                (wait, wait.replace("100", "1000")),
+                (retry, retry.replace("}))", "}, 1000))")),
+                (throws, throws.replace("})", "}, 1)")),
+                (var, var.replace("}, 2)", "}, 5)")),
+                (quoted, quoted.replace("})", "}, 3)")),
+                (after, after.replace("\n})", "\n}, 50)")),
+            )
+        )
+
+    def test_a_timeout_of_zero_means_no_limit_and_stops(self):
+        plain = self.TEST.replace("}, 5000)", "})")
+        self.all_stop(
+            (
+                (plain, plain.replace("  })", "  }, 0)")),
+                (self.TEST.replace("5000", "0"), self.TEST.replace("5000", "100")),
+            )
+        )
+
+    def test_a_pytest_marker_inserted_where_it_marks_no_test_stops(self):
+        js = "it('a', () => {\n  run()\n  check()\n})\n"
+        doc = 'EXPECTED = """\nline one\nline two\n"""\n'
+        test = "@pytest.mark.slow\ndef test_a():\n    assert a\n"
+        self.all_stop([(js, js.replace("run()\n", "run()\n@pytest.mark.timeout(5)\n"))])
+        self.all_stop(
+            (
+                (doc, doc.replace("one\n", "one\n@pytest.mark.timeout(5)\n")),
+                (test, test.replace("slow\n", "slow\n@pytest.mark.timeout(0)\n")),
+            ),
+            "tests/test_a.py",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

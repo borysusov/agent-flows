@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.12.5
+
+- A CI or review fix may now add or raise a protected test's own timeout (#506). Before, a test that ran over vitest's 5 s limit on a slow CI runner could only be fixed by changing the test writer's lines, which stopped the night PR. Now `}, 10000)` closing an `it`/`test`/`describe`/hook call, `{ timeout: 10000 }` right after a test's name and pytest's `@pytest.mark.timeout(N)` above a test pass the guard when the rest of the test is unchanged; a lowered or removed timeout, a timeout of 0 (no limit), or any other change to those lines still stops. The README lists the forms covered.
+
 ## 0.12.4
 
 - A ticket that only asks for a test now opens its PR with the test writer's commits when its test already passes and the implementer says done with no commits of its own (#505). Before, it stopped as "said done but made no commits", and the gap report flagged it. Such a done is believed only when the implementer left no tracked file uncommitted and its check record holds a check, every one passing; the record is the agent's own claim, so a false one costs a ticket review and CI, not a wrong merge. The stop stays for a branch with no new commits at all, as with tests off or every criterion by hand.
