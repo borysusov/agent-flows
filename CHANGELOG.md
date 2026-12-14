@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.12.7
+
+- The guard hook lets the read-only `git stash list` and `git stash show` through, so an agent's check command that only looks at the stash is no longer refused whole (#513). Every other stash form, and any it doesn't know, stays blocked.
+
 ## 0.12.6
 
 - A stop during the night's end, after the queue is done, no longer pays for the night review twice (#504). Each end chore that finishes (the review and its fix, the night PR's CI, each cleanup, the night PR's description) is recorded in results.json, and `night-flow start --resume` goes on from the one the stop cut off. A stop during the night PR's CI runs only that CI again; a cleanup chore that failed runs once more. A ticket the resumed night runs makes the whole end due again, review included.
