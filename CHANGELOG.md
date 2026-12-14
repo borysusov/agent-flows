@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.12.8
+
+- The ticket review checks the change against prep's notes for the ticket: `.night-flow/notes.md` and the ticket's `## night-flow ticket notes`. A change that crosses a "don't change", "owner's call" or "stop and ask" line in them stops the ticket for the owner, before any fix try, with the note it crossed, the numbers and the options; a finding a note applies to names that note (#515).
+
 ## 0.12.7
 
 - The guard hook lets the read-only `git stash list` and `git stash show` through, so an agent's check command that only looks at the stash is no longer refused whole (#513). Every other stash form, and any it doesn't know, stays blocked.

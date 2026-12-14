@@ -95,6 +95,19 @@ class TicketReviewVerify(unittest.TestCase):
             (problem.kind, str(problem)), ("review", "the ticket review says blocked: empty diff")
         )
 
+    def test_a_question_stops_the_ticket_as_a_review_naming_the_note_it_crossed(self):
+        # #515: the script's stop decision, as for any answer but done: no fix try
+        msg = "crosses notes.md: 'the 25 ms threshold is the owner's call'; 25 -> 25.5; options"
+        problem = nf.run_step(
+            lambda *a, **k: {"status": "question", "message": msg, "findings": []},
+            ticket_review,
+            self.ticket,
+            facts=DIFF,
+        ).problem
+        self.assertEqual(
+            (problem.kind, str(problem)), ("review", f"the ticket review says question: {msg}")
+        )
+
 
 class RedFlags(unittest.TestCase):
     """#420: the review gets the script's red flags and must explain each one."""
@@ -189,6 +202,25 @@ class Skill(unittest.TestCase):
         text = self.SKILL.read_text().lower()
         for interactive in ("ask the user", "gh issue", "subagent", "sub-agent", "setup-matt"):
             self.assertNotIn(interactive, text)
+
+    def test_it_checks_the_change_against_prep_s_notes_for_the_ticket(self):
+        # #515: prep's notes (notes.md and the ticket's own notes in ticket.md) are part of
+        # the review, and a finding they apply to names its note
+        text = self.SKILL.read_text()
+        self.assertIn(f"`{nf.handoff('notes')}`", text)
+        self.assertIn(f"`{nf.TICKET_NOTES}`", text)
+        self.assertIn("Check the change against prep's notes for the ticket", text)
+        self.assertIn("A finding a note applies to names that note", text)
+
+    def test_a_change_across_an_owner_line_in_the_notes_stops_as_a_question(self):
+        # #515: a change that crosses a "don't change / owner's call / stop and ask" line is
+        # the owner's decision, not the fix agent's: no fix try, a question with the options
+        text = self.SKILL.read_text()
+        self.assertIn('"don\'t change", "owner\'s call" or "stop and ask"', text)
+        self.assertIn("return `question`", text)
+        self.assertIn("quoting the note it crosses", text)
+        self.assertIn("the numbers", text)
+        self.assertIn("the options", text)
 
     def test_a_smell_alone_goes_in_the_message_not_the_findings(self):
         # findings stop the ticket, and a smell is a judgement call, not a broken rule
