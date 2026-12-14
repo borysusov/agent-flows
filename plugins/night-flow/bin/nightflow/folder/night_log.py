@@ -52,6 +52,10 @@ class NightLog:
     def fix_merged(self):
         self.write("review fix merged")
 
+    def fix_left(self, why):
+        """The night fix committed nothing and left every finding to the owner, for `why`."""
+        self.write(f"review fix left to the owner: {why}")
+
 
 WAITING = "waiting for"  # a Doing that is a wait: the timeline draws it grey
 WAITING_FOR_CI = f"{WAITING} CI on PR"  # the CI wait's Doing, then the PR's number

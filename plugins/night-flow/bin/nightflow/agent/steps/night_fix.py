@@ -21,7 +21,9 @@ def brief(ticket, date, base, findings):
 def verify(ticket, before, answer):
     """The facts behind its answer: done means it committed a fix to merge, which changes no
     existing test and no CI workflow; or it committed nothing, left nothing uncommitted, and
-    left findings to the owner, which left_all() checks against the findings (#512)."""
+    left findings to the owner (#512). Such a done with no commits is not settled here: verify
+    doesn't see the review's findings, so the flow still runs left_all() on it, which stops it
+    unless it left every one."""
     if answer.get("left") and not made_commits(ticket, before):
         return changed_tests(ticket, before, STEP.name) or uncommitted(ticket, STEP.name)
     return committed_fix(ticket, before, STEP)

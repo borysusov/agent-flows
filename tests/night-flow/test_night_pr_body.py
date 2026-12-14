@@ -195,5 +195,16 @@ class InTheReport(unittest.TestCase):
         )
 
 
+class FindingsLeft(unittest.TestCase):
+    """#512: what the review left the owner counts only the review's own findings."""
+
+    def test_a_number_outside_the_findings_is_not_counted_or_quoted(self):
+        fix = {"findings": FINDINGS, "left": {"7": "made up", "2": "the owner's call"}}
+        self.assertEqual(
+            nf.findings_left(fix), "the review left 1 finding for you to decide: the owner's call"
+        )
+        self.assertIsNone(nf.findings_left({"findings": FINDINGS, "left": {"3": "x"}}))
+
+
 if __name__ == "__main__":
     unittest.main()

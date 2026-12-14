@@ -10,7 +10,7 @@ import fake_faults as ff
 from fake_launch import FakeClock
 from fake_night import ThreadClock, patched, statuses, whole_night, world_of
 from fake_repo import BINARY, LATIN_1, commit, git, hostile_config, write
-from fake_team import DONE, FakeTeam
+from fake_team import DONE, FakeTeam, committed
 from fake_world import behind_gh
 from fakes import nf
 from test_preflight import signed_in
@@ -562,45 +562,79 @@ class QuietPrBodies(Night):
         self.assertEqual(heads, ["night", "review-fix", "ticket", "ticket", "ticket"])
 
 
-# the night review's one finding, and a night fix that leaves it to the owner (#512)
+# the night review's findings, and a night fix that leaves them to the owner (#512)
 FINDING = "config.js:3 the documented limit changed, which the ticket's note says must not"
+OTHER = "api.js:9 a typo in an error message"
 WHY = "the ticket's note says the limit stays: the owner's call"
 DANGER = "merged as it is, the limit changes without the owner's OK"
+LEAVES_ONE = {
+    **DONE,
+    "left": [{"finding": 1, "why": WHY}],
+    "fixed": [],
+    "checks": [],
+    "danger": DANGER,
+}
 
 
 class LeavingTeam(FakeTeam):
-    """A night review that finds one problem, and a night fix that commits nothing and leaves
-    it, with a danger, to the owner."""
+    """A night review that finds `findings`, and a night fix that answers `fix` (by default
+    it leaves the one finding, with a danger, to the owner); with `commit` it commits a fix
+    first."""
 
-    def __init__(self, fix=None):
+    def __init__(self, fix=LEAVES_ONE, findings=(FINDING,), commit=False):
         super().__init__()
-        self.fix_answer = fix or {
-            **DONE,
-            "left": [{"finding": 1, "why": WHY}],
-            "fixed": [],
-            "checks": [],
-            "danger": DANGER,
-        }
+        self.fix_answer, self.findings, self.commit = fix, list(findings), commit
 
     def job(self, asked):
         if asked.kind == "night-review":
-            return {**DONE, "findings": [FINDING], "covered": []}
+            return {**DONE, "findings": self.findings, "covered": []}
         if asked.kind == "night-fix":
+            if self.commit:
+                committed(asked.worktree, {"api.js": "// typo fixed\n"}, "fix: review")
             return self.fix_answer
         return super().job(asked)
 
 
+def no_night_pr(world, _):
+    """GitHub refuses to open the night PR, every time: the night ends with no night PR URL."""
+
+    def night_pr_create(args):
+        args = list(map(str, args))
+        return (
+            args[:2] == ["pr", "create"]
+            and "--head" in args
+            and (args[args.index("--head") + 1].startswith("night/"))
+        )
+
+    world.fail(night_pr_create, "HTTP 422: Validation Failed (refused)", times=None)
+
+
 class ReviewLeavesADecision(Night):
     """#512: a night fix that commits nothing and leaves every finding to the owner is no
-    stop; the report and the end box say not to merge yet, before any merge line."""
+    stop; whenever the review's fix leaves findings, the report and the end box say not to
+    merge yet, before any merge line."""
 
-    def night(self, team):
+    def night(self, team, setup=None):
         view = nf.View(live=False, style=nf.Style())
         view.fancy = True  # on a terminal: the end box, its lines cut to the terminal's width
-        return whole_night(self, tickets=(1,), team=team, view=view)
+        return whole_night(self, tickets=(1,), team=team, view=view, setup=setup)
 
     def fix_of(self, night):
         return json.loads(night.parts.folder.fix.read_text())
+
+    def assert_held_first(self, night, held):
+        """The report's first line after its title is `held`, before any merge line; the page
+        says it too, and the end box shows its start above the merge line."""
+        lines = night.report.splitlines()
+        self.assertEqual(lines[2], held, night.report)
+        merge = [i for i, x in enumerate(lines) if "merge its PR" in x]
+        self.assertTrue(all(i > 2 for i in merge), night.report)
+        page = night.parts.folder.path / "report.html"
+        self.assertIn("don&#x27;t merge yet", page.read_text())
+        box = night.out.splitlines()
+        at = next(i for i, x in enumerate(box) if "don't merge yet" in x)
+        self.assertIn(f"│ {held[:40]}", box[at])
+        self.assertTrue(all(i > at for i, x in enumerate(box) if "merge its PR" in x), box)
 
     def test_the_fix_is_left_to_the_owner_with_its_why_and_danger(self):
         night = self.night(LeavingTeam())
@@ -614,25 +648,39 @@ class ReviewLeavesADecision(Night):
     def test_the_report_and_the_end_box_say_don_t_merge_before_the_merge_line(self):
         night = self.night(LeavingTeam())
         pr = night.tickets["_night"]["nightPr"]["url"]
-        held = f"Night PR {pr}: don't merge yet, the review left 1 decision for you: {WHY}"
-        lines = night.report.splitlines()
-        self.assertEqual(lines[2], held, night.report)
-        page = night.parts.folder.path / "report.html"
-        self.assertIn("don&#x27;t merge yet", page.read_text())
-        merge = next(i for i, x in enumerate(lines) if "merge its PR" in x)
-        self.assertGreater(merge, 2)
-        box = night.out.splitlines()
-        at = next(i for i, x in enumerate(box) if "don't merge yet" in x)
-        self.assertIn(f"│ Night PR {pr}: don't merge yet", box[at])
-        merge = next(i for i, x in enumerate(box) if "merge its PR" in x)
-        self.assertLess(at, merge)
+        held = f"Night PR {pr}: don't merge yet, the review left 1 finding for you to decide: {WHY}"
+        self.assert_held_first(night, held)
+        self.assertTrue(any("merge its PR" in x for x in night.report.splitlines()))
+
+    def test_a_fix_that_merges_one_finding_and_leaves_one_still_says_don_t_merge(self):
+        fix = {**LEAVES_ONE, "left": [{"finding": 2, "why": WHY}], "fixed": [{"finding": 1}]}
+        night = self.night(LeavingTeam(fix, findings=(OTHER, FINDING), commit=True))
+        self.assertEqual(self.fix_of(night)["status"], "merged", "\n".join(night.lines))
+        pr = night.tickets["_night"]["nightPr"]["url"]
+        held = f"Night PR {pr}: don't merge yet, the review left 1 finding for you to decide: {WHY}"
+        self.assert_held_first(night, held)
+
+    def test_two_left_findings_are_counted_in_the_plural(self):
+        left = [{"finding": 1, "why": WHY}, {"finding": 2, "why": "a second call"}]
+        night = self.night(LeavingTeam({**LEAVES_ONE, "left": left}, findings=(FINDING, OTHER)))
+        pr = night.tickets["_night"]["nightPr"]["url"]
+        held = (
+            f"Night PR {pr}: don't merge yet, the review left 2 findings for you to decide: {WHY}"
+        )
+        self.assert_held_first(night, held)
+
+    def test_with_no_night_pr_the_night_branch_is_not_to_merge_yet(self):
+        night = self.night(LeavingTeam(), setup=no_night_pr)
+        self.assertIsNone(night.tickets["_night"]["nightPr"]["url"], "\n".join(night.lines))
+        held = f"Night branch: don't merge yet, the review left 1 finding for you to decide: {WHY}"
+        self.assert_held_first(night, held)
 
     def test_the_night_pr_says_don_t_merge_first_in_its_summary(self):
         night = self.night(LeavingTeam())
         (body,) = [p["body"] for p in night.world.prs.values() if p["draft"]]
         summary = body.split("## Summary\n\n", 1)[1].splitlines()
         self.assertEqual(
-            summary[0], f"- Don't merge yet: the review left 1 decision for you: {WHY}"
+            summary[0], f"- Don't merge yet: the review left 1 finding for you to decide: {WHY}"
         )
 
     def test_a_done_with_no_commits_that_leaves_nothing_still_stops(self):

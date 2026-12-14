@@ -228,7 +228,7 @@ class ReviewFlow:
             self.say.log(f"REVIEW FIX STOPPED: {reason}")
         elif left:  # no kind: night-flow did its job, the owner decides (#512)
             save(status="left", reason=left)
-            self.say.log(f"review fix left to the owner: {left}")
+            self.say.events.fix_left(left)
         else:
             save(status="merged")
             resolve_follow_ups(self.tickets, self.folder, "night")
