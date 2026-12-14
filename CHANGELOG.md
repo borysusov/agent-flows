@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.12.10
+
+- A ticket whose criteria existing tests already cover no longer stops when the test writer rightly writes no new test (#514). The test writer may answer `no-tests` when it names, for each criterion not marked by hand, the committed test files that cover it. The script checks each file is on the ticket's branch (a path outside the repo counts as none); then the ticket goes on without new tests, and its PR body, the implementer's brief and the report list those tests per criterion. A criterion with no file named, a file not on the branch or a path outside the repo stops the ticket, naming it. A ticket with every criterion by hand still skips the test writer, as before (#514).
+
 ## 0.12.8
 
 - The ticket review checks the change against prep's notes for the ticket: `.night-flow/notes.md`, and the ticket's text and trusted comments (the owner's answers prep posted, and its `## night-flow ticket notes`). A change that crosses a "don't change", "owner's call" or "stop and ask" line in them stops the ticket for the owner, before any fix try, with the note it crossed, the numbers and the options; a finding a note applies to names that note (#515).

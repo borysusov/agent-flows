@@ -10,6 +10,7 @@ from ..git.protected_lines import protected_md
 from ..git.which_tests import edited_tests
 from ..github.issues import (
     body_hash,
+    covered_md,
     is_notes,
     missing_spec,
     parent_number,
@@ -91,10 +92,13 @@ class TicketFiles:
         """The PR body from the agent's pr.md, or without one from its done summary, listing
         its images, which stay in the night folder. `changed`: existing tests it changed;
         `partial`: why the ticket is only partly done, if it is; `review`: the ticket review's
-        message, folded under the text."""
+        message, folded under the text; the existing tests that cover the ticket, if the test
+        writer named them (#514), as its evidence."""
         pr = wt / handoff("pr")
         images = self.keep_images(n, wt)
         text = cut_body(pr.read_text() if pr.is_file() else summary)
+        covered = covered_md(self.tickets.get(n).get("covered", []))
+        text = f"{text.strip()}\n\n{covered}" if covered else text
         if review.strip():
             text = (
                 text.strip()

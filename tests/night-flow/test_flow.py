@@ -117,6 +117,9 @@ def build_git(n, dirty, empty):
             return dirty if getattr(n, "reviewed_once", False) else ""
         if c[1] == "rev-list":
             return "0" if getattr(n, "last_run", None) in empty else "1"
+        if c[1:3] == ("--literal-pathspecs", "ls-files"):  # the files on the branch: as on disk
+            paths = c[c.index("--") + 1 :]
+            return "\0".join(p for p in paths if (Path(cwd) / p).is_file())
         return "abc"
 
     return fake_run
@@ -184,6 +187,111 @@ Show the sum.
 - [ ] A manual run on the owner's machine shows the sum
 - [ ] Checked by hand: the sum appears within a second
 """
+
+
+SUM = "`sum(1, 2)` returns 3"  # TESTABLE_TICKET's one criterion
+
+
+class CoveredByExistingTests(unittest.TestCase):
+    """#514: a test writer that answers no-tests naming, for each criterion not by hand, the
+    existing test files that cover it: the script checks each file is on the branch, and the
+    ticket goes on without new tests, its PR body listing them."""
+
+    def build(self, covered, ticket=TESTABLE_TICKET, files=()):
+        def agent(num, wt, prompt, kind, **kw):
+            if kind == "tests":
+                return {"status": "no-tests", "message": "already covered", "covered": covered}
+            return {"status": "done", "message": "ok"}
+
+        given = {nf.handoff("ticket"): ticket, "sum.test.js": "it('sums')\n", **dict(files)}
+        return build(claude=agent, empty=("tests",), files=given)
+
+    def test_existing_tests_for_each_criterion_build_the_ticket_without_new_ones(self):
+        n = self.build([{"criterion": SUM, "tests": ["sum.test.js"]}])
+        self.assertEqual(n.tickets.data["1"]["status"], "merged")
+        self.assertEqual(n.flow.merging.run.call_args.args[2], {})  # no test writer's lines
+        self.assertEqual(
+            n.tickets.data["1"]["covered"], [{"criterion": SUM, "tests": ["sum.test.js"]}]
+        )
+        note = (n.state / "wt" / "1" / nf.handoff("no-test-writer")).read_text()
+        self.assertIn("sum.test.js", note)
+        body = n.flow.merging.run.call_args.args[1].body
+        self.assertIn(f"- {SUM}: `sum.test.js`", body)
+        self.assertIn("#1 no new tests: existing tests cover each criterion", n.lines)
+        self.assertIn(
+            f"no new tests: existing tests cover each criterion ({SUM}: sum.test.js)",
+            nf.render_report(n.state),
+        )
+
+    def test_its_criterion_may_lose_its_tags_and_case(self):
+        ticket = "# #1 Sum\n\n## Acceptance criteria\n\n- [ ] [unit] Sum Works.\n"
+        n = self.build([{"criterion": "sum works", "tests": ["./sum.test.js"]}], ticket)
+        self.assertEqual(n.tickets.data["1"]["status"], "merged")
+
+    def test_a_by_hand_criterion_needs_no_test(self):
+        ticket = BY_HAND_TICKET + f"- [ ] {SUM}\n"
+        n = self.build([{"criterion": SUM, "tests": ["sum.test.js"]}], ticket)
+        self.assertEqual(n.tickets.data["1"]["status"], "merged")
+
+    def stopped(self, covered, ticket=TESTABLE_TICKET):
+        n = self.build(covered, ticket)
+        self.assertEqual(agent_runs(n), [("/night-flow:tests 1", "tests")])
+        self.assertEqual(n.tickets.data["1"]["status"], "stopped")
+        self.assertEqual(n.tickets.data["1"]["kind"], "question")
+        self.assertNotIn("covered", n.tickets.data["1"])
+        return n.tickets.data["1"]["reason"]
+
+    def test_a_named_file_not_on_the_branch_stops_the_ticket(self):
+        reason = self.stopped([{"criterion": SUM, "tests": ["sum.test.js", "gone.test.js"]}])
+        self.assertEqual(
+            reason, "the test writer said no-tests, naming tests not on the branch: gone.test.js"
+        )
+
+    def test_a_criterion_with_no_file_stops_the_ticket(self):
+        ticket = TESTABLE_TICKET + "- [ ] the sum shows in the header\n"
+        reason = self.stopped([{"criterion": SUM, "tests": ["sum.test.js"]}], ticket)
+        self.assertEqual(
+            reason,
+            "the test writer said no-tests, naming no existing test for: the sum shows in the "
+            "header",
+        )
+
+    def test_no_covered_list_stops_naming_every_criterion(self):
+        reason = self.stopped([])
+        self.assertEqual(
+            reason, f"the test writer said no-tests, naming no existing test for: {SUM}"
+        )
+
+    def test_a_path_outside_the_repo_stops_the_ticket(self):
+        for path in ("../sum.test.js", "/etc/passwd", "test/../../x.test.js"):
+            with self.subTest(path=path):
+                reason = self.stopped([{"criterion": SUM, "tests": [path]}])
+                self.assertEqual(
+                    reason, f"the test writer said no-tests, naming tests outside the repo: {path}"
+                )
+
+    def test_a_ticket_with_no_criteria_stops(self):
+        reason = self.stopped([], "# #1 Sum\n\nShow the sum.\n")
+        self.assertEqual(
+            reason, "the test writer said no-tests, but the ticket has no acceptance criteria"
+        )
+
+    def test_the_criteria_come_from_the_ticket_file_before_the_test_writer_ran(self):
+        # a test writer that rewrites the ticket file proves nothing (#321)
+        def agent(num, wt, prompt, kind, **kw):
+            if kind == "tests":
+                (wt / nf.handoff("ticket")).write_text(BY_HAND_TICKET)
+                return {"status": "no-tests", "message": "by hand", "covered": []}
+            return {"status": "done", "message": "ok"}
+
+        n = build(claude=agent, empty=("tests",))
+        self.assertEqual(n.tickets.data["1"]["status"], "stopped")
+        self.assertIn("naming no existing test for", n.tickets.data["1"]["reason"])
+
+    def test_its_answer_may_name_the_tests_for_each_criterion(self):
+        covered = nf.test_writer.SCHEMA["properties"]["covered"]
+        self.assertEqual(covered["items"]["required"], ["criterion", "tests"])
+        self.assertEqual(covered["items"]["properties"]["tests"]["items"], {"type": "string"})
 
 
 class ClosingComment(unittest.TestCase):
@@ -1604,13 +1712,11 @@ class NoTests(unittest.TestCase):
         return build(claude=agent, empty=empty)
 
     def test_a_test_writer_that_rewrites_the_ticket_to_by_hand_still_stops(self):
-        # #321: no-tests is never believed; the script skips the test writer itself
+        # #321: the script skips the test writer itself; it reads the criteria before the run
         n = self.build(BY_HAND_TICKET)
         self.assertEqual(agent_runs(n), [("/night-flow:tests 1", "tests")])
         self.assertEqual(n.tickets.data["1"]["status"], "stopped")
-        self.assertIn(
-            "not every acceptance criterion is marked by hand", n.tickets.data["1"]["reason"]
-        )
+        self.assertIn("naming no existing test for", n.tickets.data["1"]["reason"])
         self.assertNotIn("noTests", n.tickets.data["1"])
 
     def test_a_ticket_file_all_by_hand_skips_the_test_writer(self):
@@ -1643,9 +1749,7 @@ class NoTests(unittest.TestCase):
         n = self.build(BY_HAND_TICKET + "- [ ] `sum(1, 2)` returns 3\n")
         self.assertEqual(agent_runs(n), [("/night-flow:tests 1", "tests")])
         self.assertEqual(n.tickets.data["1"]["status"], "stopped")
-        self.assertIn(
-            "not every acceptance criterion is marked by hand", n.tickets.data["1"]["reason"]
-        )
+        self.assertIn("naming no existing test for", n.tickets.data["1"]["reason"])
 
     def test_no_criteria_at_all_stops_the_ticket(self):
         n = self.build("# #1 Sum\n\nShow the sum.\n")

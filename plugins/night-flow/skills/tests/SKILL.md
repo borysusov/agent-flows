@@ -22,7 +22,7 @@ Never:
 - push, open a PR, or change branches.
 
 Stop early, without guessing, and report it:
-- `no-tests`: you found nothing for a test to check. Commit nothing. The script runs you only when a criterion isn't marked by hand ("by hand" or "manual"), so it stops the ticket for the owner.
+- `no-tests`: existing tests already cover every criterion that isn't marked by hand ("by hand" or "manual"), so a new test would only copy them. Commit nothing, and give in your answer's `covered`, for each such criterion, `{criterion, tests}`: its text as the ticket writes it, and the paths, from the repo root, of the committed test files that check it. The script checks each file is on the branch; a criterion with none, or a file it can't find, stops the ticket for the owner. Found nothing a test can check and no test that covers it: answer `blocked` instead.
 - `blocked`: a criterion that isn't marked by hand can't be tested as written, and no new module or export (step 2) could make it testable. Say exactly what's missing.
 - `question`: the answer to a question would change the tests. Ask it in one or two sentences.
 

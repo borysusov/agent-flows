@@ -94,19 +94,79 @@ class TestWriterVerify(unittest.TestCase):
             str(problem), "the test writer said no-tests but committed: test/sum.test.js"
         )
 
-    def test_no_tests_is_a_question_whatever_the_ticket_file_says(self):
-        # #321: the script runs no test writer on an all-by-hand ticket, so a ticket file
-        # that says so now was rewritten in the worktree, which proves nothing
-        for text in (TESTABLE, BY_HAND):
-            self.ticket(text)
-            answer = {"status": test_writer.NO_TESTS, "message": "nothing to test"}
-            problem = test_writer.verify(self.record, self.before, answer)
-            self.assertEqual(problem.kind, "question")
-            self.assertEqual(
-                str(problem),
-                "the test writer says blocked: it found nothing to test, but not every acceptance "
-                "criterion is marked by hand: nothing to test",
-            )
+    def test_no_tests_with_no_commit_is_no_problem_for_verify(self):
+        # #514: whether existing tests cover the ticket, the flow checks with uncovered()
+        answer = {"status": test_writer.NO_TESTS, "message": "covered already"}
+        self.assertIsNone(test_writer.verify(self.record, self.before, answer))
+
+
+SUM = "`sum(1, 2)` returns 3"
+
+
+class Covered(unittest.TestCase):
+    """#514: a no-tests answer names, for each criterion not by hand, the existing test files
+    that cover it; the script checks each one is committed on the ticket's branch."""
+
+    def setUp(self):
+        identity(self)
+        self.wt = Path(tempfile.mkdtemp())
+        git("init", "-q", cwd=self.wt)
+        commit(self.wt, {"test/sum.test.js": "it('sums')\n", "app.js": "x\n"}, "base")
+
+    def problem(self, tests, needed=(SUM,)):
+        answer = {
+            "status": "no-tests",
+            "message": "",
+            "covered": [{"criterion": SUM, "tests": tests}],
+        }
+        found = test_writer.covered(answer, list(needed))
+        problem = test_writer.uncovered(self.wt, found)
+        return problem and (problem.kind, str(problem))
+
+    def test_a_committed_file_for_each_criterion_covers_the_ticket(self):
+        self.assertIsNone(self.problem(["test/sum.test.js", "./test/sum.test.js"]))
+
+    def test_an_untracked_file_or_a_folder_is_not_on_the_branch(self):
+        (self.wt / "test" / "new.test.js").write_text("it('x')\n")
+        for path in ("test/new.test.js", "test", "test/*.js"):
+            with self.subTest(path=path):
+                self.assertEqual(
+                    self.problem([path]),
+                    (
+                        "question",
+                        f"the test writer said no-tests, naming tests not on the branch: {path}",
+                    ),
+                )
+
+    def test_a_path_outside_the_repo_is_refused_before_git_reads_it(self):
+        for path in ("../x.test.js", "/abs/sum.test.js", "test/../../x.test.js"):
+            with self.subTest(path=path):
+                self.assertEqual(
+                    self.problem([path]),
+                    (
+                        "question",
+                        f"the test writer said no-tests, naming tests outside the repo: {path}",
+                    ),
+                )
+
+    def test_a_criterion_the_answer_names_no_file_for_is_named(self):
+        self.assertEqual(
+            self.problem(["test/sum.test.js"], needed=(SUM, "the header shows it")),
+            (
+                "question",
+                "the test writer said no-tests, naming no existing test for: the header shows it",
+            ),
+        )
+
+    def test_a_criterion_the_ticket_doesnt_have_covers_nothing(self):
+        answer = {"covered": [{"criterion": "something else", "tests": ["test/sum.test.js"]}]}
+        self.assertEqual(test_writer.covered(answer, [SUM]), [{"criterion": SUM, "tests": []}])
+
+    def test_a_malformed_answer_covers_nothing(self):
+        for said in (None, "x", ["x", {"criterion": SUM, "tests": "test/sum.test.js"}]):
+            with self.subTest(said=said):
+                found = test_writer.covered({"covered": said}, [SUM])
+                self.assertEqual(found, [{"criterion": SUM, "tests": []}])
 
 
 SEAM = {"path": "scripts/frames.mjs", "export": "recorded", "why": "it lives in a plain script"}

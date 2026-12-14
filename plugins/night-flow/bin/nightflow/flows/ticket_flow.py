@@ -18,7 +18,7 @@ from ..git.git_reads import changed_files
 from ..git.protected_lines import added_lines, after_fix
 from ..git.stale_docs import stale_docs
 from ..git.worktrees import copy_env_files, free_branch, head, mark, open_worktree, undo_to
-from ..github.issues import all_by_hand, by_hand_checks, merged_comment, signed
+from ..github.issues import all_by_hand, by_hand_checks, merged_comment, signed, tested_criteria
 from ..kinds import StopKind
 from ..process import ran_over
 from ..report.view import TAGS
@@ -35,6 +35,7 @@ CARRIED = (
     "protected",
     "tests",
     "changedTests",
+    "covered",
     "checks",
     "decisions",
     "pushed",
@@ -275,28 +276,47 @@ class TicketFlow:
         """The ticket's acceptance tests, before any code (HEAD at `start`): the test writer's,
         unless the ticket's tests are off, or the ticket file marks every criterion by hand
         and the script skips it (#321). Return (the lines no later agent may change, why no
-        test writer ran: None when one did, else build.WITH_TESTS_OFF or build.ALL_BY_HAND, and
-        the seams the test writer named for the build to create, #445)."""
+        test writer's tests: None when it wrote some, else build.WITH_TESTS_OFF,
+        build.ALL_BY_HAND or build.COVERED, and the seams the test writer named for the build
+        to create, #445)."""
         if not setup["tests"]:  # the build writes the acceptance tests itself: none guarded
             return {}, steps.build.WITH_TESTS_OFF, []
-        if all_by_hand((ticket.worktree / handoff("ticket")).read_text()):
+        text = (ticket.worktree / handoff("ticket")).read_text()
+        if all_by_hand(text):
             self.say.log(
                 f"#{ticket.number} test writer skipped: every acceptance criterion is by hand"
             )
             return self.by_hand(ticket), steps.build.ALL_BY_HAND, []
-        tests, seams = self.test_writer(ticket, cfg, start)
-        return tests, None, seams
+        # read before the test writer runs: a ticket file it rewrites proves nothing (#321)
+        return self.test_writer(ticket, cfg, start, tested_criteria(text))
 
-    def test_writer(self, ticket, cfg, start):
+    def test_writer(self, ticket, cfg, start, needed):
         """The test writer commits failing acceptance tests from the ticket alone, before any
-        code (HEAD at `start`). Return its own lines, which no later agent may change (#101),
-        and the seams its answer names for the build to create (#445)."""
+        code (HEAD at `start`), or names the existing tests that cover each criterion of
+        `needed`, the ticket's not by hand (#514). Return acceptance_tests()'s three: its own
+        lines, which no later agent may change (#101), with None, and the seams its answer
+        names for the build to create (#445); or none, build.COVERED and none."""
         n, wt = ticket.number, ticket.worktree
         answer, problem = self.agent_runs.step(steps.test_writer, ticket, cfg=cfg)
-        if problem:  # a no-tests answer is one: its verify never believes it
+        if problem:
             raise TicketStop(problem)
+        if answer["status"] == steps.test_writer.NO_TESTS:
+            return self.covered(ticket, answer, needed), steps.build.COVERED, []
         files, tests = guard_read(lambda: (changed_files(wt, start), added_lines(wt, start)))
-        return self.guard(n, wt, files, tests), steps.test_writer.seams(answer)
+        return self.guard(n, wt, files, tests), None, steps.test_writer.seams(answer)
+
+    def covered(self, ticket, answer, needed):
+        """The test writer said no-tests: the existing tests its `answer` names must cover each
+        criterion of `needed`, each file on the ticket's branch, or the ticket stops (#514).
+        Kept for the build, the PR body and the report; no tests to guard."""
+        n = ticket.number
+        found = steps.test_writer.covered(answer, needed)
+        problem = steps.test_writer.uncovered(ticket.worktree, found)
+        if problem:
+            raise TicketStop(problem)
+        self.say.log(f"#{n} no new tests: existing tests cover each criterion")
+        self.tickets.note(n, covered=found)
+        return {}
 
     def guard(self, n, wt, files, tests):
         """The test writer's lines `tests` in its `files`, which no later agent may change: kept
@@ -320,7 +340,8 @@ class TicketFlow:
         writer's test is wrong, the test writer answers once and the build runs again (#373).
         Done, the branch must hold a change since `start`, the build's or only the test
         writer's (#505). Return what it leaves: a Built."""
-        facts = {"no_test_writer": without, "seams": seams}
+        covered = self.tickets.get(ticket.number).get("covered", []) if without else []
+        facts = {"no_test_writer": without, "seams": seams, "covered": covered}
         while True:
             undo_at = mark(ticket.worktree)  # what a test-wrong undoes back to
             answer, problem = self.agent_runs.step(

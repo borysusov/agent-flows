@@ -40,6 +40,9 @@ def ticket_notes(v):
         notes.append(f"issue still open: {v['partial']}")
     if v.get("noTests"):
         notes.append("no automated tests: criteria are by hand; the test writer was skipped")
+    if v.get("covered"):
+        said = "; ".join(f"{c['criterion']}: {', '.join(c['tests'])}" for c in v["covered"])
+        notes.append(f"no new tests: existing tests cover each criterion ({said})")
     if v.get("status") == "stopped":
         notes.append(f"{v['reason']}{next_step(v)}")
     if v.get("outsideChecks"):

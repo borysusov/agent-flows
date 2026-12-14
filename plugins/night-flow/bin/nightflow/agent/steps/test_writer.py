@@ -1,14 +1,19 @@
 """The test writer step: commit failing acceptance tests for one ticket, before any code."""
 
+from pathlib import PurePosixPath
+
+from ... import process
 from ...core import STATUS_SCHEMA, STR, objects
 from ...git.git_reads import changed_files
 from ...git.which_tests import is_test
+from ...github.issues import same_check
 from ...kinds import StopKind
 from ...stops import Reason
+from ...text import cut
 from ..agent_step import Step, made_commits, uncommitted
 from ..brief import Brief
 
-NO_TESTS = "no-tests"  # the test writer found no criterion a test can check
+NO_TESTS = "no-tests"  # the test writer found no new test to write
 
 # its answer: a status and a message, where the status may also be NO_TESTS
 STATUS = STATUS_SCHEMA["properties"]["status"]
@@ -20,6 +25,16 @@ SCHEMA = {
         # and maybe the seams its tests import that don't exist yet: a new module or export,
         # for the implementer to create by moving the logic there (#445)
         "seams": objects(path=STR, export=STR, why=STR),
+        # and with no-tests, for each criterion not by hand, the existing test files that
+        # cover it (#514)
+        "covered": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"criterion": STR, "tests": {"type": "array", "items": STR}},
+                "required": ["criterion", "tests"],
+            },
+        },
     },
 }
 
@@ -50,16 +65,22 @@ def seams(answer):
 def verify(ticket, before, answer):
     """The facts behind the test writer's answer, in the ticket's worktree, where HEAD was
     at `before`: a problem (a Reason), or None. Either way it leaves no change to a tracked
-    file uncommitted; done means it committed tests, and only tests (#321). No tests is never
-    believed: the script runs no test writer for a ticket whose every criterion is checked by
-    hand, so one runs only when a criterion isn't (#321)."""
+    file uncommitted; done means it committed tests, and only tests (#321); no-tests means it
+    committed nothing. Whether existing tests cover the ticket, the flow checks with
+    uncovered(), on the criteria it read before the test writer ran (#514)."""
     wt = ticket.worktree
     problem = uncommitted(ticket, STEP.name)
     if problem:
         return problem
     files = changed_files(wt, before)
     if answer["status"] == NO_TESTS:
-        return verify_no_tests(ticket, before, answer, files)
+        if made_commits(ticket, before):  # what it committed would go to the build unguarded
+            return Reason(
+                StopKind.TESTS_CHANGED,
+                f"the {STEP.name} said {NO_TESTS} but committed: "
+                f"{', '.join(files) or 'empty commits'}",
+            )
+        return None
     if not made_commits(ticket, before):
         return Reason(StopKind.NO_CHANGE, f"the {STEP.name} said done but made no commits")
     others = [f for f in files if not is_test(f)]
@@ -71,16 +92,48 @@ def verify(ticket, before, answer):
     return None
 
 
-def verify_no_tests(ticket, before, answer, files):
-    """The facts behind a no-tests answer, always a problem: commits the build would get
-    unguarded, else a ticket with a criterion that isn't marked by hand."""
-    if made_commits(ticket, before):
+def covered(answer, needed):
+    """Each criterion of `needed` (the ticket's not by hand) with the existing test files the
+    test writer's no-tests `answer` names for it, as {criterion, tests} (#514). It may name a
+    criterion without its tags or case; a path loses a leading "./"."""
+    said = answer.get("covered")
+    said = [c for c in said if isinstance(c, dict)] if isinstance(said, list) else []
+    found = []
+    for criterion in needed:
+        tests = [
+            str(PurePosixPath(t))
+            for c in said
+            if same_check(str(c.get("criterion", "")), criterion)
+            for t in (c.get("tests") if isinstance(c.get("tests"), list) else [])
+            if isinstance(t, str) and t.strip()
+        ]
+        found.append({"criterion": criterion, "tests": list(dict.fromkeys(tests))})
+    return found
+
+
+def uncovered(wt, found):
+    """Why existing tests don't cover the ticket, as `found` (covered()'s) says, in the
+    worktree `wt`: a criterion with no test file named, a path outside the repo, or a file not
+    on the ticket's branch. A question Reason, or None when each criterion has a test file and
+    each file is committed there (#514)."""
+    said = f"the {STEP.name} said {NO_TESTS}"
+    if not found:
+        return Reason(STEP.stops_as, f"{said}, but the ticket has no acceptance criteria")
+    bare = [c["criterion"] for c in found if not c["tests"]]
+    if bare:
         return Reason(
-            StopKind.TESTS_CHANGED,
-            f"the {STEP.name} said {NO_TESTS} but committed: {', '.join(files) or 'empty commits'}",
+            STEP.stops_as, cut(f"{said}, naming no existing test for: {'; '.join(bare)}", 300)
         )
-    return Reason(
-        STEP.stops_as,
-        f"the {STEP.name} says blocked: it found nothing to test, but not every acceptance "
-        f"criterion is marked by hand: {answer['message']}",
-    )
+    paths = list(dict.fromkeys(t for c in found for t in c["tests"]))
+    outside = [t for t in paths if PurePosixPath(t).is_absolute() or ".." in PurePosixPath(t).parts]
+    if outside:
+        return Reason(
+            STEP.stops_as, cut(f"{said}, naming tests outside the repo: {', '.join(outside)}", 300)
+        )
+    out = process.run("git", "--literal-pathspecs", "ls-files", "-z", "--", *paths, cwd=wt)
+    missing = [t for t in paths if t not in out.split("\0")]
+    if missing:
+        return Reason(
+            STEP.stops_as, cut(f"{said}, naming tests not on the branch: {', '.join(missing)}", 300)
+        )
+    return None

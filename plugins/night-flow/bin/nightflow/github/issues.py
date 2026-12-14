@@ -63,6 +63,11 @@ def all_by_hand(text):
     return bool(items) and all(BY_HAND.search(c) for c in items)
 
 
+def tested_criteria(text):
+    """A ticket's acceptance criteria a test checks: each one not marked by hand (#514)."""
+    return [c for c in criteria(text) if not BY_HAND.search(c)]
+
+
 CODE = re.compile(r"`([^`]+)`")  # a command written in backticks
 ALLOWED = re.compile(r"^\s*Allowed check:\s*(.+)$", re.M | re.I)  # a ticket notes' check line
 OWNER = re.compile(r"^\s*Owner check:\s*(.+)$", re.I)  # one only the owner runs (#450)
@@ -197,6 +202,20 @@ def quiet_words(text):
     """quiet() of `text` with no code in it."""
     said = MENTION.sub(lambda m: f"`{m.group(0)}`", text)
     return CLOSING.sub(lambda m: f"{m.group(0).rstrip()} issue ", said)
+
+
+def covered_md(covered):
+    """The existing tests that cover each criterion, as the test writer named them and the
+    script checked (#514), for a PR body: the ticket's evidence. "" with none."""
+    if not covered:
+        return ""
+    return (
+        "No new tests: the test writer found existing tests that cover each criterion, and "
+        "night-flow checked each file is on the branch:\n"
+        + "\n".join(
+            f"- {c['criterion']}: {', '.join(f'`{t}`' for t in c['tests'])}" for c in covered
+        )
+    )
 
 
 def ticket_body(n, base, text, images=(), changed=(), partial=False):

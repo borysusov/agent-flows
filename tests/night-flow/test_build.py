@@ -73,6 +73,15 @@ class BuildVerify(unittest.TestCase):
             build.NO_TEST_WRITER[build.WITH_TESTS_OFF], build.NO_TEST_WRITER[build.ALL_BY_HAND]
         )
 
+    def test_existing_tests_that_cover_the_ticket_reach_the_implementer(self):
+        # #514: no tests of the test writer's, and the ones that cover each criterion
+        covered = [{"criterion": "sum works", "tests": ["test/a.test.js", "test/b.test.js"]}]
+        handed = build.brief(self.ticket, no_test_writer=build.COVERED, covered=covered).handoffs
+        self.assertEqual(
+            handed["no-test-writer"],
+            build.NO_TEST_WRITER[build.COVERED] + "\n- sum works: test/a.test.js, test/b.test.js",
+        )
+
     def test_without_a_test_writer_it_still_tests_the_logic_it_adds(self):
         # #422: a by-hand ticket ended with no tests for the helper it wrote
         for text in build.NO_TEST_WRITER.values():
