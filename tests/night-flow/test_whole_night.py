@@ -99,6 +99,39 @@ class TestOnlyTickets(Night):
         self.stopped(night, "the implementer said done but made no commits")
 
 
+# the ticket review's answer when the change crosses a line prep's notes drew (#515)
+CROSSED = (
+    "Crosses notes.md: 'the 25 ms threshold is the owner's call; stop and ask'.\n"
+    "src/t1.js:1 makes it 25.5 ms.\n"
+    "Options: keep 25 ms, or take 25.5 ms and update the ADR."
+)
+
+
+class CrossedNoteTeam(FakeTeam):
+    """A ticket review that finds a line of prep's notes crossed; it records each agent run."""
+
+    def __init__(self):
+        super().__init__(fails={"ticket-review": {"status": "question", "message": CROSSED}})
+        self.kinds = []
+
+    def __call__(self, asked):
+        self.kinds.append(asked.kind)
+        return super().__call__(asked)
+
+
+class CrossedNote(Night):
+    def test_a_review_question_on_a_crossed_note_stops_the_ticket_with_no_fix_try(self):
+        team = CrossedNoteTeam()
+        night = whole_night(self, tickets=(1,), team=team)
+        self.assertEqual(statuses(night), {1: "stopped"}, "\n".join(night.lines))
+        self.assertNotIn("review-fix", team.kinds)
+        self.assertEqual(night.tickets["1"]["kind"], "review")
+        self.assertIn(
+            "the ticket review says question: Crosses notes.md", night.tickets["1"]["reason"]
+        )
+        self.assertIn("Options: keep 25 ms", night.tickets["1"]["reason"])
+
+
 class GitHubFails(Night):
     """GitHub errors through the night: every ticket should still merge (#447, #454)."""
 
