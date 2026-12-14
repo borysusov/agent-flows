@@ -78,8 +78,8 @@ def _command_reason(words, defaults):
     sub, args = _git_sub(words)
     if sub == "push":
         return PUSH
-    if sub == "stash":
-        return STASH
+    if sub == "stash" and args[:1] not in (["list"], ["show"]):
+        return STASH  # list and show only read the stack (#513)
     if sub == "reset" and "--hard" in args:
         return "git reset --hard loses work; stop and report instead."
     if sub in ("merge", "pull"):

@@ -2969,6 +2969,16 @@ class Guard(unittest.TestCase):
         "git stash pop",
         "git -C . stash apply stash@{0}",
         "bash -c 'git stash drop'",
+        # #513: every stash form but list and show changes the stack; an unknown one too
+        "git stash save wip",
+        "git stash clear",
+        "git stash create",
+        "git stash store abc123",
+        "git stash branch b stash@{0}",
+        "git stash -u",
+        "git stash frobnicate",
+        "git stash list | head -0; git stash pop",
+        "git stash show && git stash drop",
     )
     allowed = (
         "gh pr view 5",
@@ -2995,6 +3005,14 @@ class Guard(unittest.TestCase):
         "git status 2>&1 | tail -3",
         "for f in a b; do echo $f; done",
         "find . -name '*.py' -exec grep -l 'git push' {} +",
+        # #513: list and show only read the stash stack
+        "git stash list",
+        "git stash list --format='%H %gs'",
+        "git stash show",
+        "git stash show -p stash@{1}",
+        "git -C sub stash list",
+        "git -c color.ui=never stash show --stat",
+        "git stash list | head -0; git diff HEAD~1 --stat",
     )
 
     def test_a_refused_push_or_stash_says_what_to_do_instead(self):
