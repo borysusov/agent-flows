@@ -1216,9 +1216,8 @@ class NightBranch(unittest.TestCase):
         line = "night/2026-12-05 isn't on main yet: no PR yet; /night-flow:morning opens one"
         self.assertIn(line, report.splitlines())
         b = fake_board()
-        box = nf.summary_box(
-            b, "/r.md", nf.Style(), 200, nf.branch_line(tickets.night["nightBranch"])
-        )
+        night = nf.night_lines(None, tickets.night["nightBranch"])
+        box = nf.summary_box(b, "/r.md", nf.Style(), 200, night)
         self.assertTrue(any(line in row for row in box), box)
         merged = {
             "branch": "night/2026-12-03",

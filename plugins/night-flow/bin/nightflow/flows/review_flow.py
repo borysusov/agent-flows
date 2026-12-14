@@ -5,7 +5,7 @@ import datetime
 
 from .. import process
 from ..agent import steps
-from ..agent.agent_step import Ticket
+from ..agent.agent_step import Ticket, made_commits
 from ..agent.findings import fixed
 from ..core import NIGHT_START_REFS, night_start_tag
 from ..folder.tickets import TERMINAL_STOPS
@@ -213,10 +213,10 @@ class ReviewFlow:
             self.folder.write_fix(fix)
 
         save()
-        reason = setup_error
+        reason, left = setup_error, None
         if not reason:
             try:
-                self.fix_findings(wt, findings, save)
+                left = self.fix_findings(wt, findings, save)
             except Exception as e:  # a failed fix must not lose the night's report
                 # e.g. the fix agent hit maxBudgetUsd, or its PR's CI stayed red: only the fix stops
                 reason = self.night_stop_of(e)
@@ -226,14 +226,18 @@ class ReviewFlow:
         elif reason:
             save(status="stopped", reason=reason, kind=reason.kind)
             self.say.log(f"REVIEW FIX STOPPED: {reason}")
+        elif left:  # no kind: night-flow did its job, the owner decides (#512)
+            save(status="left", reason=left)
+            self.say.log(f"review fix left to the owner: {left}")
         else:
             save(status="merged")
             resolve_follow_ups(self.tickets, self.folder, "night")
             self.say.events.fix_merged()
 
     def fix_findings(self, wt, findings, save):
-        """The night fix on a new branch in `wt`, then taken to merged. Return once its PR
-        merged; a stop raises a TicketStop."""
+        """The night fix on a new branch in `wt`, then taken to merged. Return None once its PR
+        merged, or why it left every finding to the owner with no commit: nothing to merge
+        (#512). A stop raises a TicketStop."""
         branch = f"review-fix/{self.of.date}-{datetime.datetime.now():%H%M%S}"
         # the night review's tidy already undid what its test run rewrote
         process.run("git", "switch", "-C", branch, cwd=wt)
@@ -248,8 +252,11 @@ class ReviewFlow:
         if answer.get("status") == "done":
             left = {str(x["finding"]): x["why"] for x in answer["left"]}
             save(left=left, danger=str(answer.get("danger") or "").strip())
+        problem = problem or steps.night_fix.left_all(ticket, before, answer, findings)
         if problem:
             raise TicketStop(problem)
+        if not made_commits(ticket, before):  # every finding left to the owner: no PR
+            return steps.night_fix.owner_reason(answer)
         # "fixed" only where the script sees a change for the finding (#136)
         checked = fixed(ticket, before, answer, findings)
         save(verified=checked)
@@ -260,3 +267,4 @@ class ReviewFlow:
         )
         # a budget of its own, like a ticket's, on the night's settings
         self.merging.run(ticket, draft, tests, TicketFixes.of(self.of.cfg))
+        return None
