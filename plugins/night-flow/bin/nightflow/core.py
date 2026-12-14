@@ -272,8 +272,8 @@ QUEUE_LIMIT = 500  # the most tickets the night's snapshot reads
 QUEUE_FIELDS = "number,title,body,labels,assignees"  # the night's snapshot of its queue
 
 
-# can it start? its body and parent: whether its spec exists (#507)
-READY_FIELDS = "number,title,state,labels,assignees,blockedBy,subIssuesSummary,body,parent"
+# can it start? its parent: a spec line in its body is looked at only without one (#507)
+READY_FIELDS = "number,title,state,labels,assignees,blockedBy,subIssuesSummary,parent"
 
 
 TICKET_FIELDS = "number,title,body,comments,parent"  # a ticket, as the agents read it

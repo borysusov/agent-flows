@@ -11,7 +11,7 @@ from ..folder.kept_work import KeptWork
 from ..folder.tickets import Tickets
 from ..git import worktrees
 from ..git.worktrees import exclude_worktree_extras
-from ..github.issues import body_hash
+from ..github.issues import body_hash, parent_number
 from ..github.preflight import (
     LAPTOP,
     PreflightOf,
@@ -154,8 +154,9 @@ class NightOpen:
             )
 
     def queue_snapshot(self):
-        """Tonight's queue as GitHub has it now: its tickets, and each one's text and lane:*
-        label ("" with none)."""
+        """Tonight's queue as GitHub has it now: its tickets, and each one's text, lane:*
+        label ("" with none) and the spec its `## Parent` line names, if any (#507): a later
+        edit to its text stops it anyway."""
         issues = self.github.json(
             "issue",
             "list",
@@ -176,6 +177,11 @@ class NightOpen:
             "bodies": {str(i["number"]): body_hash(i["body"]) for i in issues},
             "titles": {str(i["number"]): i["title"] for i in issues},
             "lanes": {str(i["number"]): lane_label(i["labels"]) for i in issues},
+            "specLines": {
+                str(i["number"]): parent_number({"body": i["body"]})
+                for i in issues
+                if parent_number({"body": i["body"]})
+            },
         }
 
     def known_failures(self):

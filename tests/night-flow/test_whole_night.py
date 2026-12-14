@@ -145,6 +145,24 @@ class GitHubFails(Night):
         self.assertIn(f"#2: {why}", night.report)
         self.assertNotIn("rate limit or errors", night.report)
         self.assertEqual(len(night.world.sent("issue view 9")), 1)  # one look a night
+        # the spec line comes from the night's snapshot: no queue read pulls a ticket's body
+        reads = [c for c in night.world.sent("issue view") if "blockedBy" in ",".join(c)]
+        self.assertTrue(reads)
+        self.assertFalse([c for c in reads if "body" in ",".join(c).split(",")])
+
+    def test_a_spec_look_github_refuses_otherwise_leaves_the_ticket_to_its_start(self):
+        # #507: a plain refusal is no missing spec; the ticket's start decides, asked once
+        def setup(world, _):
+            world.issues[2]["body"] += "\n## Parent #9\n"
+            world.fail("issue view 9", NOT_ACCESSIBLE, times=None)
+
+        night = whole_night(self, setup=setup, cap=1)
+        self.assertNotIn("2", night.tickets["_night"].get("notReady", {}))
+        self.assertIn("2", night.tickets, "\n".join(night.lines))  # it started
+        self.assertEqual(statuses(night)[1], "merged")
+        self.assertEqual(statuses(night)[3], "merged")
+        # once by the queue, however often it reads, and once by the ticket's start
+        self.assertEqual(len(night.world.sent("issue view 9")), 2)
 
     def test_github_down_on_a_spec_look_is_waited_out_and_its_ticket_runs(self):
         # #507: an outage is no missing spec
