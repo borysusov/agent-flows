@@ -15,16 +15,19 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from fake_github import FakeGitHub
 from fake_launch import BUDGET, DONE_OUT, limited
 from fakes import (
     BIN,
     agent_night,
     fix_night,
     issue,
+    logged,
     merge,
     merged_now,
     most_at_once,
     nf,
+    night_state,
     queue_night,
 )
 
@@ -655,7 +658,8 @@ class Terminal(unittest.TestCase):
         self.assertEqual(len(pids), 1)
         with self.assertRaises(ProcessLookupError):
             os.kill(pids[0], 0)  # the agent is gone
-        self.assertEqual(n.tickets.data["1"]["reason"], "stopped by you")  # --resume runs it
+        self.assertEqual(n.tickets.data["1"]["reason"], "stopped: the terminal closed")
+        self.assertEqual([k for k, _ in n.tickets.cut_off()], ["1"])  # --resume runs it
         self.assertIn("Stopped: the terminal closed", "\n".join(n.lines))
         self.assertNotIn("Stopped by you", "\n".join(n.lines))
 
@@ -678,6 +682,22 @@ class Terminal(unittest.TestCase):
             self.assertEqual(night.run(), 130)
         stop_calls.assert_called_once_with()  # the night halted
         self.assertIn("Stopped: the terminal closed", "\n".join(n.lines))
+
+    def test_after_a_hang_up_each_ticket_in_flight_says_the_terminal_closed(self):
+        # #504: the same cause as night.log's "Stopped: the terminal closed", and still resumable
+        state = night_state({"1": {"title": "Sum", "status": "running"}})
+        n = fix_night(state=state)
+        night = nf.Night(n)
+        night.hung_up, night.halt = True, lambda: ([], [1])
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(night.stopped_by_you(), 130)
+        self.assertEqual(n.tickets.get(1)["reason"], "stopped: the terminal closed")
+        self.assertEqual([k for k, _ in n.tickets.cut_off()], ["1"])  # --resume runs it again
+        report = nf.render_report(state)
+        self.assertIn(
+            "stopped: the terminal closed; `night-flow start --resume` runs it again", report
+        )
+        self.assertIn("## Gaps\n\nNone", report)  # the owner's terminal, not night-flow's gap
 
     def test_no_new_agent_starts_after_ctrl_c(self):
         n = agent_night()
@@ -843,6 +863,142 @@ class UsageLimit(unittest.TestCase):
         with mock.patch.object(nf.night_queue, "POLL", 0.02):
             n.flow.run()
         self.assertGreaterEqual(n.started[2] - n.started[1], 0.35)
+
+
+class StopInTheEnd(unittest.TestCase):
+    """#504: `--resume` after a stop during the night's end goes on from the chore it cut off,
+    with no second night review."""
+
+    CHORES = ("clean_stopped", "clear_worktrees", "clear_labels", "person_commits")
+
+    def start(self, state, ran, cut=None):
+        """One start of the night in `state` with #1 merged, at its end: each review, night PR
+        CI and chore it runs goes to `ran`; the one named `cut` is where Ctrl+C lands."""
+        n = fix_night(state=state)
+        n.tickets.note_night(pid=os.getpid())
+        if not n.tickets.get(1):
+            merged_now(n, 1, title="a")
+        review = n.flow.review_flow
+        review.open_night_worktree = lambda: None
+        review.review_and_fix = lambda wt: ran.append("review")
+        n.flow.night_pr.open = lambda: "https://pr/night"
+        n.flow.night_pr.to_green = lambda *a: ran.append("night CI")
+
+        def chore(name):
+            def do(*a):
+                if name == cut:
+                    raise KeyboardInterrupt
+                ran.append(name)
+
+            return do
+
+        for name in self.CHORES:
+            setattr(n.cleanup, name, chore(name))
+        n.agent_runs.clear_tmp = chore("clear_tmp")
+        n.end_report.branch_state = lambda tickets: None
+        n.end_report.describe = lambda tickets: ran.append("describe")
+        n.end_report.write = lambda tickets, stops: 0
+        return n
+
+    def test_resume_after_a_stop_in_a_chore_goes_on_from_it_without_a_second_review(self):
+        state, first, second = Path(tempfile.mkdtemp()) / "2026-12-06", [], []
+        with self.assertRaises(KeyboardInterrupt):
+            self.start(state, first, cut="person_commits").flow.end()
+        self.assertEqual(first, ["review", "night CI", *self.CHORES[:3]])
+        self.assertEqual(self.start(state, second).flow.end(), 0)
+        self.assertEqual(second, ["person_commits", "clear_tmp", "describe"])
+
+    def test_a_resumed_start_that_merges_a_new_ticket_runs_the_whole_end_again(self):
+        # a ticket merged after the end began needs the review, the undoing and the description
+        state, first, second = Path(tempfile.mkdtemp()) / "2026-12-06", [], []
+        with self.assertRaises(KeyboardInterrupt):
+            self.start(state, first, cut="person_commits").flow.end()
+        n = self.start(state, second)
+        merged_now(n, 7, title="unblocked")  # the resumed queue merges #7
+        self.assertEqual(n.flow.end(), 0)
+        self.assertEqual(second, ["review", "night CI", *self.CHORES, "clear_tmp", "describe"])
+
+    def test_a_crash_s_end_records_no_chore_done(self):
+        # its report ends the night: nothing is left for a resume
+        state, ran = Path(tempfile.mkdtemp()) / "2026-12-06", []
+        n = self.start(state, ran)
+        n.stops.ctrl_c = True
+        self.assertEqual(n.flow.end(review=False), 0)
+        self.assertEqual(ran, [*self.CHORES, "clear_tmp", "describe"])
+        self.assertNotIn("endDone", n.tickets.night)
+
+    def test_resume_after_a_stop_in_the_night_pr_ci_runs_only_that_ci_again(self):
+        state, first, second = Path(tempfile.mkdtemp()) / "2026-12-06", [], []
+        n = self.start(state, first)
+        n.flow.night_pr.to_green = mock.Mock(side_effect=KeyboardInterrupt)
+        with self.assertRaises(KeyboardInterrupt):
+            n.flow.end()
+        self.assertEqual(first, ["review"])
+        self.assertEqual(self.start(state, second).flow.end(), 0)
+        self.assertEqual(second, ["night CI", *self.CHORES, "clear_tmp", "describe"])
+
+
+class MergeCutShort(unittest.TestCase):
+    """#504: a ticket inside its merge as the night stops has its PR read before it is
+    recorded."""
+
+    PR = "https://github.com/o/r/pull/"
+
+    def night(self, states, *tickets):
+        """A Night whose `tickets` each have PR 1N, are inside their merge and running; each
+        `pr view` answers the next of `states` ("not json" is gh printing garbage). Its log
+        lines go to n.lines, and time moves only by its sleeps (n.slept)."""
+        answers = iter(states)
+
+        def view(args):
+            state = next(answers, states[-1])
+            return state if state == "not json" else {"state": state}
+
+        github = FakeGitHub({"pr view": view})
+        n = fix_night(state=Path(tempfile.mkdtemp()) / "2026-12-06", github=github)
+        logged(n)
+        for t in tickets:
+            n.tickets.start(t, title=f"t{t}", branch=f"ticket/{t}-t", pr=f"{self.PR}1{t}")
+            n.flow.merging.inside_merge(t, True)
+        n.slept, now = [], [0.0]
+        for name, value in (
+            ("clock", lambda: now[0]),
+            ("pause", lambda s: n.slept.append(s) or now.__setitem__(0, now[0] + s)),
+        ):
+            p = mock.patch.object(nf.process, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        return n, nf.Night(n)
+
+    def test_a_merge_the_ticket_thread_already_recorded_is_left_as_it_is(self):
+        n, night = self.night(["MERGED"], 1)
+        n.tickets.merged(1)  # its thread got the answer and closed it first
+        self.assertEqual(night.not_merged([1]), [])
+        self.assertEqual(n.github.sent("issue"), [])  # no second close
+        self.assertFalse(any("stays" in x for x in n.lines), n.lines)
+
+    def test_all_tickets_inside_their_merge_share_one_wait(self):
+        n, night = self.night(["OPEN"], 1, 2)
+        self.assertEqual(night.not_merged([1, 2]), [1, 2])
+        self.assertLessEqual(sum(n.slept), nf.LANDED_WAIT)
+
+    def test_a_merged_one_drops_its_kept_work_and_garbage_from_gh_is_not_merged(self):
+        n, night = self.night(["OPEN", "MERGED"], 1)
+        n.flow.ticket_flow.kept_work.keep(1, {"branch": "ticket/1-t"})
+        self.assertEqual(night.not_merged([1]), [])
+        self.assertEqual(n.tickets.get(1)["status"], "merged")
+        self.assertNotIn("1", n.flow.ticket_flow.kept_work.all())
+        n, night = self.night(["not json"], 2)
+        self.assertEqual(night.not_merged([2]), [2])
+
+    def test_a_crash_records_a_merge_it_cut_short_as_merged(self):
+        n, night = self.night(["MERGED"], 1)
+        n.queue.running = {1: ""}
+        n.flow.end = lambda review=True: 1
+        with mock.patch.object(nf.night, "SETTLE", 0):
+            self.assertEqual(night.crashed(KeyError("boom")), 1)
+        self.assertEqual(n.tickets.get(1)["status"], "merged")
+        self.assertEqual(n.github.sent("issue edit 1 --add-label"), [])
 
 
 class TicketRecordInANight(unittest.TestCase):

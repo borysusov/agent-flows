@@ -7,7 +7,7 @@ import datetime
 from .. import process
 from ..core import ISSUE_GONE, OLD_STOP_LABEL, STOP_LABEL, night_start_tag
 from ..folder.kept_work import KeptWork
-from ..folder.tickets import BY_YOU
+from ..folder.tickets import TERMINAL_STOPS
 from ..git import worktrees
 from ..github.issues import merged_comment, signed
 from ..github.repo_facts import ci_state
@@ -144,9 +144,10 @@ class Cleanup:
 
     def clean_stopped(self):
         """The night is over: every ticket it stopped is undone, so the next night redoes it
-        like any other ticket. One stopped by you (Ctrl+C) stays for `start --resume`."""
+        like any other ticket. One stopped by you (Ctrl+C or a hang-up) stays for
+        `start --resume`."""
         for k, r in self.tickets.stopped_items():
-            if r.get("reason") == BY_YOU or r.get("cleaned"):
+            if r.get("reason") in TERMINAL_STOPS or r.get("cleaned"):
                 continue
             if r.get("kind") == StopKind.GITHUB_DOWN and self.keep(k, r):
                 continue
@@ -329,7 +330,7 @@ class Cleanup:
         if not folder.is_dir():
             return
         for wt in sorted(folder.iterdir()):
-            if self.tickets.data.get(wt.name, {}).get("reason") == BY_YOU:
+            if self.tickets.data.get(wt.name, {}).get("reason") in TERMINAL_STOPS:
                 continue
             worktrees.close_worktree(wt, folder)
         process.try_run("git", "worktree", "prune")

@@ -1,6 +1,7 @@
 """Whole fake nights on a FakeWorld: three tickets, cap 2, a real git origin, with GitHub
 failing the ways real nights met, and the owner's own git config."""
 
+import _thread
 import json
 import threading
 import unittest
@@ -439,6 +440,32 @@ class Resumed(Night):
         self.assert_all_merged(night)
         prs = [p for p in night.world.prs.values() if p["head"] == branch]
         self.assertEqual([night.world.pr_state(p) for p in prs], ["MERGED"])  # never redone
+
+
+class StoppedNight(Night):
+    """Ctrl+C or a hang-up while a ticket is inside its merge (#504)."""
+
+    def test_a_merge_that_lands_as_the_stop_kills_its_call_is_recorded_merged(self):
+        def setup(world, _):
+            world.fail("pr merge", ff.STOPPED, lands=True)
+            world.when("pr merge", _thread.interrupt_main)  # Ctrl+C as GitHub merges
+
+        night = whole_night(self, tickets=(1,), cap=1, setup=setup)
+        self.assertEqual(night.code, 130)
+        self.assertEqual(statuses(night), {1: "merged"}, "\n".join(night.lines))
+        self.assertEqual(night.world.issues[1]["state"], "CLOSED")
+        self.assertNotIn(nf.STOP_LABEL, labels_of(night.world, 1))
+        self.assertNotIn("ticket/1-ticket-1", night.world.origin.git("branch").stdout)
+
+    def test_a_merge_the_stop_kills_before_github_makes_it_leaves_the_ticket_to_resume(self):
+        def setup(world, _):
+            world.fail("pr merge", ff.STOPPED)  # killed before it reached GitHub
+            world.when("pr merge", _thread.interrupt_main)
+
+        night = whole_night(self, tickets=(1,), cap=1, setup=setup)
+        self.assertEqual(night.code, 130)
+        self.assertEqual(night.tickets["1"]["reason"], nf.BY_YOU, "\n".join(night.lines))
+        self.assertEqual([night.world.pr_state(p) for p in night.world.prs.values()], ["OPEN"])
 
 
 class OwnersGitConfig(Night):

@@ -8,7 +8,7 @@ from ..agent import steps
 from ..agent.agent_step import Ticket
 from ..agent.findings import fixed
 from ..core import NIGHT_START_REFS, night_start_tag
-from ..folder.tickets import BY_YOU
+from ..folder.tickets import TERMINAL_STOPS
 from ..git import worktrees
 from ..git.protected_lines import merge_protected
 from ..git.worktrees import exclude_worktree_extras, head, open_worktree
@@ -20,7 +20,11 @@ from .fix_budget import TicketFixes
 from .merge_flow import PrDraft
 from .ticket_flow import kept_findings, resolve_follow_ups, run_setup
 
-__all__ = ["ReviewFlow", "read_only_note"]
+__all__ = ["NIGHT_CI", "REVIEWED", "ReviewFlow", "read_only_note"]
+
+# the night's end chores this flow records once done (#504): the review and its fix, then the
+# night PR's CI
+REVIEWED, NIGHT_CI = "review", "night CI"
 
 
 def read_only_note(setup_failed):
@@ -44,7 +48,8 @@ class ReviewFlow:
     def run(self):
         """Review the whole night branch while the owner sleeps, fix what it found through its
         own PR into the night branch, then the night PR and its CI (#440); the report and the
-        PR show it all in the morning. Neither stopping loses the night's report."""
+        PR show it all in the morning. Neither stopping loses the night's report. Each one
+        that finishes is recorded as an end chore done (#504)."""
         with self.view.owner("night"):
             self.agent_runs.open_tmp("night")
             wt = None
@@ -52,12 +57,25 @@ class ReviewFlow:
                 self.view.doing("setting up the review")
                 wt = self.open_night_worktree()  # closed below, even if its setup runs over
                 setup_error = self.review_and_fix(wt)
+                if not self.stops.stopping():  # a resumed night goes on from its night PR
+                    self.tickets.note_night(reviewSetup=setup_error)
+                    self.tickets.end_done(REVIEWED)
                 self.night_ci(setup_error)
             except RuntimeError as e:  # a failed review must not lose the night's report
                 self.say.log(f"review failed: {e}", kind=StopKind.REVIEW_RUN)
             finally:
                 if wt:
                     worktrees.close_worktree(wt, self.folder.worktrees)
+                self.agent_runs.close_tmp("night")
+
+    def resume_ci(self):
+        """The night PR and its CI, once more: a stop cut them off after the review and its
+        fix were done, which don't run again (#504)."""
+        with self.view.owner("night"):
+            self.agent_runs.open_tmp("night")
+            try:
+                self.night_ci(self.tickets.night.get("reviewSetup"))
+            finally:
                 self.agent_runs.close_tmp("night")
 
     def review_and_fix(self, wt):
@@ -102,9 +120,11 @@ class ReviewFlow:
             reason = self.night_stop_of(e)
             self.tickets.note_night(nightPr={"url": url, "stopped": reason})
             self.say.log(f"night PR CI stopped: {reason}", kind=reason.kind)
-            return
-        self.tickets.note_night(nightPr={"url": url, "green": True})
-        self.say.log(f"night PR {url}: CI green")
+        else:
+            self.tickets.note_night(nightPr={"url": url, "green": True})
+            self.say.log(f"night PR {url}: CI green")
+        if not self.stops.stopping():
+            self.tickets.end_done(NIGHT_CI)
 
     def protected(self):
         """The test writers' lines of the night's tickets: no night fix or CI fix changes one."""
@@ -121,17 +141,18 @@ class ReviewFlow:
         """The night's review stopped on `e`: its review.md, led by `note`, says why."""
         reason = self.night_stop_of(e)
         self.folder.review_stopped(note, reason)
-        if reason == BY_YOU:  # untagged, as the night's own "Stopped by you": a kind is a gap
-            self.say.log(f"review {BY_YOU}")
+        if reason in TERMINAL_STOPS:  # untagged, as the night's own stop: a kind is a gap
+            self.say.log(f"review {reason}")
         else:
             self.say.log(f"review stopped: {reason}", kind=StopKind.REVIEW_RUN)
 
     def night_stop_of(self, e):
         """The Reason the night's review or its fix stops on `e`; a NightStop stops the night
-        too. While Ctrl+C stops the night, `e` is its echo: the owner's stop, BY_YOU."""
+        too. While Ctrl+C or a hang-up stops the night, `e` is its echo: the terminal's stop
+        (#504)."""
         reason = stop_of(e, self.stops.stopping())
         if reason is None:
-            return Reason(StopKind.STOP, BY_YOU)
+            return Reason(StopKind.STOP, self.stops.terminal_stop)
         if isinstance(e, NightStop):
             self.stops.stop_night(reason)
         return reason
@@ -199,9 +220,9 @@ class ReviewFlow:
             except Exception as e:  # a failed fix must not lose the night's report
                 # e.g. the fix agent hit maxBudgetUsd, or its PR's CI stayed red: only the fix stops
                 reason = self.night_stop_of(e)
-        if reason == BY_YOU:  # untagged, no kind: Ctrl+C is the owner's, not a gap
-            save(status="stopped", reason=BY_YOU)
-            self.say.log(f"review fix {BY_YOU}")
+        if reason in TERMINAL_STOPS:  # untagged, no kind: the terminal's stop, not a gap
+            save(status="stopped", reason=str(reason))
+            self.say.log(f"review fix {reason}")
         elif reason:
             save(status="stopped", reason=reason, kind=reason.kind)
             self.say.log(f"REVIEW FIX STOPPED: {reason}")

@@ -9,6 +9,9 @@ from ..stops import Reason
 from .night_folder import write_json
 
 BY_YOU = "stopped by you"  # the reason Ctrl+C gives each ticket in flight
+CLOSED = "stopped: the terminal closed"  # a hang-up's (SIGHUP, #499), as night.log says (#504)
+# the stops from the night's terminal: Ctrl+C or a hang-up; `--resume` runs the ticket again
+TERMINAL_STOPS = (BY_YOU, CLOSED)
 
 
 STATUS_FIELDS = {"status", "reason", "kind"}  # set only by a Tickets transition
@@ -36,12 +39,15 @@ class Tickets:
             write_json(self.path, self.data)
 
     def _move(self, n, allowed, **fields):
-        """Set `fields` on ticket `n` if allowed(its entry), and save; return whether it did."""
+        """Set `fields` on ticket `n` if allowed(its entry), and save; return whether it did. A
+        ticket that runs again makes the night's end chores due again (#504)."""
         with self.lock:
             entry = self.data.get(str(n), {})
             if not allowed(entry):
                 return False
             self.data.setdefault(str(n), {}).update(fields)
+            if fields.get("status") == "running":
+                self.data.get(NIGHT, {}).pop("endDone", None)
             self._save()
             return True
 
@@ -56,7 +62,7 @@ class Tickets:
         """Its PR merged. `cut_off`: seen by a resumed night, after Ctrl+C stopped it."""
         return self._move(
             n,
-            lambda e: not final(e) or (cut_off and e.get("reason") == BY_YOU),
+            lambda e: not final(e) or (cut_off and e.get("reason") in TERMINAL_STOPS),
             status="merged",
             reason=None,
             kind=None,
@@ -72,14 +78,15 @@ class Tickets:
         """A ticket stopped for an outside reason runs again, its record kept (#447)."""
         return self._move(
             n,
-            lambda e: e.get("status") == "stopped" and e.get("reason") != BY_YOU,
+            lambda e: e.get("status") == "stopped" and e.get("reason") not in TERMINAL_STOPS,
             status="running",
             reason=None,
             kind=None,
         )
 
-    def stopped_by_you(self, n):
-        return self._move(n, lambda e: not final(e), status="stopped", reason=BY_YOU, kind=None)
+    def stopped_by_you(self, n, reason=BY_YOU):
+        """The night's terminal stopped it in flight: Ctrl+C (BY_YOU), or a hang-up (CLOSED)."""
+        return self._move(n, lambda e: not final(e), status="stopped", reason=reason, kind=None)
 
     def forget(self, n):
         """A cut-off ticket goes back to the queue: its entry is dropped."""
@@ -108,10 +115,23 @@ class Tickets:
             night.setdefault("stops", []).append({"text": str(reason), "kind": reason.kind})
             self._save()
 
+    def end_done(self, chore):
+        """One of the night's end chores (`chore`, its name) finished: a resumed night runs it
+        no more (#504)."""
+        with self.lock:
+            done = self.data.setdefault(NIGHT, {}).setdefault("endDone", [])
+            if chore not in done:
+                done.append(chore)
+                self._save()
+
     # -- queries: the night's own entry is never a ticket
     @property
     def night(self):
         return self.data.get(NIGHT, {})
+
+    def ended(self, chore):
+        """Whether the end chore named `chore` finished, in this start or an earlier one."""
+        return chore in self.night.get("endDone", [])
 
     def items(self):
         """(number as text, entry) of each ticket, by number."""
@@ -131,11 +151,12 @@ class Tickets:
 
     def cut_off(self):
         """Tickets an earlier start of this night left in flight: still running, or stopped by
-        Ctrl+C. A stop for any other reason (a crash too) stays, for a person to look at."""
+        Ctrl+C or a hang-up. A stop for any other reason (a crash too) stays, for a person to
+        look at."""
         return [
             (k, v)
             for k, v in self.items()
-            if v.get("status") == "running" or v.get("reason") == BY_YOU
+            if v.get("status") == "running" or v.get("reason") in TERMINAL_STOPS
         ]
 
     def any_stop(self):

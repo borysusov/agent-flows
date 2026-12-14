@@ -5,6 +5,7 @@ fail like the real one. behind_gh() puts it behind the real nf.GitHub."""
 
 import json
 import os
+import signal
 import subprocess
 import threading
 import time
@@ -124,7 +125,8 @@ class FakeWorld:
       its base can't merge; `blocked`: head branch prefixes a ruleset blocks from merging;
     - `fork`: gh's default repo is another than origin, with none of its branches;
     - delete(n): issue n is deleted or transferred; when(prefix, action): something a person
-      does during the night; hang_cap: seconds a HANG holds a call."""
+      does during the night; hang_cap: seconds a HANG or a STOPPED holds a call, and
+      `unhang` lets them go: behind_gh() sets it as the night stops its calls."""
 
     def __init__(self, origin, repo="o/app", login="night-bot", default="main"):
         self.origin, self.repo, self.login, self.default = Origin(origin), repo, login, default
@@ -184,6 +186,8 @@ class FakeWorld:
         if fault and fault.error == ff.HANG:
             self.unhang.wait(self.hang_cap)
             return ran(args, err=ff.TIMED_OUT, code=1)
+        if fault and fault.error == ff.STOPPED and not fault.lands:
+            return self.held(args)
         if fault and not fault.lands:
             return ran(args, err=fault.error, code=1)
         with self.lock:
@@ -191,9 +195,16 @@ class FakeWorld:
                 out = self.answer(args)
             except GhError as e:
                 return ran(args, err=str(e), code=1)
+        if fault and fault.error == ff.STOPPED:
+            return self.held(args)
         if fault:  # it landed, and gh still failed
             return ran(args, err=fault.error, code=1)
         return ran(args, out if isinstance(out, str) else json.dumps(out))
+
+    def held(self, args):
+        """A call that holds until the night's stop kills it, then exits as Ctrl+C does."""
+        self.unhang.wait(self.hang_cap)
+        return ran(args, code=-signal.SIGINT)
 
     def hooked(self, args):
         line = " ".join(args)
@@ -581,10 +592,14 @@ def behind_gh(test, world):
     real = nf.process._exec
 
     def _exec(cmd, cwd, shell, env=None):
-        if not shell and cmd[0] == "gh":
-            return world.run(cmd[1:])
-        return real(cmd, cwd, shell, env)
+        if shell or cmd[0] != "gh":
+            return real(cmd, cwd, shell, env)
+        r = world.run(cmd[1:])
+        if r.returncode == -signal.SIGINT:  # the night's stop killed it, as process._exec says
+            raise nf.Stopped
+        return r
 
-    patch = mock.patch.object(nf.process, "_exec", _exec)
-    patch.start()
-    test.addCleanup(patch.stop)
+    for name, value in (("_exec", _exec), ("stop_calls", world.unhang.set)):
+        patch = mock.patch.object(nf.process, name, value)
+        patch.start()
+        test.addCleanup(patch.stop)

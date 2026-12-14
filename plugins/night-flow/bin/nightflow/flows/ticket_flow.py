@@ -2,6 +2,7 @@
 between its steps."""
 
 import collections
+import contextlib
 import re
 
 from .. import process
@@ -11,7 +12,7 @@ from ..agent.findings import located as located_in
 from ..agent.findings import numbered
 from ..core import handoff, night_start_tag
 from ..folder.kept_work import KeptWork
-from ..folder.tickets import BY_YOU
+from ..folder.tickets import BY_YOU, TERMINAL_STOPS
 from ..git import worktrees
 from ..git.git_reads import changed_files
 from ..git.protected_lines import added_lines, after_fix
@@ -44,6 +45,10 @@ __all__ = ["Built", "TicketFlow", "kept_claim", "kept_findings", "resolve_follow
 # what a ticket's build leaves: its agent's `answer`, why the ticket is only partly done or ""
 # (`partial`), the test writer's lines as they stand (`tests`) and its check record (`checks`)
 Built = collections.namedtuple("Built", "answer partial tests checks")
+
+# seconds a stop waits for a merge its call cut short to show on GitHub, and between looks
+# (#504); one that shows later, a resumed night finds
+LANDED_WAIT, LANDED_POLL = 10, 2
 
 
 def run_setup(wt, of, view, agent_runs, stops):
@@ -501,13 +506,42 @@ class TicketFlow:
         if first and flags:
             self.tickets.note(ticket.number, redFlags=steps.ticket_review.accepted(flags, answer))
 
+    def landed(self, n, until):
+        """The night stops while ticket `n` is in flight: a merge call the stop cut short may
+        have gone through on GitHub (#504). Read its PR's state, waiting until the clock's
+        `until` for a merge GitHub is still making; merged, it is closed, its branch and
+        worktree go and its kept work is dropped, as after any merge. Return whether it
+        merged. GitHub not answering: not merged, and a resumed night reads it."""
+        record = self.tickets.get(n)
+        if record.get("status") == "merged":  # its own thread got the answer first
+            return True
+        pr = record.get("pr")
+        if not pr or not self.merging.was_merging(n):
+            return False
+        self.say.log(f"#{n} was inside its merge as the night stopped: reading its PR")
+        clock = process.Clock()
+        try:
+            state = self.github.json("pr", "view", pr, "--json", "state")["state"]
+            while state == "OPEN" and clock.now() < until:
+                clock.sleep(LANDED_POLL)
+                state = self.github.json("pr", "view", pr, "--json", "state")["state"]
+        except (RuntimeError, KeyError, TypeError, ValueError):
+            return False
+        if state != "MERGED":
+            return False
+        self.close(n, pr, record.get("partial", ""))
+        with contextlib.suppress(RuntimeError, OSError):  # as after any merge: branch, worktree
+            self.ticket_branch.remove(record.get("branch"), self.folder.worktree(n))
+        self.kept_work.drop(n)  # merged: nothing kept any more (#482)
+        return True
+
     def close(self, n, pr, partial):
         """Ticket `n`'s PR merged: record it and log it, then close its issue (a partial one's
         stays open, with why). The merge is written first: a comment or close GitHub fails
         after it is logged, and the ticket stays merged (#476)."""
         if not self.tickets.merged(n):  # Ctrl+C or a crash stopped it first
             why = self.tickets.get(n).get("reason") or BY_YOU
-            stays = why if why == BY_YOU else f"stopped: {why}"
+            stays = why if why in TERMINAL_STOPS else f"stopped: {why}"
             self.say.log(f"#{n} merged into {self.of.base}, but it stays {stays}")
             return
         self.say.events.merged(n)  # a partial one too: the timeline times it (#484 L1)

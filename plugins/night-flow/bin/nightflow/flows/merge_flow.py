@@ -2,6 +2,7 @@
 rebase tries, for a ticket; its CI wait and CI fix serve the night PR too."""
 
 import collections
+import threading
 
 from ..agent import steps
 from ..core import NO_CI_WAIT
@@ -66,6 +67,8 @@ class MergeFlow:
         self.ticket_branch, self.opener = parts.ticket_branch, parts.opener
         self.of = of  # the night's settings: a NightOf
         self.no_ci_wait = NO_CI_WAIT  # seconds a PR with no check waits before it stops (#262)
+        # the tickets inside their merge call: a stop that cuts one short reads its PR (#504)
+        self.in_merge, self.in_merge_lock = set(), threading.Lock()
 
     def run(self, ticket, draft, tests, fixes, answer=None, own=None):
         """Take `ticket`'s branch (a Ticket with no PR yet) to merged: rebase it, push it, open
@@ -91,6 +94,17 @@ class MergeFlow:
             tests = self.after_wait(ticket, result, tests, fixes, answer)
             # a PR only behind the night branch rebases with no rebase try: another merged (#471)
             conflict = isinstance(result, ci_wait.Conflict) and not result.behind
+
+    def inside_merge(self, n, inside):
+        """Ticket `n`'s merge call starts (`inside`) or answered: a stop reads the PR of one
+        whose call it cut short (#504)."""
+        with self.in_merge_lock:
+            (self.in_merge.add if inside else self.in_merge.discard)(n)
+
+    def was_merging(self, n):
+        """Whether ticket `n` was inside its merge call when a stop cut it short."""
+        with self.in_merge_lock:
+            return n in self.in_merge
 
     def rebase_for(self, ticket, tests, fixes, conflict):
         """Rebase before a push. After a `conflict`, a rebase that went through without its
@@ -240,6 +254,12 @@ class MergeFlow:
             if isinstance(n, int):
                 self.tickets.note(n, outsideChecks=checks)
 
-        tell = ci_wait.Tell(self.say.note, self.say.log, self.view.doing, outside)
+        tell = ci_wait.Tell(
+            self.say.note,
+            self.say.log,
+            self.view.doing,
+            outside,
+            lambda inside: self.inside_merge(n, inside),
+        )
         waiter = ci_wait.CiWait(self.github, Clock(), tell, self.stops.stopping)
         return waiter.run(pr, gates, own, settle)
