@@ -8,7 +8,8 @@ import threading
 import time
 
 from .. import process
-from ..core import ISSUE_POLL, NIGHT, POLL, QUEUE_LIMIT, READY_FIELDS, SOLO, TONIGHT
+from ..core import ISSUE_GONE, ISSUE_POLL, NIGHT, POLL, QUEUE_LIMIT, READY_FIELDS, SOLO, TONIGHT
+from ..github.issues import parent_number
 from ..kinds import StopKind
 from ..stops import GitHubError, NetworkError, NightStop, Reason, Stopped, TicketStop, stop_of
 from ..text import clip
@@ -36,6 +37,7 @@ class Queue:
         # number -> its job: second tries the queue starts ahead of the others (#463)
         self.jobs = {}
         self.solo_since = {}  # number -> process.clock() a ready solo ticket first waited (#458)
+        self.specs = {}  # spec number -> whether this repo has it, looked at once a night (#507)
 
     def candidates(self, tickets):
         """The `tickets` (numbers) not yet started tonight, each a Candidate as GitHub has it
@@ -59,7 +61,26 @@ class Queue:
             raise
         except RuntimeError as e:
             return Candidate.unreadable(n, clip(str(e), 120))
-        return Candidate.read(issue, taken, self.login())
+        return Candidate.read(issue, taken, self.login(), self.spec_gone(issue))
+
+    def spec_gone(self, issue):
+        """The spec `issue`'s spec line names when this repo has no such issue, else 0: it
+        isn't ready (#507). GitHub's own parent always exists. Each spec is looked at once a
+        night; a look GitHub refuses otherwise leaves it to the ticket's start, and GitHub
+        down (a NetworkError) is the whole read's."""
+        spec = None if issue.get("parent") else parent_number(issue)
+        if not spec:
+            return 0
+        if spec not in self.specs:
+            try:
+                self.github.json("issue", "view", str(spec), "--json", "number")
+            except GitHubError as e:
+                if not ISSUE_GONE.search(str(e)):
+                    return 0
+                self.specs[spec] = False
+            else:
+                self.specs[spec] = True
+        return 0 if self.specs[spec] else spec
 
     def add(self, n, job):
         """Start ticket `n`, already in tonight's records, as `job(candidate)` on its own

@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.12.3
+
+- A ticket whose `## Parent` line names a spec issue this repo doesn't have (deleted, moved, or copied from another repo) no longer stops with a raw GraphQL error filed under GitHub's rate limit or errors (#507). The queue looks at each such spec once a night and leaves the ticket not ready, saying "spec #N not found in this repo: fix or remove the ticket's spec line", which the report lists under tickets that never started; a spec gone after that check stops its ticket with the same reason. Any other issue GitHub can't find no longer counts as a GitHub error in the report, and GitHub down on that look is waited out as before.
+
 ## 0.12.2
 
 - Closing the terminal or dropping SSH stops the night, or `night-flow review`, as Ctrl+C does (#499). Before, the script ended with no cleanup while its agents, each in a session of its own, kept running. Now the agents and the gh and git calls stop, the tickets in flight are stopped by you, night.log says "Stopped: the terminal closed", and `night-flow start --resume` continues the night. Nothing more is printed to the terminal that is gone, and a second hang-up or Ctrl+C can't cut the stop short. Under `nohup` the hang-up stays ignored; Windows has no hang-up signal. The README and prep's last step say to run a night on a remote machine inside `tmux` or `screen`.

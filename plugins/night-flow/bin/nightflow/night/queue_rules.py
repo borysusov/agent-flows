@@ -5,6 +5,7 @@ import collections
 import dataclasses
 
 from ..core import SOLO
+from ..github.issues import missing_spec
 
 # seconds a ready solo ticket lets later tickets start ahead of it; then the slots drain for
 # it: no new ticket starts until it has (#458)
@@ -47,6 +48,7 @@ class Candidate:
     has_branch: bool = False  # a ticket/<number>-* branch exists from an earlier run
     sub_issues: int = 0
     unread: str = ""  # why GitHub couldn't show it on this read (#470): it waits
+    spec_gone: int = 0  # the spec its spec line names, which this repo doesn't have (#507)
 
     @classmethod
     def unreadable(cls, n, why):
@@ -54,9 +56,10 @@ class Candidate:
         return cls(number=n, title="", unread=why or "no answer")
 
     @classmethod
-    def read(cls, issue, branches, me):
+    def read(cls, issue, branches, me, spec_gone=0):
         """The candidate of `issue`, as `gh issue view --json READY_FIELDS` gives it: `branches`
-        are the numbers with a ticket/* branch on origin, `me` the signed-in user's login."""
+        are the numbers with a ticket/* branch on origin, `me` the signed-in user's login,
+        `spec_gone` the spec its spec line names when this repo has no such issue."""
         blocked = (issue.get("blockedBy") or {}).get("nodes", [])  # gh returns {nodes: [...]}
         return cls(
             number=issue["number"],
@@ -67,6 +70,7 @@ class Candidate:
             blockers=tuple(b["number"] for b in blocked if b["state"] != "CLOSED"),
             has_branch=issue["number"] in branches,
             sub_issues=(issue.get("subIssuesSummary") or {}).get("total", 0),
+            spec_gone=spec_gone,
         )
 
     @property
@@ -102,6 +106,8 @@ def not_ready(c, running, label):
         return f"no longer labelled {label}"
     if c.is_spec():
         return "a spec (the spec label or sub-issues), not a ticket"
+    if c.spec_gone:
+        return missing_spec(c.spec_gone)
     if c.assignees:  # someone else's
         return f"assigned to {', '.join(c.assignees)}"
     if c.has_branch:

@@ -272,7 +272,8 @@ QUEUE_LIMIT = 500  # the most tickets the night's snapshot reads
 QUEUE_FIELDS = "number,title,body,labels,assignees"  # the night's snapshot of its queue
 
 
-READY_FIELDS = "number,title,state,labels,assignees,blockedBy,subIssuesSummary"  # can it start?
+# can it start? its body and parent: whether its spec exists (#507)
+READY_FIELDS = "number,title,state,labels,assignees,blockedBy,subIssuesSummary,body,parent"
 
 
 TICKET_FIELDS = "number,title,body,comments,parent"  # a ticket, as the agents read it
@@ -321,6 +322,10 @@ MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", 
 
 
 RATE_LIMITED = re.compile(r"rate limit|HTTP 429", re.I)
+
+# gh's word for an issue deleted, moved to another repo or never there: GitHub's answer, no
+# outage or rate limit (#507)
+ISSUE_GONE = re.compile(r"Could not resolve to an issue", re.I)
 
 # gh no longer signed in: every later gh call fails the same way, so the night stops
 SIGNED_OUT = re.compile(r"HTTP 401|bad credentials|gh auth login", re.I)

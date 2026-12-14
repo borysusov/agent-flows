@@ -3,10 +3,9 @@ cleared, a person's commits noted."""
 
 import contextlib
 import datetime
-import re
 
 from .. import process
-from ..core import OLD_STOP_LABEL, STOP_LABEL, night_start_tag
+from ..core import ISSUE_GONE, OLD_STOP_LABEL, STOP_LABEL, night_start_tag
 from ..folder.kept_work import KeptWork
 from ..folder.tickets import BY_YOU
 from ..git import worktrees
@@ -17,8 +16,6 @@ from ..settings import made_by_night, night_labels
 from ..text import clip
 
 GITHUB_COMMITTER = "noreply@github.com"  # the committer of every merge GitHub makes
-# gh's word for an issue deleted or moved to another repo
-ISSUE_GONE = re.compile(r"Could not resolve to an issue", re.I)
 
 
 def full_subject(commit):

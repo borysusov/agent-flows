@@ -43,6 +43,16 @@ class StopOf(unittest.TestCase):
         self.assertIsInstance(e, nf.GitHubError)
         self.assertEqual(nf.stop_of(e).kind, "github")
 
+    def test_an_issue_github_cant_find_is_no_github_error_in_the_report(self):
+        # #507: GitHub's answer about a deleted or moved issue, not its rate limit or errors
+        e = nf.process.failed(
+            ("gh", "issue", "view", "9"),
+            "GraphQL: Could not resolve to an issue or pull request with the number of 9. "
+            "(repository.issue)",
+        )
+        self.assertIsInstance(e, nf.GitHubError)  # it still stops only its ticket
+        self.assertEqual(nf.stop_of(e).kind, "stop")
+
     def test_a_gh_that_is_no_longer_signed_in_stops_the_night(self):
         # every later gh call would fail the same way: one ticket after another would stop
         for err in (

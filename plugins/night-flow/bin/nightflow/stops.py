@@ -1,7 +1,7 @@
 """A stop: how a night, a ticket or a command ends early, each one a Reason: a text with its
 kind."""
 
-from .core import RATE_LIMITED
+from .core import ISSUE_GONE, RATE_LIMITED
 from .kinds import StopKind
 
 
@@ -81,6 +81,7 @@ def stop_of(exception, stopping=False):
         return reason_of(exception)
     if isinstance(exception, NetworkError):  # it outlasted its tries (#237) or its wait (#447)
         return Reason(StopKind.GITHUB_DOWN, f"network error: {exception}")
-    if isinstance(exception, GitHubError):
-        return Reason(StopKind.GITHUB, f"error: {exception}")
+    if isinstance(exception, GitHubError):  # an issue gone is GitHub's answer, no error (#507)
+        kind = StopKind.STOP if ISSUE_GONE.search(str(exception)) else StopKind.GITHUB
+        return Reason(kind, f"error: {exception}")
     return crash(f"error: {exception}")

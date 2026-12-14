@@ -133,6 +133,30 @@ class GitHubFails(Night):
         self.assert_ends_with_report(night)
         self.assertEqual(night.parts.stops.reasons, [])
 
+    def test_a_ticket_whose_spec_issue_is_missing_is_not_ready_and_the_others_run(self):
+        # #507: its spec line names #9, which this repo doesn't have
+        def setup(world, _):
+            world.issues[2]["body"] += "\n## Parent #9\n"
+
+        night = whole_night(self, setup=setup, cap=1)
+        self.assertEqual(statuses(night), {1: "merged", 3: "merged"}, "\n".join(night.lines))
+        why = "spec #9 not found in this repo: fix or remove the ticket's spec line"
+        self.assertEqual(night.tickets["_night"]["notReady"]["2"], why)
+        self.assertIn(f"#2: {why}", night.report)
+        self.assertNotIn("rate limit or errors", night.report)
+        self.assertEqual(len(night.world.sent("issue view 9")), 1)  # one look a night
+
+    def test_github_down_on_a_spec_look_is_waited_out_and_its_ticket_runs(self):
+        # #507: an outage is no missing spec
+        def setup(world, _):
+            world.issue(9, "Spec", "The spec.", labels=["spec"])
+            world.issues[2]["body"] += "\n## Parent #9\n"
+            world.fail("issue view 9", ff.SOMETHING_WENT_WRONG, times=8)
+
+        night = whole_night(self, setup=setup, cap=1)
+        self.assertEqual(statuses(night), ALL_MERGED, "\n".join(night.lines))
+        self.assertNotIn("2", night.tickets["_night"].get("notReady", {}))
+
     def test_an_issue_deleted_at_the_night_s_end_still_ends_it_with_its_report(self):
         # #467: the end's label read fails for #1; the other end chores and the report go on
         def setup(world, _):
