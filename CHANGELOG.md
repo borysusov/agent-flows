@@ -4,7 +4,7 @@ night-flow versions. Numbers in brackets are issues in this repo.
 
 ## 0.12.8
 
-- The ticket review checks the change against prep's notes for the ticket: `.night-flow/notes.md` and the ticket's `## night-flow ticket notes`. A change that crosses a "don't change", "owner's call" or "stop and ask" line in them stops the ticket for the owner, before any fix try, with the note it crossed, the numbers and the options; a finding a note applies to names that note (#515).
+- The ticket review checks the change against prep's notes for the ticket: `.night-flow/notes.md`, and the ticket's text and trusted comments (the owner's answers prep posted, and its `## night-flow ticket notes`). A change that crosses a "don't change", "owner's call" or "stop and ask" line in them stops the ticket for the owner, before any fix try, with the note it crossed, the numbers and the options; a finding a note applies to names that note (#515).
 
 ## 0.12.7
 

@@ -204,11 +204,15 @@ class Skill(unittest.TestCase):
             self.assertNotIn(interactive, text)
 
     def test_it_checks_the_change_against_prep_s_notes_for_the_ticket(self):
-        # #515: prep's notes (notes.md and the ticket's own notes in ticket.md) are part of
-        # the review, and a finding they apply to names its note
+        # #515: prep's notes (notes.md, and the ticket's text and trusted comments in
+        # ticket.md, where prep posts the owner's answers) are part of the review, and a
+        # finding they apply to names its note
         text = self.SKILL.read_text()
         self.assertIn(f"`{nf.handoff('notes')}`", text)
+        self.assertIn(f"the ticket's text and trusted comments in `{nf.handoff('ticket')}`", text)
+        self.assertIn(f"`{nf.COMMENT}<login>`", text)
         self.assertIn(f"`{nf.TICKET_NOTES}`", text)
+        self.assertIn("only a decision a note leaves to the owner is a line", text)
         self.assertIn("Check the change against prep's notes for the ticket", text)
         self.assertIn("A finding a note applies to names that note", text)
 
@@ -221,6 +225,14 @@ class Skill(unittest.TestCase):
         self.assertIn("quoting the note it crosses", text)
         self.assertIn("the numbers", text)
         self.assertIn("the options", text)
+        self.assertIn("in about 3 short lines (the note, the numbers, the options)", text)
+
+    def test_its_second_look_also_stops_on_a_line_the_fix_crossed(self):
+        # #515: a fix try may cross a note's line too
+        self.assertIn(
+            "return `question` as step 5 says if the fix crossed a line of prep's notes",
+            self.SKILL.read_text(),
+        )
 
     def test_a_smell_alone_goes_in_the_message_not_the_findings(self):
         # findings stop the ticket, and a smell is a judgement call, not a broken rule
