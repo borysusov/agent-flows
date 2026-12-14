@@ -562,6 +562,86 @@ class QuietPrBodies(Night):
         self.assertEqual(heads, ["night", "review-fix", "ticket", "ticket", "ticket"])
 
 
+# the night review's one finding, and a night fix that leaves it to the owner (#512)
+FINDING = "config.js:3 the documented limit changed, which the ticket's note says must not"
+WHY = "the ticket's note says the limit stays: the owner's call"
+DANGER = "merged as it is, the limit changes without the owner's OK"
+
+
+class LeavingTeam(FakeTeam):
+    """A night review that finds one problem, and a night fix that commits nothing and leaves
+    it, with a danger, to the owner."""
+
+    def __init__(self, fix=None):
+        super().__init__()
+        self.fix_answer = fix or {
+            **DONE,
+            "left": [{"finding": 1, "why": WHY}],
+            "fixed": [],
+            "checks": [],
+            "danger": DANGER,
+        }
+
+    def job(self, asked):
+        if asked.kind == "night-review":
+            return {**DONE, "findings": [FINDING], "covered": []}
+        if asked.kind == "night-fix":
+            return self.fix_answer
+        return super().job(asked)
+
+
+class ReviewLeavesADecision(Night):
+    """#512: a night fix that commits nothing and leaves every finding to the owner is no
+    stop; the report and the end box say not to merge yet, before any merge line."""
+
+    def night(self, team):
+        view = nf.View(live=False, style=nf.Style())
+        view.fancy = True  # on a terminal: the end box, its lines cut to the terminal's width
+        return whole_night(self, tickets=(1,), team=team, view=view)
+
+    def fix_of(self, night):
+        return json.loads(night.parts.folder.fix.read_text())
+
+    def test_the_fix_is_left_to_the_owner_with_its_why_and_danger(self):
+        night = self.night(LeavingTeam())
+        fix = self.fix_of(night)
+        self.assertEqual(fix["status"], "left", "\n".join(night.lines))
+        self.assertNotIn("made no commits", fix["reason"])
+        self.assertIn(WHY, fix["reason"])
+        self.assertIn(DANGER, fix["reason"])
+        self.assertNotIn("kind", fix)  # no gap: night-flow did its job
+
+    def test_the_report_and_the_end_box_say_don_t_merge_before_the_merge_line(self):
+        night = self.night(LeavingTeam())
+        pr = night.tickets["_night"]["nightPr"]["url"]
+        held = f"Night PR {pr}: don't merge yet, the review left 1 decision for you: {WHY}"
+        lines = night.report.splitlines()
+        self.assertEqual(lines[2], held, night.report)
+        page = night.parts.folder.path / "report.html"
+        self.assertIn("don&#x27;t merge yet", page.read_text())
+        merge = next(i for i, x in enumerate(lines) if "merge its PR" in x)
+        self.assertGreater(merge, 2)
+        box = night.out.splitlines()
+        at = next(i for i, x in enumerate(box) if "don't merge yet" in x)
+        self.assertIn(f"│ Night PR {pr}: don't merge yet", box[at])
+        merge = next(i for i, x in enumerate(box) if "merge its PR" in x)
+        self.assertLess(at, merge)
+
+    def test_the_night_pr_says_don_t_merge_first_in_its_summary(self):
+        night = self.night(LeavingTeam())
+        (body,) = [p["body"] for p in night.world.prs.values() if p["draft"]]
+        summary = body.split("## Summary\n\n", 1)[1].splitlines()
+        self.assertEqual(
+            summary[0], f"- Don't merge yet: the review left 1 decision for you: {WHY}"
+        )
+
+    def test_a_done_with_no_commits_that_leaves_nothing_still_stops(self):
+        fix = {**DONE, "left": [], "fixed": [], "checks": []}
+        fix = self.fix_of(self.night(LeavingTeam(fix)))
+        self.assertEqual(fix["status"], "stopped")
+        self.assertEqual(fix["reason"], "the night fix agent said done but made no commits")
+
+
 class Clocks(unittest.TestCase):
     def test_each_thread_waits_on_its_own_time_and_retry_after_on_the_shared_one(self):
         clock = ThreadClock()

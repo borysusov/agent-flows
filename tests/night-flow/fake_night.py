@@ -70,7 +70,8 @@ def whole_night(test, tickets=(1, 2, 3), cap=2, setup=None, team=None, files=Non
     """Run a whole night of `tickets` with `cap` on a FakeWorld over a repo of BASE and
     `files`; `setup(world, clone)` switches its failure modes on before the night opens, and
     `cfg` are its settings. The preflight is its own tests'.
-    Return a namespace: its exit code, its `world`, results (`tickets`), `report`, `lines`."""
+    Return a namespace: its exit code, its `world`, results (`tickets`), `report`, `lines`,
+    what it printed (`out`)."""
     root, top, world = world_of(test, tickets, files)
     if setup:
         setup(world, top)
@@ -92,11 +93,18 @@ def whole_night(test, tickets=(1, 2, 3), cap=2, setup=None, team=None, files=Non
     )
     n.say.log = lambda msg, terminal=True, kind=None: lines.append(msg)
     n.opener.preflight = lambda: None
-    with contextlib.redirect_stdout(io.StringIO()):
+    out = io.StringIO()  # what the night prints: on a fancy view, the end box
+    with contextlib.redirect_stdout(out):
         code = nf.Night(n).run()
     report = n.folder.report.read_text() if n.folder.report.exists() else ""
     return types.SimpleNamespace(
-        code=code, world=world, tickets=n.tickets.data, report=report, lines=lines, parts=n
+        code=code,
+        world=world,
+        tickets=n.tickets.data,
+        report=report,
+        lines=lines,
+        parts=n,
+        out=out.getvalue(),
     )
 
 

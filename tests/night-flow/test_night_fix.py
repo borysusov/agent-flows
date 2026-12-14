@@ -41,6 +41,33 @@ class NightFixVerify(unittest.TestCase):
             ("question", "the night fix agent said done but made no commits"),
         )
 
+    def test_done_without_a_commit_that_leaves_every_finding_to_the_owner_is_no_problem(self):
+        # 512: it found the change was the owner's call; left_all() checks it left them all
+        left = {**DONE, "left": [{"finding": 1, "why": "the owner's call"}], "danger": "d"}
+        self.assertIsNone(night_fix.verify(self.ticket, self.before, left))
+        self.assertIsNone(night_fix.left_all(self.ticket, self.before, left, FINDINGS))
+        self.assertEqual(night_fix.owner_reason(left), "the owner's call (danger: d)")
+
+    def test_done_without_a_commit_that_leaves_only_some_findings_is_a_question(self):
+        left = {**DONE, "left": [{"finding": 1, "why": "the owner's call"}]}
+        problem = night_fix.left_all(self.ticket, self.before, left, [*FINDINGS, "b.js:1 x"])
+        self.assertEqual(
+            (problem.kind, str(problem)),
+            ("question", "the night fix agent said done but made no commits"),
+        )
+
+    def test_a_fix_that_leaves_findings_but_commits_goes_on_to_merge(self):
+        commit(self.wt, {"app.js": "x = 2\n"}, "review fix 1")
+        left = {**DONE, "left": [{"finding": 2, "why": "the owner's call"}]}
+        self.assertIsNone(night_fix.verify(self.ticket, self.before, left))
+        self.assertIsNone(night_fix.left_all(self.ticket, self.before, left, [*FINDINGS, "b"]))
+
+    def test_leaving_findings_with_a_change_left_uncommitted_is_no_change(self):
+        (self.wt / "app.js").write_text("x = 3\n")
+        left = {**DONE, "left": [{"finding": 1, "why": "the owner's call"}]}
+        problem = night_fix.verify(self.ticket, self.before, left)
+        self.assertEqual(problem.kind, "no-change")
+
     def test_a_head_moved_back_over_existing_tests_is_tests_changed_not_no_commits(self):
         git("reset", "-q", "--hard", "HEAD~1", cwd=self.wt)  # no commit of its own
         problem = night_fix.verify(self.ticket._replace(start=self.start), self.before, DONE)
@@ -51,6 +78,12 @@ class NightFixVerify(unittest.TestCase):
                 f"the night fix agent changed existing tests or CI workflows: {TEST}",
             ),
         )
+
+    def test_leaving_findings_with_a_head_moved_back_over_existing_tests_is_tests_changed(self):
+        git("reset", "-q", "--hard", "HEAD~1", cwd=self.wt)
+        left = {**DONE, "left": [{"finding": 1, "why": "the owner's call"}]}
+        problem = night_fix.verify(self.ticket._replace(start=self.start), self.before, left)
+        self.assertEqual(problem.kind, "tests-changed")
 
     def test_a_changed_existing_test_or_workflow_is_tests_changed(self):
         commit(self.wt, {TEST: OLD_TEST.replace("500", "5000")}, "fix")

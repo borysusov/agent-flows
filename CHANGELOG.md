@@ -2,6 +2,11 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.12.9
+
+- A night fix that answers done with no commits and leaves every review finding to the owner is no longer a stop (#512). Before, it stopped as "the night fix agent said done but made no commits", which hid why. Now the review fix is recorded as left to the owner, with each finding's reason and the fix's merge danger, and it is no gap. A done with no commits that left any finding unaccounted for still stops as before.
+- When the night review leaves one or more findings to the owner, the report's first line, the page, the end box and the night PR's summary now say "Night PR <url>: don't merge yet, the review left N decision(s) for you: <reason>" before any "merge its PR" line (#512). Before, the first thing the owner read told them to merge.
+
 ## 0.12.8
 
 - The ticket review checks the change against prep's notes for the ticket: `.night-flow/notes.md`, and the ticket's text and trusted comments (the owner's answers prep posted, and its `## night-flow ticket notes`). A change that crosses a "don't change", "owner's call" or "stop and ask" line in them stops the ticket for the owner, before any fix try, with the note it crossed, the numbers and the options; a finding a note applies to names that note (#515).

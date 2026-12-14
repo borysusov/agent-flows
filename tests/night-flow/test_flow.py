@@ -403,9 +403,11 @@ class ReviewFix(unittest.TestCase):
             n.flow.merging.run.assert_not_called()
             self.assert_all_left(report, reason)
         n = self.night()
+        # no commits, nothing uncommitted, and finding 1 not left (#512): still no commits
+        out = {"rev-list": "0", "status": ""}
         with (
             mock.patch.object(
-                nf.process, "run", lambda *c, cwd=None: "0" if "rev-list" in c else "x"
+                nf.process, "run", lambda *c, cwd=None: next((out[x] for x in c if x in out), "x")
             ),
             mock.patch.object(nf.process, "try_run", mock.Mock()),
         ):

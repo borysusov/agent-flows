@@ -13,7 +13,7 @@ from ..folder.night_log import labels_of
 from ..folder.tickets import night_stop_reasons
 from ..folder.timeline import timeline
 from ..text import elapsed, step_name
-from .report import fix_state, ticket_notes
+from .report import fix_state, held_line, ticket_notes
 from .report_gaps import gap_lines, gaps
 
 CSS = """
@@ -162,7 +162,8 @@ def repo_url(t):
 
 
 def header(t, date, repo):
-    """Repo, date, counts, time, cost and a bar like the board's."""
+    """Repo, date, not to merge yet when the review left the owner a decision, counts, time,
+    cost and a bar like the board's."""
     merged = sum(v.get("status") == "merged" for v in t.results.values())
     stopped = sum(v.get("status") == "stopped" for v in t.results.values())
     total = max(len(set(map(str, t.snap["tickets"])) | set(t.results)), 1)
@@ -170,9 +171,11 @@ def header(t, date, repo):
     took = t.log[-1].at - t.log[0].at if t.log else 0
     cost = sum(r.cost for r in t.runs)
     name = repo.split("/", 3)[-1] if repo else ""
+    held = held_line(t.fix, t.night)  # first, as in report.md (#512)
     return [
         f"<h1>night-flow {esc(date)}</h1>",
         f'<p class="mute">{link(repo, name) if repo else ""}</p>',
+        *([f'<p class="reason"><b>{inline(held)}</b></p>'] if held else []),
         f'<p><b class="merged">✓ {merged} merged</b> · <b class="stopped">✗ {stopped} stopped'
         f"</b> · {rest} not run · {esc(elapsed(took))} · ${cost:.2f}</p>",
         '<div class="bar">'

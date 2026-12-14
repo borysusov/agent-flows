@@ -6,7 +6,15 @@ from ..folder.night_files import read_night
 from ..folder.tickets import night_stop_reasons
 from ..github.issues import quiet
 from ..text import elapsed
-from .report import ci_state, fix_done, fix_state, next_step, not_started, total_cost
+from .report import (
+    ci_state,
+    decisions_left,
+    fix_done,
+    fix_state,
+    next_step,
+    not_started,
+    total_cost,
+)
 
 __all__ = ["night_pr_body"]
 
@@ -42,12 +50,14 @@ def capped(text):
 
 
 def summary(t, tickets):
-    """The night in a few lines: its counts, cost and time, the PR's CI, and why each ticket
-    stopped or never started."""
+    """The night in a few lines: not to merge yet, when the review left the owner a decision,
+    its counts, cost and time, the PR's CI, and why each ticket stopped or never started."""
     count = {s: sum(v.get("status") == s for _, v in tickets) for s in ("merged", "stopped")}
     rest = not_started(t.night, t.snap, t.results)
     took = elapsed(t.log[-1].at - t.log[0].at) if t.log else "no log"
-    lines = [
+    left = decisions_left(t.fix)
+    lines = [f"- Don't merge yet: {left}"] if left else []  # first, before the counts (#512)
+    lines += [
         f"- {count['merged']} merged, {count['stopped']} stopped, {len(rest)} not started · "
         f"${total_cost(t.runs):.2f} · {took}",
         f"- CI on this PR: {ci_state(t.night.get('nightPr') or {})}",
@@ -97,7 +107,9 @@ def review_lines(t):
     if not t.fix:
         return ["- Night review: no findings"]
     fix, lines = t.fix, []
-    if not fix_done(fix):
+    if fix["status"] == "left":  # no commit, so no PR (#512)
+        lines.append(f"- Night review fix left every finding to you: {fix.get('reason', '')}")
+    elif not fix_done(fix):
         lines.append(
             f"- Night review fix {fix['status']}: {fix.get('reason', 'it did not finish')}"
         )

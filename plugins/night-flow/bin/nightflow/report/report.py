@@ -55,6 +55,9 @@ def render_report(folder_path):
         costs.setdefault(r.key, []).append((r.kind, r.cost))
     date = folder_path.name
     lines = [f"# night-flow report {date}", ""]
+    held = held_line(t.fix, t.night)
+    if held:  # before any "merge its PR" line (#512)
+        lines += [held, ""]
     if t.night.get("nightBranch"):
         lines += [branch_line(t.night["nightBranch"]), ""]
     pr = t.night.get("nightPr") or {}
@@ -79,6 +82,27 @@ def render_report(folder_path):
         lines += ["", *fix_lines(t.fix)]
     lines += ["", *gap_lines(gaps(t))]
     return "\n".join(lines)
+
+
+def decisions_left(fix):
+    """What the night review left for the owner (#512), in a few words: "the review left 1
+    decision for you: <the first finding's why>"; or None when its fix left no finding."""
+    left = (fix or {}).get("left") or {}
+    if not left:
+        return None
+    n = len(left)
+    first = left[min(left, key=int)]
+    return f"the review left {n} {'decision' if n == 1 else 'decisions'} for you: {cut(first, 120)}"
+
+
+def held_line(fix, night):
+    """The night's first line when its review left the owner a decision (#512): its night PR
+    (from `night`, results.json's record of the night), not to merge yet, and why; else None."""
+    left = decisions_left(fix)
+    if not left:
+        return None
+    url = (night.get("nightPr") or {}).get("url")
+    return f"{f'Night PR {url}' if url else 'Night branch'}: don't merge yet, {left}"
 
 
 def ci_state(pr):
@@ -257,9 +281,12 @@ def fix_body(base, findings, out, checked=None):
 
 
 def fix_head(fix):
-    """The review fix's state in one line: its PR merged, or why it stopped."""
+    """The review fix's state in one line: its PR merged, why it left every finding to the
+    owner, or why it stopped."""
     if fix["status"] == "merged":
         return f"Fix PR {fix['pr']} merged"
+    if fix["status"] == "left":  # no commit, so no PR (#512)
+        return f"Review fix left every finding to you: {fix.get('reason', '')}"
     why = stopped_once(fix.get("reason", "it did not finish"))
     return f"Review fix {fix['status']}: {why}" + (f" ({fix['pr']})" if fix.get("pr") else "")
 
