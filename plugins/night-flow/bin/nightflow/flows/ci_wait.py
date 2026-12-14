@@ -76,6 +76,9 @@ class Tell:
     log: object  # log(text): a log line only
     doing: object  # doing(text): the board's line for the ticket now
     outside: object  # outside(checks): the checks outside the gate, for the report
+    # merging(inside): its merge call starts (True) or ends (False), an error too; one a stop
+    # cut short stays inside, so the stop reads the PR before it records the ticket (#504)
+    merging: object = lambda inside: None
 
 
 # -- what it returns: one of these ---------------------------------------------------
@@ -334,7 +337,15 @@ class CiWait:
         edited = self.issue_changed(pr)
         if edited is not None:
             return watch, Stop(edited)
-        refused = self.merge_call(pr.url, methods, sha)
+        self.tell.merging(True)
+        try:
+            refused = self.merge_call(pr.url, methods, sha)
+        except Stopped:  # cut short: it stays inside, for the stop to read the PR (#504)
+            raise
+        except BaseException:
+            self.tell.merging(False)
+            raise
+        self.tell.merging(False)
         if refused:
             # one a rebase fixes is a conflict, which the rebase that follows logs and handles:
             # no gap of its own (#227)

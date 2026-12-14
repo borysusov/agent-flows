@@ -8,7 +8,7 @@ from ..stops import crash
 from ..text import clip
 from .merge_flow import MergeFlow
 from .night_pr import NightPr
-from .review_flow import ReviewFlow
+from .review_flow import NIGHT_CI, REVIEWED, ReviewFlow
 from .second_try import SecondTry
 from .ticket_flow import TicketFlow
 
@@ -61,6 +61,12 @@ class Flow:
                     self.queue.run_queue(snap, self.ticket)
         return self.end()
 
+    def landed(self, n, until):
+        """Whether ticket `n`, in flight as the night stops, merged on GitHub inside a merge
+        call the stop cut short: then it is recorded merged and closed (#504). `until`: the
+        clock time its stop waits to, one for every ticket."""
+        return self.ticket_flow.landed(n, until)
+
     def open_night(self):
         """Before the first ticket: the preflight, the night branch and its queue, and what an
         earlier start of this night left behind. Return the queue as the night started."""
@@ -84,28 +90,37 @@ class Flow:
     def end(self, review=True):
         """The night's end: its review, fix and night PR if any ticket merged, the cleanup,
         the night PR's description, then the report. Each end chore that fails is logged and
-        the next one goes on, so the night always ends with its report (#467). Return the exit
-        code."""
-        if review and self.tickets.numbers("merged"):
-            self.night_review()
+        the next one goes on, so the night always ends with its report (#467). One an earlier
+        start of this night finished, before a stop cut its end short, doesn't run again: the
+        review is paid for once (#504). Return the exit code."""
+        if review and self.tickets.numbers("merged") and not self.tickets.ended(NIGHT_CI):
+            if self.tickets.ended(REVIEWED):
+                self.review_flow.resume_ci()
+            else:
+                self.night_review()
         self.ended = True  # a crash from here on runs no end chore twice (#467)
-        for chore in (
-            self.cleanup.clean_stopped,
-            self.cleanup.clear_worktrees,
-            lambda: self.cleanup.clear_labels(self.opener.snap),
-            self.cleanup.person_commits,
-            self.agent_runs.clear_tmp,
-            lambda: self.end_report.branch_state(self.tickets),
-            lambda: self.end_report.describe(self.tickets),
+        for name, chore in (
+            ("clean stopped", self.cleanup.clean_stopped),
+            ("clear worktrees", self.cleanup.clear_worktrees),
+            ("clear labels", lambda: self.cleanup.clear_labels(self.opener.snap)),
+            ("person commits", self.cleanup.person_commits),
+            ("clear tmp", self.agent_runs.clear_tmp),
+            ("branch state", lambda: self.end_report.branch_state(self.tickets)),
+            ("describe", lambda: self.end_report.describe(self.tickets)),
         ):
-            self.chore(chore)
+            if not self.tickets.ended(name):
+                self.chore(name, chore)
         return self.end_report.write(self.tickets, self.stops)
 
-    def chore(self, do):
-        """One end chore, `do()`: one that fails is logged with its error, and the end goes on.
-        Ctrl+C still stops the night."""
+    def chore(self, name, do):
+        """The end chore `name`, `do()`: one that fails is logged with its error, and the end
+        goes on; one that finished is recorded, for a resumed night (#504). Ctrl+C still stops
+        the night."""
         try:
             do()
         except Exception as e:  # any failure, GitHub's or a surprise: logged, never the end's end
             reason = crash(f"an end chore failed: {clip(str(e))}")
             self.say.log(reason, kind=reason.kind)
+            return
+        if not self.stops.stopping():  # a crash's end: its report ends the night
+            self.tickets.end_done(name)

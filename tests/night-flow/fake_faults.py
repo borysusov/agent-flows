@@ -93,6 +93,9 @@ def no_head(base, head):
 
 
 HANG = "hang"  # an error that is no text: the call never answers until the world lets it go
+# no text either: the call holds until the night's stop kills it (stop_calls), then exits as
+# Ctrl+C does; with `lands`, GitHub did it first (#504)
+STOPPED = "stopped"
 
 
 # the commands that change something on GitHub; every other one only reads

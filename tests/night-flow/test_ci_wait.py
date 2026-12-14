@@ -67,11 +67,13 @@ class Told:
 
     def __init__(self):
         self.notes, self.logs, self.board, self.outside = [], [], [], []
+        self.merging = []  # each merging(inside) it told
         self.tell = ci_wait.Tell(
             note=lambda text, warn=False, kind=None: self.notes.append((text, warn, kind)),
             log=self.logs.append,
             doing=self.board.append,
             outside=self.outside.append,
+            merging=self.merging.append,
         )
 
 
@@ -101,6 +103,23 @@ class Wait(unittest.TestCase):
 
     def merges(self):
         return [" ".join(c) for c in self.github.sent("pr merge")]
+
+
+class InsideMerge(Wait):
+    """#504: the wait says when its merge call starts and ends; only a call the night's stop
+    cut short stays inside, for the stop to read the PR."""
+
+    GREEN = (view("aaa", check("test")), view("aaa", check("test")))
+
+    def test_a_merge_that_errors_on_the_network_ends_its_inside(self):
+        result = self.wait([*self.GREEN, MERGED], merges=[DOWN])
+        self.assertEqual(result, ci_wait.Merged())
+        self.assertEqual(self.told.merging, [True, False])
+
+    def test_a_merge_the_stop_cut_short_stays_inside(self):
+        with self.assertRaises(nf.Stopped):
+            self.wait([*self.GREEN], merges=[nf.Stopped()])
+        self.assertEqual(self.told.merging, [True])
 
 
 class MergeAfterGreen(Wait):

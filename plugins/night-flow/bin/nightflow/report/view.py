@@ -11,7 +11,7 @@ import threading
 from .. import process
 from ..core import MODEL_SONNET, SOLO, TESTS_OFF, VIEW_EVERY
 from ..folder.night_log import WAITING_FOR_CI, doing_line
-from ..folder.tickets import BY_YOU
+from ..folder.tickets import TERMINAL_STOPS
 from ..text import pr_number, step_name, usd
 
 # what a ticket is doing on the board, or waits for, and since when (a clock() time); for a
@@ -491,7 +491,7 @@ def ticket_rows(b, t, now, st, history=True, width=100):
     why = [f"    {st(x, 'red')}" for x in wrap(reason, max(width - 4, 20))]
     nxt = (
         "next: /night-flow:morning"
-        if reason == BY_YOU
+        if reason in TERMINAL_STOPS
         else "the next night redoes it from the start"
     )
     return [head, *why, f"    {st(nxt, 'dim')}"]

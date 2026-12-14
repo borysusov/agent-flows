@@ -5,7 +5,7 @@ import re
 from ..core import night_start_tag
 from ..folder.follow_ups import follow_up_line, merged_follow_ups
 from ..folder.night_files import read_night
-from ..folder.tickets import BY_YOU, night_stop_reasons
+from ..folder.tickets import TERMINAL_STOPS, night_stop_reasons
 from ..github.preflight import branch_line
 from ..settings import setup_text
 from ..text import cut, elapsed, pr_number, step_name
@@ -14,7 +14,7 @@ from .report_gaps import gap_lines, gaps
 
 def next_step(entry):
     """What happens to a stopped ticket, after its reason in the report."""
-    if entry.get("reason") == BY_YOU:
+    if entry.get("reason") in TERMINAL_STOPS:
         return "; `night-flow start --resume` runs it again"
     kept = entry.get("kept")
     if kept:  # #448

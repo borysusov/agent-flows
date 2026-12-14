@@ -1,6 +1,7 @@
 """A night's stops as they happen, at every level: a ticket, the whole night, Ctrl+C."""
 
 from ..core import STOP_LABEL
+from ..folder.tickets import BY_YOU
 from ..github.issues import signed
 from ..stops import as_reason
 from ..text import cut
@@ -15,6 +16,9 @@ class NightStops:
         self.say, self.tickets, self.github, self.base, self.lock = say, tickets, github, base, lock
         self.reasons = []
         self.ctrl_c = False
+        # what a stop from the terminal gives what it cuts off: BY_YOU, or CLOSED after a
+        # hang-up (#504), set as it stops the night
+        self.terminal_stop = BY_YOU
 
     def stopping(self):
         """Whether Ctrl+C (or a crash) is stopping the night: a setup command stops too."""

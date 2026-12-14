@@ -2,6 +2,12 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.12.6
+
+- A stop during the night's end, after the queue is done, no longer pays for the night review twice (#504). Each end chore that finishes (the review and its fix, the night PR's CI, each cleanup, the night PR's description) is recorded in results.json, and `night-flow start --resume` goes on from the one the stop cut off. A stop during the night PR's CI runs only that CI again; a cleanup chore that failed runs once more. A ticket the resumed night runs makes the whole end due again, review included.
+- A ticket inside its merge when Ctrl+C, a hang-up or a crash stops the night has its PR read before it is recorded (#504). If GitHub merged it before the stop killed the call, the ticket is recorded merged, its issue closed and its branch removed, not stopped. The stop waits up to 10 seconds in all for such merges to show; one that shows later, `--resume` finds as before.
+- After a hang-up, each ticket in flight, and the night review or its fix if it was running, says "stopped: the terminal closed", as night.log does, not "stopped by you" (#504). The report and the live view show it, it is no gap, and `--resume` runs the ticket again as after Ctrl+C.
+
 ## 0.12.5
 
 - A CI or review fix may now add or raise a protected test's own timeout (#506). Before, a test that ran over vitest's 5 s limit on a slow CI runner could only be fixed by changing the test writer's lines, which stopped the night PR. Now `}, 10000)` closing an `it`/`test`/`describe`/hook call, `{ timeout: 10000 }` right after a test's name and pytest's `@pytest.mark.timeout(N)` above a test pass the guard when the rest of the test is unchanged; a lowered or removed timeout, a timeout of 0 (no limit), or any other change to those lines still stops. The README lists the forms covered.

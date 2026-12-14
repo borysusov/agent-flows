@@ -5,7 +5,7 @@ import re
 from ..agent import agent_processes
 from ..core import QUEUE_LIMIT
 from ..folder.night_log import is_stop, stop_line
-from ..folder.tickets import BY_YOU, night_stop_reasons
+from ..folder.tickets import TERMINAL_STOPS, night_stop_reasons
 from ..kinds import GAPS, StopKind
 from ..text import cut, elapsed
 
@@ -59,7 +59,7 @@ def stop_gaps(t):
     dead = not agent_processes.alive(t.night.get("pid"))
     for k, v in sorted(t.results.items(), key=lambda kv: int(kv[0])):
         reason = v.get("reason", "")
-        if v.get("status") == "stopped" and reason not in stops and reason != BY_YOU:
+        if v.get("status") == "stopped" and reason not in stops and reason not in TERMINAL_STOPS:
             runs = [r.name for r in t.runs if r.key == k]
             last = f"runs/{runs[-1]}" if runs else None
             at = logged(stop_line(t.log, ticket=k))
@@ -70,12 +70,12 @@ def stop_gaps(t):
             yield StopKind.UNFINISHED, f"#{k}: still `running` in results.json{where(end)}"
     review = t.review and REVIEW_NOT_DONE.match(t.review)
     # "Review blocked: …", "Review stopped: …", after the setup note if any; Ctrl+C is no gap
-    if review and not t.review.endswith(BY_YOU):
+    if review and not t.review.endswith(TERMINAL_STOPS):
         yield (
             StopKind.REVIEW_RUN,
             f"night: {cut(t.review[len(review.group(1) or '') :])} (review.md)",
         )
-    if t.fix and t.fix.get("status") == "stopped" and t.fix.get("reason") != BY_YOU:
+    if t.fix and t.fix.get("status") == "stopped" and t.fix.get("reason") not in TERMINAL_STOPS:
         yield (
             StopKind.REVIEW_RUN,
             f"night: review fix stopped: {cut(t.fix.get('reason', ''))} (fix.json)",

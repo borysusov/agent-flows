@@ -15,9 +15,10 @@ from ..core import CAP, NightOf
 from ..flows.flow import Flow, FlowParts
 from ..flows.ticket_branch import TicketBranch
 from ..flows.ticket_files import TicketFiles
+from ..flows.ticket_flow import LANDED_WAIT
 from ..folder.night_folder import NightFolder
 from ..folder.night_log import append_raw
-from ..folder.tickets import Tickets
+from ..folder.tickets import BY_YOU, CLOSED, Tickets
 from ..github.github import GitHub
 from ..github.repo_facts import MergeMethods
 from ..kinds import StopKind
@@ -210,7 +211,8 @@ class Night:
         reason = crash(f"unexpected error: {clip(str(e))} (traceback in night.log)")
         stops = self.parts.stops
         stops.stop_night(reason)
-        for n in flight:  # one that merged meanwhile stays merged: stop_ticket() refuses it
+        # one that merged meanwhile stays merged: stop_ticket() refuses it
+        for n in self.not_merged(flight):
             stops.stop_ticket(
                 n,
                 reason,
@@ -238,17 +240,26 @@ class Night:
         # a second Ctrl+C or hang-up can't cut this short (#499)
         old = {s: signal.signal(s, signal.SIG_IGN) for s in STOP_SIGNALS}
         try:
+            # what each ticket, the review or its fix it cuts off says (#504)
+            self.parts.stops.terminal_stop = CLOSED if self.hung_up else BY_YOU
             agents, flight = self.halt()
             self.view.close()  # the tickets in flight are stopping: their lines would be stale
             self.parts.say.log("Stopped: the terminal closed" if self.hung_up else "Stopped by you")
-            for n in flight:
-                self.tickets.stopped_by_you(n)
+            flight = self.not_merged(flight)
+            for n in flight:  # each with the night's own cause (#504)
+                self.tickets.stopped_by_you(n, self.parts.stops.terminal_stop)
             self.parts.cleanup.clean_stopped()
             self.view.print("\n".join(self.stop_lines(flight, agents)))
         finally:
             for s, handler in old.items():
                 signal.signal(s, handler)
         return 130
+
+    def not_merged(self, flight):
+        """The tickets in `flight` whose merge the stop didn't cut short after GitHub made it:
+        one that did is recorded merged instead (#504)."""
+        until = process.Clock().now() + LANDED_WAIT  # one wait for them all
+        return [n for n in flight if not self.parts.flow.landed(n, until)]
 
     def stop_lines(self, flight, agents):
         if not flight:
