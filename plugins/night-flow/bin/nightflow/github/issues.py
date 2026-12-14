@@ -132,6 +132,12 @@ def parent_number(issue):
     return int(m.group(1)) if m else None
 
 
+def missing_spec(spec):
+    """Why a ticket whose spec line names `spec`, an issue this repo doesn't have, can't run
+    (#507)."""
+    return f"spec #{spec} not found in this repo: fix or remove the ticket's spec line"
+
+
 def tonight_markdown(snap, n):
     """Every ticket in tonight's queue, so an agent knows what its siblings own."""
     lines = [

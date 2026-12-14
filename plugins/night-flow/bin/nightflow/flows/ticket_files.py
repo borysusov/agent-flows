@@ -4,13 +4,14 @@ for a PR."""
 import shutil
 
 from .. import process
-from ..core import MAX_BODY, SPEC_FIELDS, TICKET_FIELDS, handoff
+from ..core import ISSUE_GONE, MAX_BODY, SPEC_FIELDS, TICKET_FIELDS, handoff
 from ..git.existing_lines import changes_lines_at
 from ..git.protected_lines import protected_md
 from ..git.which_tests import edited_tests
 from ..github.issues import (
     body_hash,
     is_notes,
+    missing_spec,
     parent_number,
     ticket_body,
     ticket_markdown,
@@ -18,7 +19,7 @@ from ..github.issues import (
     trusted,
 )
 from ..kinds import StopKind
-from ..stops import Reason
+from ..stops import GitHubError, Reason
 
 
 class TicketFiles:
@@ -43,7 +44,9 @@ class TicketFiles:
             )
         (wt / handoff("ticket")).parent.mkdir(exist_ok=True)
         (wt / handoff("ticket")).write_text(ticket_markdown(issue))
-        self.write_spec(wt, parent_number(issue))
+        problem = self.write_spec(wt, parent_number(issue))
+        if problem:
+            return problem
         (wt / handoff("tonight")).write_text(tonight_markdown(snap, n))
         self.give_baseline(wt)
         return None
@@ -68,14 +71,21 @@ class TicketFiles:
     def write_spec(self, wt, spec):
         """The spec the ticket belongs to, with trusted comments, as .night-flow/spec.md, and
         prep's shared decisions (its latest trusted comment starting with NOTES_MARKER) as
-        .night-flow/notes.md."""
+        .night-flow/notes.md. Return a reason to stop if this repo has no issue `spec`
+        (#507); GitHub down raises as for any call."""
         if not spec:
-            return
-        issue = self.github.json("issue", "view", str(spec), "--json", SPEC_FIELDS)
+            return None
+        try:
+            issue = self.github.json("issue", "view", str(spec), "--json", SPEC_FIELDS)
+        except GitHubError as e:
+            if not ISSUE_GONE.search(str(e)):
+                raise
+            return Reason(StopKind.NOT_STARTED, missing_spec(spec))
         (wt / handoff("spec")).write_text(ticket_markdown(issue))
         notes = [c["body"] for c in trusted(issue) if is_notes(c)]
         if notes:
             (wt / handoff("notes")).write_text(notes[-1].strip() + "\n")
+        return None
 
     def pr_body(self, n, wt, summary, changed=(), partial="", review=""):
         """The PR body from the agent's pr.md, or without one from its done summary, listing
@@ -154,7 +164,7 @@ class TicketFiles:
         # on purpose only the first spec (the lowest number): one spec.md, as a ticket has;
         # a night that spans specs is rare, and the review reads every ticket anyway
         for spec in sorted({parent_number(t) for t in tickets} - {None})[:1]:
-            self.write_spec(wt, spec)
+            self.write_spec(wt, spec)  # one this repo doesn't have: the review goes on without
 
 
 def cut_body(text):
