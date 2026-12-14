@@ -311,7 +311,7 @@ class ReviewFix(unittest.TestCase):
         report = self.fix(n)
         fix = n.folder.read_fix()
         self.assertEqual((fix["status"], fix["reason"]), ("stopped", nf.CLOSED))
-        self.assertIn(f"Review fix stopped: {nf.CLOSED}", report)
+        self.assertIn("Review fix stopped: the terminal closed", report)  # "stopped" once
         self.assertNotIn("review fix stopped", report)  # no gap of night-flow's own
 
     def test_fix_agent_gets_numbered_findings_and_ships_into_the_night_branch(self):
@@ -691,7 +691,8 @@ class ReviewFix(unittest.TestCase):
             mock.patch.object(nf.process, "try_run", mock.Mock()),
         ):
             n.flow.night_review()
-        self.assertEqual((n.state / "review.md").read_text(), f"Review stopped: {nf.CLOSED}")
+        # "stopped" once, and still the terminal's stop, no gap
+        self.assertEqual((n.state / "review.md").read_text(), "Review stopped: the terminal closed")
         self.assertNotIn("(review.md)", nf.render_report(n.state))  # no gap of night-flow's
 
     def test_nothing_protected_is_nothing_broken(self):

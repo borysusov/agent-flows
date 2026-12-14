@@ -7,7 +7,7 @@ import os
 import tempfile
 from pathlib import Path
 
-from ..text import usd
+from ..text import stopped_once, usd
 
 # -- the paths ---------------------------------------------------------------------------
 LOG = "night.log"  # night_log.py writes and reads it
@@ -192,7 +192,7 @@ class NightFolder:
 
     def review_stopped(self, note, error):
         """review.md for a review that stopped, led by `note`; the report reads it as one."""
-        self.write_review(f"{note}Review stopped: {error}")
+        self.write_review(f"{note}Review stopped: {stopped_once(str(error))}")
 
     def read_fix(self):
         text = self.text(FIX)
