@@ -117,9 +117,8 @@ def build_git(n, dirty, empty):
             return dirty if getattr(n, "reviewed_once", False) else ""
         if c[1] == "rev-list":
             return "0" if getattr(n, "last_run", None) in empty else "1"
-        if c[1:3] == ("--literal-pathspecs", "ls-files"):  # the files on the branch: as on disk
-            paths = c[c.index("--") + 1 :]
-            return "\0".join(p for p in paths if (Path(cwd) / p).is_file())
+        if c[1] == "ls-tree":  # the files on the branch: those on disk
+            return "\0".join(str(p.relative_to(cwd)) for p in Path(cwd).rglob("*") if p.is_file())
         return "abc"
 
     return fake_run
@@ -194,13 +193,13 @@ SUM = "`sum(1, 2)` returns 3"  # TESTABLE_TICKET's one criterion
 
 class CoveredByExistingTests(unittest.TestCase):
     """#514: a test writer that answers no-tests naming, for each criterion not by hand, the
-    existing test files that cover it: the script checks each file is on the branch, and the
+    committed test files that cover it: the script checks each file is on the branch, and the
     ticket goes on without new tests, its PR body listing them."""
 
     def build(self, covered, ticket=TESTABLE_TICKET, files=()):
         def agent(num, wt, prompt, kind, **kw):
             if kind == "tests":
-                return {"status": "no-tests", "message": "already covered", "covered": covered}
+                return {"status": "no-tests", "message": "already covered", "coveredBy": covered}
             return {"status": "done", "message": "ok"}
 
         given = {nf.handoff("ticket"): ticket, "sum.test.js": "it('sums')\n", **dict(files)}
@@ -211,15 +210,18 @@ class CoveredByExistingTests(unittest.TestCase):
         self.assertEqual(n.tickets.data["1"]["status"], "merged")
         self.assertEqual(n.flow.merging.run.call_args.args[2], {})  # no test writer's lines
         self.assertEqual(
-            n.tickets.data["1"]["covered"], [{"criterion": SUM, "tests": ["sum.test.js"]}]
+            n.tickets.data["1"]["coveredBy"], [{"criterion": SUM, "tests": ["sum.test.js"]}]
         )
         note = (n.state / "wt" / "1" / nf.handoff("no-test-writer")).read_text()
         self.assertIn("sum.test.js", note)
+        self.assertIn("Keep them passing and unchanged", note)
         body = n.flow.merging.run.call_args.args[1].body
         self.assertIn(f"- {SUM}: `sum.test.js`", body)
-        self.assertIn("#1 no new tests: existing tests cover each criterion", n.lines)
+        self.assertIn("#1 no new tests: committed tests cover each criterion", n.lines)
+        notes = [text for key in n.view.notes for text, _ in n.view.notes[key]]
+        self.assertIn("no new tests: committed tests cover each criterion", notes)  # on the board
         self.assertIn(
-            f"no new tests: existing tests cover each criterion ({SUM}: sum.test.js)",
+            f"no new tests: committed tests cover each criterion ({SUM}: sum.test.js)",
             nf.render_report(n.state),
         )
 
@@ -238,13 +240,28 @@ class CoveredByExistingTests(unittest.TestCase):
         self.assertEqual(agent_runs(n), [("/night-flow:tests 1", "tests")])
         self.assertEqual(n.tickets.data["1"]["status"], "stopped")
         self.assertEqual(n.tickets.data["1"]["kind"], "question")
-        self.assertNotIn("covered", n.tickets.data["1"])
+        self.assertNotIn("coveredBy", n.tickets.data["1"])
         return n.tickets.data["1"]["reason"]
 
     def test_a_named_file_not_on_the_branch_stops_the_ticket(self):
         reason = self.stopped([{"criterion": SUM, "tests": ["sum.test.js", "gone.test.js"]}])
         self.assertEqual(
             reason, "the test writer said no-tests, naming tests not on the branch: gone.test.js"
+        )
+
+    def test_a_named_file_that_isnt_a_test_stops_the_ticket(self):
+        reason = self.stopped([{"criterion": SUM, "tests": ["sum.test.js", "sum.js"]}])
+        self.assertEqual(
+            reason, "the test writer said no-tests, naming files that aren't tests: sum.js"
+        )
+
+    def test_a_long_list_in_a_stop_names_three_and_counts_the_rest(self):
+        ticket = TESTABLE_TICKET + "".join(f"- [ ] criterion {i}\n" for i in range(2, 7))
+        reason = self.stopped([], ticket)
+        self.assertEqual(
+            reason,
+            f"the test writer said no-tests, naming no existing test for: {SUM}; criterion 2; "
+            "criterion 3; and 3 more",
         )
 
     def test_a_criterion_with_no_file_stops_the_ticket(self):
@@ -281,7 +298,7 @@ class CoveredByExistingTests(unittest.TestCase):
         def agent(num, wt, prompt, kind, **kw):
             if kind == "tests":
                 (wt / nf.handoff("ticket")).write_text(BY_HAND_TICKET)
-                return {"status": "no-tests", "message": "by hand", "covered": []}
+                return {"status": "no-tests", "message": "by hand", "coveredBy": []}
             return {"status": "done", "message": "ok"}
 
         n = build(claude=agent, empty=("tests",))
@@ -289,7 +306,7 @@ class CoveredByExistingTests(unittest.TestCase):
         self.assertIn("naming no existing test for", n.tickets.data["1"]["reason"])
 
     def test_its_answer_may_name_the_tests_for_each_criterion(self):
-        covered = nf.test_writer.SCHEMA["properties"]["covered"]
+        covered = nf.test_writer.SCHEMA["properties"]["coveredBy"]
         self.assertEqual(covered["items"]["required"], ["criterion", "tests"])
         self.assertEqual(covered["items"]["properties"]["tests"]["items"], {"type": "string"})
 

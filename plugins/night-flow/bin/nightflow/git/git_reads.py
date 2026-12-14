@@ -31,6 +31,14 @@ def changed_files(wt, since, until="HEAD"):
     return [f for f in names.split("\0") if f]
 
 
+def files_on_branch(wt, paths):
+    """The `paths` that are files committed at HEAD in `wt`, in their order: never a folder, a
+    file only on disk, or a pattern (#514)."""
+    names = process.run("git", "ls-tree", "-r", "--name-only", "-z", "HEAD", cwd=wt)
+    held = set(names.split("\0"))
+    return [p for p in paths if p in held]
+
+
 def held(wt, ref, name):
     """File `name` exists at commit `ref`."""
     return process.try_run("git", "cat-file", "-e", f"{ref}:{name}", cwd=wt).returncode == 0

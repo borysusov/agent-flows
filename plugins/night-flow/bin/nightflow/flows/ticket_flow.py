@@ -35,7 +35,7 @@ CARRIED = (
     "protected",
     "tests",
     "changedTests",
-    "covered",
+    "coveredBy",
     "checks",
     "decisions",
     "pushed",
@@ -292,7 +292,7 @@ class TicketFlow:
 
     def test_writer(self, ticket, cfg, start, needed):
         """The test writer commits failing acceptance tests from the ticket alone, before any
-        code (HEAD at `start`), or names the existing tests that cover each criterion of
+        code (HEAD at `start`), or names the committed tests that cover each criterion of
         `needed`, the ticket's not by hand (#514). Return acceptance_tests()'s three: its own
         lines, which no later agent may change (#101), with None, and the seams its answer
         names for the build to create (#445); or none, build.COVERED and none."""
@@ -306,7 +306,7 @@ class TicketFlow:
         return self.guard(n, wt, files, tests), None, steps.test_writer.seams(answer)
 
     def covered(self, ticket, answer, needed):
-        """The test writer said no-tests: the existing tests its `answer` names must cover each
+        """The test writer said no-tests: the committed tests its `answer` names must cover each
         criterion of `needed`, each file on the ticket's branch, or the ticket stops (#514).
         Kept for the build, the PR body and the report; no tests to guard."""
         n = ticket.number
@@ -314,8 +314,8 @@ class TicketFlow:
         problem = steps.test_writer.uncovered(ticket.worktree, found)
         if problem:
             raise TicketStop(problem)
-        self.say.log(f"#{n} no new tests: existing tests cover each criterion")
-        self.tickets.note(n, covered=found)
+        self.say.note(f"#{n} no new tests: committed tests cover each criterion")
+        self.tickets.note(n, coveredBy=found)
         return {}
 
     def guard(self, n, wt, files, tests):
@@ -340,7 +340,8 @@ class TicketFlow:
         writer's test is wrong, the test writer answers once and the build runs again (#373).
         Done, the branch must hold a change since `start`, the build's or only the test
         writer's (#505). Return what it leaves: a Built."""
-        covered = self.tickets.get(ticket.number).get("covered", []) if without else []
+        record = self.tickets.get(ticket.number)
+        covered = record.get("coveredBy", []) if without == steps.build.COVERED else []
         facts = {"no_test_writer": without, "seams": seams, "covered": covered}
         while True:
             undo_at = mark(ticket.worktree)  # what a test-wrong undoes back to

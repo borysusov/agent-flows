@@ -2,9 +2,8 @@
 
 from pathlib import PurePosixPath
 
-from ... import process
 from ...core import STATUS_SCHEMA, STR, objects
-from ...git.git_reads import changed_files
+from ...git.git_reads import changed_files, files_on_branch
 from ...git.which_tests import is_test
 from ...github.issues import same_check
 from ...kinds import StopKind
@@ -25,9 +24,9 @@ SCHEMA = {
         # and maybe the seams its tests import that don't exist yet: a new module or export,
         # for the implementer to create by moving the logic there (#445)
         "seams": objects(path=STR, export=STR, why=STR),
-        # and with no-tests, for each criterion not by hand, the existing test files that
+        # and with no-tests, for each criterion not by hand, the committed test files that
         # cover it (#514)
-        "covered": {
+        "coveredBy": {
             "type": "array",
             "items": {
                 "type": "object",
@@ -66,7 +65,7 @@ def verify(ticket, before, answer):
     """The facts behind the test writer's answer, in the ticket's worktree, where HEAD was
     at `before`: a problem (a Reason), or None. Either way it leaves no change to a tracked
     file uncommitted; done means it committed tests, and only tests (#321); no-tests means it
-    committed nothing. Whether existing tests cover the ticket, the flow checks with
+    committed nothing. Whether committed tests cover the ticket, the flow checks with
     uncovered(), on the criteria it read before the test writer ran (#514)."""
     wt = ticket.worktree
     problem = uncommitted(ticket, STEP.name)
@@ -93,10 +92,10 @@ def verify(ticket, before, answer):
 
 
 def covered(answer, needed):
-    """Each criterion of `needed` (the ticket's not by hand) with the existing test files the
+    """Each criterion of `needed` (the ticket's not by hand) with the committed test files the
     test writer's no-tests `answer` names for it, as {criterion, tests} (#514). It may name a
     criterion without its tags or case; a path loses a leading "./"."""
-    said = answer.get("covered")
+    said = answer.get("coveredBy")
     said = [c for c in said if isinstance(c, dict)] if isinstance(said, list) else []
     found = []
     for criterion in needed:
@@ -112,28 +111,35 @@ def covered(answer, needed):
 
 
 def uncovered(wt, found):
-    """Why existing tests don't cover the ticket, as `found` (covered()'s) says, in the
-    worktree `wt`: a criterion with no test file named, a path outside the repo, or a file not
-    on the ticket's branch. A question Reason, or None when each criterion has a test file and
-    each file is committed there (#514)."""
-    said = f"the {STEP.name} said {NO_TESTS}"
+    """Why committed tests don't cover the ticket, as `found` (covered()'s) says, in the
+    worktree `wt`: a criterion with no file named, a path outside the repo, a file that isn't
+    a test by the one test-path rule, or one not committed on the ticket's branch. A question
+    Reason, or None when each criterion has a test file and each is committed there (#514)."""
     if not found:
-        return Reason(STEP.stops_as, f"{said}, but the ticket has no acceptance criteria")
+        return Reason(STEP.stops_as, f"{SAID}, but the ticket has no acceptance criteria")
     bare = [c["criterion"] for c in found if not c["tests"]]
     if bare:
-        return Reason(
-            STEP.stops_as, cut(f"{said}, naming no existing test for: {'; '.join(bare)}", 300)
-        )
+        return naming("no existing test for", bare, "; ")
     paths = list(dict.fromkeys(t for c in found for t in c["tests"]))
     outside = [t for t in paths if PurePosixPath(t).is_absolute() or ".." in PurePosixPath(t).parts]
     if outside:
-        return Reason(
-            STEP.stops_as, cut(f"{said}, naming tests outside the repo: {', '.join(outside)}", 300)
-        )
-    out = process.run("git", "--literal-pathspecs", "ls-files", "-z", "--", *paths, cwd=wt)
-    missing = [t for t in paths if t not in out.split("\0")]
-    if missing:
-        return Reason(
-            STEP.stops_as, cut(f"{said}, naming tests not on the branch: {', '.join(missing)}", 300)
-        )
-    return None
+        return naming("tests outside the repo", outside)
+    others = [t for t in paths if not is_test(t)]
+    if others:
+        return naming("files that aren't tests", others)
+    held = files_on_branch(wt, paths)
+    missing = [t for t in paths if t not in held]
+    return naming("tests not on the branch", missing) if missing else None
+
+
+SAID = f"the {STEP.name} said {NO_TESTS}"  # how each of uncovered()'s stops starts
+SHOWN = 3  # the items a stop names; the rest it counts
+
+
+def naming(what, items, sep=", "):
+    """uncovered()'s stop: the test writer's no-tests named `what`, with SHOWN of the `items`
+    and how many more."""
+    shown = [cut(x, 80) for x in items[:SHOWN]]
+    if len(items) > SHOWN:
+        shown.append(f"and {len(items) - SHOWN} more")
+    return Reason(STEP.stops_as, f"{SAID}, naming {what}: {sep.join(shown)}")

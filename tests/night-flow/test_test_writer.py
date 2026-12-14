@@ -117,7 +117,7 @@ class Covered(unittest.TestCase):
         answer = {
             "status": "no-tests",
             "message": "",
-            "covered": [{"criterion": SUM, "tests": tests}],
+            "coveredBy": [{"criterion": SUM, "tests": tests}],
         }
         found = test_writer.covered(answer, list(needed))
         problem = test_writer.uncovered(self.wt, found)
@@ -128,7 +128,7 @@ class Covered(unittest.TestCase):
 
     def test_an_untracked_file_or_a_folder_is_not_on_the_branch(self):
         (self.wt / "test" / "new.test.js").write_text("it('x')\n")
-        for path in ("test/new.test.js", "test", "test/*.js"):
+        for path in ("test/new.test.js", "test/*.test.js"):
             with self.subTest(path=path):
                 self.assertEqual(
                     self.problem([path]),
@@ -149,6 +149,18 @@ class Covered(unittest.TestCase):
                     ),
                 )
 
+    def test_files_on_branch_are_the_committed_files_among_the_paths(self):
+        (self.wt / "test" / "new.test.js").write_text("it('x')\n")
+        paths = ["test/sum.test.js", "test/new.test.js", "test", "app.js", "gone.js"]
+        self.assertEqual(nf.files_on_branch(self.wt, paths), ["test/sum.test.js", "app.js"])
+
+    def test_a_file_that_isnt_a_test_doesnt_cover_a_criterion(self):
+        # only test files count, by the one test-path rule
+        self.assertEqual(
+            self.problem(["test/sum.test.js", "app.js"]),
+            ("question", "the test writer said no-tests, naming files that aren't tests: app.js"),
+        )
+
     def test_a_criterion_the_answer_names_no_file_for_is_named(self):
         self.assertEqual(
             self.problem(["test/sum.test.js"], needed=(SUM, "the header shows it")),
@@ -159,13 +171,13 @@ class Covered(unittest.TestCase):
         )
 
     def test_a_criterion_the_ticket_doesnt_have_covers_nothing(self):
-        answer = {"covered": [{"criterion": "something else", "tests": ["test/sum.test.js"]}]}
+        answer = {"coveredBy": [{"criterion": "something else", "tests": ["test/sum.test.js"]}]}
         self.assertEqual(test_writer.covered(answer, [SUM]), [{"criterion": SUM, "tests": []}])
 
     def test_a_malformed_answer_covers_nothing(self):
         for said in (None, "x", ["x", {"criterion": SUM, "tests": "test/sum.test.js"}]):
             with self.subTest(said=said):
-                found = test_writer.covered({"covered": said}, [SUM])
+                found = test_writer.covered({"coveredBy": said}, [SUM])
                 self.assertEqual(found, [{"criterion": SUM, "tests": []}])
 
 

@@ -77,6 +77,7 @@ class BuildVerify(unittest.TestCase):
         # #514: no tests of the test writer's, and the ones that cover each criterion
         covered = [{"criterion": "sum works", "tests": ["test/a.test.js", "test/b.test.js"]}]
         handed = build.brief(self.ticket, no_test_writer=build.COVERED, covered=covered).handoffs
+        self.assertIn("Keep them passing and unchanged", handed["no-test-writer"])
         self.assertEqual(
             handed["no-test-writer"],
             build.NO_TEST_WRITER[build.COVERED] + "\n- sum works: test/a.test.js, test/b.test.js",

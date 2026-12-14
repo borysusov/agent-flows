@@ -4,7 +4,7 @@ night-flow versions. Numbers in brackets are issues in this repo.
 
 ## 0.12.10
 
-- A ticket whose criteria existing tests already cover no longer stops when the test writer rightly writes no new test (#514). The test writer may answer `no-tests` when it names, for each criterion not marked by hand, the committed test files that cover it. The script checks each file is on the ticket's branch (a path outside the repo counts as none); then the ticket goes on without new tests, and its PR body, the implementer's brief and the report list those tests per criterion. A criterion with no file named, a file not on the branch or a path outside the repo stops the ticket, naming it. A ticket with every criterion by hand still skips the test writer, as before (#514).
+- A ticket whose criteria committed tests already cover no longer stops when the test writer rightly writes no new test (#514). The test writer may answer `no-tests` when it names, in its answer's `coveredBy`, the committed test files that cover each criterion not marked by hand. The script checks each one is a test file, by the one test-path rule, on the ticket's branch (a path outside the repo counts as none); then the ticket goes on without new tests, the implementer is told to keep those tests passing and unchanged, and the PR body and the report list them per criterion. A criterion with no file named, a file that isn't a test, a file not on the branch or a path outside the repo stops the ticket, naming up to three. A ticket with every criterion by hand still skips the test writer, as before (#514).
 
 ## 0.12.8
 

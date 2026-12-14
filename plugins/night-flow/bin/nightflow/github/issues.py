@@ -205,12 +205,12 @@ def quiet_words(text):
 
 
 def covered_md(covered):
-    """The existing tests that cover each criterion, as the test writer named them and the
+    """The committed tests that cover each criterion, as the test writer named them and the
     script checked (#514), for a PR body: the ticket's evidence. "" with none."""
     if not covered:
         return ""
     return (
-        "No new tests: the test writer found existing tests that cover each criterion, and "
+        "No new tests: the test writer found committed tests that cover each criterion, and "
         "night-flow checked each file is on the branch:\n"
         + "\n".join(
             f"- {c['criterion']}: {', '.join(f'`{t}`' for t in c['tests'])}" for c in covered
