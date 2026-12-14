@@ -4,7 +4,7 @@ from ... import process
 from ...core import INT, STR, objects, with_fields
 from ...kinds import StopKind
 from ...stops import Reason
-from ..agent_step import Step, made_commits
+from ..agent_step import Step, made_commits, uncommitted
 from ..brief import Brief
 
 # its answer: a status and a message, and maybe why the ticket is only partly done: its PR then
@@ -72,11 +72,31 @@ def decisions(answer):
 
 
 def verify(ticket, before, answer):
-    """The facts behind its answer: done means it committed code, and its commits change a
-    file. Commits that undo each other leave an empty diff: nothing for the ticket review to
-    read, so the ticket stops here, before it (#322)."""
-    if not made_commits(ticket, before):
+    """The facts behind a done build that made no commit of its own, which may be right: on a
+    ticket that only asks for a test, the test writer's tests may already pass on the code as
+    it is (#505). Then it left no change uncommitted (the ticket review's tidy would undo it),
+    and its check record holds a check, every one passing. What the ticket's branch holds once
+    the build is done, changes() checks. A no-change Reason, or None."""
+    if made_commits(ticket, before):
+        return None
+    problem = uncommitted(ticket, STEP.name)
+    if problem:
+        return problem
+    checks = check_record(answer)
+    if checks and all(c.get("exit") == 0 for c in checks):
+        return None
+    return Reason(
+        StopKind.NO_CHANGE, f"the {STEP.name} said done with no code and no passing check"
+    )
+
+
+def changes(ticket, start):
+    """The facts behind a done build: the ticket's branch has commits since `start`, where its
+    work began (the test writer's count too, #505), and they change a file. An empty diff
+    leaves nothing for the ticket review to read, so the ticket stops here, before it (#322).
+    A no-change Reason, or None."""
+    if not made_commits(ticket, start):
         return Reason(StopKind.NO_CHANGE, f"the {STEP.name} said done but made no commits")
-    if process.try_run("git", "diff", "--quiet", before, "HEAD", cwd=ticket.worktree).returncode:
+    if process.try_run("git", "diff", "--quiet", start, "HEAD", cwd=ticket.worktree).returncode:
         return None
     return Reason(StopKind.NO_CHANGE, f"the {STEP.name} said done but its commits change no file")

@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.12.4
+
+- A ticket that only asks for a test now opens its PR with the test writer's commits when its test already passes and the implementer says done with no commits of its own (#505). Before, it stopped as "said done but made no commits", and the gap report flagged it. Such a done is believed only when the implementer left no tracked file uncommitted and its check record holds a check, every one passing; the record is the agent's own claim, so a false one costs a ticket review and CI, not a wrong merge. The stop stays for a branch with no new commits at all, as with tests off or every criterion by hand.
+
 ## 0.12.3
 
 - A ticket whose `## Parent` line names a spec issue this repo doesn't have (deleted, moved, or copied from another repo) no longer stops with a raw GraphQL error filed under GitHub's rate limit or errors (#507). The queue looks at each such spec once a night and leaves the ticket not ready, saying "spec #N not found in this repo: fix or remove the ticket's spec line", which the report lists under tickets that never started; a spec gone after that check stops its ticket with the same reason. Any other issue GitHub can't find no longer counts as a GitHub error in the report, and GitHub down on that look is waited out as before.

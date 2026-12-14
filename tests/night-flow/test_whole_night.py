@@ -8,8 +8,8 @@ import unittest
 import fake_faults as ff
 from fake_launch import FakeClock
 from fake_night import ThreadClock, patched, statuses, whole_night, world_of
-from fake_repo import BINARY, LATIN_1, commit, git, hostile_config
-from fake_team import FakeTeam
+from fake_repo import BINARY, LATIN_1, commit, git, hostile_config, write
+from fake_team import DONE, FakeTeam
 from fake_world import behind_gh
 from fakes import nf
 from test_preflight import signed_in
@@ -44,6 +44,58 @@ class CalmNight(Night):
     def test_github_s_lag_after_a_push_a_merge_and_a_label_changes_nothing(self):
         night = whole_night(self, setup=lambda w, _: w.lag.update(checks=2, merge=2, label=1))
         self.assert_all_merged(night)
+
+
+# the build's answer when the test writer's tests already pass: no code, its checks green
+PASSED = {**DONE, "checks": [{"command": "npm test", "exit": 0, "tail": "1 passed"}]}
+
+
+class UncommittedBuild(FakeTeam):
+    """A build that edits a tracked file, forgets to commit it, and says done."""
+
+    def build(self, asked):
+        write(asked.worktree, {"src/app.js": "export const app = 2\n"})
+        return PASSED
+
+
+class TestOnlyTickets(Night):
+    """A ticket that only asks for a test: its test passes on the code as it is (#505)."""
+
+    def stopped(self, night, reason):
+        self.assertEqual(statuses(night), {1: "stopped"}, "\n".join(night.lines))
+        self.assertIn(reason, night.tickets["1"]["reason"])
+
+    def test_the_test_writer_s_commits_merge_when_the_build_needs_no_code(self):
+        night = whole_night(self, tickets=(1,), team=FakeTeam(fails={"build": PASSED}))
+        self.assertEqual(statuses(night), {1: "merged"}, "\n".join(night.lines))
+        self.assertIsNone(night.tickets["1"].get("reason"))
+        (pr,) = [p for p in night.world.prs.values() if not p["draft"]]
+        head, _ = pr["merged"]
+        self.assertEqual(night.world.origin.git("show", f"{head}:test/t1.test.js").returncode, 0)
+
+    def test_a_build_that_leaves_its_code_uncommitted_stops(self):
+        night = whole_night(self, tickets=(1,), team=UncommittedBuild())
+        self.stopped(night, "the implementer left changes it didn't commit")
+
+    def test_done_with_no_code_and_no_passing_check_stops(self):
+        failed = {**DONE, "checks": [{"command": "npm test", "exit": 1, "tail": "1 failed"}]}
+        for answer in (DONE, failed):
+            night = whole_night(self, tickets=(1,), team=FakeTeam(fails={"build": answer}))
+            self.stopped(night, "the implementer said done with no code and no passing check")
+
+    def test_with_no_test_writer_a_build_that_commits_nothing_still_stops(self):
+        def setup(world, _):
+            world.issues[1]["labels"].append([nf.TESTS_OFF, 0])
+
+        night = whole_night(self, tickets=(1,), setup=setup, team=FakeTeam(fails={"build": PASSED}))
+        self.stopped(night, "the implementer said done but made no commits")
+
+    def test_with_every_criterion_by_hand_a_build_that_commits_nothing_still_stops(self):
+        def setup(world, _):
+            world.issues[1]["body"] = "Make t1.\n\n## Acceptance criteria\n\n- [ ] By hand\n"
+
+        night = whole_night(self, tickets=(1,), setup=setup, team=FakeTeam(fails={"build": PASSED}))
+        self.stopped(night, "the implementer said done but made no commits")
 
 
 class GitHubFails(Night):

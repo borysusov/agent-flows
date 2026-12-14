@@ -24,19 +24,41 @@ class BuildVerify(unittest.TestCase):
 
     def test_done_with_committed_code_is_no_problem(self):
         commit(self.wt, {"app.js": "x = 2\n"}, "build (#1)")
-        self.assertIsNone(
-            build.verify(self.ticket, self.before, {"status": "done", "message": "ok"})
-        )
+        self.assertIsNone(build.changes(self.ticket, self.before))
 
     def test_done_without_a_commit_is_a_no_change_problem(self):
-        problem = build.verify(self.ticket, self.before, {"status": "done", "message": "ok"})
+        problem = build.changes(self.ticket, self.before)
         self.assertEqual(problem.kind, "no-change")
         self.assertEqual(str(problem), "the implementer said done but made no commits")
+
+    def test_done_on_the_test_writer_s_commits_alone_is_no_problem(self):
+        # #505: a test-only ticket whose new test already passes needs no code
+        commit(self.wt, {TEST: NEW_TEST}, "test (#1)")
+        self.assertIsNone(build.changes(self.ticket, self.before))
+
+    def test_done_with_no_code_needs_a_passing_check(self):
+        # #505: no commit of its own is believed only on its green check record
+        def check(code):
+            return {"command": "npm test", "exit": code, "tail": ""}
+
+        for checks, problem in (
+            ([check(0)], None),
+            ([check(0), check(1)], "the implementer said done with no code and no passing check"),
+            ([], "the implementer said done with no code and no passing check"),
+        ):
+            got = build.verify(self.ticket, self.before, {"status": "done", "checks": checks})
+            self.assertEqual(got and str(got), problem)
+
+    def test_done_with_its_code_left_uncommitted_is_a_no_change_problem(self):
+        (self.wt / "app.js").write_text("x = 2\n")
+        problem = build.verify(self.ticket, self.before, {"status": "done", "checks": []})
+        self.assertEqual(problem.kind, "no-change")
+        self.assertIn("the implementer left changes it didn't commit", str(problem))
 
     def test_commits_that_change_nothing_are_a_no_change_problem(self):
         commit(self.wt, {"app.js": "x = 2\n"}, "build (#1)")
         commit(self.wt, {"app.js": "x = 1\n"}, "revert it")
-        problem = build.verify(self.ticket, self.before, {"status": "done", "message": "ok"})
+        problem = build.changes(self.ticket, self.before)
         self.assertEqual(problem.kind, "no-change")
         self.assertEqual(str(problem), "the implementer said done but its commits change no file")
 
