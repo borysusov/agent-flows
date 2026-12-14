@@ -8,7 +8,7 @@ from ..github.issues import quiet
 from ..text import elapsed
 from .report import (
     ci_state,
-    decisions_left,
+    findings_left,
     fix_done,
     fix_state,
     next_step,
@@ -55,7 +55,7 @@ def summary(t, tickets):
     count = {s: sum(v.get("status") == s for _, v in tickets) for s in ("merged", "stopped")}
     rest = not_started(t.night, t.snap, t.results)
     took = elapsed(t.log[-1].at - t.log[0].at) if t.log else "no log"
-    left = decisions_left(t.fix)
+    left = findings_left(t.fix)
     lines = [f"- Don't merge yet: {left}"] if left else []  # first, before the counts (#512)
     lines += [
         f"- {count['merged']} merged, {count['stopped']} stopped, {len(rest)} not started · "

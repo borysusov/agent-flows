@@ -84,21 +84,24 @@ def render_report(folder_path):
     return "\n".join(lines)
 
 
-def decisions_left(fix):
+def findings_left(fix):
     """What the night review left for the owner (#512), in a few words: "the review left 1
-    decision for you: <the first finding's why>"; or None when its fix left no finding."""
-    left = (fix or {}).get("left") or {}
+    finding for you to decide: <the first one's why>"; or None when its fix left none. Only
+    the review's own findings count: a number the fix agent named outside them is not one."""
+    fix = fix or {}
+    count = len(fix.get("findings") or [])
+    left = {int(k): why for k, why in (fix.get("left") or {}).items() if 1 <= int(k) <= count}
     if not left:
         return None
     n = len(left)
-    first = left[min(left, key=int)]
-    return f"the review left {n} {'decision' if n == 1 else 'decisions'} for you: {cut(first, 120)}"
+    what = "finding" if n == 1 else "findings"
+    return f"the review left {n} {what} for you to decide: {cut(left[min(left)], 120)}"
 
 
 def held_line(fix, night):
     """The night's first line when its review left the owner a decision (#512): its night PR
     (from `night`, results.json's record of the night), not to merge yet, and why; else None."""
-    left = decisions_left(fix)
+    left = findings_left(fix)
     if not left:
         return None
     url = (night.get("nightPr") or {}).get("url")
