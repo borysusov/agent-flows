@@ -4,6 +4,7 @@ agent changed since a commit, and where they stand after the test writer fixed t
 import difflib
 
 from .git_reads import changed_files, git_diff, lines_at
+from .timeouts import highest_timeout, inserted_timeout, timeout_raised
 
 
 def added_lines(wt, since, until="HEAD"):
@@ -33,23 +34,41 @@ def trim(block):
     return block[kept[0] : kept[-1] + 1] if kept else []
 
 
-def intact(lines, blocks):
+def intact(lines, blocks, python=False):
     """Each block is still in `lines`, unchanged and in order: lines added around or between
-    them don't matter."""
-    return found_at(lines, blocks) is not None
+    them don't matter, nor a test's timeout added or raised (#506). `python`: the file is
+    Python, where only pytest's timeout marker counts."""
+    return found_at(lines, blocks, python) is not None
 
 
-def found_at(lines, blocks):
-    """The indices in `lines` of each line of `blocks`, found unchanged and in order, else
-    None."""
+def found_at(lines, blocks, python=False):
+    """The indices in `lines` of each line of `blocks`, found in order, each unchanged or with
+    a test's timeout added or raised, else None."""
     at, out = 0, []
     for block in blocks:
-        n = len(block)
-        at = next((i for i in range(at, len(lines) - n + 1) if lines[i : i + n] == block), -1)
-        if at < 0:
+        tries = (kept_from(lines, i, block, python) for i in range(at, len(lines)))
+        found = next((f for f in tries if f is not None), None)
+        if found is None:
             return None
-        out += range(at, at + n)
-        at += n
+        out += found
+        at = found[-1] + 1
+    return out
+
+
+def kept_from(lines, i, block, python):
+    """The indices of `block`'s lines when it starts at `lines[i]`, else None: each line
+    unchanged or with a test's timeout added or raised, and between them only lines that add a
+    timeout to the test below no lower than the block's own (#506)."""
+    top, b, out = highest_timeout(block, python), 0, []
+    while b < len(block):
+        if i >= len(lines):
+            return None
+        if timeout_raised(block[b], lines, i, python):
+            out.append(i)
+            b += 1
+        elif not out or inserted_timeout(lines, i, python) < top:
+            return None
+        i += 1
     return out
 
 
@@ -62,7 +81,8 @@ def after_fix(wt, before, protected):
     for name in changed_files(wt, before):
         old, new = lines_at(wt, before, name), lines_at(wt, "HEAD", name)
         # each block on its own: one the fix removed leaves the others guarded
-        guarded = {i for b in protected.get(name, []) for i in found_at(old, [list(b)]) or []}
+        py = name.endswith(".py")
+        guarded = {i for b in protected.get(name, []) for i in found_at(old, [list(b)], py) or []}
         marked = set()
         for op, i1, _, j1, j2 in difflib.SequenceMatcher(None, old, new, False).get_opcodes():
             if op == "equal":
@@ -110,9 +130,9 @@ def missing(wt, ref, protected, elsewhere=()):
     out = []
     for name, kept in protected.items():
         blocks = [list(b) for b in kept]
-        if intact(lines(name), blocks):
+        if intact(lines(name), blocks, name.endswith(".py")):
             continue
-        if all(any(intact(lines(f), [b]) for f in elsewhere) for b in blocks):
+        if all(any(intact(lines(f), [b], f.endswith(".py")) for f in elsewhere) for b in blocks):
             continue
         out.append(name)
     return out
@@ -136,8 +156,11 @@ def protected_md(protected):
         "# The test writer's lines",
         "",
         "Another agent wrote these acceptance tests. The script stops the ticket if any of",
-        "these lines is changed or removed. Every other line, in these files too, is yours",
-        "to change where the ticket asks for it.",
+        "these lines is changed or removed. One change is allowed: adding or raising a test's",
+        "own timeout (`}, 10000)` closing its `it`/`test`/`describe`/hook call, `{ timeout:",
+        "10000 }` right after its name, or `@pytest.mark.timeout(N)` above it), never to 0,",
+        "with the test's body unchanged. Every other line, in these files too, is yours to",
+        "change where the ticket asks for it.",
     ]
     for name, blocks in protected.items():
         lines += ["", f"## {name}", ""]
