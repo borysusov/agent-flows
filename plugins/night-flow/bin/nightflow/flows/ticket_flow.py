@@ -134,7 +134,7 @@ class TicketFlow:
             raise NightStop(Reason(problem.kind, f"#{n} {problem}"))
         start = head(wt)
         tests, without, seams = self.acceptance_tests(ticket, cfg, setup, start)
-        built = self.build(ticket, fixes, tests, without, seams)
+        built = self.build(ticket, fixes, tests, start, without, seams)
         tests = built.tests
         files.changed_tests(n, wt, start, tests)  # for the ticket review
         partial, review, tests = self.review(ticket, fixes, tests, built.partial, built.checks)
@@ -308,14 +308,16 @@ class TicketFlow:
         self.tickets.note(n, noTests=True)
         return {}
 
-    def build(self, ticket, fixes, tests, without=None, seams=()):
+    def build(self, ticket, fixes, tests, start, without=None, seams=()):
         """The build makes the tests pass, and may not touch the test writer's lines `tests`;
-        `without`: why no test writer ran, if none did; `seams`: the ones the test writer named,
-        for it to create (#445). When it says a test writer's test is wrong, the test writer
-        answers once and the build runs again (#373). Return what it leaves: a Built."""
+        `start`: where the ticket's work began; `without`: why no test writer ran, if none did;
+        `seams`: the ones the test writer named, for it to create (#445). When it says a test
+        writer's test is wrong, the test writer answers once and the build runs again (#373).
+        Done, the branch must hold a change since `start`, the build's or only the test
+        writer's (#505). Return what it leaves: a Built."""
         facts = {"no_test_writer": without, "seams": seams}
         while True:
-            start = mark(ticket.worktree)  # what a test-wrong undoes back to
+            undo_at = mark(ticket.worktree)  # what a test-wrong undoes back to
             answer, problem = self.agent_runs.step(
                 steps.build, ticket, cfg=fixes.cfg, tests=tests, facts=facts
             )
@@ -323,7 +325,10 @@ class TicketFlow:
                 break
             if problem.kind != StopKind.TEST_WRONG or not tests:  # no test writer's to answer
                 raise TicketStop(problem)
-            tests = self.answer_test_wrong(ticket, fixes, tests, problem, start)
+            tests = self.answer_test_wrong(ticket, fixes, tests, problem, undo_at)
+        problem = steps.build.changes(ticket, start)
+        if problem:
+            raise TicketStop(problem)
         partial = (answer.get("partial") or "").strip()
         if partial:
             self.tickets.note(ticket.number, partial=partial)
