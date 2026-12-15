@@ -22,7 +22,7 @@ Never:
 - push, open a PR, or change branches.
 
 Stop early, without guessing, and report it:
-- `no-tests`: you found nothing for a test to check. Commit nothing. The script runs you only when a criterion isn't marked by hand ("by hand" or "manual"), so it stops the ticket for the owner.
+- `no-tests`: you found nothing new for a test to check, for example existing tests already cover every criterion. Commit nothing, and say why, naming those tests. The implementer gets your words and writes any acceptance test still missing.
 - `blocked`: a criterion that isn't marked by hand can't be tested as written, and no new module or export (step 2) could make it testable. Say exactly what's missing.
 - `question`: the answer to a question would change the tests. Ask it in one or two sentences.
 

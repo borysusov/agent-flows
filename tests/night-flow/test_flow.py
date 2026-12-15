@@ -1589,8 +1589,8 @@ class FastChecksOnly(unittest.TestCase):
 
 
 class NoTests(unittest.TestCase):
-    """#95: a test writer that finds nothing to test answers no-tests, and the builder still
-    runs, but only when the ticket marks every criterion by hand."""
+    """#95, #514: a test writer that finds nothing to test answers no-tests, and the builder
+    still runs and writes any acceptance test still missing."""
 
     def build(self, ticket, empty=("tests",)):
         """A night whose test writer, starting on a ticket a test can check, turns the ticket
@@ -1605,15 +1605,25 @@ class NoTests(unittest.TestCase):
 
         return build(claude=agent, empty=empty)
 
-    def test_a_test_writer_that_rewrites_the_ticket_to_by_hand_still_stops(self):
-        # #321: no-tests is never believed; the script skips the test writer itself
-        n = self.build(BY_HAND_TICKET)
-        self.assertEqual(agent_runs(n), [("/night-flow:tests 1", "tests")])
-        self.assertEqual(n.tickets.data["1"]["status"], "stopped")
-        self.assertIn(
-            "not every acceptance criterion is marked by hand", n.tickets.data["1"]["reason"]
-        )
-        self.assertNotIn("noTests", n.tickets.data["1"])
+    def test_no_tests_hands_the_acceptance_tests_to_the_build_with_its_reason(self):
+        # #514: the test writer may rightly find nothing new to test (existing tests cover
+        # the ticket); the build gets its reason and writes any acceptance test still missing
+        for ticket in (BY_HAND_TICKET + "- [ ] `sum(1, 2)` returns 3\n", "# #1 Sum\n\nShow it.\n"):
+            n = self.build(ticket)
+            self.assertEqual(
+                agent_runs(n),
+                [
+                    ("/night-flow:tests 1", "tests"),
+                    ("/night-flow:ticket 1", "build"),
+                    ("/night-flow:ticket-review 1", "ticket-review"),
+                ],
+            )
+            note = (n.state / "wt" / "1" / nf.handoff("no-test-writer")).read_text()
+            self.assertIn("every criterion is by hand", note)  # the test writer's reason
+            self.assertIn("write its acceptance test first", note)
+            self.assertEqual(n.flow.merging.run.call_args.args[2], {})  # nothing to guard
+            self.assertEqual(n.tickets.data["1"]["status"], "merged")
+            self.assertIn("#1 test writer wrote no tests: every criterion is by hand", n.lines)
 
     def test_a_ticket_file_all_by_hand_skips_the_test_writer(self):
         # #321: the script sees it from the ticket file: no test writer run to wait for
@@ -1640,18 +1650,6 @@ class NoTests(unittest.TestCase):
         self.assertEqual(n.tickets.data["1"]["status"], "stopped")
         self.assertEqual(n.tickets.data["1"]["kind"], "tests-changed")
         self.assertIn("the test writer said no-tests but committed", n.tickets.data["1"]["reason"])
-
-    def test_a_criterion_not_by_hand_stops_the_ticket(self):
-        n = self.build(BY_HAND_TICKET + "- [ ] `sum(1, 2)` returns 3\n")
-        self.assertEqual(agent_runs(n), [("/night-flow:tests 1", "tests")])
-        self.assertEqual(n.tickets.data["1"]["status"], "stopped")
-        self.assertIn(
-            "not every acceptance criterion is marked by hand", n.tickets.data["1"]["reason"]
-        )
-
-    def test_no_criteria_at_all_stops_the_ticket(self):
-        n = self.build("# #1 Sum\n\nShow the sum.\n")
-        self.assertEqual(n.tickets.data["1"]["status"], "stopped")
 
     def test_the_test_writer_may_answer_no_tests(self):
         n = self.build(BY_HAND_TICKET)

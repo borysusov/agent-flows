@@ -94,19 +94,12 @@ class TestWriterVerify(unittest.TestCase):
             str(problem), "the test writer said no-tests but committed: test/sum.test.js"
         )
 
-    def test_no_tests_is_a_question_whatever_the_ticket_file_says(self):
-        # #321: the script runs no test writer on an all-by-hand ticket, so a ticket file
-        # that says so now was rewritten in the worktree, which proves nothing
+    def test_no_tests_without_a_commit_is_no_problem(self):
+        # #514: the build then writes the acceptance tests itself, as with tests off
         for text in (TESTABLE, BY_HAND):
             self.ticket(text)
-            answer = {"status": test_writer.NO_TESTS, "message": "nothing to test"}
-            problem = test_writer.verify(self.record, self.before, answer)
-            self.assertEqual(problem.kind, "question")
-            self.assertEqual(
-                str(problem),
-                "the test writer says blocked: it found nothing to test, but not every acceptance "
-                "criterion is marked by hand: nothing to test",
-            )
+            answer = {"status": test_writer.NO_TESTS, "message": "existing e2e checks cover it"}
+            self.assertIsNone(test_writer.verify(self.record, self.before, answer))
 
 
 SEAM = {"path": "scripts/frames.mjs", "export": "recorded", "why": "it lives in a plain script"}

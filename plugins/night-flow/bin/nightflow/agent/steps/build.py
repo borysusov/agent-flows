@@ -18,9 +18,10 @@ SCHEMA["properties"]["decisions"] = {"type": "array", "items": {"type": "string"
 
 STEP = Step(run="build", name="implementer", stops_as=StopKind.QUESTION, schema=SCHEMA)
 
-# why no test writer ran, as its no-test-writer.md tells the implementer: tests off
-# (WITH_TESTS_OFF), or every acceptance criterion by hand (ALL_BY_HAND, #321)
-WITH_TESTS_OFF, ALL_BY_HAND = "tests-off", "by-hand"
+# why no test writer's tests came, as its no-test-writer.md tells the implementer: tests off
+# (WITH_TESTS_OFF), every acceptance criterion by hand (ALL_BY_HAND, #321), or the test
+# writer answered no-tests (NO_TESTS, #514), its reason added
+WITH_TESTS_OFF, ALL_BY_HAND, NO_TESTS = "tests-off", "by-hand", "none-written"
 # either way it adds a unit test for each new helper or piece of logic (#422)
 LOGIC_TESTS = "Add a unit test for each new helper or piece of logic you write.\n"
 NO_TEST_WRITER = {
@@ -28,6 +29,9 @@ NO_TEST_WRITER = {
     "first. " + LOGIC_TESTS,
     ALL_BY_HAND: "No test writer ran: every acceptance criterion is by hand, so no test can check "
     "it. Write no acceptance tests. " + LOGIC_TESTS,
+    NO_TESTS: "The test writer wrote no tests and said why: {why}\n\nFor each acceptance "
+    "criterion a test can check that no existing test covers, write its acceptance test first. "
+    + LOGIC_TESTS,
 }
 
 
@@ -41,13 +45,14 @@ SEAMS = (
 )
 
 
-def brief(ticket, no_test_writer=None, seams=()):
+def brief(ticket, no_test_writer=None, seams=(), why=""):
     """The `ticket`'s implementer runs its skill on the ticket files the script already wrote;
-    with `no_test_writer` (WITH_TESTS_OFF or ALL_BY_HAND) it is told why no test writer ran,
-    and with `seams` (the test writer's, #445) which ones to create."""
+    with `no_test_writer` (a NO_TEST_WRITER key) it is told why no test writer's tests came,
+    with the test writer's own words `why` for NO_TESTS, and with `seams` (the test writer's,
+    #445) which ones to create."""
     handoffs = {}
     if no_test_writer:
-        handoffs["no-test-writer"] = NO_TEST_WRITER[no_test_writer]
+        handoffs["no-test-writer"] = NO_TEST_WRITER[no_test_writer].format(why=why)
     if seams:
         handoffs["seams"] = SEAMS + "".join(
             f"- `{s['export']}` in `{s['path']}`: {s['why']}\n" for s in seams

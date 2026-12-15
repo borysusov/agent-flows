@@ -23,7 +23,7 @@ SCHEMA = {
     },
 }
 
-# its job is done with tests, or with none to write (never believed: its verify says why)
+# its job is done with tests, or with none to write (then the build writes them, #514)
 STEP = Step(
     run="tests",
     name="test writer",
@@ -50,9 +50,8 @@ def seams(answer):
 def verify(ticket, before, answer):
     """The facts behind the test writer's answer, in the ticket's worktree, where HEAD was
     at `before`: a problem (a Reason), or None. Either way it leaves no change to a tracked
-    file uncommitted; done means it committed tests, and only tests (#321). No tests is never
-    believed: the script runs no test writer for a ticket whose every criterion is checked by
-    hand, so one runs only when a criterion isn't (#321)."""
+    file uncommitted; done means it committed tests, and only tests (#321); no tests means it
+    committed nothing, and the build writes the acceptance tests (#514)."""
     wt = ticket.worktree
     problem = uncommitted(ticket, STEP.name)
     if problem:
@@ -72,15 +71,11 @@ def verify(ticket, before, answer):
 
 
 def verify_no_tests(ticket, before, answer, files):
-    """The facts behind a no-tests answer, always a problem: commits the build would get
-    unguarded, else a ticket with a criterion that isn't marked by hand."""
+    """The facts behind a no-tests answer: commits the build would get unguarded are a
+    problem; with none, the build writes any acceptance test still missing (#514)."""
     if made_commits(ticket, before):
         return Reason(
             StopKind.TESTS_CHANGED,
             f"the {STEP.name} said {NO_TESTS} but committed: {', '.join(files) or 'empty commits'}",
         )
-    return Reason(
-        STEP.stops_as,
-        f"the {STEP.name} says blocked: it found nothing to test, but not every acceptance "
-        f"criterion is marked by hand: {answer['message']}",
-    )
+    return None
