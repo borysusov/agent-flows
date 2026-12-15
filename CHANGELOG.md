@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.12.10
+
+- A test writer that answers `no-tests` and commits nothing no longer stops the ticket (#514). Before, it stopped unless every criterion was marked by hand, even when existing tests already covered the ticket. Now the implementer gets the test writer's reason and writes any acceptance test still missing, as with tests off, and the ticket review judges the result as usual. A `no-tests` that commits something still stops.
+
 ## 0.12.9
 
 - A night fix that answers done with no commits and leaves every review finding to the owner is no longer a stop (#512). Before, it stopped as "the night fix agent said done but made no commits", which hid why. Now the review fix is recorded as left to the owner, with each finding's reason and the fix's merge danger, and it is no gap. A done with no commits that left any finding unaccounted for still stops as before.

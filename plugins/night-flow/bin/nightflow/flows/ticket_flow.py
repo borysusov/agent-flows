@@ -138,8 +138,8 @@ class TicketFlow:
         if problem:  # a failed setup stops the night
             raise NightStop(Reason(problem.kind, f"#{n} {problem}"))
         start = head(wt)
-        tests, without, seams = self.acceptance_tests(ticket, cfg, setup, start)
-        built = self.build(ticket, fixes, tests, start, without, seams)
+        tests, facts = self.acceptance_tests(ticket, cfg, setup, start)
+        built = self.build(ticket, fixes, tests, start, facts)
         tests = built.tests
         files.changed_tests(n, wt, start, tests)  # for the ticket review
         partial, review, tests = self.review(ticket, fixes, tests, built.partial, built.checks)
@@ -274,29 +274,33 @@ class TicketFlow:
     def acceptance_tests(self, ticket, cfg, setup, start):
         """The ticket's acceptance tests, before any code (HEAD at `start`): the test writer's,
         unless the ticket's tests are off, or the ticket file marks every criterion by hand
-        and the script skips it (#321). Return (the lines no later agent may change, why no
-        test writer ran: None when one did, else build.WITH_TESTS_OFF or build.ALL_BY_HAND, and
-        the seams the test writer named for the build to create, #445)."""
+        and the script skips it (#321). Return (the lines no later agent may change, the
+        build's facts: why no test writer's tests came, if none did, a build.NO_TEST_WRITER
+        key, with the test writer's words for build.NO_TESTS (#514), and the seams it named
+        for the build to create, #445)."""
         if not setup["tests"]:  # the build writes the acceptance tests itself: none guarded
-            return {}, steps.build.WITH_TESTS_OFF, []
+            return {}, {"no_test_writer": steps.build.WITH_TESTS_OFF}
         if all_by_hand((ticket.worktree / handoff("ticket")).read_text()):
             self.say.log(
                 f"#{ticket.number} test writer skipped: every acceptance criterion is by hand"
             )
-            return self.by_hand(ticket), steps.build.ALL_BY_HAND, []
-        tests, seams = self.test_writer(ticket, cfg, start)
-        return tests, None, seams
+            return self.by_hand(ticket), {"no_test_writer": steps.build.ALL_BY_HAND}
+        return self.test_writer(ticket, cfg, start)
 
     def test_writer(self, ticket, cfg, start):
         """The test writer commits failing acceptance tests from the ticket alone, before any
         code (HEAD at `start`). Return its own lines, which no later agent may change (#101),
-        and the seams its answer names for the build to create (#445)."""
+        and the build's facts: the seams its answer names for the build to create (#445), or
+        when it answered no-tests, its words, and the build writes the tests (#514)."""
         n, wt = ticket.number, ticket.worktree
         answer, problem = self.agent_runs.step(steps.test_writer, ticket, cfg=cfg)
-        if problem:  # a no-tests answer is one: its verify never believes it
+        if problem:
             raise TicketStop(problem)
+        if answer["status"] == steps.test_writer.NO_TESTS:
+            self.say.log(f"#{n} test writer wrote no tests: {answer['message']}")
+            return {}, {"no_test_writer": steps.build.NO_TESTS, "why": answer["message"]}
         files, tests = guard_read(lambda: (changed_files(wt, start), added_lines(wt, start)))
-        return self.guard(n, wt, files, tests), steps.test_writer.seams(answer)
+        return self.guard(n, wt, files, tests), {"seams": steps.test_writer.seams(answer)}
 
     def guard(self, n, wt, files, tests):
         """The test writer's lines `tests` in its `files`, which no later agent may change: kept
@@ -313,14 +317,13 @@ class TicketFlow:
         self.tickets.note(n, noTests=True)
         return {}
 
-    def build(self, ticket, fixes, tests, start, without=None, seams=()):
+    def build(self, ticket, fixes, tests, start, facts):
         """The build makes the tests pass, and may not touch the test writer's lines `tests`;
-        `start`: where the ticket's work began; `without`: why no test writer ran, if none did;
-        `seams`: the ones the test writer named, for it to create (#445). When it says a test
+        `start`: where the ticket's work began; `facts`: its brief's, from acceptance_tests
+        (why no test writer's tests came, or the seams to create, #445). When it says a test
         writer's test is wrong, the test writer answers once and the build runs again (#373).
         Done, the branch must hold a change since `start`, the build's or only the test
         writer's (#505). Return what it leaves: a Built."""
-        facts = {"no_test_writer": without, "seams": seams}
         while True:
             undo_at = mark(ticket.worktree)  # what a test-wrong undoes back to
             answer, problem = self.agent_runs.step(
