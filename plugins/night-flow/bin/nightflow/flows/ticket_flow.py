@@ -276,7 +276,7 @@ class TicketFlow:
         unless the ticket's tests are off, or the ticket file marks every criterion by hand
         and the script skips it (#321). Return (the lines no later agent may change, the
         build's facts: why no test writer's tests came, if none did, a build.NO_TEST_WRITER
-        key, with the test writer's words for build.NO_TESTS (#514), and the seams it named
+        key, with the test writer's words for build.NONE_WRITTEN (#514), and the seams it named
         for the build to create, #445)."""
         if not setup["tests"]:  # the build writes the acceptance tests itself: none guarded
             return {}, {"no_test_writer": steps.build.WITH_TESTS_OFF}
@@ -298,7 +298,7 @@ class TicketFlow:
             raise TicketStop(problem)
         if answer["status"] == steps.test_writer.NO_TESTS:
             self.say.log(f"#{n} test writer wrote no tests: {answer['message']}")
-            return {}, {"no_test_writer": steps.build.NO_TESTS, "why": answer["message"]}
+            return {}, {"no_test_writer": steps.build.NONE_WRITTEN, "why": answer["message"]}
         files, tests = guard_read(lambda: (changed_files(wt, start), added_lines(wt, start)))
         return self.guard(n, wt, files, tests), {"seams": steps.test_writer.seams(answer)}
 
