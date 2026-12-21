@@ -1,6 +1,6 @@
 # night-flow redesign: from 13,500 lines to about 1,700
 
-Status: proposal only, tracked in #520. Nothing here is built, and nothing changes until a grill session settles the open questions. Baseline: night-flow 0.12.9 (`fd65b9c`).
+Status: decided (grill session, #520). The open questions are settled: see [Decisions](#decisions) and the ADRs in `docs/adr/`. Where this doc and the decisions disagree, the decisions win. Nothing is built yet. Baseline: night-flow 0.12.9 (`fd65b9c`).
 
 ## Why
 
@@ -27,10 +27,10 @@ These replace `plugins/night-flow/PRINCIPLES.md` #1 ("Deterministic") and #4 ("A
 **P4. One failure rule.** Every outside call (gh, git, claude) goes through one function. A failure is retried with a growing pause (30 s, 1, 2, 5, then every 10 minutes, about an hour in all), honouring a reset time the service gives (usage limit, rate limit). Then it stops only its own ticket. If the same words stop two tickets in a row, they stop the night (signed out, out of credit). A write is looked up before it is sent again (a PR, a merge, a comment).
 *Covers:* `outage.py` (per-class clocks, "a write counts only once a write goes through"), `landed.py`, the forced-`blocked` retry (#417), usage-limit text parsing, out-of-credit (#241), `gh` signed out, 3-hour stall (#465), the 13 timing constants in `core.py`, end-chore isolation (#467).
 
-**P5. Every agent commit is reviewed before it merges.** The script tracks one fact per branch: commits an agent made since the last approving review. The merge waits for that count to be zero. A CI fix, a rebase agent's conflict resolution or a night fix gets a short review of its own diff. The review is told, as a fact list, which files the test writer committed and which `.github/` and check-config files changed; whether a change to them is acceptable is the review's judgement.
+**P5. Every agent commit is reviewed before it merges.** The script tracks one fact per branch: commits an agent made since the last approving review. The merge waits for that count to be zero. A CI fix, a rebase agent's conflict resolution or a night fix gets a short review of its own diff. The review is told, as a fact list, which files the test writer committed, which test files that existed before the night changed, and which check-config files changed; whether a change to them is acceptable is the review's judgement. The one exception: any agent change to `.github/workflows/` stops the ticket for the owner, since a PR's CI runs as the PR wrote it.
 *Covers:* protected lines and timeouts (#101, #506), "a fix step may not change an existing test" (#321, #437), the workflows ban (#321), test-wrong round trips (#359, #451), the test writer commits only tests (#321), the red-flag stop (#420). This is the one new mechanism; it costs one short review run per post-review fix.
 
-**P6. GitHub holds the state; nothing is undone.** A ticket's progress is its branch and PR on GitHub. A stopped ticket keeps its branch and its PR, as a draft, with the stop words as a comment and the `night-flow:stopped` label. `night-flow start` on a night with no report continues it: a merged PR is done, an open one goes back to its CI wait, anything else starts again. A ticket stopped by an outside failure goes back on the queue once at the queue's end. The night folder holds only logs (`events.jsonl`, run files) and the report.
+**P6. GitHub holds the state; nothing is undone.** A ticket's progress is its branch and PR on GitHub. A stopped ticket keeps its branch and its PR, as a draft, with the stop words as a comment and the `night-flow:stopped` label. `night-flow start` on a night with no report continues it: a merged PR is done, an open one goes back to its CI wait, anything else starts again. The night folder holds only logs (`events.jsonl`, run files) and the report.
 *Covers:* `second_try.py`, kept work (#448), `landed` look-ups after Ctrl+C (#504), resume chores and `endDone` (#467, #504), cleanup's undo (closing PRs, deleting branches), `snapshot.json`, `results.json`, `fix.json`, `kept-work.json`, `already-failing.json`.
 
 **P7. Agents are fenced by their environment, not by parsing their commands.** Agents run with no GitHub token (`GH_TOKEN` unset, an empty `GH_CONFIG_DIR`), a push URL that can't push (`GIT_CONFIG_*` env sets `remote.origin.pushurl`), their own `TMPDIR`, `CI=1`, no background tasks, no commit signing, and their process group killed after the run. The script is then the only thing that can push or merge. A 40-line hook blocks only what the environment can't: `git stash` (one stack for every worktree) and `git reset --hard` in a night worktree.
@@ -59,7 +59,7 @@ The same rules grouped by theme:
 | GitHub outage classes, write look-ups, second try, kept work | `github/outage.py` 206, `landed.py` 68, `flows/second_try.py` 91, `folder/kept_work.py` 40, `github/github.py` 206 | #447 (real night: a 3-minute outage cost half of 13 tickets), #448 (real night: cleanup closed green PRs), #454, #463, #290 | P4 + P6 |
 | CI wait and merge rules | `flows/ci_wait.py` 533, `merge_flow.py` 265, `github/repo_facts.py` 218 | #59, #112, #178, #196, #262, #362, #380, #471, #489 | P3. Kept: head-sha match, at least one check, no runs going, one re-run of a failed run, rebase on conflict or behind |
 | Rulesets and preflight | `github/repo_rules.py` 202, `github/preflight.py` 712 | #222, #262, #298, #322, #381, #382, #473 | P3 + prep skill. Kept: `gh` and `claude` signed in, origin is gh's repo |
-| Queue rules | `night/queue_rules.py` 190, `night_queue.py` 332 | #182, #470, #507, solo and lane rules | Lanes and the cap kept. `blockedBy`, spec-missing, assigned-elsewhere, solo's 10-minute rule, "a new labelled issue stops the night" go to prep or drop |
+| Queue rules | `night/queue_rules.py` 190, `night_queue.py` 332 | #182, #470, #507, solo and lane rules | One ticket at a time: lanes, the cap and solo go. Kept as facts before a ticket starts: open, still labelled, not a spec, no open `blockedBy`, not assigned elsewhere, no ticket branch yet. Spec-missing becomes the agent's `blocked`; "a new labelled issue stops the night" drops |
 | Night open, cleanup, resume | `night/night_open.py` 208, `cleanup.py` 338, `nights.py` 175 | #322, #387, #436 (real night: labels stripped from tickets never run), #467, #504 | P6. Kept: branch + start tag, fetch only our tags, labels touched only on tickets the night ran |
 | Issue text | `github/issues.py` 229 | #146, #484 | Kept: trusted comments only (prompt injection), `quiet()` for @-mentions and closing keywords, body cap. "Issue edited after start stops the ticket" drops |
 | Stop kinds and gaps | `kinds.py` 250, `stops.py` 87, `night/night_stops.py` 61, `report/report_gaps.py` 176 | many | P2; gap-finding moves to the morning retro skill |
@@ -101,21 +101,21 @@ Two adapters sit behind it: the real one (subprocess, process groups, timeouts, 
 | Module | Owns | Interface | Lines |
 |---|---|---|---|
 | `outside.py` | P4: every gh, git, claude call; backoff; reset times; "same words twice stops the night"; process groups; Ctrl+C | `call()` above; `Stop(words)`; `NightStop(words)` | 150 |
-| `config.py` | The one settings file: `model`, `maxBudgetUsd`, `maxFixTries`, `setup`, `envFiles`; `--cap` | `load(repo) -> Config`; `set(key, value)` | 50 |
+| `config.py` | The one settings file: `model`, `maxBudgetUsd`, `maxFixTries`, `setup`, `envFiles` | `load(repo) -> Config`; `set(key, value)` | 50 |
 | `github.py` | Every GitHub read and write as a domain verb | `queue()`, `ticket_text(n)` (trusted comments), `find_or_open_pr()`, `pr_state(pr)` (checks, runs going, `mergeStateStatus`, merged), `failed_logs()`, `rerun()`, `merge(pr, sha)`, `comment()`, `label()`, `night_pr(body)` | 230 |
 | `repo.py` | Git: worktrees, setup, push, rebase, facts | `open_worktree(branch, base)`, `run_setup()`, `push(branch)`, `rebase(onto) -> clean/conflict`, `is_clean()`, `agent_commits_since(sha)`, `changed_files(a, b)` | 170 |
 | `agent.py` | One agent run, P7's environment, budget, answer | `run(step, worktree, files) -> Answer(status, words, notes, cost)` | 170 |
 | `steps.py` | Which skill each step uses and which handoff files it reads: a table, no logic | `STEPS = {"tests": ..., "code": ..., "review": ..., "fix": ..., "ci-fix": ..., "rebase": ..., "night-review": ...}` | 60 |
 | `change.py` | P3 + P5: one branch from its review to merged. Review → fix loop; push; PR; CI wait; re-run; CI fix; rebase; delta reviews; merge | `land(change) -> Merged | Stop(words)` | 280 |
 | `ticket.py` | A ticket's own steps before `land()`: worktree, handoff files, test agent, code agent | `build(ticket) -> Merged | Stop(words)` | 140 |
-| `night.py` | Open (branch, start tag, queue), the scheduler (cap, lanes, re-queue outside stops once), the end (night review → night fix through `land()`, night PR, its CI fixes through `land()`), labels, resume from GitHub | `start(cap, resume)`, `review()` | 250 |
+| `night.py` | Open (branch, start tag, queue), one ticket at a time in queue order, the end (night review → night fix through `land()`, night PR, its CI fixes through `land()`), labels, resume from GitHub | `start(resume)`, `review()` | 250 |
 | `events.py` | `events.jsonl`: append, read, a ticket's last state; one terminal line per event | `log(ticket, ev, **facts)`, `read(night)` | 60 |
 | `report.py` | `report.md` from events: can I merge, one line per ticket with its words and notes, not started, cost; the same text quieted and capped as the night PR body | `write(night) -> str` | 90 |
-| `cli.py` | `start [--cap N] [--resume]`, `review`, `report`, `config`, `setup`, caffeinate, SIGHUP | `main(argv)` | 100 |
+| `cli.py` | `start [--resume]`, `review`, `report`, `config`, `setup`, caffeinate, SIGHUP | `main(argv)` | 100 |
 | `hooks/guard.py` | P7's leftovers: `git stash` (not `list`/`show`), `git reset --hard` in a night worktree | Claude Code hook | 40 |
 | **Total** | | | **~1,790** |
 
-The target was 1,000–2,000. About 1,800 is honest for this feature set; the 1,000 end would mean also dropping the night review, the night PR's CI fixes or lanes.
+The target was 1,000–2,000. With one ticket at a time (no lanes, cap or scheduler) the total drops below the ~1,790 above, to about 1,600. The night review and the night PR's CI fixes stay.
 
 ### A ticket's way, in full
 
@@ -157,7 +157,7 @@ The night review and night fix take the same path from step 5, on a `review-fix/
 | Preflight's 30+ checks | Prep's checklist; at night time, P4's "same words twice stops the night" catches the systemic ones (no CI on PRs, a ruleset blocking pushes) after two tickets instead of zero |
 | "A new labelled issue stops the night", "the issue edited mid-night stops the ticket", blockedBy and spec checks | Tonight's queue is what was labelled at the start. Prep owns readiness |
 | The live board, HTML report, end box, timeline, `cost` command | One plain line per event, `report.md`, and the morning skill (it can render a page). Breaks principle #4 as written |
-| `night-flow:solo`, `night-flow:model-sonnet`, `night-flow:tests-off` labels | `tests-off` becomes the test agent's own `done` with no tests. Solo and model-sonnet go (open question 5) |
+| `lane:*`, `night-flow:solo`, `night-flow:model-sonnet`, `night-flow:tests-off` labels | One ticket at a time makes lanes and solo moot; a test writer that writes no tests hands them to the code agent, which covers tests-off; model-sonnet only saved money |
 | Reading nights made before the rewrite | Their `report.md` is already written and stays. `report` and `review` read only new nights |
 | 32 stop kinds and filed gaps | The words, quoted. The morning retro skill finds night-flow's own failures from `events.jsonl` and the run files |
 
@@ -170,7 +170,7 @@ Today: about 20,000 lines in 51 files. Most test one rule each (`test_protected_
 - The fakes, adapted to the new seam: `fake_world.py` (GitHub with state over a real bare origin), `fake_faults.py` (outages, writes that land and error, hangs, rate limits), `fake_repo.py`, `fake_team.py`, `fake_launch.py`, `fake_night.py`. About 2,000 lines today; about 1,500 after.
 - Whole-night scenarios from `test_whole_night.py` (59 tests) and the flow-level ones in `test_night_flow.py` and `test_flow.py` that describe outcomes rather than rules. Kept by name where the outcome is the same: every ticket merges; GitHub lag; transient errors come and go; outages of writes only; a write that lands and errors; a merge that lands and errors; secondary rate limit; a hung merge; a deleted issue; a required check that never reports; red → re-run → fix; strict up-to-date rules; conflict → rebase → merge; a ruleset refusal stops only its ticket; a push a ruleset rejects; Ctrl+C mid-merge; hooks and signing that fail; Latin-1 and binary files; agent text mentions no one and closes nothing.
 - New whole-night scenarios for the new invariants: a CI fix that touches a test-writer file gets a delta review before merge; a stopped ticket keeps its draft PR; `start` on a cut-off night continues from GitHub; the same words on two tickets stop the night; an agent can't push (P7).
-- A few unit tests where the logic is pure: the backoff schedule, the answer parser, the lane scheduler, `quiet()`, `report.md` rendering.
+- A few unit tests where the logic is pure: the backoff schedule, the answer parser, `quiet()`, `report.md` rendering.
 
 Target: about 3,500 test lines, coverage gate unchanged at 90%.
 
@@ -196,17 +196,22 @@ The new code lives in `plugins/night-flow/bin/nf/`, beside `bin/nightflow/`. Eve
 
 While this runs, the old code takes only fixes for nights that can't finish. PR #518 and similar per-bug rules wait for the rewrite.
 
-## Open questions for the owner
+## Decisions
 
-1. **Principles.** May P1 ("agents judge meaning") replace principle #1 "Deterministic", and may plain lines plus `report.md` replace principle #4 "A designed UI" (no live board, no HTML page)?
-2. **Test-writer files: review gate or hard freeze?** P5 lets the code agent and CI fix change them when a review accepts the reason. The alternative is a hard file-level freeze (any change stops the ticket), which brings back #101-style false stops when the test writer extended a shared test file.
-3. **Issue closing.** OK to close issues through `Closes #n` in the night PR (when you merge it) instead of at each ticket's merge?
-4. **Stopped tickets.** OK to leave a stopped ticket's draft PR and branch on GitHub, closed only when a later night starts that ticket again?
-5. **Labels.** Keep only `lane:*` (and the night label). Drop `night-flow:solo`, `night-flow:model-sonnet` and `night-flow:tests-off`?
-6. **Preflight.** OK to shrink it to "signed in" and "origin is gh's repo", with the rest in prep's checklist and "the same words on two tickets stop the night" at night time?
-7. **Old nights.** OK that `report` and `review` read only nights made by the new code?
-8. **Version.** Ship the switch as 0.13.0, or as 1.0.0?
-9. **Workflow files.** P5 lets an agent change `.github/workflows/` when the review accepts it. Keep that, or make any workflow change a stop, since a PR's CI runs as the PR wrote it?
+Settled in the grill session on #520. The owner accepted every recommendation.
+
+1. **Rewrite, not shrink in place.** New code beside the old; switch when it passes the same whole-night scenarios; then delete the old code.
+2. **Code checks facts; agents judge meaning** ([ADR 0001](adr/0001-code-checks-facts-agents-judge-meaning.md)). Replaces principle #1 "Deterministic". The flow itself stays fixed code.
+3. **No live board, no HTML report.** One plain line per event, `report.md`, and the morning skill. Replaces principle #4.
+4. **Test-writer tests: a review gate** ([ADR 0003](adr/0003-review-gate-for-test-writer-tests.md)), not a hard freeze.
+5. **One ticket at a time** ([ADR 0002](adr/0002-one-ticket-at-a-time.md)). Lanes, `--cap`, solo, parking and second tries go.
+6. **Finished work lives on GitHub.** Issues close through `Closes #n` when the owner merges the night PR; a stopped ticket keeps its draft PR and branch.
+7. **Workflow files.** Any agent change to `.github/workflows/` stops the ticket; no review can approve it.
+8. **Start checks: five facts.** gh and claude signed in, origin is gh's repo, the default branch isn't already red, the night's labels exist. Advice moves into prep's text.
+9. **Labels.** Only the night's own labels stay; `lane:*`, solo, tests-off and model-sonnet go.
+10. **The end-of-night steps stay**: night review, night fix and CI fixes on the night PR, each through `land()`.
+11. **Old nights.** `report` and `review` read only nights made by the new code.
+12. **Version.** The switch ships as 0.13.0; 1.0.0 after a real night on it goes well.
 
 ---
 
