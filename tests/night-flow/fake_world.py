@@ -124,6 +124,8 @@ class FakeWorld:
       ruleset requires, which CI may never report (one not in `ci`); `strict`: a PR behind
       its base can't merge; `blocked`: head branch prefixes a ruleset blocks from merging;
     - `fork`: gh's default repo is another than origin, with none of its branches;
+    - `origin_name`: the repo origin's URL names, when not `repo`; `default_checks`: the check
+      runs on the default branch's latest commit;
     - delete(n): issue n is deleted or transferred; when(prefix, action): something a person
       does during the night; hang_cap: seconds a HANG or a STOPPED holds a call, and
       `unhang` lets them go: behind_gh() sets it as the night stops its calls."""
@@ -133,6 +135,7 @@ class FakeWorld:
         self.issues, self.labels, self.prs = {}, {}, {}
         self.ci, self.red, self.required, self.strict, self.fork = ["test"], {}, [], False, False
         self.blocked, self.lag, self.running = (), {}, 2
+        self.origin_name, self.default_checks = None, []  # what origin's URL names; main's checks
         self.workflows = [{"path": ".github/workflows/ci.yml", "name": "CI"}]
         self.faults, self.calls, self.runs, self.hooks = [], [], {}, []
         self.lock = threading.RLock()
@@ -258,8 +261,8 @@ class FakeWorld:
         for start, answer in routes:
             if path.startswith(start):
                 return answer()
-        if path.startswith(repo + "commits/"):  # the default branch's: nothing failed
-            return {"statuses": [], "check_runs": []}
+        if path.startswith(repo + "commits/"):  # the default branch's: default_checks
+            return {"statuses": [], "check_runs": self.default_checks}
         if "/protection/" in path:
             raise GhError(f"HTTP 404: Branch not protected (https://api.github.com/{path})")
         raise GhError(f"HTTP 404: Not Found (https://api.github.com/{path})")
@@ -292,6 +295,8 @@ class FakeWorld:
 
     def repo_view(self, args):
         named = args[2] if len(args) > 2 and not args[2].startswith("-") else None
+        if named == str(self.origin.path):  # origin's URL: the repo it names
+            named = self.origin_name or self.repo
         return pick(
             {
                 "nameWithOwner": named or self.repo,  # another repo by name: as named

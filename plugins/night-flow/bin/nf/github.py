@@ -1,0 +1,103 @@
+"""Every GitHub read and write the night makes, as a verb, through the gateway's gh."""
+
+import json
+
+TONIGHT = "night-flow:tonight"  # the night's label: prep adds it to the tickets it checked
+STOPPED = "night-flow:stopped"  # the label a stopped ticket gets
+LABELS = (TONIGHT, STOPPED)
+TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}  # comment authors with write access
+MERGE_METHODS = ("rebase", "squash", "merge")  # the first one the repo allows merges
+ALLOWED = {
+    "rebase": "rebaseMergeAllowed",
+    "squash": "squashMergeAllowed",
+    "merge": "mergeCommitAllowed",
+}
+RED = {"failure", "timed_out", "startup_failure"}  # a check run's conclusion that failed
+
+
+class GitHub:
+    """The repo on GitHub as gh sees it, through `outside` (an nf.outside.Outside)."""
+
+    def __init__(self, outside):
+        self.outside = outside
+        self.repo = None  # owner/name, once read
+
+    def gh(self, *args):
+        return self.outside.call("gh", args)
+
+    def json(self, *args):
+        return json.loads(self.gh(*args) or "null")
+
+    def signed_in(self):
+        """Raise Stop with gh's words when gh isn't signed in."""
+        self.gh("auth", "status")
+
+    def view(self, which=None):
+        """`gh repo view` of gh's own repo, or of `which` (a remote URL): name, default branch
+        and the merge methods it allows."""
+        fields = "nameWithOwner,defaultBranchRef," + ",".join(ALLOWED.values())
+        return self.json("repo", "view", *([which] if which else []), "--json", fields)
+
+    def merge_method(self, info):
+        allowed = [m for m in MERGE_METHODS if info.get(ALLOWED[m]) is not False]
+        return (allowed or ["merge"])[0]
+
+    def red_checks(self, ref):
+        """The check runs and commit statuses that failed on commit `ref`, as `name (how)`."""
+        runs = self.json("api", f"repos/{self.repo}/commits/{ref}/check-runs?per_page=100")
+        status = self.json("api", f"repos/{self.repo}/commits/{ref}/status?per_page=100")
+        red = [
+            f"{r['name']} ({r['conclusion']})"
+            for r in (runs or {}).get("check_runs") or []
+            if r.get("conclusion") in RED
+        ]
+        return red + [
+            f"{s['context']} ({s['state']})"
+            for s in (status or {}).get("statuses") or []
+            if s.get("state") in ("failure", "error")
+        ]
+
+    def label_names(self):
+        return [x["name"] for x in self.json("label", "list", "--json", "name", "--limit", "200")]
+
+    def queue(self):
+        """Tonight's tickets, by number: open issues with the night's label."""
+        found = self.json(
+            "issue", "list", "--label", TONIGHT, "--state", "open",
+            "--json", "number,title", "--limit", "200",
+        )  # fmt: skip
+        return sorted(found, key=lambda i: i["number"])
+
+    def ticket_text(self, n):
+        """Issue `n` as its agents read it: title, body and the comments of people with write
+        access only (on a public repo anyone can comment)."""
+        i = self.json("issue", "view", n, "--json", "number,title,body,comments")
+        parts = [f"# #{i['number']} {i['title']}", "", i["body"] or ""]
+        for c in i["comments"]:
+            if c.get("authorAssociation") in TRUSTED:
+                parts += ["", f"## Comment by {c['author']['login']}", "", c["body"]]
+        return "\n".join(parts) + "\n"
+
+    def find_or_open_pr(self, head, base, title, body):
+        """The URL of the open PR from `head` into `base`: the one there is, else a new one."""
+        found = self.json(
+            "pr", "list", "--head", head, "--base", base, "--state", "open",
+            "--json", "url", "--limit", "1",
+        )  # fmt: skip
+        if found:
+            return found[0]["url"]
+        return self.gh(
+            "pr", "create", "--head", head, "--base", base, "--title", title, "--body", body
+        ).strip()
+
+    def pr_state(self, pr):
+        return self.json("pr", "view", pr, "--json", "state,headRefOid,statusCheckRollup")
+
+    def runs_going(self, sha):
+        """The workflow runs on commit `sha` still queued or in progress."""
+        runs = self.json("api", f"repos/{self.repo}/actions/runs?head_sha={sha}&per_page=100")
+        return [r for r in (runs or {}).get("workflow_runs") or [] if r["status"] != "completed"]
+
+    def merge(self, pr, sha, method):
+        """Merge `pr` only if its head is still `sha`."""
+        self.gh("pr", "merge", pr, "--match-head-commit", sha, f"--{method}")

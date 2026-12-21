@@ -1,0 +1,79 @@
+"""The tests' adapter behind the new code's gateway (nf.outside): `gh` goes to a FakeWorld,
+`git` to the real git over a real bare origin, and `claude` to an agent function such as
+FakeTeam, which does its job in the ticket's real worktree with the environment it was given."""
+
+import collections
+import json
+import shutil
+import subprocess
+import tempfile
+import types
+from pathlib import Path
+
+from fake_launch import FakeClock
+from fake_night import world_of
+from fake_team import FakeTeam
+from nf import night, outside
+
+# one agent run, read back from its command line: the ticket's number, its worktree, the
+# prompt, its skill as the old FakeTeam names it (`kind`), the schema, the model and the
+# environment the run got
+Asked = collections.namedtuple("Asked", "ticket worktree prompt kind schema model env")
+
+KINDS = {"tests": "tests", "ticket": "build", "ticket-review": "ticket-review"}
+
+
+class FakeOutside:
+    """run(cmd, cwd, input, env) -> (exit code, stdout, stderr), as nf.outside's real adapter.
+    `world` answers gh; `team(asked)` answers each claude -p with its structured answer;
+    `signed_in`: what `claude auth status` says. `asked`: each agent run, in order."""
+
+    def __init__(self, world, team=None):
+        self.world, self.team = world, team or FakeTeam()
+        self.signed_in, self.asked = True, []
+
+    def __call__(self, cmd, cwd=None, input=None, env=None):
+        if cmd[0] == "gh":
+            r = self.world.run(cmd[1:])
+            return r.returncode, r.stdout, r.stderr
+        if cmd[0] == "claude":
+            return self.claude(cmd, cwd, env)
+        r = subprocess.run(
+            cmd, cwd=cwd, input=input, env=env, capture_output=True, text=True, check=False
+        )
+        return r.returncode, r.stdout, r.stderr
+
+    def claude(self, cmd, cwd, env):
+        if cmd[1:3] == ["auth", "status"]:
+            return 0, json.dumps({"loggedIn": self.signed_in}), ""
+        prompt = cmd[cmd.index("-p") + 1]
+        skill, n = prompt.split()[0].split(":")[1], prompt.split()[1]
+        schema = json.loads(cmd[cmd.index("--json-schema") + 1])
+        model = cmd[cmd.index("--model") + 1]
+        asked = Asked(int(n), Path(cwd), prompt, KINDS[skill], schema, model, env)
+        self.asked.append(asked)
+        answer = self.team(asked)
+        return 0, json.dumps({"structured_output": answer, "total_cost_usd": 0.1}), ""
+
+
+def night_v2(test, tickets=(1,), team=None, setup=None):
+    """A whole night of the new code on a FakeWorld over a real clone with `tickets` queued;
+    `setup(world, clone, fake)` changes the world first. Return a namespace: the exit `code`,
+    `world`, `fake` (the FakeOutside), `report`, `lines` (what the night printed), `folder`."""
+    root, top, world = world_of(test, tickets)
+    fake = FakeOutside(world, team)
+    if setup:
+        setup(world, top, fake)
+    home = Path(tempfile.mkdtemp())
+    test.addCleanup(shutil.rmtree, home, ignore_errors=True)
+    lines = []
+    clock = FakeClock()
+    gate = outside.Outside(fake, now=clock.now, sleep=clock.sleep)
+    code = night.start(gate, top, home, "2026-12-21", say=lines.append)
+    folders = sorted((home / ".night-flow").glob("*/*"))
+    folder = folders[-1] if folders else None
+    done = folder and (folder / "report.md").exists()
+    report = (folder / "report.md").read_text() if done else ""
+    return types.SimpleNamespace(
+        code=code, world=world, fake=fake, report=report, lines=lines, folder=folder, root=root
+    )
