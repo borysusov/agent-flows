@@ -1,0 +1,301 @@
+"""The new code's end of the night on the fake GitHub: after the last ticket, the night review
+of the whole night's change, a night fix of its findings through the same landing as a ticket's
+change, and the night PR into the default branch, whose body is report.md and whose red CI gets
+a CI fix through a PR of its own. night-flow never merges the night PR."""
+
+import unittest
+
+from fake_outside import night_v2
+from fake_team import DONE, FakeTeam
+from test_v2_resume import TICKETS, cut_and_resume, starts
+
+NIGHT = "night/2026-12-21"
+FOUND = "src/t1.js:1 spec: t1 and t2 disagree on what an empty value returns (#1, #2)"
+
+
+class Team(FakeTeam):
+    """The FakeTeam, whose night review answers `review` (findings or a whole answer), whose
+    code agents give `notes` ({ticket: [note]}) and `words`, and which keeps the handoff files
+    and prompt each agent run found, in order."""
+
+    def __init__(self, review=(), notes=None, words=None, fails=None):
+        super().__init__(fails=fails)
+        self.review, self.notes, self.words, self.read = review, notes or {}, words or {}, []
+
+    def __call__(self, asked):
+        folder = asked.worktree / ".night-flow"
+        files = {p.name: p.read_text() for p in folder.iterdir()} if folder.exists() else {}
+        self.read.append((asked.kind, files, asked.prompt))
+        return super().__call__(asked)
+
+    def job(self, asked):
+        if asked.kind == "night-review":
+            if isinstance(self.review, dict):
+                return self.review
+            return {**DONE, "findings": list(self.review)}
+        answer = super().job(asked)
+        if asked.kind == "build":
+            n = asked.ticket
+            return {
+                **answer,
+                "message": self.words.get(n, f"t{n} built"),
+                "notes": self.notes.get(n, []),
+            }
+        return answer
+
+    def kinds(self):
+        return [k for k, _, _ in self.read]
+
+    def runs(self, kind):
+        return [(files, prompt) for k, files, prompt in self.read if k == kind]
+
+
+def night_pr(night):
+    (pr,) = [p for p in night.world.prs.values() if p["head"] == NIGHT]
+    return pr
+
+
+def fixes(night, prefix="review-fix/"):
+    return [p for p in night.world.prs.values() if p["head"].startswith(prefix)]
+
+
+class TheEndOfANight(unittest.TestCase):
+    def test_the_night_review_finds_one_issue_its_fix_lands_and_the_night_pr_opens(self):
+        team = Team(review=[FOUND])
+        night = night_v2(self, tickets=(1, 2), team=team)
+        self.assertEqual(night.code, 0, night.report)
+        self.assertEqual(
+            team.kinds()[6:], ["night-review", "night-fix", "ticket-review"]
+        )  # two tickets of three runs each first
+        ((review, prompt),) = team.runs("night-review")
+        self.assertEqual(prompt.split("\n")[0], "/night-flow:review 2026-12-21")
+        self.assertIn("# #1 Ticket 1", review["tickets.md"])
+        self.assertIn("# #2 Ticket 2", review["tickets.md"])
+        ((fix, prompt),) = team.runs("night-fix")
+        self.assertEqual(prompt.split("\n")[0], "/night-flow:fix 2026-12-21")
+        self.assertIn(f"1. {FOUND}", fix["findings.md"])
+        delta = team.runs("ticket-review")[-1][0]
+        self.assertIn("src/fix-night.js", delta["diff.patch"])
+        self.assertNotIn("src/t1.js", delta["diff.patch"])
+        self.assertIn(FOUND, delta["ticket.md"])
+        (fix_pr,) = fixes(night)
+        self.assertEqual((fix_pr["head"], fix_pr["base"]), ("review-fix/2026-12-21", NIGHT))
+        self.assertIsNotNone(fix_pr["merged"])
+        pr = night_pr(night)
+        self.assertEqual(pr["base"], "main")
+        self.assertTrue(pr["draft"])
+        self.assertIsNone(pr["merged"])  # night-flow never merges it
+        files = night.world.origin.git("ls-tree", "-r", "--name-only", NIGHT).stdout.split()
+        self.assertIn("src/fix-night.js", files)
+        self.assertEqual(pr["body"], night.report)
+
+    def test_the_night_pr_body_says_can_you_merge_each_ticket_and_closes(self):
+        notes = {
+            1: [
+                {"kind": "decision", "text": "an empty value returns 0"},
+                {"kind": "by hand", "text": "open the page and see t1"},
+            ],
+            2: [{"kind": "partial", "text": "the CLI half is left for later"}],
+        }
+        team = Team(review=[FOUND], notes=notes)
+        night = night_v2(self, tickets=(1, 2, 3), team=team, setup=not_ready(3))
+        body = night_pr(night)["body"]
+        self.assertTrue(body.startswith("# night-flow night"), body)
+        merge = body.index("## Can you merge?")
+        self.assertLess(merge, body.index("- #1 Ticket 1: merged"))
+        self.assertIn("Yes, after your checks by hand", body)
+        self.assertIn("- #1 Ticket 1: merged, https://github.com/o/app/pull/100: t1 built", body)
+        self.assertIn("  - Decision: an empty value returns 0", body)
+        self.assertIn("  - Check by hand: open the page and see t1", body)
+        self.assertIn("  - Partial: the CLI half is left for later", body)
+        self.assertIn("- #3 Ticket 3: not started: blocked by #9", body)
+        self.assertIn(f"1. {FOUND}", body)
+        self.assertIn("The night fix merged: https://github.com/o/app/pull/", body)
+        self.assertIn("Cost: $", body)
+        self.assertIn("\nCloses #1\n", body)
+        self.assertIn("\nPart of #2\n", body)
+        self.assertNotIn("Closes #2", body)
+        self.assertNotIn("Closes #3", body)
+        self.assertNotIn("Part of #3", body)
+
+    def test_merging_the_night_pr_closes_each_merged_tickets_issue(self):
+        notes = {2: [{"kind": "partial", "text": "half"}]}
+        night = night_v2(self, tickets=(1, 2, 3), team=Team(notes=notes), setup=not_ready(3))
+        pr = night_pr(night)
+        world = night.world
+        self.assertEqual([world.issues[n]["state"] for n in (1, 2, 3)], ["OPEN"] * 3)
+        world.run(["pr", "ready", pr["number"]])
+        world.run(["pr", "merge", pr["number"], "--merge"])
+        self.assertEqual(world.issues[1]["state"], "CLOSED")
+        self.assertEqual(world.issues[2]["state"], "OPEN")  # partial: part of it
+        self.assertEqual(world.issues[3]["state"], "OPEN")  # not started
+
+    def test_a_night_review_with_no_findings_has_no_night_fix(self):
+        team = Team()
+        night = night_v2(self, team=team)
+        self.assertEqual(night.code, 0, night.report)
+        self.assertEqual(team.kinds()[-1], "night-review")
+        self.assertEqual(fixes(night), [])
+        self.assertIn("found nothing", night_pr(night)["body"])
+        self.assertIn("Yes: CI is green on the night PR", night_pr(night)["body"])
+
+    def test_a_night_with_no_merged_ticket_has_no_review_and_no_night_pr(self):
+        team = Team(fails={"tests": {"status": "blocked", "message": "no spec"}})
+        night = night_v2(self, team=team)
+        self.assertEqual(night.code, 1)
+        self.assertNotIn("night-review", team.kinds())
+        self.assertEqual([p["head"] for p in night.world.prs.values()], [])
+        self.assertIn("No: no ticket merged", night.report)
+
+
+def not_ready(n):
+    """A setup: ticket `n` is blocked by an open issue, so it doesn't start."""
+
+    def setup(world, top, fake):
+        world.issue(9)
+        world.issues[n]["blockedBy"] = [9]
+
+    return setup
+
+
+class TheOwnersDecision(unittest.TestCase):
+    def test_a_night_review_question_comes_first_and_gets_no_fix(self):
+        asks = {"status": "question", "message": "Should an empty value be 0 or an error?"}
+        team = Team(review=asks)
+        night = night_v2(self, team=team)
+        self.assertEqual(night.code, 1)
+        self.assertNotIn("night-fix", team.kinds())
+        body = night_pr(night)["body"]
+        decision = body.index("## Your decision")
+        self.assertLess(decision, body.index("## Can you merge?"))
+        self.assertIn("Should an empty value be 0 or an error?", body)
+        self.assertIn("No: the night review asks you", body)
+
+    def test_a_night_fix_that_changes_nothing_leaves_the_findings_to_the_owner(self):
+        team = Team(review=[FOUND])
+        team.fix = lambda asked: DONE  # no commit
+        night = night_v2(self, team=team)
+        self.assertEqual(night.code, 1)
+        self.assertEqual(fixes(night), [])
+        body = night_pr(night)["body"]
+        self.assertIn("No: the night fix stopped: the night fix agent changed nothing: ok", body)
+        self.assertIn(f"1. {FOUND}", body)
+
+
+class RedNightPr(unittest.TestCase):
+    def test_a_red_night_pr_gets_a_ci_fix_with_a_delta_review_merged_into_the_night(self):
+        def red_night_pr(world, top, fake):
+            world.when(f"pr create --head {NIGHT}", lambda: world.red.update(test=2))
+
+        team = Team()
+        night = night_v2(self, team=team, setup=red_night_pr)
+        self.assertEqual(night.code, 0, night.report)
+        self.assertEqual(team.kinds()[-3:], ["night-review", "ci-fix", "ticket-review"])
+        ((fix, prompt),) = team.runs("ci-fix")
+        self.assertIn("expected 3, got 4", fix["ci.log"])
+        self.assertIn("/night-flow:ci-fix night", prompt)
+        delta = team.runs("ticket-review")[-1][0]
+        self.assertIn("CI fix agent", delta["delta.md"])
+        self.assertIn("src/fix-night.js", delta["diff.patch"])
+        self.assertNotIn("src/t1.js", delta["diff.patch"])
+        (ci_pr,) = fixes(night, "review-fix/2026-12-21-ci-")
+        self.assertEqual(ci_pr["base"], NIGHT)
+        self.assertIsNotNone(ci_pr["merged"])
+        pr = night_pr(night)
+        self.assertIsNone(pr["merged"])
+        self.assertEqual(len(night.world.sent("pr merge")), 2)  # the ticket's and the CI fix's
+        self.assertIn("CI fix on the night PR merged: https://github.com/o/app/pull/", pr["body"])
+        self.assertIn("Yes: CI is green on the night PR", pr["body"])
+
+    def test_a_night_pr_still_red_after_every_ci_fix_says_dont_merge(self):
+        def red_night_pr(world, top, fake):
+            world.when(f"pr create --head {NIGHT}", lambda: world.red.update(test=99))
+
+        night = night_v2(self, team=Team(), setup=red_night_pr)
+        self.assertEqual(night.code, 1)
+        body = night_pr(night)["body"]
+        self.assertIn("No: CI on the night PR stopped: ", body)
+
+
+class QuietBody(unittest.TestCase):
+    def test_no_mentions_no_agent_closing_keywords_and_no_handoff_file_names(self):
+        words = {1: "fixes #7 for @someone, as `@kept` says"}
+        notes = {1: [{"kind": "decision", "text": "cc @org/team; closes #8"}]}
+        night = night_v2(self, team=Team(words=words, notes=notes))
+        body = night_pr(night)["body"]
+        self.assertIn("fixes issue #7 for `@someone`, as `@kept` says", body)
+        self.assertIn("cc `@org/team`; closes issue #8", body)
+        self.assertNotIn(" @", body.replace("`@", ""))
+        for name in ("ticket.md", "tickets.md", "findings.md", "diff.patch", "fact-list.md"):
+            self.assertNotIn(name, body)
+        self.assertNotIn(".night-flow", body)
+
+    def test_follow_ups_once_per_ticket_and_topic_and_none_of_a_stopped_ticket(self):
+        same = {"kind": "follow-up", "topic": "README setup", "text": "the README's setup is old"}
+        again = {**same, "topic": "readme  Setup.", "text": "README setup steps are stale"}
+        other = {"kind": "follow-up", "topic": "lint", "text": "lint skips src/"}
+        mine = {"kind": "follow-up", "topic": "t2 cache", "text": "t2's cache is never cleared"}
+        team = Team(notes={1: [same, again, other], 2: [mine]})
+        team.fails = {}
+        plain = team.job
+
+        def job(asked):
+            if asked.kind == "ticket-review" and asked.ticket == 2:
+                return {"status": "blocked", "message": "t2 can't be reviewed"}
+            return plain(asked)
+
+        team.job = job
+        night = night_v2(self, tickets=(1, 2), team=team)
+        body = night_pr(night)["body"]
+        follow = body.split("## Follow-ups\n\n")[1]
+        self.assertEqual(follow.count("README setup"), 1, follow)
+        self.assertIn("- README setup: the README's setup is old (#1)", follow)
+        self.assertIn("- lint: lint skips src/ (#1)", follow)
+        self.assertNotIn("cache", body)
+        stop = night.world.issues[2]["comments"][-1]["body"]
+        self.assertIn("t2 can't be reviewed", stop)
+        self.assertIn("- t2 cache: t2's cache is never cleared", stop)
+
+
+def views(n):
+    """A hit on the night's first look at PR `n`."""
+    return lambda cmd: starts(cmd, "gh", "pr", "view", f"https://github.com/o/app/pull/{n}")
+
+
+class ResumeDuringTheEnd(unittest.TestCase):
+    def test_ctrl_c_mid_the_night_fixs_ci_wait_goes_on_with_its_landing(self):
+        uncut = night_v2(self, tickets=TICKETS, team=Team(review=[FOUND]))
+        team = Team(review=[FOUND])
+        resumed = cut_and_resume(self, views(103), team=team)
+        self.assertEqual(resumed.code, 0, resumed.report)
+        self.assertEqual(team.kinds().count("night-review"), 1)
+        self.assertEqual(team.kinds().count("night-fix"), 1)
+        self.assertEqual([a.kind for a in resumed.resumed], [])
+        (fix_pr,) = [p for p in resumed.world.prs.values() if p["head"].startswith("review-fix")]
+        self.assertIsNotNone(fix_pr["merged"])
+        self.assertEqual(len([p for p in resumed.world.prs.values() if p["head"] == NIGHT]), 1)
+        self.assertEqual(resumed.report, uncut.report)
+
+    def test_ctrl_c_mid_the_night_prs_ci_wait_waits_again_and_opens_no_second_pr(self):
+        uncut = night_v2(self, tickets=TICKETS, team=Team())
+        team = Team()
+        resumed = cut_and_resume(self, views(103), team=team)
+        self.assertEqual(resumed.code, 0, resumed.report)
+        self.assertEqual(resumed.resumed, [])  # the night review isn't run again
+        (pr,) = [p for p in resumed.world.prs.values() if p["head"] == NIGHT]
+        self.assertEqual(len(resumed.world.sent(f"pr create --head {NIGHT}")), 1)
+        self.assertEqual(pr["body"], resumed.report)
+        self.assertEqual(resumed.report, uncut.report)
+
+    def test_a_crash_in_the_night_review_runs_it_again(self):
+        team = Team(review=[FOUND])
+        hit = lambda cmd: cmd[0] == "claude" and "/night-flow:review " in " ".join(cmd)  # noqa: E731
+        resumed = cut_and_resume(self, hit, team=team)
+        self.assertEqual(resumed.code, 0, resumed.report)
+        self.assertEqual(
+            [a.kind for a in resumed.resumed], ["night-review", "night-fix", "ticket-review"]
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

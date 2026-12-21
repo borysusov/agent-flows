@@ -28,6 +28,8 @@ KINDS = {
     "review-fix": "review-fix",
     "ci-fix": "ci-fix",
     "rebase": "rebase",
+    "review": "night-review",
+    "fix": "night-fix",
 }
 
 
@@ -76,10 +78,19 @@ class FakeOutside:
         skill, n = prompt.split()[0].split(":")[1], prompt.split()[1]
         schema = json.loads(cmd[cmd.index("--json-schema") + 1])
         model = cmd[cmd.index("--model") + 1]
-        asked = Asked(int(n), Path(cwd), prompt, KINDS[skill], schema, model, env)
+        n = int(n) if n.isdigit() else "night"  # the night's steps run on "night"
+        asked = Asked(n, Path(cwd), prompt, KINDS[skill], schema, model, env)
         self.asked.append(asked)
         answer = self.team(asked)
         return 0, json.dumps({"structured_output": answer, "total_cost_usd": 0.1}), ""
+
+
+def ticket_prs(world):
+    """The tickets' PRs in `world`, oldest first: not the night's own (its fix, its night PR)."""
+    return sorted(
+        (p for p in world.prs.values() if p["head"].startswith("ticket/")),
+        key=lambda p: p["number"],
+    )
 
 
 def night_v2(test, tickets=(1,), team=None, setup=None, files=None):

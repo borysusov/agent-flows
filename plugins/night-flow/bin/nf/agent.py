@@ -10,6 +10,7 @@ from .outside import Stop
 PLUGIN = Path(__file__).resolve().parents[2]  # bin/nf/agent.py: the plugin's root
 MODEL, BUDGET_USD = "claude-opus-5-5", 5
 
+NOTES = ("decision", "by hand", "partial", "follow-up")  # the kinds of an agent's notes
 # what an agent may answer: one of three statuses, its own words and notes for the owner; a
 # review also lists its findings, and the code agent its check record
 ANSWER = {
@@ -17,7 +18,23 @@ ANSWER = {
     "properties": {
         "status": {"type": "string", "enum": ["done", "question", "blocked"]},
         "message": {"type": "string"},
-        "notes": {"type": "array", "items": {"type": "string"}},
+        "notes": {
+            "type": "array",
+            "description": "For the owner, who reads them in the night PR. Each choice the "
+            "ticket and spec didn't settle (decision), each criterion only the owner can check "
+            "(by hand, with what to do), the part of the ticket left undone (partial: the issue "
+            "stays open), and each thing worth doing outside this change (follow-up, with a "
+            "few-word topic: one follow-up per topic). Name no .night-flow file.",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "kind": {"type": "string", "enum": list(NOTES)},
+                    "topic": {"type": "string"},
+                    "text": {"type": "string"},
+                },
+                "required": ["kind", "text"],
+            },
+        },
         "checks": {
             "type": "array",
             "items": {
@@ -132,7 +149,7 @@ def run(outside, step, n, wt, folder, line=""):
     return Answer(
         got.get("status"),
         got.get("message", ""),
-        got.get("notes") or [],
+        [x for x in got.get("notes") or [] if isinstance(x, dict) and x.get("kind") in NOTES],
         got.get("findings") or [],
         got.get("checks") or [],
         data.get("total_cost_usd") or 0,

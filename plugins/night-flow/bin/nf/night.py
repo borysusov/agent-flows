@@ -1,18 +1,19 @@
 """The night: its five start checks, its open (night branch and start tag) or the resume of a
-cut-off one, tonight's queue one ticket at a time, and its report."""
+cut-off one, tonight's queue one ticket at a time, its end, and its report."""
 
 import collections
 import json
 
-from . import report, ticket
+from . import end, report, ticket
 from .events import Events, read
 from .github import LABELS, SPEC, TONIGHT, GitHub
 from .outside import Stop
+from .quiet import quiet
 from .repo import Repo
 
 # what every step of the night works through: the gateway, GitHub, the repo, the events, the
-# night folder, the night branch and the merge method
-Night = collections.namedtuple("Night", "outside github repo events folder branch method")
+# night folder, the night branch, the merge method and the default branch
+Night = collections.namedtuple("Night", "outside github repo events folder branch method default")
 
 START_TAG = "night-start-"  # the tag at the commit the night started from
 INTERRUPTED = 130  # the exit code of a night stopped by Ctrl+C, as a shell gives one
@@ -134,9 +135,13 @@ def run_ticket(night, issue, before=()):
 
 
 def mark_stopped(night, n, words):
-    """Mark ticket `n` stopped with `words` on GitHub: its open PR, or its issue. When GitHub
-    won't take that either, the event says so and the night goes on: the stop words, not the
-    marking's, are what the same-words rule compares."""
+    """Mark ticket `n` stopped with `words` on GitHub: its open PR, or its issue, with the
+    follow-ups its agents gave, which stay on the ticket. When GitHub won't take that either,
+    the event says so and the night goes on: the stop words, not the marking's, are what the
+    same-words rule compares."""
+    follow = report.follow_up_lines([e for e in read(night.folder) if e["ticket"] == n])
+    if follow:
+        words += "\n\nFollow-ups:\n" + quiet("\n".join(follow))
     try:
         pr = night.github.open_pr(ticket.branch(n), night.branch)
         night.github.mark_stopped(n, pr, words)
@@ -196,10 +201,12 @@ def start(outside, top, home, date, say=print, resume=False):
         "night", "waiting", seconds=seconds, words=words
     )
     branch = f"night/{night_id}"
-    night = Night(outside, github, repo, events, folder, branch, github.merge_method(info))
+    default = info["defaultBranchRef"]["name"]
+    night = Night(outside, github, repo, events, folder, branch, github.merge_method(info), default)
     try:
         queue, before = resumed(night) if resume else (opened(night, night_id, sha), ())
         merged = run_queue(night, queue, before)
+        merged = end.finish(night, night_id, before) and merged
     except Stop as e:
         events.log("night", "stopped", words=e.words)
         merged = False

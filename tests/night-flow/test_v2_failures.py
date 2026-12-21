@@ -10,7 +10,7 @@ from pathlib import Path
 
 import fake_faults as ff
 from fake_night import world_of
-from fake_outside import FakeOutside, night_v2
+from fake_outside import FakeOutside, night_v2, ticket_prs
 from fake_team import FakeTeam
 from nf import night, outside
 
@@ -34,7 +34,7 @@ def events(night_run):
 
 def merged_once(test, night_run):
     test.assertEqual(night_run.code, 0, night_run.report)
-    (pr,) = night_run.world.prs.values()
+    (pr,) = ticket_prs(night_run.world)
     test.assertIsNotNone(pr["merged"])
     test.assertIn("- #1 Ticket 1: merged", night_run.report)
     return pr
@@ -109,7 +109,7 @@ class WritesThatLandAndError(unittest.TestCase):
         setup = lambda world, top, fake: world.fail("pr create", ff.BAD_GATEWAY, lands=True)  # noqa: E731
         night_run = night_v2(self, setup=setup)
         merged_once(self, night_run)
-        self.assertEqual(len(night_run.world.sent("pr create")), 1)
+        self.assertEqual(len(night_run.world.sent("pr create --head ticket/1")), 1)
 
     def test_a_merge_that_lands_and_errors_is_merged_once_and_reported_merged(self):
         setup = lambda world, top, fake: world.fail("pr merge", ff.BAD_GATEWAY, lands=True)  # noqa: E731

@@ -59,9 +59,8 @@ server it needs included, and stop that server when the check ends.
 - A check your ticket needs that you can't run: stop as `blocked`, naming the check and what \
 it needs. An `{OWNER_CHECK}` line names a check only the owner runs, in the morning: it is \
 neither yours to run nor a reason to stop.
-- Run every check in the foreground and wait for it to finish, even a slow one: never run it \
-in the background, and never end your turn while a background command is still running. A \
-turn that ends early ends your run, and your work with it.
+- Run every check in the foreground and wait for it to finish, even a slow one. A turn that \
+ends early ends your run, and your work with it.
 - Checks listed after these rules as failing in the default branch's last CI run (also in \
 `.night-flow/already-failing.md`) already failed before tonight. Those failures aren't yours: \
 don't fix them, don't stop on them, and don't count them as findings; name them as already \
@@ -72,9 +71,9 @@ cleanup step (`rm`, `kill`) as a command of its own, never chained with `&&` or 
 `git add` or `git commit`.
 - Worth doing but outside your task (a bug in code it doesn't touch, a missing test \
 elsewhere, a cleanup)? Don't do it, and don't make it a finding: put it in `followUps`, each \
-with `title` (a short issue title) and `why` (one line). The morning review offers to file \
-each one. If your commits addressed one listed in `.night-flow/follow-ups.md`, put its title \
-in `resolved`."""
+with `title` (a short issue title) and `why` (one line); none already listed in \
+`.night-flow/follow-ups.md`. The morning review offers to file each one. If your commits \
+addressed one listed there, put its title in `resolved`."""
 
 
 def with_rules(prompt, known=""):

@@ -3,14 +3,14 @@ path from the start checks to its merge into the night branch, and report.md."""
 
 import unittest
 
-from fake_outside import night_v2
+from fake_outside import night_v2, ticket_prs
 
 
 class OneTicketMerges(unittest.TestCase):
     def test_one_ticket_merges_into_the_night_branch_through_a_pr(self):
         night = night_v2(self)
         self.assertEqual(night.code, 0)
-        (pr,) = night.world.prs.values()
+        (pr,) = ticket_prs(night.world)
         self.assertEqual((pr["head"], pr["base"]), ("ticket/1", "night/2026-12-21"))
         self.assertIsNotNone(pr["merged"])
         night_branch = night.world.origin.sha("night/2026-12-21")
@@ -27,16 +27,15 @@ class OneTicketMerges(unittest.TestCase):
     def test_the_agents_run_in_order_through_the_skills(self):
         night = night_v2(self)
         prompts = [a.prompt.split("\n")[0] for a in night.fake.asked]
-        self.assertEqual(
-            prompts, ["/night-flow:tests 1", "/night-flow:ticket 1", "/night-flow:ticket-review 1"]
-        )
+        ticket = ["/night-flow:tests 1", "/night-flow:ticket 1", "/night-flow:ticket-review 1"]
+        self.assertEqual(prompts, [*ticket, "/night-flow:review 2026-12-21"])
 
     def test_each_event_is_one_line_on_the_terminal_then_the_report_path(self):
         night = night_v2(self)
         events = (night.folder / "events.jsonl").read_text().splitlines()
         *said, last = night.lines
         self.assertEqual(len(events), len(said))
-        self.assertIn("merged", said[-2])
+        self.assertIn("night PR green", said[-2])
         self.assertIn("night ended", said[-1])
         self.assertTrue(last.endswith("report.md"))
 

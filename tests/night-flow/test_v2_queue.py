@@ -5,7 +5,7 @@ import re
 import unittest
 from pathlib import Path
 
-from fake_outside import night_v2
+from fake_outside import night_v2, ticket_prs
 from fake_team import FakeTeam
 
 
@@ -13,7 +13,7 @@ class TheQueueInOrder(unittest.TestCase):
     def test_each_ticket_merges_in_order_from_the_night_branch_before_it(self):
         night = night_v2(self, tickets=(1, 2, 3))
         self.assertEqual(night.code, 0)
-        prs = sorted(night.world.prs.values(), key=lambda p: p["number"])
+        prs = sorted(ticket_prs(night.world), key=lambda p: p["number"])
         self.assertEqual([p["head"] for p in prs], ["ticket/1", "ticket/2", "ticket/3"])
         origin = night.world.origin
         for k, pr in enumerate(prs):  # ticket k+1's branch holds every ticket merged before it
@@ -72,7 +72,7 @@ class NotReadyTicketsDontStart(unittest.TestCase):
         night = night_v2(self, tickets=(1, 2, 3), setup=setup)
         self.assertNotIn(2, [a.ticket for a in night.fake.asked])
         self.assertEqual(
-            sorted(p["head"] for p in night.world.prs.values()), ["ticket/1", "ticket/3"]
+            sorted(p["head"] for p in ticket_prs(night.world)), ["ticket/1", "ticket/3"]
         )
         self.assertIn(f"- #2 Ticket 2: not started: {why}", night.report)
         self.assertEqual(night.code, 0)
@@ -108,7 +108,7 @@ class ReadyTicketsStart(unittest.TestCase):
 
         night = night_v2(self, tickets=(1, 2), setup=setup)
         self.assertEqual(night.code, 0)
-        self.assertEqual(len(night.world.prs), 2)
+        self.assertEqual(len(ticket_prs(night.world)), 2)
 
 
 STOPPED = "night-flow:stopped"
@@ -137,7 +137,7 @@ class AStopStopsOnlyItsTicket(unittest.TestCase):
     def test_a_stop_after_its_pr_keeps_the_pr_as_a_draft_with_the_words_and_the_label(self):
         night = night_v2(self, tickets=(1, 2, 3), setup=red_on_ticket_2)
         self.assertEqual(night.code, 1)
-        pr = next(p for p in night.world.prs.values() if p["head"] == "ticket/2")
+        pr = next(p for p in ticket_prs(night.world) if p["head"] == "ticket/2")
         self.assertEqual((pr["state"], pr["draft"], pr["merged"]), ("OPEN", True, None))
         self.assertIn("CI is still red on", pr["comments"][-1])
         self.assertIn(STOPPED, pr["labels"])
@@ -152,7 +152,7 @@ class AStopStopsOnlyItsTicket(unittest.TestCase):
         issue = night.world.issues[2]
         self.assertIn("Which unit, ms or s?", issue["comments"][-1]["body"])
         self.assertIn(STOPPED, labels(issue))
-        self.assertNotIn("ticket/2", [p["head"] for p in night.world.prs.values()])
+        self.assertNotIn("ticket/2", [p["head"] for p in ticket_prs(night.world)])
         self.assertIn("- #2 Ticket 2: stopped: Which unit, ms or s?", night.report)
         self.assertIn("- #3 Ticket 3: merged", night.report)
         self.assertNotIn(STOPPED, labels(night.world.issues[3]))

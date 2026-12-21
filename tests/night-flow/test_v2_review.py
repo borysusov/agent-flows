@@ -4,7 +4,7 @@ any agent, which stops the ticket whatever the review says."""
 
 import unittest
 
-from fake_outside import night_v2
+from fake_outside import night_v2, ticket_prs
 from fake_team import DONE, FakeTeam, committed
 from nf import change
 
@@ -48,11 +48,11 @@ class TheFixLoop(unittest.TestCase):
         self.assertEqual(night.code, 0)
         self.assertEqual(
             [k for k, _ in team.read],
-            ["tests", "build", "ticket-review", "review-fix", "ticket-review"],
+            ["tests", "build", "ticket-review", "review-fix", "ticket-review", "night-review"],
         )
         self.assertIn(FOUND, team.runs("review-fix")[0]["review-findings.md"])
         self.assertIn(FOUND, team.runs("ticket-review")[1]["review-findings.md"])
-        pr = next(iter(night.world.prs.values()))
+        pr = next(iter(ticket_prs(night.world)))
         files = night.world.origin.git("ls-tree", "-r", "--name-only", pr["merged"][0]).stdout
         self.assertIn("src/fix-1.js", files)
         self.assertIn("- #1 Ticket 1: merged", night.report)

@@ -1,46 +1,185 @@
-"""report.md, from the night's events: every ticket of tonight's queue, merged, stopped or not
-started, and why the night stopped if it did."""
+"""report.md, from the night's events, which is also the night PR's body: whether the owner can
+merge the night PR (why not, first), every ticket of tonight's queue with its words and notes,
+the night review and its fix, the follow-ups, the cost, and the issues the night PR closes."""
+
+import re
 
 from . import events
+from .quiet import quiet
 
 REPORT = "report.md"
 ENDS = ("merged", "stopped", "not started")  # the events that say how a ticket ended
+MAX_BODY = 60_000  # characters of a PR body, under GitHub's 65,536
+NOTED = {"decision": "Decision", "by hand": "Check by hand", "partial": "Partial"}
+FOLLOW_UP = "follow-up"
 
 
-def ticket_line(n, evs):
-    """One line for ticket `n` from its events: merged with its PR, stopped with its words, or
-    not started with why."""
-    title = next((e["title"] for e in evs if "title" in e), "")
-    ends = [e for e in evs if e["event"] in ENDS]  # a later event, a marking's say, adds no end
-    last = ends[-1] if ends else evs[-1]
-    if last["event"] == "merged":
-        return f"- #{n} {title}: merged, {last['pr']}"
-    if last["event"] == "queued":
-        return f"- #{n} {title}: not started: the night stopped"
-    if last["event"] == "not started":
-        return f"- #{n} {title}: not started: {last['why']}"
-    if last["event"] == "stopped":
-        return f"- #{n} {title}: stopped: {last['words']}"
-    return f"- #{n} {title}: {last['event']}"
-
-
-def text(evs):
-    opened = next((e for e in evs if e["event"] == "opened"), None)
-    lines = ["# night-flow night", ""]
-    if opened:
-        lines += [f"Night branch: `{opened['branch']}` on {opened['repo']}.", ""]
-    tickets = []
+def notes(evs, kinds):
+    """The notes of `kinds` the agent runs in `evs` gave, each once, in order."""
+    found = []
     for e in evs:
-        if e["ticket"] != "night" and e["ticket"] not in tickets:
-            tickets.append(e["ticket"])
-    lines += [ticket_line(n, [e for e in evs if e["ticket"] == n]) for n in tickets]
-    night = [e for e in evs if e["ticket"] == "night"]
+        for note in e.get("notes") or []:
+            if note.get("kind") in kinds and note not in found:
+                found.append(note)
+    return found
+
+
+def end_of(evs):
+    """A ticket's end event, or its last: a later event, a marking's say, adds no end."""
+    ends = [e for e in evs if e["event"] in ENDS]
+    return ends[-1] if ends else evs[-1]
+
+
+def ticket_lines(n, evs):
+    """Ticket `n`'s lines from its events: merged with its PR, the code agent's words and its
+    notes; stopped with its words; or not started with why."""
+    title = next((e["title"] for e in evs if "title" in e), "")
+    last = end_of(evs)
+    if last["event"] == "merged":
+        said = [e["words"] for e in evs if e["event"] == "code agent done" and e.get("words")]
+        line = f"- #{n} {title}: merged, {last['pr']}" + (f": {said[-1]}" if said else "")
+        kept = notes(evs, NOTED)
+        return [line.split("\n")[0], *(f"  - {NOTED[x['kind']]}: {x['text']}" for x in kept)]
+    if last["event"] == "queued":
+        return [f"- #{n} {title}: not started: the night stopped"]
+    if last["event"] == "not started":
+        return [f"- #{n} {title}: not started: {last['why']}"]
+    if last["event"] == "stopped":
+        return [f"- #{n} {title}: stopped: {last['words']}"]
+    return [f"- #{n} {title}: {last['event']}"]
+
+
+def topic(note):
+    """A follow-up's topic as two of them compare: case, spacing and end punctuation aside."""
+    return re.sub(r"\s+", " ", note.get("topic") or note["text"]).strip(" .,;:!?").lower()
+
+
+def follow_up_lines(evs, who=""):
+    """The follow-ups the agent runs in `evs` gave, once per topic, each said to be `who`'s."""
+    seen, lines = set(), []
+    for note in notes(evs, (FOLLOW_UP,)):
+        if topic(note) in seen:
+            continue
+        seen.add(topic(note))
+        what = f"{note['topic']}: {note['text']}" if note.get("topic") else note["text"]
+        lines.append(f"- {what}" + (f" ({who})" if who else ""))
+    return lines
+
+
+def follow_ups(by, merged, night):
+    """The follow-ups of the merged tickets and of the night's own steps, once per ticket and
+    topic; a stopped ticket's stay on that ticket."""
+    mine = [line for n in merged for line in follow_up_lines(by[n], f"#{n}")]
+    return [*mine, *follow_up_lines(night, "the night")]
+
+
+def said(night, event):
+    """The night's last `event`, or None."""
+    return next((e for e in reversed(night) if e["event"] == event), None)
+
+
+def why_not(night, merged, stops):
+    """Why the owner can't merge the night PR yet, from the night's events: each reason."""
+    why = [f"the night stopped: {w}" for w in stops]
+    if not merged:
+        return [*why, "no ticket merged, so there is nothing to merge"]
+    stopped = said(night, "night review stopped")
+    if said(night, "night review agent question"):
+        why.append("the night review asks you, above")
+    elif stopped:
+        why.append(f"the night review stopped: {stopped['words']}")
+    fix = said(night, "night fix stopped")
+    if fix:
+        why.append(f"the night fix stopped: {fix['words']}; the findings below are not fixed")
+    ci = said(night, "night PR stopped")
+    if ci:
+        why.append(f"CI on the night PR stopped: {ci['words']}")
+    elif not said(night, "night PR green"):
+        why.append("CI on the night PR hasn't passed")
+    return why
+
+
+def can_merge(night, merged, stops, by_hand):
+    why = why_not(night, merged, stops)
+    if why:
+        return "No: " + "; ".join(why) + "."
+    ok = "CI is green on the night PR, and the night review left nothing to fix."
+    return f"Yes, after your checks by hand below: {ok}" if by_hand else f"Yes: {ok}"
+
+
+def review_lines(night):
+    """What the night review found and what came of it: the night fix, the night PR's CI fixes."""
+    review = said(night, "night review agent done")
+    if not review and not said(night, "night review stopped"):
+        return []
+    found = (review or {}).get("findings") or []
+    lines = ["## The night review", ""]
+    if review:
+        lines.append(f"It found {len(found)}:" if found else "The night review found nothing.")
+        lines += [f"{i}. {' '.join(f.split())}" for i, f in enumerate(found, 1)]
+    for event, say in (
+        ("night review stopped", "The night review stopped: {words}"),
+        ("night fix merged", "The night fix merged: {pr}"),
+        ("night fix stopped", "The night fix stopped: {words}"),
+        ("CI fix on the night PR merged", "CI fix on the night PR merged: {pr}"),
+    ):
+        lines += [say.format(**e) for e in night if e["event"] == event]
+    return [*lines, ""]
+
+
+def merged_tickets(evs):
+    """The tickets the night's events `evs` show merged, in queue order."""
+    by = {}
+    for e in evs:
+        by.setdefault(e["ticket"], []).append(e)
+    by.pop("night", None)
+    return [n for n, mine in by.items() if end_of(mine)["event"] == "merged"]
+
+
+def parts(evs):
+    """report.md as (its text, the lines that close or name each merged ticket's issue)."""
+    by = {}
+    for e in evs:
+        by.setdefault(e["ticket"], []).append(e)
+    night, merged = by.pop("night", []), merged_tickets(evs)
     since = max((i for i, e in enumerate(night) if e["event"] == "resumed"), default=-1)
     stops = [e["words"] for e in night[since + 1 :] if e["event"] == "stopped"]  # this run's
+    by_hand = any(notes(by[n], ("by hand",)) for n in merged)
+    lines = ["# night-flow night", ""]
+    opened, pr = said(night, "opened"), said(night, "night PR opened")
+    if opened:
+        lines += [f"Night branch: `{opened['branch']}` on {opened['repo']}.", ""]
+    if pr:
+        lines += [f"Night PR: {pr['pr']}", ""]
+    asks = said(night, "night review agent question")
+    if asks:
+        lines += ["## Your decision", "", f"The night review asks: {asks['words']}", ""]
+    lines += ["## Can you merge?", "", can_merge(night, merged, stops, by_hand), ""]
+    lines += ["## Tickets", ""]
+    lines += [line for n, mine in by.items() for line in ticket_lines(n, mine)]
     lines += [f"The night stopped: {w}" for w in stops]
-    if not tickets and not stops:
+    if not by and not stops:
         lines.append("No ticket was queued.")
-    return "\n".join(lines) + "\n"
+    lines += ["", *review_lines(night)]
+    follow = follow_ups(by, merged, night)
+    if follow:
+        lines += ["## Follow-ups", "", *follow, ""]
+    lines.append(f"Cost: ${sum(e.get('cost') or 0 for e in evs):.2f}")
+    closes = [f"{'Part of' if notes(by[n], ('partial',)) else 'Closes'} #{n}" for n in merged]
+    return quiet("\n".join(lines)) + "\n", closes
+
+
+def cut(text):
+    """`text` cut at a line to fit a PR body, saying so."""
+    if len(text) <= MAX_BODY:
+        return text
+    return text[: text.rindex("\n", 0, MAX_BODY)] + "\n\n(cut: the whole report is report.md)\n"
+
+
+def text(evs, body=False):
+    """report.md from the night's events `evs`; with `body`, cut to fit a PR body."""
+    main, closes = parts(evs)
+    return (cut(main) if body else main) + ("\n" + "\n".join(closes) + "\n" if closes else "")
 
 
 def write(folder):
@@ -48,3 +187,8 @@ def write(folder):
     out = text(events.read(folder))
     (folder / REPORT).write_text(out)
     return out
+
+
+def body(folder):
+    """The night PR's body: report.md as its events give it now, cut to fit."""
+    return text(events.read(folder), body=True)

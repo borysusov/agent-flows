@@ -110,13 +110,19 @@ class GitHub:
             "--json", "url,state,isDraft", "--limit", "20",
         )  # fmt: skip
 
-    def find_or_open_pr(self, head, base, title, body):
-        """The URL of the open PR from `head` into `base`: the one there is, else a new one."""
+    def find_or_open_pr(self, head, base, title, body, draft=False):
+        """The URL of the open PR from `head` into `base`: the one there is, else a new one, a
+        draft with `draft`."""
         found = self.open_pr(head, base)
         if found:
             return found
         args = ("pr", "create", "--head", head, "--base", base, "--title", title, "--body", body)
+        args += ("--draft",) if draft else ()
         return self.gh(*args, look=lambda: self.open_pr(head, base) or None).strip()
+
+    def edit_body(self, pr, body):
+        """`pr`'s description, now `body`: sending it twice gives the same PR."""
+        self.gh("pr", "edit", pr, "--body", body)
 
     def mark_stopped(self, n, pr, words):
         """Ticket `n` stopped with `words`: its open PR `pr`, if any, back to a draft with the

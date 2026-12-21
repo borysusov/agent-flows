@@ -3,7 +3,7 @@ with that check's words, and the night opens no branch."""
 
 import unittest
 
-from fake_outside import night_v2
+from fake_outside import night_v2, ticket_prs
 
 SIGNED_OUT = "You are not logged into any GitHub hosts. To log in, run: gh auth login"
 
@@ -66,7 +66,7 @@ class ChecksPass(unittest.TestCase):
 
         night = night_v2(self, setup=earlier)
         self.assertEqual(night.code, 0)
-        (pr,) = night.world.prs.values()
+        (pr,) = ticket_prs(night.world)
         self.assertEqual(pr["base"], "night/2026-12-21-2")
 
 

@@ -5,6 +5,7 @@ fail like the real one. behind_gh() puts it behind the real nf.GitHub."""
 
 import json
 import os
+import re
 import signal
 import subprocess
 import threading
@@ -14,6 +15,8 @@ from unittest import mock
 import fake_faults as ff
 from fakes import nf
 
+# a closing keyword GitHub honours in a PR body into the default branch, and its issue
+CLOSES = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?) #(\d+)", re.I)
 GITHUB = {"GIT_COMMITTER_NAME": "GitHub", "GIT_COMMITTER_EMAIL": "noreply@github.com"}
 
 
@@ -626,6 +629,10 @@ class FakeWorld:
         self.origin.merge(p["base"], head, method, f"{p['title']} (#{p['number']})")
         p["merged"] = (head, commits)
         p["merged_at"] = p["reads"] + self.lag.get("merge", 0)
+        if p["base"] == self.default:  # GitHub closes the issues the body says it closes
+            for n in CLOSES.findall(p["body"] or ""):
+                if int(n) in self.issues:
+                    self.issues[int(n)]["state"] = "CLOSED"
         return ""
 
     def refuse(self, p, head):
