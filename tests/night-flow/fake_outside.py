@@ -10,6 +10,7 @@ import tempfile
 import types
 from pathlib import Path
 
+import fake_faults as ff
 from fake_launch import FakeClock
 from fake_night import world_of
 from fake_team import FakeTeam
@@ -33,26 +34,44 @@ KINDS = {
 class FakeOutside:
     """run(cmd, cwd, input, env) -> (exit code, stdout, stderr), as nf.outside's real adapter.
     `world` answers gh; `team(asked)` answers each claude -p with its structured answer;
-    `signed_in`: what `claude auth status` says. `asked`: each agent run, in order."""
+    `signed_in`: what `claude auth status` says; `refusals`: (exit code, stdout) the next
+    agent runs get instead of running, such as a usage limit. `asked`: each agent run, in
+    order. `faults`: git's failures (fail()). `clock`: the night's FakeClock, which the
+    world's faults read too."""
 
-    def __init__(self, world, team=None):
+    def __init__(self, world, team=None, clock=None):
         self.world, self.team = world, team or FakeTeam()
-        self.signed_in, self.asked = True, []
+        self.signed_in, self.asked, self.refusals, self.faults = True, [], [], []
+        self.clock = clock or FakeClock()
+        world.clock = self.clock.now
 
-    def __call__(self, cmd, cwd=None, input=None, env=None):
+    def fail(self, match, error, **kw):
+        """A git command line that starts with `match` fails with `error`, as fake_faults.Fault
+        says (with `lands`, git did it first). Return the Fault."""
+        fault = ff.Fault(match, error, **kw)
+        self.faults.append(fault)
+        return fault
+
+    def __call__(self, cmd, cwd=None, input=None, env=None, limit=None):
         if cmd[0] == "gh":
             r = self.world.run(cmd[1:])
             return r.returncode, r.stdout, r.stderr
         if cmd[0] == "claude":
             return self.claude(cmd, cwd, env)
+        fault = next((f for f in self.faults if f.hits(cmd, self.clock.now())), None)
+        if fault and not fault.lands:
+            return 1, "", fault.error
         r = subprocess.run(
             cmd, cwd=cwd, input=input, env=env, capture_output=True, text=True, check=False
         )
-        return r.returncode, r.stdout, r.stderr
+        return (1, r.stdout, fault.error) if fault else (r.returncode, r.stdout, r.stderr)
 
     def claude(self, cmd, cwd, env):
         if cmd[1:3] == ["auth", "status"]:
             return 0, json.dumps({"loggedIn": self.signed_in}), ""
+        if self.refusals:
+            code, out = self.refusals.pop(0)
+            return code, out, ""
         prompt = cmd[cmd.index("-p") + 1]
         skill, n = prompt.split()[0].split(":")[1], prompt.split()[1]
         schema = json.loads(cmd[cmd.index("--json-schema") + 1])
@@ -66,8 +85,9 @@ class FakeOutside:
 def night_v2(test, tickets=(1,), team=None, setup=None, files=None):
     """A whole night of the new code on a FakeWorld over a real clone with `tickets` queued;
     `setup(world, clone, fake)` changes the world first; `files` ({path: text}) join the repo
-    the night starts from. Return a namespace: the exit `code`,
-    `world`, `fake` (the FakeOutside), `report`, `lines` (what the night printed), `folder`."""
+    the night starts from. Return a namespace: the exit `code`, `world`, `fake` (the
+    FakeOutside), `report`, `lines` (what the night printed), `folder`, `clock` (its
+    FakeClock, which the gateway's waits and the world's faults run on)."""
     root, top, world = world_of(test, tickets, files)
     fake = FakeOutside(world, team)
     if setup:
@@ -75,7 +95,7 @@ def night_v2(test, tickets=(1,), team=None, setup=None, files=None):
     home = Path(tempfile.mkdtemp())
     test.addCleanup(shutil.rmtree, home, ignore_errors=True)
     lines = []
-    clock = FakeClock()
+    clock = fake.clock
     gate = outside.Outside(fake, now=clock.now, sleep=clock.sleep)
     code = night.start(gate, top, home, "2026-12-21", say=lines.append)
     folders = sorted((home / ".night-flow").glob("*/*"))
@@ -83,5 +103,12 @@ def night_v2(test, tickets=(1,), team=None, setup=None, files=None):
     done = folder and (folder / "report.md").exists()
     report = (folder / "report.md").read_text() if done else ""
     return types.SimpleNamespace(
-        code=code, world=world, fake=fake, report=report, lines=lines, folder=folder, root=root
+        code=code,
+        world=world,
+        fake=fake,
+        report=report,
+        lines=lines,
+        folder=folder,
+        root=root,
+        clock=clock,
     )

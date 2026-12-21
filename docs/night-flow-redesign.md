@@ -89,9 +89,10 @@ The inventory agents, reading independently, agreed on these. Each is a fact or 
 Everything outside night-flow is one module, **Outside**, with one function:
 
 ```python
-call(tool, args, *, cwd=None, input=None, write=False, look=None) -> str
+call(tool, args, *, check=False, look=None, cwd=None, input=None, env=None) -> str
 # tool: "gh" | "git" | "claude". Raises Stop(words) after P4's retries.
-# write=True with a look() callable: before a retry, look() says whether the first try landed.
+# check: the failure is the call's answer (a conflict, a refusal): Stop at once, no retry.
+# look, for a write: before a retry, look() gives what the first try gave if it landed, else None.
 ```
 
 Two adapters sit behind it: the real one (subprocess, process groups, timeouts, the backoff) and the tests' fake (FakeWorld for `gh`, a real bare repo for `git`, FakeTeam for `claude`). Two adapters make this a real seam. Every other module is written against `call()` and is testable through it, which is why the whole-night tests can stay as the safety net.

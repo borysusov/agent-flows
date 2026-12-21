@@ -15,10 +15,11 @@ from .repo import Repo
 Night = collections.namedtuple("Night", "outside github repo events folder branch method")
 
 START_TAG = "night-start-"  # the tag at the commit the night started from
+INTERRUPTED = 130  # the exit code of a night stopped by Ctrl+C, as a shell gives one
 
 
 def claude_signed_in(outside):
-    status = json.loads(outside.call("claude", ["auth", "status"]) or "{}")
+    status = json.loads(outside.call("claude", ["auth", "status"], check=True) or "{}")
     if not status.get("loggedIn"):
         raise Stop("claude isn't signed in (`claude auth status`): run `claude auth login`")
 
@@ -93,10 +94,20 @@ def run_ticket(night, issue):
         ticket.build(night, issue)
     except Stop as e:
         night.events.log(n, "stopped", words=e.words)
-        pr = night.github.open_pr(ticket.branch(n), night.branch)
-        night.github.mark_stopped(n, pr, e.words)
+        mark_stopped(night, n, e.words)
         return e.words
     return ""
+
+
+def mark_stopped(night, n, words):
+    """Mark ticket `n` stopped with `words` on GitHub: its open PR, or its issue. When GitHub
+    won't take that either, the event says so and the night goes on: the stop words, not the
+    marking's, are what the same-words rule compares."""
+    try:
+        pr = night.github.open_pr(ticket.branch(n), night.branch)
+        night.github.mark_stopped(n, pr, words)
+    except Stop as e:
+        night.events.log(n, "not marked", words=e.words)
 
 
 def run_queue(night, queue):
@@ -119,7 +130,8 @@ def run_queue(night, queue):
 def start(outside, top, home, date, say=print):
     """Run a night of the repo checked out at `top`, its folder under `home`, named from
     `date`: the start checks, the open, tonight's queue, the report. Return the exit code: 0
-    when every ticket that started merged and the night didn't stop."""
+    when every ticket that started merged and the night didn't stop. Each wait of the one
+    failure rule is an event."""
     github, repo = GitHub(outside), Repo(outside, top)
     try:
         info = start_checks(outside, github, repo)
@@ -128,6 +140,9 @@ def start(outside, top, home, date, say=print):
         say(f"night-flow can't start the night: {e.words}")
         return 1
     events = Events(folder, say)
+    outside.waiting = lambda words, seconds: events.log(
+        "night", "waiting", seconds=seconds, words=words
+    )
     branch = f"night/{night_id}"
     night = Night(outside, github, repo, events, folder, branch, github.merge_method(info))
     merged = True
@@ -138,6 +153,11 @@ def start(outside, top, home, date, say=print):
     except Stop as e:
         events.log("night", "stopped", words=e.words)
         merged = False
+    except KeyboardInterrupt:  # GitHub keeps what landed; nothing more is sent
+        events.log("night", "stopped", words="Ctrl+C")
+        report.write(folder)
+        say(f"report: {folder / report.REPORT}")
+        return INTERRUPTED
     report.write(folder)
     say(f"report: {folder / report.REPORT}")
     return 0 if merged else 1

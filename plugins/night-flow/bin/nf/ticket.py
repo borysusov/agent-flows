@@ -57,5 +57,8 @@ def build(night, issue):
     body = f"Ticket #{n} of the night `{night.branch}`, built by night-flow."
     landing = change.Change(n, wt, branch(n), night.branch, issue["title"], body, written)
     pr = change.land(night, landing)
-    night.repo.close_worktree(wt)
+    try:  # merged: a worktree left behind is no stop
+        night.repo.close_worktree(wt)
+    except Stop as e:
+        night.events.log(n, "worktree kept", words=e.words)
     return pr

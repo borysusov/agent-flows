@@ -17,7 +17,7 @@ def main(argv):
         return 2
     outside = Outside()
     try:
-        top = Path(outside.call("git", ["rev-parse", "--show-toplevel"]).strip())
+        top = Path(outside.call("git", ["rev-parse", "--show-toplevel"], check=True).strip())
     except Stop as e:
         print(f"night-flow start --v2 runs in a checkout of the repo: {e.words}", file=sys.stderr)
         return 1

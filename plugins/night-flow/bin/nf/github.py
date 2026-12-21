@@ -26,15 +26,16 @@ class GitHub:
         self.outside = outside
         self.repo = None  # owner/name, once read
 
-    def gh(self, *args):
-        return self.outside.call("gh", args)
+    def gh(self, *args, **how):
+        """`gh args`, through the gateway; `how`: its check or look (nf.outside.Outside.call)."""
+        return self.outside.call("gh", args, **how)
 
     def json(self, *args):
         return json.loads(self.gh(*args) or "null")
 
     def signed_in(self):
-        """Raise Stop with gh's words when gh isn't signed in."""
-        self.gh("auth", "status")
+        """Raise Stop with gh's words when gh isn't signed in: a check, so no retries."""
+        self.gh("auth", "status", check=True)
 
     def view(self, which=None):
         """`gh repo view` of gh's own repo, or of `which` (a remote URL): name, default branch
@@ -106,9 +107,8 @@ class GitHub:
         found = self.open_pr(head, base)
         if found:
             return found
-        return self.gh(
-            "pr", "create", "--head", head, "--base", base, "--title", title, "--body", body
-        ).strip()
+        args = ("pr", "create", "--head", head, "--base", base, "--title", title, "--body", body)
+        return self.gh(*args, look=lambda: self.open_pr(head, base) or None).strip()
 
     def mark_stopped(self, n, pr, words):
         """Ticket `n` stopped with `words`: its open PR `pr`, if any, back to a draft with the
@@ -117,11 +117,21 @@ class GitHub:
         said = f"night-flow stopped this ticket:\n\n{words}"
         if pr:
             self.gh("pr", "ready", pr, "--undo")
-            self.gh("pr", "comment", pr, "--body", said)
+            self.comment("pr", pr, said)
             self.gh("pr", "edit", pr, "--add-label", STOPPED)
         else:
-            self.gh("issue", "comment", n, "--body", said)
+            self.comment("issue", n, said)
         self.gh("issue", "edit", n, "--add-label", STOPPED)
+
+    def comment(self, kind, ref, body):
+        """Comment `body` on `kind` ("issue" or "pr") `ref` once: one that landed and errored
+        is found among its comments, not sent again. A label added twice is one label."""
+
+        def look():
+            found = self.json(kind, "view", ref, "--json", "comments")["comments"]
+            return "" if any(c.get("body") == body for c in found) else None
+
+        self.gh(kind, "comment", ref, "--body", body, look=look)
 
     def pr_state(self, pr):
         fields = "state,headRefOid,mergeStateStatus,statusCheckRollup"
@@ -151,5 +161,6 @@ class GitHub:
         return "\n".join(out.splitlines()[-LOG_LINES:])
 
     def merge(self, pr, sha, method):
-        """Merge `pr` only if its head is still `sha`."""
-        self.gh("pr", "merge", pr, "--match-head-commit", sha, f"--{method}")
+        """Merge `pr` only if its head is still `sha`. A check: GitHub's refusal is its answer,
+        and the caller reads the PR to tell a merge that landed and errored."""
+        self.gh("pr", "merge", pr, "--match-head-commit", sha, f"--{method}", check=True)
