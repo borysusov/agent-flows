@@ -34,7 +34,9 @@ def text(evs):
         if e["ticket"] != "night" and e["ticket"] not in tickets:
             tickets.append(e["ticket"])
     lines += [ticket_line(n, [e for e in evs if e["ticket"] == n]) for n in tickets]
-    stops = [e["words"] for e in evs if e["ticket"] == "night" and e["event"] == "stopped"]
+    night = [e for e in evs if e["ticket"] == "night"]
+    since = max((i for i, e in enumerate(night) if e["event"] == "resumed"), default=-1)
+    stops = [e["words"] for e in night[since + 1 :] if e["event"] == "stopped"]  # this run's
     lines += [f"The night stopped: {w}" for w in stops]
     if not tickets and not stops:
         lines.append("No ticket was queued.")

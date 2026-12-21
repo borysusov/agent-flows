@@ -36,7 +36,8 @@ class OneTicketMerges(unittest.TestCase):
         events = (night.folder / "events.jsonl").read_text().splitlines()
         *said, last = night.lines
         self.assertEqual(len(events), len(said))
-        self.assertIn("merged", said[-1])
+        self.assertIn("merged", said[-2])
+        self.assertIn("night ended", said[-1])
         self.assertTrue(last.endswith("report.md"))
 
 

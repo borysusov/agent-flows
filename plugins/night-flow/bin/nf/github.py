@@ -102,6 +102,14 @@ class GitHub:
         )  # fmt: skip
         return found[0]["url"] if found else ""
 
+    def prs(self, head, base):
+        """Every PR from `head` into `base`, newest first: its URL, state and whether it is a
+        draft."""
+        return self.json(
+            "pr", "list", "--head", head, "--base", base, "--state", "all",
+            "--json", "url,state,isDraft", "--limit", "20",
+        )  # fmt: skip
+
     def find_or_open_pr(self, head, base, title, body):
         """The URL of the open PR from `head` into `base`: the one there is, else a new one."""
         found = self.open_pr(head, base)
@@ -161,6 +169,17 @@ class GitHub:
         return "\n".join(out.splitlines()[-LOG_LINES:])
 
     def merge(self, pr, sha, method):
-        """Merge `pr` only if its head is still `sha`. A check: GitHub's refusal is its answer,
-        and the caller reads the PR to tell a merge that landed and errored."""
-        self.gh("pr", "merge", pr, "--match-head-commit", sha, f"--{method}", check=True)
+        """Merge `pr` only if its head is still `sha`. A failure after which GitHub shows the
+        PR open and clean at `sha` is tried again under the one failure rule; any other is
+        GitHub's answer, and the caller reads the PR to tell a merge that landed and errored."""
+
+        def refused(_):
+            view = self.pr_state(pr)
+            facts = (view.get("state"), view.get("mergeStateStatus"), view.get("headRefOid"))
+            return facts != ("OPEN", "CLEAN", sha)
+
+        def look():
+            return "" if self.pr_state(pr).get("state") == "MERGED" else None
+
+        args = ("pr", "merge", pr, "--match-head-commit", sha, f"--{method}")
+        self.gh(*args, check=refused, look=look)

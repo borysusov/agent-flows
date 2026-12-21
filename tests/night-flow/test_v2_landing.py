@@ -9,7 +9,7 @@ import fake_faults as ff
 from fake_outside import night_v2
 from fake_repo import commit, git
 from fake_team import DONE, FakeTeam, committed
-from nf import change
+from nf import change, outside
 
 NIGHT = "night/2026-12-21"
 CI_FILE = ".github/workflows/ci.yml"
@@ -219,16 +219,39 @@ class BehindOrConflicting(unittest.TestCase):
 
 
 class Refused(unittest.TestCase):
-    def test_a_ruleset_refusal_stops_only_its_ticket_in_githubs_words(self):
-        setup = lambda world, top, fake: world.fail("pr merge", ff.RULESET)  # noqa: E731
+    def test_a_ruleset_refusal_stops_only_its_ticket_in_githubs_words_at_once(self):
+        def setup(world, top, fake):  # GitHub then shows the PR blocked by the rule
+            world.fail("pr merge", ff.RULESET)
+            world.when("pr merge", lambda: setattr(world, "blocked", ("ticket/1",)))
+
         night = night_v2(self, tickets=(1, 2), setup=setup)
         self.assertEqual(night.code, 1)
+        self.assertEqual(len(night.world.sent("pr merge")), 2)  # one each
+        self.assertNotIn('"waiting"', (night.folder / "events.jsonl").read_text())
         first, second = sorted(night.world.prs.values(), key=lambda p: p["number"])
         self.assertIsNone(first["merged"])
         self.assertIn("Commits must have verified signatures.", first["comments"][-1])
         self.assertIn("- #1 Ticket 1: stopped: GraphQL: Repository rule violations", night.report)
         self.assertIsNotNone(second["merged"])
         self.assertIn("- #2 Ticket 2: merged", night.report)
+
+    def test_a_failed_merge_of_a_pr_github_still_shows_clean_is_tried_again(self):
+        setup = lambda world, top, fake: world.fail("pr merge", ff.BAD_GATEWAY)  # noqa: E731
+        night = night_v2(self, setup=setup)
+        self.assertEqual(night.code, 0, night.report)
+        self.assertIsNotNone(merged(night))
+        self.assertEqual(len(night.world.sent("pr merge")), 2)
+        self.assertIn('"waiting"', (night.folder / "events.jsonl").read_text())
+        self.assertIn("- #1 Ticket 1: merged", night.report)
+
+    def test_a_merge_that_keeps_failing_on_a_clean_pr_stops_after_the_window(self):
+        def setup(world, top, fake):
+            world.fail("pr merge", ff.SOMETHING_WENT_WRONG, times=None)
+
+        night = night_v2(self, setup=setup)
+        self.assertEqual(night.code, 1)
+        self.assertEqual(len(night.world.sent("pr merge")), len(outside.PAUSES) + 1)
+        self.assertIn(f"- #1 Ticket 1: stopped: {ff.SOMETHING_WENT_WRONG}", night.report)
 
     def test_a_branch_a_rule_blocks_stops_with_ghs_own_words_and_no_rebase(self):
         night = night_v2(

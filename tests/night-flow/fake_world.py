@@ -570,7 +570,12 @@ class FakeWorld:
     def pr_list(self, args):
         state = flag(args, "--state", "open").upper()
         found = [
-            {"url": self.url(p["number"]), "headRefName": p["head"], "state": self.pr_state(p)}
+            {
+                "url": self.url(p["number"]),
+                "headRefName": p["head"],
+                "state": self.pr_state(p),
+                "isDraft": p["draft"],
+            }
             for p in self.prs.values()
             if p["reads"] >= self.lag.get("pr", 0)
             and flag(args, "--head", p["head"]) == p["head"]

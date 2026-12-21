@@ -1,5 +1,6 @@
 """A ticket's own steps before it lands: its worktree, its handoff files, the test agent and
-the code agent, then the facts the script checks on their work."""
+the code agent, then the facts the script checks on their work; or, for a resumed night, where
+GitHub shows the ticket got to."""
 
 from . import agent, change
 from .outside import Stop
@@ -36,16 +37,31 @@ def check_record(checks):
     )
 
 
+def worktree(night, n, sha):
+    """Ticket `n`'s worktree on its branch at `sha`, with its handoff files: a fresh one, so
+    one an earlier, cut-off run left is closed first."""
+    wt = night.folder / "wt" / str(n)
+    if wt.exists():
+        night.repo.close_worktree(wt)
+    night.repo.open_worktree(wt, branch(n), sha)
+    change.handoff(wt, "ticket.md", night.github.ticket_text(n))
+    change.handoff(wt, "review-gate.md", GATE)
+    return wt
+
+
+def body(night, n):
+    return f"Ticket #{n} of the night `{night.branch}`, built by night-flow."
+
+
 def build(night, issue):
     """Build ticket `issue` (number and title) and land it; return its PR's URL. Raises Stop."""
     n = issue["number"]
-    wt = night.folder / "wt" / str(n)
     base = night.repo.fetch(night.branch)
-    night.repo.open_worktree(wt, branch(n), base)
-    change.handoff(wt, "ticket.md", night.github.ticket_text(n))
-    change.handoff(wt, "review-gate.md", GATE)
+    wt = worktree(night, n, base)
     step(night, "tests", n, wt)
     written = f"{base}..{night.repo.head(wt)}"
+    count = night.repo.git("rev-list", "--count", written, cwd=wt)
+    night.events.log(n, "tests written", commits=int(count))
     code = step(night, "code", n, wt)
     if night.repo.head(wt) == base:
         raise Stop(f"no agent committed anything on {branch(n)}")
@@ -54,11 +70,52 @@ def build(night, issue):
         raise Stop(unclean)
     if code.checks:
         change.handoff(wt, "checks.md", check_record(code.checks))
-    body = f"Ticket #{n} of the night `{night.branch}`, built by night-flow."
-    landing = change.Change(n, wt, branch(n), night.branch, issue["title"], body, written)
-    pr = change.land(night, landing)
-    try:  # merged: a worktree left behind is no stop
-        night.repo.close_worktree(wt)
+    landing = change.Change(n, wt, branch(n), night.branch, issue["title"], body(night, n), written)
+    return landed(night, landing, change.land(night, landing))
+
+
+def landed(night, landing, pr):
+    """The merged `landing`'s PR `pr`, its worktree closed: one left behind is no stop."""
+    try:
+        night.repo.close_worktree(landing.wt)
     except Stop as e:
-        night.events.log(n, "worktree kept", words=e.words)
+        night.events.log(landing.ticket, "worktree kept", words=e.words)
     return pr
+
+
+def pick_up(night, issue, before):
+    """Ticket `issue` of a resumed night, which its events `before` show started, from where
+    GitHub shows it: a PR merged into the night branch is done, a draft one stays stopped, an
+    open one goes back to its CI wait at its head on GitHub, with the fix tries the events
+    show taken; anything else starts again. Return as night.run_ticket does; raises Stop."""
+    n = issue["number"]
+    prs = night.github.prs(branch(n), night.branch)
+    done = [p for p in prs if p["state"] == "MERGED"]
+    going = [p for p in prs if p["state"] == "OPEN"]
+    if done:
+        night.events.log(n, "merged", pr=done[0]["url"])
+        return ""
+    if going and going[0]["isDraft"]:
+        words = f"{going[0]['url']} is a draft: it was stopped before the night was cut off"
+        night.events.log(n, "stopped", words=words)
+        return words
+    if not going:
+        night.events.log(n, "started")
+        build(night, issue)
+        return ""
+    return resume_land(night, issue, going[0]["url"], before)
+
+
+def resume_land(night, issue, pr, before):
+    """Take ticket `issue`'s open PR `pr` back to its CI wait and the rest of its landing, in
+    a fresh worktree at its head on GitHub: every pushed head had its review. The test
+    agent's commits and the fix tries taken come from the events `before`."""
+    n = issue["number"]
+    base = night.repo.fetch(night.branch)
+    wt = worktree(night, n, night.repo.fetch(branch(n)))
+    fork = night.repo.git("merge-base", base, "HEAD", cwd=wt)
+    counts = [e["commits"] for e in before if e["event"] == "tests written"]
+    written = change.first(night, wt, fork, counts[-1] if counts else 0)
+    landing = change.Change(n, wt, branch(n), night.branch, issue["title"], body(night, n), written)
+    landed(night, landing, change.land(night, landing, pr, change.tried(before)))
+    return ""

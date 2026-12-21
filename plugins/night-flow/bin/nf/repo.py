@@ -36,7 +36,9 @@ class Repo:
         self.pushed(["push", "-q", "--atomic", "origin", *refs], branch, sha)
 
     def open_worktree(self, wt, branch, base):
-        """A fresh worktree at `wt` on a new `branch` from `base`, its handoff folder out of git."""
+        """A fresh worktree at `wt` on a new `branch` from `base`, its handoff folder out of git;
+        git first forgets a worktree whose folder is gone."""
+        self.git("worktree", "prune")
         self.git("worktree", "add", "-q", "-B", branch, str(wt), base)
         exclude = self.top / self.git("rev-parse", "--git-common-dir") / "info" / "exclude"
         exclude.parent.mkdir(parents=True, exist_ok=True)

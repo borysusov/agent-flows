@@ -39,6 +39,13 @@ class NewCli(unittest.TestCase):
         self.assertEqual(at.resolve(), top.resolve())
         self.assertRegex(date, r"^\d{4}-\d\d-\d\d$")
 
+    def test_start_v2_resume_resumes_the_latest_night(self):
+        cloned(self, {"README.md": "# app\n"})
+        with mock.patch.object(night, "start", return_value=0) as start:
+            self.assertEqual(cli.main(["night-flow", "start", "--v2", "--resume"]), 0)
+        self.assertEqual(start.call_args.kwargs, {"resume": True})
+        self.assertIs(ENTRY.pick(["night-flow", "start", "--v2", "--resume"]), cli.main)
+
     def test_outside_a_checkout_it_says_so(self):
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(tempfile.mkdtemp())
