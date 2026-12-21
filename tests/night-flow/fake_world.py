@@ -120,9 +120,11 @@ class FakeWorld:
     - `lag`: {"pr": n, "merge": n, "checks": n, "label": n}: a new PR, a merge, a head's
       checks or an added label shows only after n reads of that PR or issue;
     - `running`: reads a run shows queued, then in progress, before it completes (2);
-    - `red`: {check: n}: its next n runs fail (a re-run is a run); `required`: checks a
-      ruleset requires, which CI may never report (one not in `ci`); `strict`: a PR behind
-      its base can't merge; `blocked`: head branch prefixes a ruleset blocks from merging;
+    - `red`: {check: n}: its next n runs fail (a re-run is a run); `statuses`: {context: n}:
+      a commit status (no Actions run) that fails on the next n heads it is set on;
+      `required`: checks a ruleset requires, which CI may never report (one not in `ci`);
+      `strict`: a PR behind its base can't merge; `blocked`: head branch prefixes a ruleset
+      blocks from merging;
     - `fork`: gh's default repo is another than origin, with none of its branches;
     - `origin_name`: the repo origin's URL names, when not `repo`; `default_checks`: the check
       runs on the default branch's latest commit;
@@ -135,6 +137,7 @@ class FakeWorld:
         self.issues, self.labels, self.prs = {}, {}, {}
         self.ci, self.red, self.required, self.strict, self.fork = ["test"], {}, [], False, False
         self.blocked, self.lag, self.running = (), {}, 2
+        self.statuses, self.status_of = {}, {}  # {context: heads it fails on}; (head, context)
         self.origin_name, self.default_checks = None, []  # what origin's URL names; main's checks
         self.workflows = [{"path": ".github/workflows/ci.yml", "name": "CI"}]
         self.faults, self.calls, self.runs, self.hooks = [], [], {}, []
@@ -472,6 +475,7 @@ class FakeWorld:
             "mergeable": mergeable,
             "statusCheckRollup": self.rollup(p, head),
             "commits": commits,
+            "comments": [{"author": {"login": self.login}, "body": c} for c in p["comments"]],
         }
 
     def merge_state(self, p, head):
@@ -521,7 +525,7 @@ class FakeWorld:
         return run["conclusion"] if self.status(run) == "COMPLETED" else None
 
     def rollup(self, p, head):
-        return [
+        return self.contexts(head) + [
             {
                 "__typename": "CheckRun",
                 "name": name,
@@ -532,6 +536,25 @@ class FakeWorld:
             }
             for name, run in self.checks(p, head).items()
         ]
+
+    def contexts(self, head):
+        """The commit statuses on `head`, as the rollup shows them: set on its first look."""
+        found = []
+        for context, left in self.statuses.items():
+            if (head, context) not in self.status_of:
+                self.status_of[(head, context)] = "FAILURE" if left else "SUCCESS"
+                self.statuses[context] = max(left - 1, 0)
+            state = self.status_of[(head, context)]
+            link = f"https://ci.example.com/{context}/{head[:7]}"
+            found.append(
+                {
+                    "__typename": "StatusContext",
+                    "context": context,
+                    "state": state,
+                    "targetUrl": link,
+                }
+            )
+        return found
 
     def job_link(self, head, name):
         run = self.runs[(head, name)]

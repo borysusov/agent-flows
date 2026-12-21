@@ -4,13 +4,15 @@ started, and why the night stopped if it did."""
 from . import events
 
 REPORT = "report.md"
+ENDS = ("merged", "stopped", "not started")  # the events that say how a ticket ended
 
 
 def ticket_line(n, evs):
     """One line for ticket `n` from its events: merged with its PR, stopped with its words, or
     not started with why."""
     title = next((e["title"] for e in evs if "title" in e), "")
-    last = evs[-1]
+    ends = [e for e in evs if e["event"] in ENDS]  # a later event, a marking's say, adds no end
+    last = ends[-1] if ends else evs[-1]
     if last["event"] == "merged":
         return f"- #{n} {title}: merged, {last['pr']}"
     if last["event"] == "queued":

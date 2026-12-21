@@ -106,6 +106,19 @@ class RedCi(unittest.TestCase):
             night.report,
         )
 
+    def test_a_red_commit_status_with_no_actions_run_goes_straight_to_the_ci_fix(self):
+        team = Kept()
+        night = night_v2(
+            self, team=team, setup=lambda world, top, fake: world.statuses.update(lint=1)
+        )
+        self.assertEqual(night.code, 0)
+        self.assertEqual(night.world.sent("run rerun"), [])
+        ((fix, prompt),) = team.runs("ci-fix")
+        self.assertIn("## lint", fix["ci.log"])
+        self.assertIn("(lint) failed", prompt)
+        self.assertEqual(team.kinds()[-2:], ["ci-fix", "ticket-review"])
+        self.assertIsNotNone(merged(night))
+
     def test_a_ci_fix_that_changes_a_workflow_stops_it_whatever_the_review_says(self):
         class FixesCI(Kept):
             def fix(self, asked):
@@ -166,6 +179,26 @@ class BehindOrConflicting(unittest.TestCase):
         self.assertEqual(night.code, 0)
         self.assertEqual(len(night.world.sent("pr merge")), 2)
         self.assertIn("rebased", (night.folder / "events.jsonl").read_text())
+
+    def test_a_night_branch_that_keeps_moving_stops_it_when_the_rebases_are_used_up(self):
+        def keeps_moving(world, top, fake):
+            world.strict = True
+            moved = []
+
+            def move():
+                moved.append(1)
+                lands_on_night(top, {f"other/{len(moved)}.md": "theirs\n"})
+                world.when("pr merge", move)
+
+            world.when("pr merge", move)
+
+        night = night_v2(self, setup=keeps_moving)
+        self.assertEqual(night.code, 1)
+        self.assertIsNone(merged(night))
+        self.assertEqual(len(night.world.sent("pr merge")), change.MAX_FIX_TRIES + 1)
+        self.assertIn(
+            f"BEHIND against {NIGHT} after {change.MAX_FIX_TRIES} rebase tries", night.report
+        )
 
     def test_a_rebase_agent_that_is_not_done_stops_it_with_its_words(self):
         team = Kept()

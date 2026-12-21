@@ -178,15 +178,17 @@ def checked(night, change, pr, sha):
 
 def merge(night, pr, sha):
     """Merge `pr` at `sha`, then wait until GitHub shows it merged; return "", or GitHub's
-    merge state when it refused for one the script rebases. Another refusal stops the ticket
-    in GitHub's words: a rule is GitHub's to apply, not the script's to read."""
+    merge state when it refused for one the script rebases. A merge that failed is looked up
+    first: one that landed and errored is merged. Another refusal stops the ticket in GitHub's
+    words: a rule is GitHub's to apply, not the script's to read."""
     try:
         night.github.merge(pr, sha, night.method)
     except Stop:
-        state = night.github.pr_state(pr).get("mergeStateStatus")
-        if state in REBASE:
-            return state
-        raise
+        view = night.github.pr_state(pr)
+        if view.get("mergeStateStatus") in REBASE:
+            return view["mergeStateStatus"]
+        if view.get("state") != "MERGED":
+            raise
     for _ in range(MERGE_LOOKS):
         if night.github.pr_state(pr).get("state") == "MERGED":
             return ""

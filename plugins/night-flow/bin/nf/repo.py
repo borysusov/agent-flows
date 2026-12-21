@@ -31,8 +31,9 @@ class Repo:
         return self.git("rev-parse", f"refs/remotes/origin/{branch}")
 
     def open_night(self, branch, tag, sha):
-        """Create the night branch and its start tag at `sha` on origin."""
-        self.git("push", "-q", "origin", f"{sha}:refs/heads/{branch}", f"{sha}:refs/tags/{tag}")
+        """Create the night branch and its start tag at `sha` on origin, both or neither."""
+        refs = (f"{sha}:refs/heads/{branch}", f"{sha}:refs/tags/{tag}")
+        self.pushed(["push", "-q", "--atomic", "origin", *refs], branch, sha)
 
     def open_worktree(self, wt, branch, base):
         """A fresh worktree at `wt` on a new `branch` from `base`, its handoff folder out of git."""
@@ -72,7 +73,9 @@ class Repo:
         conflict, the rebase left in progress, or None when it finished. The owner's commit
         signing would wait on a pinentry no one sees."""
         try:
-            self.git("-c", "commit.gpgsign=false", "rebase", "-q", onto, cwd=wt)
+            self.outside.call(
+                "git", ["-c", "commit.gpgsign=false", "rebase", "-q", onto], cwd=wt, check=True
+            )
         except Stop:
             if not self.going(wt):
                 raise
@@ -92,4 +95,15 @@ class Repo:
 
     def push(self, wt, branch):
         """Push `branch` from `wt` to origin, only over what this night last saw there."""
-        self.git("push", "-q", "--force-with-lease", "origin", f"HEAD:refs/heads/{branch}", cwd=wt)
+        args = ["push", "-q", "--force-with-lease", "origin", f"HEAD:refs/heads/{branch}"]
+        self.pushed(args, branch, self.head(wt), wt)
+
+    def pushed(self, args, branch, sha, wt=None):
+        """git `args`, a push that leaves `branch` at `sha` on origin: one that landed and
+        errored is found there, not sent again."""
+
+        def look():
+            found = self.git("ls-remote", "origin", f"refs/heads/{branch}", cwd=wt).split()
+            return "" if found[:1] == [sha] else None
+
+        self.outside.call("git", args, cwd=wt or self.top, look=look)

@@ -107,12 +107,21 @@ def command(step, n, wt, line=""):
     ]
 
 
+def spent(out):
+    """Whether a failed claude -p printed a run that cost money: it ran and ended, on its
+    budget say, so its failure is its answer, and running it again would spend as much."""
+    try:
+        return (json.loads(out).get("total_cost_usd") or 0) > 0
+    except (ValueError, AttributeError):
+        return False
+
+
 def run(outside, step, n, wt, folder, line=""):
     """Run `step`'s agent on ticket `n` in worktree `wt`, `line` the facts its skill reads
     after its name; return its Answer. A run with no answer raises Stop with what claude
     printed."""
     cmd = command(step, n, wt, line)
-    out = outside.call("claude", cmd, cwd=wt, env=fenced_env(folder, n))
+    out = outside.call("claude", cmd, cwd=wt, env=fenced_env(folder, n), check=spent)
     try:
         data = json.loads(out)
     except ValueError:
