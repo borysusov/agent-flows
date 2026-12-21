@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.12.14
+
+- `night-flow start --v2` now fixes review findings instead of stopping on them (#527): the ticket review's findings go to the review fix agent (`/night-flow:review-fix`, with `review-findings.md`), then the review runs again, up to 2 fix tries; findings that still stand stop the ticket with the review's words. Before each review the script writes a fact list (`fact-list.md`), from git alone: the files the test agent committed and the commits that changed them since, the test files from before the ticket that the branch changed, and the check configs it changed, each with its commits' messages. A later agent may change those with a reason in its commit message, and the ticket review accepts or refuses each change (ADR 0003); the new code freezes no test lines. Any agent change to `.github/workflows/` stops the ticket for the owner before any review. Each ticket review now re-runs at least one targeted check itself (#461), in the old code too. The `ticket` and `review-fix` skills read the new `review-gate.md` as optional, so the old code works as before.
+
 ## 0.12.13
 
 - `night-flow start --v2` now works through the whole queue, one ticket at a time in queue order, each from the night branch the one before left (#526, #426). Tonight's list is fixed when the night starts. Before each ticket the script checks plain GitHub facts: still open, still labelled for tonight, not a spec (the `spec` label or sub-issues), no open blocker, not assigned to someone else, no `ticket/<n>` branch on origin from an earlier run; a ticket that fails one doesn't start and the report says why. A stop (an agent's `question` or `blocked`, or one the script makes) stops only its ticket: its PR goes back to a draft with the stop words as a comment and the `night-flow:stopped` label, or with no PR yet the comment goes on the issue; the issue gets the label either way, and the night goes on. The same stop words on two tickets in a row stop the night. `report.md` lists every ticket: merged with its PR, stopped with its words, not started with why. No lanes, cap or solo in the new code.

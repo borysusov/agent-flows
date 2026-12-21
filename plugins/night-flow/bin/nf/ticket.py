@@ -5,6 +5,14 @@ from . import agent, change
 from .outside import Stop
 from .steps import STEPS
 
+# what tells the ticket and review-fix skills that this night's tests are under the review gate
+# (ADR 0003), not frozen line by line as the old code's protected-tests.md froze them
+GATE = (
+    "# The review gate\n\n"
+    "The tests of this ticket's test agent and the tests from before it are under the review "
+    "gate: your skill says what you may change in them and how to give your reason.\n"
+)
+
 
 def branch(n):
     """Ticket `n`'s branch."""
@@ -35,7 +43,9 @@ def build(night, issue):
     base = night.repo.fetch(night.branch)
     night.repo.open_worktree(wt, branch(n), base)
     change.handoff(wt, "ticket.md", night.github.ticket_text(n))
+    change.handoff(wt, "review-gate.md", GATE)
     step(night, "tests", n, wt)
+    written = f"{base}..{night.repo.head(wt)}"
     code = step(night, "code", n, wt)
     if night.repo.head(wt) == base:
         raise Stop(f"no agent committed anything on {branch(n)}")
@@ -45,6 +55,7 @@ def build(night, issue):
     if code.checks:
         change.handoff(wt, "checks.md", check_record(code.checks))
     body = f"Ticket #{n} of the night `{night.branch}`, built by night-flow."
-    pr = change.land(night, change.Change(n, wt, branch(n), night.branch, issue["title"], body))
+    landing = change.Change(n, wt, branch(n), night.branch, issue["title"], body, written)
+    pr = change.land(night, landing)
     night.repo.close_worktree(wt)
     return pr

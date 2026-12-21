@@ -77,10 +77,6 @@ class TicketStops(unittest.TestCase):
         self.stopped(team, "no criteria to test")
         self.assertEqual(list(team.read), ["tests"])
 
-    def test_review_findings_stop_it(self):
-        found = {"status": "done", "message": "ok", "findings": ["src/t1.js:1 wrong name"]}
-        self.stopped(ReadingTeam({"ticket-review": found}), "the ticket review agent found:")
-
     def test_a_review_that_commits_stops_it(self):
         class Committing(FakeTeam):
             def __call__(self, asked):

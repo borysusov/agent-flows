@@ -20,7 +20,12 @@ from nf import night, outside
 # environment the run got
 Asked = collections.namedtuple("Asked", "ticket worktree prompt kind schema model env")
 
-KINDS = {"tests": "tests", "ticket": "build", "ticket-review": "ticket-review"}
+KINDS = {
+    "tests": "tests",
+    "ticket": "build",
+    "ticket-review": "ticket-review",
+    "review-fix": "review-fix",
+}
 
 
 class FakeOutside:
@@ -56,11 +61,12 @@ class FakeOutside:
         return 0, json.dumps({"structured_output": answer, "total_cost_usd": 0.1}), ""
 
 
-def night_v2(test, tickets=(1,), team=None, setup=None):
+def night_v2(test, tickets=(1,), team=None, setup=None, files=None):
     """A whole night of the new code on a FakeWorld over a real clone with `tickets` queued;
-    `setup(world, clone, fake)` changes the world first. Return a namespace: the exit `code`,
+    `setup(world, clone, fake)` changes the world first; `files` ({path: text}) join the repo
+    the night starts from. Return a namespace: the exit `code`,
     `world`, `fake` (the FakeOutside), `report`, `lines` (what the night printed), `folder`."""
-    root, top, world = world_of(test, tickets)
+    root, top, world = world_of(test, tickets, files)
     fake = FakeOutside(world, team)
     if setup:
         setup(world, top, fake)

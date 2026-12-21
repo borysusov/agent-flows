@@ -243,6 +243,9 @@ HANDOFF = {
     "test-wrong": "test-wrong.md",  # an agent's word that a test is wrong, for the test writer
     # TicketFiles.test_answer writes it once; every later agent reads it
     "test-answer": "test-answer.md",
+    # only the new code (bin/nf/) writes these two; the skills read them as optional
+    "fact-list": "fact-list.md",  # the test files and check configs a branch changed (#527)
+    "review-gate": "review-gate.md",  # tests are under the review gate, not frozen (#527)
 }
 
 
