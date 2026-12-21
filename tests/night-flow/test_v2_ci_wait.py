@@ -4,7 +4,7 @@ while a workflow run on that head is still going; the merge names that exact hea
 import unittest
 from unittest import mock
 
-from fake_outside import night_v2
+from fake_outside import night_v2, ticket_prs
 from fake_world import flag
 from nf import change
 
@@ -58,7 +58,7 @@ class NoEarlyMerge(unittest.TestCase):
     def test_the_merge_names_the_pushed_head(self):
         seen = {}
         night = night_v2(self, setup=lambda world, top, fake: at_merge(world, seen))
-        (pr,) = night.world.prs.values()
+        (pr,) = ticket_prs(night.world)
         self.assertEqual(seen["sha"], pr["merged"][0])
 
 

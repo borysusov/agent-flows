@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 from fake_night import world_of
-from fake_outside import FakeOutside, night_v2
+from fake_outside import FakeOutside, night_v2, ticket_prs
 from fake_team import FakeTeam
 from nf import change, night, outside
 
@@ -102,6 +102,11 @@ def tree(world):
     return world.origin.git("ls-tree", "-r", "--name-only", NIGHT).stdout.split()
 
 
+def costless(report):
+    """`report` without its cost: a run cut off mid agent run pays for it again."""
+    return "\n".join(x for x in report.splitlines() if not x.startswith("Cost: $"))
+
+
 class ResumeEndsLikeAnUncutNight(unittest.TestCase):
     def setUp(self):
         self.uncut = night_v2(self, tickets=TICKETS)
@@ -109,12 +114,12 @@ class ResumeEndsLikeAnUncutNight(unittest.TestCase):
     def same(self, resumed):
         self.assertEqual(resumed.code, 0, resumed.report)
         self.assertEqual(len(resumed.folders), 1)  # the same night, not a new one
-        self.assertEqual(resumed.report, self.uncut.report)
+        self.assertEqual(costless(resumed.report), costless(self.uncut.report))
         self.assertEqual(tree(resumed.world), tree(self.uncut.world))
-        for pr in resumed.world.prs.values():
+        for pr in ticket_prs(resumed.world):
             self.assertIsNotNone(pr["merged"])
             self.assertEqual(pr["comments"], [])
-        heads = sorted(p["head"] for p in resumed.world.prs.values())
+        heads = sorted(p["head"] for p in ticket_prs(resumed.world))
         self.assertEqual(heads, ["ticket/1", "ticket/2", "ticket/3"])  # no PR twice
         self.assertEqual(len(resumed.world.sent("pr merge")), 3)
 
@@ -146,7 +151,7 @@ class ResumeEndsLikeAnUncutNight(unittest.TestCase):
     def test_ctrl_c_before_a_ticket_started(self):
         resumed = cut_and_resume(self, before_ticket(3))
         self.same(resumed)
-        self.assertEqual({a.ticket for a in resumed.resumed}, {3})
+        self.assertEqual({a.ticket for a in resumed.resumed}, {3, "night"})
 
 
 class Stopped(unittest.TestCase):

@@ -1567,11 +1567,9 @@ class FastChecksOnly(unittest.TestCase):
             self.assertEqual(prompt.count(rule), 1, prompt)
 
     def test_every_agent_prompt_says_to_wait_for_its_checks_in_the_foreground(self):
-        # #417: a turn that ends while a background check runs gets a forced answer
+        # #417: a turn that ends early ends the run; background tasks are off already (#462)
         rule = "Run every check in the foreground and wait for it to finish"
-        self.assertIn(
-            "never end your turn while a background command is still running", nf.NIGHT_RULES
-        )
+        self.assertNotIn("background", nf.NIGHT_RULES)
         prompts, _ = self.agent_texts()
         for prompt in prompts:
             self.assertEqual(prompt.count(rule), 1, prompt)
@@ -1582,6 +1580,15 @@ class FastChecksOnly(unittest.TestCase):
             for sentence in re.split(r"(?<=[.;:])\s+", bare(text)):
                 if self.FULL.search(sentence):
                     self.assertIn("CI run", sentence, sentence)  # only CI runs them
+
+    def test_the_code_agents_summary_names_no_handoff_file(self):
+        text = (PLUGIN / "skills" / "ticket" / "SKILL.md").read_text()
+        self.assertIn("name no `.night-flow` file", text)  # #462: the night PR shows it
+
+    def test_the_night_review_reads_the_file_list_then_one_files_diff_at_a_time(self):
+        text = (PLUGIN / "skills" / "review" / "SKILL.md").read_text()  # #460
+        self.assertIn("git diff --stat night-start-$ARGUMENTS..HEAD", text)
+        self.assertIn("never the whole diff in one read", text)
 
     def test_the_test_writer_only_writes_its_tests(self):
         text = (PLUGIN / "skills" / "tests" / "SKILL.md").read_text()

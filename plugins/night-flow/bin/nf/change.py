@@ -23,6 +23,12 @@ Change = collections.namedtuple("Change", "ticket wt branch base title body writ
 Delta = collections.namedtuple("Delta", "why shows")
 
 
+def ran(night, n, event, answer, **facts):
+    """Log `event` of an agent run on `n` with its cost and `facts`, and its notes if any."""
+    said = {"notes": answer.notes} if answer.notes else {}
+    night.events.log(n, event, **facts, cost=answer.cost, **said)
+
+
 def handoff(wt, name, text):
     path = wt / ".night-flow" / name
     path.parent.mkdir(exist_ok=True)
@@ -52,7 +58,7 @@ def look(night, change, delta=None):
     listed = facts.fact_list(night.repo, change.wt, change.ticket, change.base, change.written)
     handoff(change.wt, facts.FACT_LIST, listed)
     answer = agent.run(night.outside, STEPS["review"], change.ticket, change.wt, night.folder)
-    night.events.log(change.ticket, "reviewed", status=answer.status, cost=answer.cost)
+    ran(night, change.ticket, "reviewed", answer, status=answer.status)
     if answer.status != "done":
         raise Stop(answer.words)
     if night.repo.head(change.wt) != head:
@@ -73,7 +79,7 @@ def fix(night, change, findings):
         f"# Review findings for #{change.ticket}\n\n" + numbered(findings),
     )
     answer = agent.run(night.outside, STEPS["fix"], change.ticket, change.wt, night.folder)
-    night.events.log(change.ticket, f"review fix {answer.status}", cost=answer.cost)
+    ran(night, change.ticket, f"review fix {answer.status}", answer)
     done_and_clean(night, change, answer)
 
 
@@ -113,7 +119,7 @@ def ci_fix(night, change, red):
         "The failing logs are in `.night-flow/ci.log`."
     )
     answer = agent.run(night.outside, STEPS["ci-fix"], change.ticket, change.wt, night.folder, line)
-    night.events.log(change.ticket, f"CI fix agent {answer.status}", cost=answer.cost)
+    ran(night, change.ticket, f"CI fix agent {answer.status}", answer)
     done_and_clean(night, change, answer)
     if night.repo.head(change.wt) == head:
         raise Stop(f"the CI fix agent committed nothing: {answer.words}")
@@ -218,7 +224,7 @@ def resolve(night, change, onto, conflicts):
         f"it stopped on conflicts in: {', '.join(conflicts) or 'files git did not list'}."
     )
     answer = agent.run(night.outside, STEPS["rebase"], change.ticket, change.wt, night.folder, line)
-    night.events.log(change.ticket, f"rebase agent {answer.status}", cost=answer.cost)
+    ran(night, change.ticket, f"rebase agent {answer.status}", answer)
     done_and_clean(night, change, answer)
     if night.repo.git("rev-list", "--count", f"HEAD..{onto}", cwd=change.wt) != "0":
         raise Stop(f"the rebase agent finished, but {change.branch} isn't on {onto[:7]}")
@@ -265,13 +271,14 @@ def tried(events):
     return tries
 
 
-def land(night, change, pr=None, tries=None):
+def land(night, change, pr=None, tries=None, delta=None):
     """Take `change` from its review to merged; return its PR's URL. Red CI after its re-run
     goes to a CI fix agent, within the fix budget. A resumed night gives its open PR `pr`,
-    whose pushed head had its review, and the fix `tries` (a Counter) already taken. Raises
-    Stop."""
+    whose pushed head had its review, and the fix `tries` (a Counter) already taken; a branch
+    of an agent's fix commits alone gives their `delta` (a Delta) for a delta review instead
+    of the whole review. Raises Stop."""
     if not pr:
-        review(night, change)
+        review(night, change, delta)
     tries = tries or collections.Counter()
     while True:
         night.repo.push(change.wt, change.branch)

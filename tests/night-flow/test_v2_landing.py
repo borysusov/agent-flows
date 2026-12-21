@@ -6,7 +6,7 @@ review before the merge."""
 import unittest
 
 import fake_faults as ff
-from fake_outside import night_v2
+from fake_outside import night_v2, ticket_prs
 from fake_repo import commit, git
 from fake_team import DONE, FakeTeam, committed
 from nf import change, outside
@@ -59,7 +59,7 @@ def moves_night(files, strict=False):
 
 
 def merged(night):
-    (pr,) = night.world.prs.values()
+    (pr,) = ticket_prs(night.world)
     return pr["merged"]
 
 
@@ -78,7 +78,8 @@ class RedCi(unittest.TestCase):
         night = night_v2(self, team=team, setup=lambda world, top, fake: world.red.update(test=2))
         self.assertEqual(night.code, 0)
         self.assertEqual(
-            team.kinds(), ["tests", "build", "ticket-review", "ci-fix", "ticket-review"]
+            team.kinds(),
+            ["tests", "build", "ticket-review", "ci-fix", "ticket-review", "night-review"],
         )
         ((fix, prompt),) = team.runs("ci-fix")
         self.assertIn("expected 3, got 4", fix["ci.log"])
@@ -98,7 +99,7 @@ class RedCi(unittest.TestCase):
         self.assertEqual(len(team.runs("ci-fix")), change.MAX_FIX_TRIES)
         self.assertEqual(len(team.runs("ticket-review")), change.MAX_FIX_TRIES + 1)
         self.assertIsNone(merged(night))
-        (pr,) = night.world.prs.values()
+        (pr,) = ticket_prs(night.world)
         self.assertTrue(pr["draft"])
         self.assertIn(
             f"stopped: CI is still red on {night.world.origin.sha('ticket/1')[:7]} (test) "
@@ -116,7 +117,7 @@ class RedCi(unittest.TestCase):
         ((fix, prompt),) = team.runs("ci-fix")
         self.assertIn("## lint", fix["ci.log"])
         self.assertIn("(lint) failed", prompt)
-        self.assertEqual(team.kinds()[-2:], ["ci-fix", "ticket-review"])
+        self.assertEqual(team.kinds()[-3:], ["ci-fix", "ticket-review", "night-review"])
         self.assertIsNotNone(merged(night))
 
     def test_a_ci_fix_that_changes_a_workflow_stops_it_whatever_the_review_says(self):
@@ -153,7 +154,8 @@ class BehindOrConflicting(unittest.TestCase):
         night = night_v2(self, team=team, setup=moves_night(theirs))
         self.assertEqual(night.code, 0)
         self.assertEqual(
-            team.kinds(), ["tests", "build", "ticket-review", "rebase", "ticket-review"]
+            team.kinds(),
+            ["tests", "build", "ticket-review", "rebase", "ticket-review", "night-review"],
         )
         ((_, prompt),) = team.runs("rebase")
         self.assertIn(f"onto origin/{NIGHT}", prompt)
@@ -228,7 +230,7 @@ class Refused(unittest.TestCase):
         self.assertEqual(night.code, 1)
         self.assertEqual(len(night.world.sent("pr merge")), 2)  # one each
         self.assertNotIn('"waiting"', (night.folder / "events.jsonl").read_text())
-        first, second = sorted(night.world.prs.values(), key=lambda p: p["number"])
+        first, second = sorted(ticket_prs(night.world), key=lambda p: p["number"])
         self.assertIsNone(first["merged"])
         self.assertIn("Commits must have verified signatures.", first["comments"][-1])
         self.assertIn("- #1 Ticket 1: stopped: GraphQL: Repository rule violations", night.report)

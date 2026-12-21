@@ -13,4 +13,6 @@ STEPS = {
     "fix": Step("review-fix", "review fix agent", False),
     "ci-fix": Step("ci-fix", "CI fix agent", False),
     "rebase": Step("rebase", "rebase agent", False),
+    "night-review": Step("review", "night review agent", True),
+    "night-fix": Step("fix", "night fix agent", False),
 }
