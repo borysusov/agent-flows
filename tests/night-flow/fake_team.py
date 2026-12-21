@@ -68,7 +68,11 @@ class FakeTeam:
         return DONE
 
     def fix(self, asked):
-        committed(asked.worktree, {f"src/fix-{asked.ticket}.js": "// fixed\n"}, "fix: CI")
+        """A line more in the ticket's fix file each run, so every fix has a commit to make."""
+        name = f"src/fix-{asked.ticket}.js"
+        path = asked.worktree / name
+        before = path.read_text() if path.exists() else ""
+        committed(asked.worktree, {name: before + "// fixed\n"}, "fix: CI")
         return {**DONE, "left": [], "fixed": [], "checks": []}
 
     def rebase(self, asked):

@@ -246,6 +246,7 @@ HANDOFF = {
     # only the new code (bin/nf/) writes these two; the skills read them as optional
     "fact-list": "fact-list.md",  # the test files and check configs a branch changed (#527)
     "review-gate": "review-gate.md",  # tests are under the review gate, not frozen (#527)
+    "delta": "delta.md",  # a delta review: only the commits since the last approving one (#528)
 }
 
 

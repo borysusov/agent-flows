@@ -11,4 +11,6 @@ STEPS = {
     "code": Step("ticket", "code agent", False),
     "review": Step("ticket-review", "ticket review agent", True),
     "fix": Step("review-fix", "review fix agent", False),
+    "ci-fix": Step("ci-fix", "CI fix agent", False),
+    "rebase": Step("rebase", "rebase agent", False),
 }

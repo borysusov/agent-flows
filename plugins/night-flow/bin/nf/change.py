@@ -1,5 +1,6 @@
 """One branch's way from its review to merged into the night branch: review, push, PR, the CI
-wait and the merge of that exact head."""
+wait (a re-run, then CI fix agents), and the merge of that exact head. Every agent commit made
+after the branch's last approving review gets a delta review before the merge (P5)."""
 
 import collections
 
@@ -11,11 +12,15 @@ POLL = 30  # seconds between two looks at a PR's checks
 CI_LIMIT = 3 * 60 * 60  # seconds a PR's checks may take before its ticket stops
 MERGE_LOOKS = 10  # looks at a merged PR before GitHub must show it merged
 WORKFLOWS = ".github/workflows/"  # the repo's CI, which only the owner changes
-MAX_FIX_TRIES = 2  # review fix runs on one ticket before its findings stop it
+MAX_FIX_TRIES = 2  # tries of each kind on one ticket: review fixes per review, CI fixes, rebases
+REBASE = ("BEHIND", "DIRTY")  # GitHub's merge states of a PR the script rebases
 
 # a branch to land: its ticket's number, worktree, branch, the night branch `base` it goes
 # into, the PR's title and body, and the test agent's commits `written` (a git range, or "")
 Change = collections.namedtuple("Change", "ticket wt branch base title body written")
+# what a delta review reads: `why` the commits since the branch's last approving review were
+# made, and `shows`, the git commands (each its args) whose output shows only them
+Delta = collections.namedtuple("Delta", "why shows")
 
 
 def handoff(wt, name, text):
@@ -33,12 +38,17 @@ def no_workflows(night, change):
         raise Stop(f"an agent changed {', '.join(ci)}, and workflow changes are the owner's")
 
 
-def look(night, change):
-    """One ticket review agent run over the branch's whole change; return its findings, or
-    stop unless it is done and committed nothing. A workflow change stops it first."""
+def look(night, change, delta=None):
+    """One ticket review agent run over the branch's whole change, or for a `delta` (a Delta)
+    over only its commits; return its findings, or stop unless it is done and committed
+    nothing. A workflow change stops it first."""
     no_workflows(night, change)
     head = night.repo.head(change.wt)
-    handoff(change.wt, "diff.patch", night.repo.diff(change.wt, f"origin/{change.base}") + "\n")
+    if delta:
+        diff = "\n".join(night.repo.git(*args, cwd=change.wt) for args in delta.shows)
+    else:
+        diff = night.repo.diff(change.wt, f"origin/{change.base}")
+    handoff(change.wt, "diff.patch", diff + "\n")
     listed = facts.fact_list(night.repo, change.wt, change.ticket, change.base, change.written)
     handoff(change.wt, facts.FACT_LIST, listed)
     answer = agent.run(night.outside, STEPS["review"], change.ticket, change.wt, night.folder)
@@ -64,6 +74,27 @@ def fix(night, change, findings):
     )
     answer = agent.run(night.outside, STEPS["fix"], change.ticket, change.wt, night.folder)
     night.events.log(change.ticket, f"review fix {answer.status}", cost=answer.cost)
+    done_and_clean(night, change, answer)
+
+
+def review(night, change, delta=None):
+    """The ticket review, a delta review for a `delta`, and a fix of its findings then a
+    review again, up to MAX_FIX_TRIES fixes; findings that survive them stop the ticket with
+    the review's words."""
+    if delta:  # a first look at these commits, not a second look at older findings
+        (change.wt / ".night-flow" / "review-findings.md").unlink(missing_ok=True)
+        handoff(change.wt, "delta.md", delta.why)
+    findings, tries = look(night, change, delta), 0
+    while findings:
+        if tries == MAX_FIX_TRIES:
+            words = f"the ticket review's findings stand after {tries} fix tries:\n"
+            raise Stop(words + numbered(findings))
+        fix(night, change, findings)
+        findings, tries = look(night, change, delta), tries + 1
+
+
+def done_and_clean(night, change, answer):
+    """Stop with the agent's words unless it is done, then unless its worktree is clean."""
     if answer.status != "done":
         raise Stop(answer.words)
     unclean = night.repo.unclean(change.wt, change.branch)
@@ -71,16 +102,27 @@ def fix(night, change, findings):
         raise Stop(unclean)
 
 
-def review(night, change):
-    """The ticket review, and a fix of its findings then a review again, up to MAX_FIX_TRIES
-    fixes; findings that survive them stop the ticket with the review's words."""
-    findings, tries = look(night, change), 0
-    while findings:
-        if tries == MAX_FIX_TRIES:
-            words = f"the ticket review's findings stand after {tries} fix tries:\n"
-            raise Stop(words + numbered(findings))
-        fix(night, change, findings)
-        findings, tries = look(night, change), tries + 1
+def ci_fix(night, change, red):
+    """The CI fix agent on the `red` checks, with their failed logs; stop unless it is done,
+    clean and committed. Return the Delta of its commits."""
+    head, names = night.repo.head(change.wt), ", ".join(map(name, red))
+    logs = "".join(f"## {name(c)}\n\n{night.github.failed_log(c)}\n\n" for c in red)
+    handoff(change.wt, "ci.log", logs)
+    line = (
+        f"Required CI checks ({names}) failed on this branch, also after a re-run. "
+        "The failing logs are in `.night-flow/ci.log`."
+    )
+    answer = agent.run(night.outside, STEPS["ci-fix"], change.ticket, change.wt, night.folder, line)
+    night.events.log(change.ticket, f"CI fix agent {answer.status}", cost=answer.cost)
+    done_and_clean(night, change, answer)
+    if night.repo.head(change.wt) == head:
+        raise Stop(f"the CI fix agent committed nothing: {answer.words}")
+    why = (
+        "# A delta review\n\n`diff.patch` holds only the CI fix agent's commits since this "
+        f"branch's last approving review, made to turn {names} green. The agent said:\n\n"
+        f"{answer.words}\n"
+    )
+    return Delta(why, [("diff", f"{head}..HEAD")])
 
 
 def finished(check):
@@ -95,44 +137,141 @@ def passed(check):
     )
 
 
-def ci_wait(night, pr, sha):
-    """Wait until GitHub shows `pr` at head `sha` with at least one check, every check
-    finished and no workflow run on `sha` still going. Red stops the ticket."""
+def name(check):
+    return check.get("name") or check.get("context")
+
+
+def ci_wait(night, pr, sha, stale=()):
+    """Wait until GitHub shows `pr` conflicting with its base, or at head `sha` with at least
+    one check, every check finished (one whose link is in `stale`, re-run since, doesn't
+    count) and no workflow run on `sha` still going. Return (its merge state, the checks that
+    failed); checks that don't finish in CI_LIMIT stop the ticket."""
     start = night.outside.now()
     while True:
         view = night.github.pr_state(pr)
-        checks = view.get("statusCheckRollup") or []
+        state = view.get("mergeStateStatus")
+        if state == "DIRTY":  # GitHub runs no CI on a PR it can't merge
+            return state, []
+        checks = [
+            c for c in view.get("statusCheckRollup") or [] if c.get("detailsUrl") not in stale
+        ]
         done = view.get("headRefOid") == sha and checks and all(map(finished, checks))
         if done and not night.github.runs_going(sha):
-            red = [f"{c.get('name') or c.get('context')}" for c in checks if not passed(c)]
-            if red:
-                raise Stop(f"CI is red on {sha[:7]}: {', '.join(red)}")
-            return
+            return state, [c for c in checks if not passed(c)]
         if night.outside.now() - start > CI_LIMIT:
             raise Stop(f"CI on {sha[:7]} didn't finish in {CI_LIMIT // 60} minutes")
         night.outside.sleep(POLL)
 
 
+def checked(night, change, pr, sha):
+    """CI's word on `pr` at `sha`, as ci_wait gives it, after one re-run of the Actions runs
+    that failed: a flaky check gets its second chance before any agent runs."""
+    state, red = ci_wait(night, pr, sha)
+    if state in REBASE or not red:
+        return state, red
+    rerun = night.github.rerun(red)
+    if not rerun:
+        return state, red
+    night.events.log(change.ticket, "CI re-run", checks=", ".join(map(name, red)))
+    return ci_wait(night, pr, sha, rerun)
+
+
 def merge(night, pr, sha):
-    """Merge `pr` at `sha`, then wait until GitHub shows it merged."""
-    night.github.merge(pr, sha, night.method)
+    """Merge `pr` at `sha`, then wait until GitHub shows it merged; return "", or GitHub's
+    merge state when it refused for one the script rebases. Another refusal stops the ticket
+    in GitHub's words: a rule is GitHub's to apply, not the script's to read."""
+    try:
+        night.github.merge(pr, sha, night.method)
+    except Stop:
+        state = night.github.pr_state(pr).get("mergeStateStatus")
+        if state in REBASE:
+            return state
+        raise
     for _ in range(MERGE_LOOKS):
         if night.github.pr_state(pr).get("state") == "MERGED":
-            return
+            return ""
         night.outside.sleep(POLL)
     raise Stop(f"GitHub took the merge of {pr} but doesn't show it merged")
 
 
+def rewritten(night, change, onto):
+    """The test agent's commits `written` as the rebase onto `onto` replayed them: as many of
+    the rebased branch's first commits, as git replays them in order."""
+    k = int(night.repo.git("rev-list", "--count", change.written, cwd=change.wt))
+    mine = night.repo.git("rev-list", "--reverse", f"{onto}..HEAD", cwd=change.wt).split()
+    return f"{onto}..{[onto, *mine][min(k, len(mine))]}"
+
+
+def resolve(night, change, onto, conflicts):
+    """The rebase agent on the rebase the script started onto `onto`, stopped on `conflicts`;
+    stop unless it is done, finished the rebase, left a clean worktree and the branch sits on
+    `onto`."""
+    line = (
+        f"night-flow started rebasing this branch ({change.branch}) onto origin/{change.base}; "
+        f"it stopped on conflicts in: {', '.join(conflicts) or 'files git did not list'}."
+    )
+    answer = agent.run(night.outside, STEPS["rebase"], change.ticket, change.wt, night.folder, line)
+    night.events.log(change.ticket, f"rebase agent {answer.status}", cost=answer.cost)
+    done_and_clean(night, change, answer)
+    if night.repo.git("rev-list", "--count", f"HEAD..{onto}", cwd=change.wt) != "0":
+        raise Stop(f"the rebase agent finished, but {change.branch} isn't on {onto[:7]}")
+
+
+def rebase(night, change):
+    """Rebase the branch onto the night branch as origin has it now; a conflict goes to the
+    rebase agent, whose resolution gets a delta review. Return the change with its test
+    agent's commits as they are on the rebased branch."""
+    old, onto = night.repo.head(change.wt), night.repo.fetch(change.base)
+    conflicts = night.repo.rebase(change.wt, onto)
+    night.events.log(change.ticket, "rebased", onto=onto[:7], conflicts=conflicts or [])
+    if conflicts is not None:
+        resolve(night, change, onto, conflicts)
+    change = change._replace(written=rewritten(night, change, onto) if change.written else "")
+    if conflicts is not None:
+        why = (
+            "# A delta review\n\nnight-flow rebased this branch onto the night branch, and the "
+            f"rebase agent resolved its conflicts in: {', '.join(conflicts)}. `diff.patch` "
+            "starts with git's range-diff of the branch's commits before and after the "
+            "rebase, then the diff of any commit since: review only those changes.\n"
+        )
+        done = night.repo.head(change.wt)
+        pairs = ("range-diff", "--creation-factor=100", onto, old, done)
+        review(night, change, Delta(why, [pairs, ("diff", f"{done}..HEAD")]))
+    return change
+
+
+def take(tries, kind, words):
+    """Take a try of `kind` from the ticket's `tries` (a Counter), up to MAX_FIX_TRIES of each
+    kind; none left, stop with `words`."""
+    if tries[kind] == MAX_FIX_TRIES:
+        raise Stop(f"{words} after {MAX_FIX_TRIES} {kind} tries")
+    tries[kind] += 1
+
+
 def land(night, change):
-    """Take `change` from its review to merged; return its PR's URL. Raises Stop."""
+    """Take `change` from its review to merged; return its PR's URL. Red CI after its re-run
+    goes to a CI fix agent, within the fix budget. Raises Stop."""
     review(night, change)
-    night.repo.push(change.wt, change.branch)
-    sha = night.repo.head(change.wt)
-    night.events.log(change.ticket, "pushed", branch=change.branch, head=sha[:7])
-    pr = night.github.find_or_open_pr(change.branch, change.base, change.title, change.body)
-    night.events.log(change.ticket, "PR opened", pr=pr)
-    ci_wait(night, pr, sha)
-    night.events.log(change.ticket, "CI green", head=sha[:7])
-    merge(night, pr, sha)
-    night.events.log(change.ticket, "merged", pr=pr)
-    return pr
+    pr, tries = None, collections.Counter()
+    while True:
+        night.repo.push(change.wt, change.branch)
+        sha = night.repo.head(change.wt)
+        night.events.log(change.ticket, "pushed", branch=change.branch, head=sha[:7])
+        if not pr:
+            pr = night.github.find_or_open_pr(change.branch, change.base, change.title, change.body)
+            night.events.log(change.ticket, "PR opened", pr=pr)
+        state, red = checked(night, change, pr, sha)
+        if not red and state not in REBASE:
+            night.events.log(change.ticket, "CI green", head=sha[:7])
+            state = merge(night, pr, sha)
+            if not state:
+                night.events.log(change.ticket, "merged", pr=pr)
+                return pr
+        if state in REBASE:
+            take(tries, "rebase", f"GitHub still shows {pr} {state} against {change.base}")
+            change = rebase(night, change)
+        elif red:
+            names = ", ".join(map(name, red))
+            night.events.log(change.ticket, "CI red", head=sha[:7], checks=names)
+            take(tries, "CI fix", f"CI is still red on {sha[:7]} ({names})")
+            review(night, change, ci_fix(night, change, red))

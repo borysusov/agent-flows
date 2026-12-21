@@ -80,12 +80,12 @@ def fenced_env(folder, n):
     return {**env, **FOREGROUND, "GH_CONFIG_DIR": str(gh), "TMPDIR": str(tmp)}
 
 
-def command(step, n, wt):
+def command(step, n, wt, line=""):
     # --strict-mcp-config drops the repo's own .mcp.json too, unless it is named here
     mcp = wt / ".mcp.json"
     return [
         "-p",
-        f"/night-flow:{step.skill} {n}",
+        f"/night-flow:{step.skill} {n}" + (f"\n\n{line}" if line else ""),
         *(["--mcp-config", str(mcp)] if mcp.exists() else []),
         "--setting-sources",
         "project",
@@ -107,10 +107,12 @@ def command(step, n, wt):
     ]
 
 
-def run(outside, step, n, wt, folder):
-    """Run `step`'s agent on ticket `n` in worktree `wt`; return its Answer. A run with no
-    answer raises Stop with what claude printed."""
-    out = outside.call("claude", command(step, n, wt), cwd=wt, env=fenced_env(folder, n))
+def run(outside, step, n, wt, folder, line=""):
+    """Run `step`'s agent on ticket `n` in worktree `wt`, `line` the facts its skill reads
+    after its name; return its Answer. A run with no answer raises Stop with what claude
+    printed."""
+    cmd = command(step, n, wt, line)
+    out = outside.call("claude", cmd, cwd=wt, env=fenced_env(folder, n))
     try:
         data = json.loads(out)
     except ValueError:

@@ -25,6 +25,8 @@ KINDS = {
     "ticket": "build",
     "ticket-review": "ticket-review",
     "review-fix": "review-fix",
+    "ci-fix": "ci-fix",
+    "rebase": "rebase",
 }
 
 
