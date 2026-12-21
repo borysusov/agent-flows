@@ -165,7 +165,7 @@ class CtrlC(unittest.TestCase):
     def start(self, top, home, run, clock):
         gate = outside.Outside(run, now=clock.now, sleep=clock.sleep)
         lines = []
-        code = night.start(gate, top, home, "2026-12-21", say=lines.append)
+        code = night.start(gate, top, ("2026-12-21", home), say=lines.append)
         return code, lines
 
     def test_ctrl_c_mid_merge_then_a_new_start_never_merges_or_comments_twice(self):

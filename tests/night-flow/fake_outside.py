@@ -94,13 +94,14 @@ def ticket_prs(world):
     )
 
 
-def night_v2(test, tickets=(1,), team=None, setup=None, files=None, config=None):
+def night_v2(test, tickets=(1,), team=None, setup=None, files=None, config=None, shown=None):
     """A whole night of the new code on a FakeWorld over a real clone with `tickets` queued;
     `setup(world, clone, fake)` changes the world first; `files` ({path: text}) join the repo
     the night starts from; `config` is the repo's config.json. Return a namespace: the exit
     `code`, `world`, `fake` (the FakeOutside), `report`, `lines` (what the night printed),
     `folder`, `clock` (its FakeClock, which the gateway's waits and the world's faults run
-    on), `home`, `top` (the clone) and `gate` (a gateway to the same world)."""
+    on), `home`, `top` (the clone) and `gate` (a gateway to the same world). With `shown`, a
+    live screen (nf.screen.Screen), the night says its lines and its events to it instead."""
     root, top, world = world_of(test, tickets, files)
     fake = FakeOutside(world, team)
     if setup:
@@ -114,7 +115,8 @@ def night_v2(test, tickets=(1,), team=None, setup=None, files=None, config=None)
     lines = []
     clock = fake.clock
     gate = outside.Outside(fake, now=clock.now, sleep=clock.sleep)
-    code = night.start(gate, top, home, "2026-12-21", say=lines.append)
+    say, see = (shown.say, shown.see) if shown else (lines.append, None)
+    code = night.start(gate, top, ("2026-12-21", home), say, see=see)
     folders = sorted((home / ".night-flow").glob("*/v2-*"))
     folder = folders[-1] if folders else None
     done = folder and (folder / "report.md").exists()

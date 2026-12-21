@@ -60,7 +60,7 @@ def start(test, top, home, run, clock, resume=False):
     gate = outside.Outside(run, now=clock.now, sleep=clock.sleep)
     lines = []
     try:
-        code = night.start(gate, top, home, "2026-12-21", say=lines.append, resume=resume)
+        code = night.start(gate, top, ("2026-12-21", home), say=lines.append, resume=resume)
     except Crash:
         code = None
     return code, lines
