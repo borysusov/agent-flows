@@ -1,29 +1,164 @@
-"""The new code's command line: `night-flow start --v2` starts a night in this checkout, and
-`--resume` continues the latest one, cut off."""
+"""The new code's command line, each command with `--v2`: start a night, or resume one; print a
+night's report; review a night again; show or set the settings; install the launcher."""
 
+import contextlib
 import datetime
+import os
+import signal
+import subprocess
 import sys
 from pathlib import Path
 
-from . import night
+from . import config, night, report
+from .github import GitHub
 from .outside import Outside, Stop
 
-USAGE = (
-    "usage: night-flow start --v2 [--resume]   (tonight's queue, the new code; --resume "
-    "continues the latest night, cut off)"
-)
+USAGE = """usage, from a checkout of the repo (each command with --v2: the new code):
+  night-flow start --v2 [--resume]        run tonight's queue; --resume: the latest night, cut off
+  night-flow report --v2 [<night>]        a night's report (default: the latest night)
+  night-flow review --v2 [<night>]        review an ended night again and land a fix of it
+  night-flow config --v2 [set KEY VALUE]  the settings, or set one (null removes it)
+  night-flow setup --v2                   once: install the short `night-flow` command"""
+PLUGIN = Path(__file__).resolve().parents[2]  # bin/nf/cli.py: the plugin's root
+LAUNCHER_MARK = "# written by `night-flow setup`"  # the old code's setup writes it too
+LAUNCHER = f"""#!/usr/bin/env python3
+{LAUNCHER_MARK}: runs the newest night-flow installed beside {{plugin}}
+import os, re, sys
+from pathlib import Path
+
+plugin = Path({{plugin!r}})
+if re.fullmatch(r"\\d+(\\.\\d+)*", plugin.name):  # in the plugin cache: its newest version
+    found = [p for p in plugin.parent.iterdir() if (p / "bin" / "night-flow").is_file()]
+    found = [p for p in found if re.fullmatch(r"\\d+(\\.\\d+)*", p.name)] or [plugin]
+    plugin = max(found, key=lambda p: [int(x) for x in p.name.split(".")])
+exe = str(plugin / "bin" / "night-flow")
+os.execv(sys.executable, [sys.executable, exe, *sys.argv[1:]])
+"""
+
+
+def checkout(outside):
+    """The root of the checkout the command runs in; Stop outside one."""
+    return Path(outside.call("git", ["rev-parse", "--show-toplevel"], check=True).strip())
+
+
+def github_of(outside, home):
+    """gh's repo, and its folder under `home`: its settings and its nights."""
+    github = GitHub(outside)
+    github.repo = github.view()["nameWithOwner"]
+    return github, night.nights(github, home)
+
+
+def keep_awake():
+    """On a Mac, no idle sleep while this process runs; elsewhere, or without caffeinate, none."""
+    if sys.platform == "darwin":
+        with contextlib.suppress(OSError):
+            subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])  # noqa: S603, S607
+
+
+def hang_up_as_ctrl_c():
+    """A closed terminal or a dropped SSH (SIGHUP) stops the night as Ctrl+C does, so it can be
+    resumed; under nohup it stays ignored."""
+    hup = getattr(signal, "SIGHUP", None)
+    if hup is None or signal.getsignal(hup) is signal.SIG_IGN:
+        return
+
+    def hung_up(signum, frame):
+        signal.signal(hup, signal.SIG_IGN)  # a closing terminal often sends a second one
+        null = os.open(os.devnull, os.O_WRONLY)  # the terminal is gone: a print would fail
+        for fd in (1, 2):
+            os.dup2(null, fd)
+        raise KeyboardInterrupt
+
+    signal.signal(hup, hung_up)
+
+
+def start(outside, home, args):
+    if args not in ([], ["--resume"]):
+        return usage()
+    top = checkout(outside)
+    keep_awake()
+    hang_up_as_ctrl_c()
+    date = datetime.date.today().isoformat()
+    return night.start(outside, top, home, date, resume=args == ["--resume"])
+
+
+def report_command(outside, home, args):
+    """Print a night's report.md, made again from its events; a night cut off says so first."""
+    if len(args) > 1:
+        return usage()
+    checkout(outside)
+    github, _ = github_of(outside, home)
+    folder = night.night_folder(github, home, *args)
+    if "ended" not in night.said(folder):
+        print(f"{folder.name[3:]} was cut off: `night-flow start --v2 --resume` continues it\n")
+    print(report.write(folder))
+    return 0
+
+
+def review(outside, home, args):
+    if len(args) > 1:
+        return usage()
+    hang_up_as_ctrl_c()
+    return night.review(outside, checkout(outside), home, *args)
+
+
+def config_command(outside, home, args):
+    top = checkout(outside)
+    _, folder = github_of(outside, home)
+    if args[:1] == ["set"] and len(args) == 3:
+        print(config.put(folder, args[1], args[2]))
+    elif args:
+        return usage()
+    else:
+        print("\n".join(config.lines(folder) + config.to_move(top, folder)))
+    return 0
+
+
+def setup(outside, home, args):
+    """Write the launcher ~/.local/bin/night-flow, which runs this plugin's newest version;
+    never over a file that isn't one."""
+    dest = home / ".local" / "bin" / "night-flow"
+    if args:
+        return usage()
+    if dest.exists() and LAUNCHER_MARK not in dest.read_text(errors="ignore"):
+        raise Stop(f"{dest} isn't night-flow's launcher: move it, then run setup again")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(LAUNCHER.format(plugin=str(PLUGIN)))
+    dest.chmod(0o755)
+    print(f"Installed {dest}: `night-flow start --v2` from a repo's checkout starts a night.")
+    return 0
+
+
+COMMANDS = {
+    "start": start,
+    "report": report_command,
+    "review": review,
+    "config": config_command,
+    "setup": setup,
+}
+
+
+def usage():
+    print(USAGE, file=sys.stderr)
+    return 2
+
+
+def command(argv, outside, home):
+    """Run the command `argv` names through `outside`, for the owner whose home is `home`;
+    return its exit code. A Stop says its words and exits 1; Ctrl+C before a night, 130."""
+    words = [w for w in argv[1:] if w != "--v2"]
+    if not words or words[0] not in COMMANDS:
+        return usage()
+    try:
+        return COMMANDS[words[0]](outside, home, words[1:])
+    except Stop as e:
+        print(f"night-flow {words[0]} --v2: {e.words}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("\nStopped by you.", file=sys.stderr)
+        return night.INTERRUPTED
 
 
 def main(argv):
-    """Run `argv` (["night-flow", "start", "--v2"], and "--resume"); return the exit code."""
-    if argv[1:] not in (["start", "--v2"], ["start", "--v2", "--resume"]):
-        print(USAGE, file=sys.stderr)
-        return 2
-    outside = Outside()
-    try:
-        top = Path(outside.call("git", ["rev-parse", "--show-toplevel"], check=True).strip())
-    except Stop as e:
-        print(f"night-flow start --v2 runs in a checkout of the repo: {e.words}", file=sys.stderr)
-        return 1
-    date = datetime.date.today().isoformat()
-    return night.start(outside, top, Path.home(), date, resume=argv[3:] == ["--resume"])
+    """Run `argv` (["night-flow", <command>, "--v2", ...]); return the exit code."""
+    return command(argv, Outside(), Path.home())

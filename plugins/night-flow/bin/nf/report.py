@@ -12,6 +12,7 @@ ENDS = ("merged", "stopped", "not started")  # the events that say how a ticket 
 MAX_BODY = 60_000  # characters of a PR body, under GitHub's 65,536
 NOTED = {"decision": "Decision", "by hand": "Check by hand", "partial": "Partial"}
 FOLLOW_UP = "follow-up"
+AGAIN = "review again"  # the event of `night-flow review --v2`, which runs the night's end again
 
 
 def notes(evs, kinds):
@@ -144,6 +145,8 @@ def parts(evs):
     night, merged = by.pop("night", []), merged_tickets(evs)
     since = max((i for i, e in enumerate(night) if e["event"] == "resumed"), default=-1)
     stops = [e["words"] for e in night[since + 1 :] if e["event"] == "stopped"]  # this run's
+    again = max((i for i, e in enumerate(night) if e["event"] == AGAIN), default=0)
+    end = night[again:]  # the night's end: its last run, when `review --v2` ran it again
     by_hand = any(notes(by[n], ("by hand",)) for n in merged)
     lines = ["# night-flow night", ""]
     opened, pr = said(night, "opened"), said(night, "night PR opened")
@@ -151,16 +154,16 @@ def parts(evs):
         lines += [f"Night branch: `{opened['branch']}` on {opened['repo']}.", ""]
     if pr:
         lines += [f"Night PR: {pr['pr']}", ""]
-    asks = said(night, "night review agent question")
+    asks = said(end, "night review agent question")
     if asks:
         lines += ["## Your decision", "", f"The night review asks: {asks['words']}", ""]
-    lines += ["## Can you merge?", "", can_merge(night, merged, stops, by_hand), ""]
+    lines += ["## Can you merge?", "", can_merge(end, merged, stops, by_hand), ""]
     lines += ["## Tickets", ""]
     lines += [line for n, mine in by.items() for line in ticket_lines(n, mine)]
     lines += [f"The night stopped: {w}" for w in stops]
     if not by and not stops:
         lines.append("No ticket was queued.")
-    lines += ["", *review_lines(night)]
+    lines += ["", *review_lines(end)]
     follow = follow_ups(by, merged, night)
     if follow:
         lines += ["## Follow-ups", "", *follow, ""]

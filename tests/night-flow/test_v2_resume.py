@@ -12,7 +12,9 @@ from pathlib import Path
 from fake_night import world_of
 from fake_outside import FakeOutside, night_v2, ticket_prs
 from fake_team import FakeTeam
-from nf import change, night, outside
+from nf import config, night, outside
+
+TRIES = config.DEFAULTS["maxFixTries"]
 
 TICKETS = (1, 2, 3)
 NIGHT = "night/2026-12-21"
@@ -197,8 +199,8 @@ class Landing(unittest.TestCase):
             self, second(agent("ticket-review", 1)), cut=Crash, team=team, setup=red
         )
         ci_fixes = [a for a in resumed.fake.asked if a.kind == "ci-fix" and a.ticket == 1]
-        self.assertEqual(len(ci_fixes), change.MAX_FIX_TRIES)
-        self.assertIn(f"after {change.MAX_FIX_TRIES} CI fix tries", resumed.report)
+        self.assertEqual(len(ci_fixes), TRIES)
+        self.assertIn(f"after {TRIES} CI fix tries", resumed.report)
 
     def test_a_pr_someone_made_a_draft_stays_stopped(self):
         def drafted(world):
@@ -221,7 +223,9 @@ class WhatResumes(unittest.TestCase):
         self.addCleanup(shutil.rmtree, home, ignore_errors=True)
         code, lines = start(self, top, home, fake, fake.clock, resume=True)
         self.assertEqual(code, 1)
-        self.assertIn("night-flow can't resume the night: o/app has no v2 night", lines[-1])
+        self.assertIn(
+            "night-flow can't resume the night: o/app has no night of the new code", lines[-1]
+        )
         self.assertEqual(world.prs, {})
 
     def test_a_night_that_ended_is_not_resumed(self):

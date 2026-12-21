@@ -17,9 +17,9 @@ from fake_team import FakeTeam
 from nf import night, outside
 
 # one agent run, read back from its command line: the ticket's number, its worktree, the
-# prompt, its skill as the old FakeTeam names it (`kind`), the schema, the model and the
-# environment the run got
-Asked = collections.namedtuple("Asked", "ticket worktree prompt kind schema model env")
+# prompt, its skill as the old FakeTeam names it (`kind`), the schema, the model, the
+# environment the run got and its budget
+Asked = collections.namedtuple("Asked", "ticket worktree prompt kind schema model env budget")
 
 KINDS = {
     "tests": "tests",
@@ -78,8 +78,9 @@ class FakeOutside:
         skill, n = prompt.split()[0].split(":")[1], prompt.split()[1]
         schema = json.loads(cmd[cmd.index("--json-schema") + 1])
         model = cmd[cmd.index("--model") + 1]
+        budget = float(cmd[cmd.index("--max-budget-usd") + 1])
         n = int(n) if n.isdigit() else "night"  # the night's steps run on "night"
-        asked = Asked(n, Path(cwd), prompt, KINDS[skill], schema, model, env)
+        asked = Asked(n, Path(cwd), prompt, KINDS[skill], schema, model, env, budget)
         self.asked.append(asked)
         answer = self.team(asked)
         return 0, json.dumps({"structured_output": answer, "total_cost_usd": 0.1}), ""
@@ -93,23 +94,28 @@ def ticket_prs(world):
     )
 
 
-def night_v2(test, tickets=(1,), team=None, setup=None, files=None):
+def night_v2(test, tickets=(1,), team=None, setup=None, files=None, config=None):
     """A whole night of the new code on a FakeWorld over a real clone with `tickets` queued;
     `setup(world, clone, fake)` changes the world first; `files` ({path: text}) join the repo
-    the night starts from. Return a namespace: the exit `code`, `world`, `fake` (the
-    FakeOutside), `report`, `lines` (what the night printed), `folder`, `clock` (its
-    FakeClock, which the gateway's waits and the world's faults run on)."""
+    the night starts from; `config` is the repo's config.json. Return a namespace: the exit
+    `code`, `world`, `fake` (the FakeOutside), `report`, `lines` (what the night printed),
+    `folder`, `clock` (its FakeClock, which the gateway's waits and the world's faults run
+    on), `home`, `top` (the clone) and `gate` (a gateway to the same world)."""
     root, top, world = world_of(test, tickets, files)
     fake = FakeOutside(world, team)
     if setup:
         setup(world, top, fake)
     home = Path(tempfile.mkdtemp())
     test.addCleanup(shutil.rmtree, home, ignore_errors=True)
+    if config is not None:
+        mine = home / ".night-flow" / world.repo.replace("/", "-")
+        mine.mkdir(parents=True)
+        (mine / "config.json").write_text(json.dumps(config))
     lines = []
     clock = fake.clock
     gate = outside.Outside(fake, now=clock.now, sleep=clock.sleep)
     code = night.start(gate, top, home, "2026-12-21", say=lines.append)
-    folders = sorted((home / ".night-flow").glob("*/*"))
+    folders = sorted((home / ".night-flow").glob("*/v2-*"))
     folder = folders[-1] if folders else None
     done = folder and (folder / "report.md").exists()
     report = (folder / "report.md").read_text() if done else ""
@@ -122,4 +128,7 @@ def night_v2(test, tickets=(1,), team=None, setup=None, files=None):
         folder=folder,
         root=root,
         clock=clock,
+        home=home,
+        top=top,
+        gate=gate,
     )

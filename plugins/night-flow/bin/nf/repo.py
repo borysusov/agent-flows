@@ -6,6 +6,8 @@ from pathlib import Path
 from .outside import Stop
 
 HANDOFF = ".night-flow"  # the handoff folder in each worktree, kept out of git
+# kept out of git too: what setup and the agents add to a worktree, a venv and Python bytecode
+EXCLUDED = (f"{HANDOFF}/", ".venv/", "__pycache__/")
 GOING = ("rebase-merge", "rebase-apply", "MERGE_HEAD")  # git's marks of a rebase or merge
 
 
@@ -36,15 +38,17 @@ class Repo:
         self.pushed(["push", "-q", "--atomic", "origin", *refs], branch, sha)
 
     def open_worktree(self, wt, branch, base):
-        """A fresh worktree at `wt` on a new `branch` from `base`, its handoff folder out of git;
+        """A fresh worktree at `wt` on a new `branch` from `base`, its handoff folder (and
+        EXCLUDED's others) out of git;
         git first forgets a worktree whose folder is gone."""
         self.git("worktree", "prune")
         self.git("worktree", "add", "-q", "-B", branch, str(wt), base)
         exclude = self.top / self.git("rev-parse", "--git-common-dir") / "info" / "exclude"
         exclude.parent.mkdir(parents=True, exist_ok=True)
         have = exclude.read_text() if exclude.exists() else ""
-        if f"{HANDOFF}/" not in have.splitlines():
-            exclude.write_text(f"{have.rstrip()}\n{HANDOFF}/\n".lstrip())
+        new = [x for x in EXCLUDED if x not in have.splitlines()]
+        if new:
+            exclude.write_text("\n".join([have.rstrip(), *new, ""]).lstrip())
 
     def close_worktree(self, wt):
         self.git("worktree", "remove", "--force", str(wt))

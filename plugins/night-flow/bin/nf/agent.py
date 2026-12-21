@@ -1,14 +1,17 @@
-"""One agent run: its `claude -p` command, fenced by its environment, and its answer."""
+"""One agent run: its `claude -p` command, fenced by its environment, and its answer; and the
+worktree made ready for its agents in that environment (envFiles, then setup)."""
 
 import collections
 import json
 import os
+import shlex
+import shutil
 from pathlib import Path
 
 from .outside import Stop
+from .repo import HANDOFF
 
 PLUGIN = Path(__file__).resolve().parents[2]  # bin/nf/agent.py: the plugin's root
-MODEL, BUDGET_USD = "claude-opus-5-5", 5
 
 NOTES = ("decision", "by hand", "partial", "follow-up")  # the kinds of an agent's notes
 # what an agent may answer: one of three statuses, its own words and notes for the owner; a
@@ -51,20 +54,26 @@ ANSWER = {
 }
 FINDINGS = {"findings": {"type": "array", "items": {"type": "string"}}}
 
-# the fence: no GitHub token reaches an agent, and its pushes go to a path that is no repo
+# the fence: no GitHub token reaches an agent, its pushes to origin go to a path that is no
+# repo (the empty value first drops a push URL the repo's own config sets), a push over HTTPS
+# finds no stored credentials, and its ssh refuses every push (NO_PUSH_SSH), whatever the URL
 TOKENS = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")
 NO_PUSH = "/dev/null/night-flow-agents-do-not-push"
+NO_PUSH_SSH = Path(__file__).with_name("no-push-ssh.sh")
 FENCE_GIT = (
+    ("remote.origin.pushurl", ""),
     ("remote.origin.pushurl", NO_PUSH),
-    ("credential.helper", ""),  # no stored credentials for a push to another URL
+    ("credential.helper", ""),  # an empty value drops every helper the owner's config sets
     ("commit.gpgsign", "false"),  # the owner's gpg would wait on a pinentry no one sees
 )
+VENV = ".venv"  # a Python worktree's own environment, which its setup makes
 FOREGROUND = {
     "CI": "1",  # test tools skip watch modes and prompts
     "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",  # a background wait would end the turn early
     "BASH_DEFAULT_TIMEOUT_MS": str(30 * 60 * 1000),
     "BASH_MAX_TIMEOUT_MS": str(30 * 60 * 1000),
     "GIT_TERMINAL_PROMPT": "0",
+    "NIGHT_FLOW_AGENT": "1",  # hooks/fence.py holds for this run; the old code's guard doesn't
 }
 
 # an agent's answer: `status` done, question or blocked; `words` its own; `notes` for the owner;
@@ -82,10 +91,14 @@ def schema(step):
     }
 
 
-def fenced_env(folder, n):
-    """The environment of an agent run on ticket `n` in the night folder `folder`: no GitHub
-    token and an empty gh config, a push URL that can't push, its own temp folder."""
-    env = {k: v for k, v in os.environ.items() if k not in TOKENS}
+def fenced_env(folder, n, wt):
+    """The environment of an agent run on ticket `n` in worktree `wt` of the night folder
+    `folder`: no GitHub token and an empty gh config, a push URL that can't push, its own temp
+    folder, and the worktree's own venv, not the owner's, once its setup made one."""
+    env = {k: v for k, v in os.environ.items() if k not in (*TOKENS, "VIRTUAL_ENV")}
+    venv = wt / VENV / "bin"
+    if venv.is_dir():
+        env["PATH"] = os.pathsep.join([str(venv), env.get("PATH", "")])
     gh, tmp = folder / "gh", folder / "tmp" / str(n)
     for d in (gh, tmp):
         d.mkdir(parents=True, exist_ok=True)
@@ -94,15 +107,35 @@ def fenced_env(folder, n):
     for i, (key, value) in enumerate(FENCE_GIT, at):
         env[f"GIT_CONFIG_KEY_{i}"], env[f"GIT_CONFIG_VALUE_{i}"] = key, value
     env["GIT_CONFIG_COUNT"] = str(at + len(FENCE_GIT))
-    return {**env, **FOREGROUND, "GH_CONFIG_DIR": str(gh), "TMPDIR": str(tmp)}
+    return {**env, **FOREGROUND, **ssh(env), "GH_CONFIG_DIR": str(gh), "TMPDIR": str(tmp)}
 
 
-def command(step, n, wt, line=""):
+def ssh(env):
+    """git's ssh for an agent: NO_PUSH_SSH, which runs the owner's own ssh command (from `env`,
+    else core.sshCommand, else ssh) for anything but a push."""
+    own = env.get("GIT_SSH_COMMAND") or (shlex.quote(env["GIT_SSH"]) if env.get("GIT_SSH") else "")
+    return {
+        "GIT_SSH_COMMAND": f"sh {shlex.quote(str(NO_PUSH_SSH))}",
+        "NIGHT_FLOW_SSH": own,
+        "GIT_SSH_VARIANT": env.get("GIT_SSH_VARIANT", "ssh"),  # no `-G` probe of the wrapper
+    }
+
+
+def brief(step, n, wt, line=""):
+    """The prompt of `step`'s agent on `n`: its skill, `line`, then the handoff files of the
+    step's that this run has in `wt` (#459), so its first read never fails on a missing one."""
+    have = [name for name in step.reads if (wt / HANDOFF / name).is_file()]
+    files = ", ".join(f"`{name}`" for name in have) or "none"
+    said = [f"/night-flow:{step.skill} {n}", line, f"Your handoff files, in `{HANDOFF}/`: {files}."]
+    return "\n\n".join(x for x in said if x)
+
+
+def command(step, n, wt, cfg, line=""):
     # --strict-mcp-config drops the repo's own .mcp.json too, unless it is named here
     mcp = wt / ".mcp.json"
     return [
         "-p",
-        f"/night-flow:{step.skill} {n}" + (f"\n\n{line}" if line else ""),
+        brief(step, n, wt, line),
         *(["--mcp-config", str(mcp)] if mcp.exists() else []),
         "--setting-sources",
         "project",
@@ -110,13 +143,13 @@ def command(step, n, wt, line=""):
         "--plugin-dir",
         str(PLUGIN),
         "--model",
-        MODEL,
+        cfg["model"],
         "--permission-mode",
         "auto",
         "--permission-prompts",
         "none",
         "--max-budget-usd",
-        str(BUDGET_USD),
+        str(cfg["maxBudgetUsd"]),
         "--output-format",
         "json",
         "--json-schema",
@@ -133,12 +166,13 @@ def spent(out):
         return False
 
 
-def run(outside, step, n, wt, folder, line=""):
-    """Run `step`'s agent on ticket `n` in worktree `wt`, `line` the facts its skill reads
-    after its name; return its Answer. A run with no answer raises Stop with what claude
-    printed."""
-    cmd = command(step, n, wt, line)
-    out = outside.call("claude", cmd, cwd=wt, env=fenced_env(folder, n), check=spent)
+def run(night, step, n, wt, line=""):
+    """Run `step`'s agent of the night `night` on ticket `n` in worktree `wt`, on the night's
+    settings, `line` the facts its skill reads after its name; return its Answer. A run with
+    no answer raises Stop with what claude printed."""
+    cmd = command(step, n, wt, night.config, line)
+    env = fenced_env(night.folder, n, wt)
+    out = night.outside.call("claude", cmd, cwd=wt, env=env, check=spent)
     try:
         data = json.loads(out)
     except ValueError:
@@ -154,3 +188,29 @@ def run(outside, step, n, wt, folder, line=""):
         got.get("checks") or [],
         data.get("total_cost_usd") or 0,
     )
+
+
+def ready(night, n, wt):
+    """Make the new worktree `wt` ready for ticket `n`'s agents: copy into it each git-ignored
+    file of the checkout that envFiles names (a file not copied is an event), then run the
+    config's setup there in the agents' environment. A setup that fails raises Stop with its
+    words: it is the owner's command, so it isn't tried again."""
+    names = night.config["envFiles"]
+    if names:
+        out = night.repo.git(
+            "ls-files", "-z", "--others", "--ignored", "--exclude-standard",
+            "--", *(f":(literal){name}" for name in names),
+        )  # fmt: skip
+        ignored = set(out.split("\0"))
+        for name in names:
+            if name not in ignored or not (night.repo.top / name).is_file():
+                night.events.log(n, "env file not copied", file=name)
+                continue
+            (wt / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(night.repo.top / name, wt / name)
+    setup, env = night.config["setup"], fenced_env(night.folder, n, wt)
+    if setup:
+        try:
+            night.outside.call("sh", ["-c", setup], cwd=wt, env=env, check=True)
+        except Stop as e:
+            raise Stop(f"setup failed: {e.words}") from None

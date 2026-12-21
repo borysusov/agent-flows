@@ -6,7 +6,9 @@ import unittest
 
 from fake_outside import night_v2, ticket_prs
 from fake_team import DONE, FakeTeam, committed
-from nf import change
+from nf import config
+
+TRIES = config.DEFAULTS["maxFixTries"]
 
 FOUND = "src/t1.js:1 spec: t1 must say why it returns 1"
 
@@ -61,8 +63,8 @@ class TheFixLoop(unittest.TestCase):
         team = Reviews([FOUND])
         night = night_v2(self, team=team)
         self.assertEqual(night.code, 1)
-        self.assertEqual(len(team.runs("review-fix")), change.MAX_FIX_TRIES)
-        self.assertEqual(len(team.runs("ticket-review")), change.MAX_FIX_TRIES + 1)
+        self.assertEqual(len(team.runs("review-fix")), TRIES)
+        self.assertEqual(len(team.runs("ticket-review")), TRIES + 1)
         self.assertEqual(night.world.prs, {})
         words = night.world.issues[1]["comments"][-1]["body"]
         self.assertIn("the ticket review's findings stand after 2 fix tries", words)

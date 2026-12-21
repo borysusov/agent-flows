@@ -9,7 +9,9 @@ import fake_faults as ff
 from fake_outside import night_v2, ticket_prs
 from fake_repo import commit, git
 from fake_team import DONE, FakeTeam, committed
-from nf import change, outside
+from nf import config, outside
+
+TRIES = config.DEFAULTS["maxFixTries"]
 
 NIGHT = "night/2026-12-21"
 CI_FILE = ".github/workflows/ci.yml"
@@ -96,14 +98,14 @@ class RedCi(unittest.TestCase):
         team = Kept()
         night = night_v2(self, team=team, setup=lambda world, top, fake: world.red.update(test=99))
         self.assertEqual(night.code, 1)
-        self.assertEqual(len(team.runs("ci-fix")), change.MAX_FIX_TRIES)
-        self.assertEqual(len(team.runs("ticket-review")), change.MAX_FIX_TRIES + 1)
+        self.assertEqual(len(team.runs("ci-fix")), TRIES)
+        self.assertEqual(len(team.runs("ticket-review")), TRIES + 1)
         self.assertIsNone(merged(night))
         (pr,) = ticket_prs(night.world)
         self.assertTrue(pr["draft"])
         self.assertIn(
             f"stopped: CI is still red on {night.world.origin.sha('ticket/1')[:7]} (test) "
-            f"after {change.MAX_FIX_TRIES} CI fix tries",
+            f"after {TRIES} CI fix tries",
             night.report,
         )
 
@@ -197,10 +199,8 @@ class BehindOrConflicting(unittest.TestCase):
         night = night_v2(self, setup=keeps_moving)
         self.assertEqual(night.code, 1)
         self.assertIsNone(merged(night))
-        self.assertEqual(len(night.world.sent("pr merge")), change.MAX_FIX_TRIES + 1)
-        self.assertIn(
-            f"BEHIND against {NIGHT} after {change.MAX_FIX_TRIES} rebase tries", night.report
-        )
+        self.assertEqual(len(night.world.sent("pr merge")), TRIES + 1)
+        self.assertIn(f"BEHIND against {NIGHT} after {TRIES} rebase tries", night.report)
 
     def test_a_rebase_agent_that_is_not_done_stops_it_with_its_words(self):
         team = Kept()
