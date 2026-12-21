@@ -8,11 +8,13 @@ import collections
 # it may read, in the order its brief lists those its run has
 Step = collections.namedtuple("Step", "skill name findings reads")
 
-TICKET = ("ticket.md", "review-gate.md")  # what every agent of a ticket reads
+SPECS = ("spec.md", "notes.md")  # its spec and prep's notes on it; at the end, of every spec
+# what every agent of a ticket reads; the test and code agents also read tonight's tickets
+TICKET = ("ticket.md", *SPECS, "review-gate.md")
 REVIEW = (*TICKET, "diff.patch", "fact-list.md", "checks.md", "review-findings.md", "delta.md")
 STEPS = {
-    "tests": Step("tests", "test agent", False, TICKET),
-    "code": Step("ticket", "code agent", False, TICKET),
+    "tests": Step("tests", "test agent", False, (*TICKET, "tonight.md")),
+    "code": Step("ticket", "code agent", False, (*TICKET, "tonight.md")),
     "review": Step("ticket-review", "ticket review agent", True, REVIEW),
     "fix": Step("review-fix", "review fix agent", False, (*TICKET, "review-findings.md")),
     "ci-fix": Step(
@@ -22,6 +24,6 @@ STEPS = {
         (*TICKET, "ci.log", "review-findings.md", "tickets.md", "findings.md"),
     ),
     "rebase": Step("rebase", "rebase agent", False, (*TICKET, "review-findings.md")),
-    "night-review": Step("review", "night review agent", True, ("tickets.md",)),
-    "night-fix": Step("fix", "night fix agent", False, ("findings.md", "tickets.md")),
+    "night-review": Step("review", "night review agent", True, ("tickets.md", *SPECS)),
+    "night-fix": Step("fix", "night fix agent", False, ("findings.md", "tickets.md", *SPECS)),
 }

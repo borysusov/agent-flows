@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.12.20
+
+- The new code's agents read what prep wrote for the night (#544). Each ticket's worktree gets the spec it belongs to (GitHub's parent issue, else the issue its `## Parent #N` line names) with its trusted comments as `spec.md`, prep's shared decisions (the latest comment on that spec from someone with write access whose first line is `## night-flow notes`) as `notes.md`, and, when the night has more than one ticket, tonight's list with this ticket marked as `tonight.md`. The test, code, review, fix, CI fix and rebase agents' prompts list them; the ticket review checks the change against `notes.md` as its skill says, and a change that crosses a line there stops the ticket before any fix try. The night review and the night fix get `spec.md` and `notes.md` of every spec tonight's merged tickets belong to. A ticket with no spec, or a spec with no notes, gets no such file. A spec line naming an issue the repo hasn't (GitHub answers 404 or 410) gives no `spec.md`, at once, and the test and ticket skills say to answer `blocked`, naming it; GitHub failing otherwise is tried again under the one failure rule.
+
 ## 0.12.19
 
 - The rest of the new code's command line (#532): `night-flow report --v2 [<night>]` prints a night's `report.md`, made again from its events, and says when the night was cut off; `night-flow review --v2 [<night>]` runs an ended night's end again (the night review, a night fix of its findings landed on a branch of its own, `review-fix/<night>-again-<k>`, the night PR's CI and its body), and a night that merged nothing runs no agent; `night-flow config --v2 [set KEY VALUE]` shows or sets the settings; `night-flow setup --v2` installs the launcher. `report` and `review` read only nights the new code made (`v2-*` folders); old nights keep their `report.md`. `start --v2` now keeps a Mac awake and stops as Ctrl+C does when its terminal closes.

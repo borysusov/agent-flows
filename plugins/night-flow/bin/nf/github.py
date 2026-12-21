@@ -17,6 +17,57 @@ ALLOWED = {
 RED = {"failure", "timed_out", "startup_failure"}  # a check run's conclusion that failed
 LOG_LINES = 300  # the lines of a failed job's log, from its end, the CI fix agent reads
 RUN = re.compile(r"/actions/runs/(\d+)(?:/job/(\d+))?")  # an Actions check's run and job ids
+NOTES = "## night-flow notes"  # the first line of prep's shared decisions, a comment on a spec
+PARENT = re.compile(r"^## Parent\s+#(\d+)", re.M)  # a ticket's spec line, without GitHub's link
+GONE = ("404", "410")  # the HTTP status of an issue this repo hasn't (any more)
+ISSUE = "number,title,body,comments,parent"  # an issue, as its agents read it
+
+
+class Gone(Exception):
+    """GitHub answered that this repo has no such issue."""
+
+
+def gone(out):
+    """A check of `gh api --include`'s failed answer: raise Gone when its status says so."""
+    status = out.split(" ", 2)[1] if out.startswith("HTTP/") and " " in out else ""
+    if status in GONE:
+        raise Gone()
+    return False
+
+
+def is_notes(comment):
+    return comment["body"].lstrip().startswith(NOTES)
+
+
+def trusted(issue):
+    """The comments of `issue` by people with write access (on a public repo anyone can
+    comment)."""
+    return [c for c in issue["comments"] if c.get("authorAssociation") in TRUSTED]
+
+
+def text(issue):
+    """`issue` as its agents read it: title, body and its trusted comments, but prep's notes,
+    which go to notes.md, so a replaced one never sits next to the latest."""
+    parts = [f"# #{issue['number']} {issue['title']}", "", issue["body"] or ""]
+    for c in trusted(issue):
+        if not is_notes(c):
+            parts += ["", f"## Comment by {c['author']['login']}", "", c["body"]]
+    return "\n".join(parts) + "\n"
+
+
+def notes(issue):
+    """Prep's shared decisions on the spec `issue`: its latest trusted notes comment, or ""."""
+    found = [c["body"].strip() for c in trusted(issue) if is_notes(c)]
+    return found[-1] + "\n" if found else ""
+
+
+def spec_of(issue):
+    """The number of the spec ticket `issue` belongs to: GitHub's parent, else the one its
+    spec line names, else None."""
+    if issue.get("parent"):
+        return issue["parent"]["number"]
+    found = PARENT.search(issue["body"] or "")
+    return int(found.group(1)) if found else None
 
 
 class GitHub:
@@ -84,15 +135,30 @@ class GitHub:
             "issue", "view", n, "--json", "state,labels,assignees,blockedBy,subIssuesSummary"
         )
 
-    def ticket_text(self, n):
-        """Issue `n` as its agents read it: title, body and the comments of people with write
-        access only (on a public repo anyone can comment)."""
-        i = self.json("issue", "view", n, "--json", "number,title,body,comments")
-        parts = [f"# #{i['number']} {i['title']}", "", i["body"] or ""]
-        for c in i["comments"]:
-            if c.get("authorAssociation") in TRUSTED:
-                parts += ["", f"## Comment by {c['author']['login']}", "", c["body"]]
-        return "\n".join(parts) + "\n"
+    def issue(self, n):
+        """Issue `n` with its comments and parent, as text() and spec_of() read it."""
+        return self.json("issue", "view", n, "--json", ISSUE)
+
+    def spec(self, n):
+        """Issue `n`, a spec, or None when GitHub says this repo has no issue `n`: the agent
+        then has no spec.md, and its skill says what to answer."""
+        try:
+            self.gh("api", f"repos/{self.repo}/issues/{n}", "--include", check=gone)
+        except Gone:
+            return None
+        return self.issue(n)
+
+    def spec_files(self, issues):
+        """spec.md and notes.md of the specs the tickets `issues` belong to, each spec once:
+        {name: text}, without a file there is no text for."""
+        found = [self.spec(k) for k in sorted({spec_of(i) for i in issues} - {None})]
+        specs = [s for s in found if s]
+        said = [(s["number"], notes(s)) for s in specs]
+        files = {
+            "spec.md": "\n".join(map(text, specs)),
+            "notes.md": "\n".join(f"# The notes of spec #{k}\n\n{x}" for k, x in said if x),
+        }
+        return {name: x for name, x in files.items() if x}
 
     def open_pr(self, head, base):
         """The URL of the open PR from `head` into `base`, or "" when there is none."""

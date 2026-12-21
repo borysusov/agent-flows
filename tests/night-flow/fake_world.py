@@ -21,7 +21,11 @@ GITHUB = {"GIT_COMMITTER_NAME": "GitHub", "GIT_COMMITTER_EMAIL": "noreply@github
 
 
 class GhError(Exception):
-    """gh exits 1 and prints this."""
+    """gh exits 1 and prints this, and `out` on stdout (gh api --include: GitHub's answer)."""
+
+    def __init__(self, err, out=""):
+        super().__init__(err)
+        self.out = out
 
 
 def ran(args, out="", err="", code=0):
@@ -162,6 +166,7 @@ class FakeWorld:
             "assignees": [],
             "comments": [],
             "blockedBy": [],  # numbers of the issues that block it
+            "parent": None,  # the number of its parent issue, as GitHub's sub-issues link it
             "subIssues": 0,
             "reads": 0,
             "deleted": False,
@@ -205,7 +210,7 @@ class FakeWorld:
             try:
                 out = self.answer(args)
             except GhError as e:
-                return ran(args, err=str(e), code=1)
+                return ran(args, e.out, str(e), code=1)
         if fault and fault.error == ff.STOPPED:
             return self.held(args)
         if fault:  # it landed, and gh still failed
@@ -271,11 +276,23 @@ class FakeWorld:
         for start, answer in routes:
             if path.startswith(start):
                 return answer()
+        if re.fullmatch(re.escape(repo) + r"issues/\d+", path):
+            return self.rest_issue(path.rsplit("/", 1)[1], args)
         if path.startswith(repo + "commits/"):  # the default branch's: default_checks
             return {"statuses": [], "check_runs": self.default_checks}
         if "/protection/" in path:
             raise GhError(f"HTTP 404: Branch not protected (https://api.github.com/{path})")
         raise GhError(f"HTTP 404: Not Found (https://api.github.com/{path})")
+
+    def rest_issue(self, n, args):
+        """`gh api repos/R/issues/N`: the issue, or GitHub's 404, which --include shows."""
+        i = self.issues.get(int(n))
+        if i is None or i["deleted"]:
+            head = "HTTP/2.0 404 Not Found\n\n" if "--include" in args else ""
+            body = '{"message":"Not Found","status":"404"}'
+            raise GhError("gh: Not Found (HTTP 404)", head + body)
+        head = "HTTP/2.0 200 OK\n\n" if "--include" in args else ""
+        return head + json.dumps({"number": i["number"], "title": i["title"]})
 
     def rate_limit(self):
         left = {"limit": 5000, "remaining": 4999, "reset": int(time.time()) + 3600}
@@ -334,7 +351,7 @@ class FakeWorld:
             "labels": [{"name": x} for x, at in i["labels"] if i["reads"] >= at],
             "assignees": [{"login": a} for a in i["assignees"]],
             "comments": i["comments"],
-            "parent": None,
+            "parent": {"number": i["parent"]} if i.get("parent") else None,
             "blockedBy": {"nodes": [self.blocker(b) for b in i["blockedBy"]]},
             "subIssuesSummary": {"total": i["subIssues"]},
         }

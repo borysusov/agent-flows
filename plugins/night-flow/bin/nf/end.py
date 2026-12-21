@@ -3,7 +3,7 @@ night fix of its findings landed as a ticket's change is, then the night PR into
 branch, its red CI fixed through PRs of their own into the night branch. night-flow never
 merges the night PR. A resumed night goes on from where its events and GitHub show the end got."""
 
-from . import agent, change, report, ticket
+from . import agent, change, github, report, ticket
 from .events import read
 from .outside import Stop
 from .quiet import quiet
@@ -27,9 +27,13 @@ def landing(night, wt, branch, title="", body=""):
     return change.Change(NIGHT, wt, branch, night.branch, title, body, "")
 
 
-def tickets_md(night, merged):
-    """The merged tickets as the night review and the night fix read them."""
-    return "\n".join(night.github.ticket_text(n) for n in merged)
+def tonights(night, wt, merged):
+    """The `merged` tickets into `wt` as the night review and the night fix read them, as
+    tickets.md, with spec.md and notes.md of every spec they belong to."""
+    issues = [night.github.issue(n) for n in merged]
+    change.handoff(wt, "tickets.md", "\n".join(map(github.text, issues)))
+    for name, text in night.github.spec_files(issues).items():
+        change.handoff(wt, name, text)
 
 
 def attempt(night, mine, event, run):
@@ -52,7 +56,7 @@ def review(night, night_id, merged, mine, branch):
     if done:
         return done["findings"]
     wt = worktree(night, NIGHT, branch, night.repo.fetch(night.branch))
-    change.handoff(wt, "tickets.md", tickets_md(night, merged))
+    tonights(night, wt, merged)
     head = night.repo.head(wt)
     answer = agent.run(night, STEPS["night-review"], night_id, wt)
     if night.repo.head(wt) != head:
@@ -92,7 +96,7 @@ def fix(night, night_id, merged, findings, mine, branch):
     wt = worktree(night, NIGHT, branch, night.repo.fetch(night.branch))
     found = change.numbered(findings)
     change.handoff(wt, "findings.md", f"# The night review's findings\n\n{found}")
-    change.handoff(wt, "tickets.md", tickets_md(night, merged))
+    tonights(night, wt, merged)
     head = night.repo.head(wt)
     answer = agent.run(night, STEPS["night-fix"], night_id, wt)
     change.ran(night, NIGHT, f"night fix agent {answer.status}", answer)

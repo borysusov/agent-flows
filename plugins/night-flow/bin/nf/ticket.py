@@ -2,7 +2,8 @@
 the code agent, then the facts the script checks on their work; or, for a resumed night, where
 GitHub shows the ticket got to."""
 
-from . import agent, change
+from . import agent, change, github
+from .events import read
 from .outside import Stop
 from .steps import STEPS
 
@@ -44,10 +45,24 @@ def worktree(night, n, sha):
     if wt.exists():
         night.repo.close_worktree(wt)
     night.repo.open_worktree(wt, branch(n), sha)
-    change.handoff(wt, "ticket.md", night.github.ticket_text(n))
-    change.handoff(wt, "review-gate.md", GATE)
+    issue = night.github.issue(n)
+    files = {"ticket.md": github.text(issue), **night.github.spec_files([issue])}
+    files.update({"review-gate.md": GATE, "tonight.md": tonight(night, n)})
+    for name, text in files.items():
+        if text:
+            change.handoff(wt, name, text)
     agent.ready(night, n, wt)
     return wt
+
+
+def tonight(night, n):
+    """Tonight's tickets, from the night's queued events, ticket `n` marked: "" when it is
+    alone tonight."""
+    queued = [e for e in read(night.folder) if e["event"] == "queued"]
+    mark = {n: " (this ticket)"}
+    lines = [f"- #{e['ticket']} {e['title']}{mark.get(e['ticket'], '')}\n" for e in queued]
+    head = "# Tonight's tickets\n\nOther agents build the others tonight.\n\n"
+    return head + "".join(lines) if len(lines) > 1 else ""
 
 
 def body(night, n):
