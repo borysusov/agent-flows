@@ -1,11 +1,11 @@
-"""The night: its five start checks, its open (night branch and start tag), tonight's queue
-one ticket at a time, and its report."""
+"""The night: its five start checks, its open (night branch and start tag) or the resume of a
+cut-off one, tonight's queue one ticket at a time, and its report."""
 
 import collections
 import json
 
 from . import report, ticket
-from .events import Events
+from .events import Events, read
 from .github import LABELS, SPEC, TONIGHT, GitHub
 from .outside import Stop
 from .repo import Repo
@@ -46,18 +46,39 @@ def start_checks(outside, github, repo):
     return info
 
 
+def nights(github, home):
+    """The folder that holds the repo's nights under `home`."""
+    return home / ".night-flow" / github.repo.replace("/", "-")
+
+
 def open_night(github, repo, info, where):
-    """Create the night branch and its start tag from the default branch's head, under the
-    first id from the date `where` gives (date, home) that origin has no night branch for."""
+    """Pick the night's id and make its folder: the first id from the date `where` gives
+    (date, home) that origin has no night branch for. Return the folder, the id and the
+    default branch's head, which the night starts from."""
     date, home = where
     sha = repo.fetch(info["defaultBranchRef"]["name"])
     night_id, k = date, 1
     while repo.on_origin(f"night/{night_id}"):
         k += 1
         night_id = f"{date}-{k}"
-    folder = home / ".night-flow" / github.repo.replace("/", "-") / f"v2-{night_id}"
+    folder = nights(github, home) / f"v2-{night_id}"
     folder.mkdir(parents=True, exist_ok=True)
     return folder, night_id, sha
+
+
+def cut_off(github, home):
+    """The folder and id of the repo's latest night, to resume: it must have opened and not
+    ended (a night cut off by Ctrl+C, a closed lid or a crash has no `ended` event)."""
+    found = list(nights(github, home).glob("v2-*"))
+    if not found:
+        raise Stop(f"{github.repo} has no v2 night to resume: run `night-flow start --v2`")
+    folder = max(found, key=lambda f: (f.name[3:13], int(f.name[14:] or 1)))
+    night_id, said = folder.name[3:], [e["event"] for e in read(folder) if e["ticket"] == "night"]
+    if "ended" in said:
+        raise Stop(f"the latest night, {night_id}, ended: run `night-flow start --v2`")
+    if "opened" not in said:
+        raise Stop(f"the night {night_id} was cut off before it opened: start a new one")
+    return folder, night_id, None
 
 
 def not_ready(night, n):
@@ -81,11 +102,24 @@ def not_ready(night, n):
     return ""
 
 
-def run_ticket(night, issue):
-    """Start ticket `issue` if GitHub's facts let it; return None when it didn't start, ""
-    when it merged, else its stop words. A stop marks its PR, or its issue, stopped."""
+def ended(event):
+    """How a ticket ended, from its end `event`, as run_ticket says it."""
+    return {"merged": "", "not started": None}.get(event["event"], event.get("words"))
+
+
+def run_ticket(night, issue, before=()):
+    """Start ticket `issue` if GitHub's facts let it, or pick it up from GitHub when the
+    night's events `before` a resume show it started; return None when it didn't start, ""
+    when it merged, else its stop words. A ticket they show ended keeps its end. A stop marks
+    its PR, or its issue, stopped."""
     n = issue["number"]
+    mine = [e for e in before if e["ticket"] == n]
+    ends = [e for e in mine if e["event"] in report.ENDS]
+    if ends:
+        return ended(ends[-1])
     try:
+        if "started" in [e["event"] for e in mine]:
+            return ticket.pick_up(night, issue, mine)
         why = not_ready(night, n)
         if why:
             night.events.log(n, "not started", why=why)
@@ -110,15 +144,13 @@ def mark_stopped(night, n, words):
         night.events.log(n, "not marked", words=e.words)
 
 
-def run_queue(night, queue):
-    """Tonight's tickets `queue` (fixed when the night started), one at a time in queue order.
-    Return whether every ticket that started merged. The same stop words on two tickets in a
-    row raise Stop: the night stops."""
-    for issue in queue:
-        night.events.log(issue["number"], "queued", title=issue["title"])
+def run_queue(night, queue, before=()):
+    """Tonight's tickets `queue` (fixed when the night started), one at a time in queue order;
+    `before`: the night's events before a resume. Return whether every ticket that started
+    merged. The same stop words on two tickets in a row raise Stop: the night stops."""
     ran = []  # each started ticket's stop words, "" for one that merged
     for issue in queue:
-        words = run_ticket(night, issue)
+        words = run_ticket(night, issue, before)
         if words is None:
             continue
         if words and ran and ran[-1] == words:
@@ -127,29 +159,47 @@ def run_queue(night, queue):
     return not any(ran)
 
 
-def start(outside, top, home, date, say=print):
+def opened(night, night_id, sha):
+    """Open the night on origin from `sha` and read tonight's queue; return it."""
+    night.repo.open_night(night.branch, f"{START_TAG}{night_id}", sha)
+    night.events.log("night", "opened", branch=night.branch, repo=night.github.repo, start=sha[:7])
+    queue = night.github.queue()
+    for issue in queue:
+        night.events.log(issue["number"], "queued", title=issue["title"])
+    return queue
+
+
+def resumed(night):
+    """Tonight's queue as the night's events list it, and those events, for a resume."""
+    before = read(night.folder)
+    queue = [{"number": e["ticket"], "title": e["title"]} for e in before if e["event"] == "queued"]
+    night.events.log("night", "resumed")
+    return queue, before
+
+
+def start(outside, top, home, date, say=print, resume=False):
     """Run a night of the repo checked out at `top`, its folder under `home`, named from
-    `date`: the start checks, the open, tonight's queue, the report. Return the exit code: 0
+    `date`: the start checks, the open, tonight's queue, the report; with `resume`, continue
+    the latest night cut off instead, from GitHub and its events. Return the exit code: 0
     when every ticket that started merged and the night didn't stop. Each wait of the one
     failure rule is an event."""
     github, repo = GitHub(outside), Repo(outside, top)
     try:
         info = start_checks(outside, github, repo)
-        folder, night_id, sha = open_night(github, repo, info, (date, home))
+        found = cut_off(github, home) if resume else open_night(github, repo, info, (date, home))
     except Stop as e:
-        say(f"night-flow can't start the night: {e.words}")
+        say(f"night-flow can't {'resume' if resume else 'start'} the night: {e.words}")
         return 1
+    folder, night_id, sha = found
     events = Events(folder, say)
     outside.waiting = lambda words, seconds: events.log(
         "night", "waiting", seconds=seconds, words=words
     )
     branch = f"night/{night_id}"
     night = Night(outside, github, repo, events, folder, branch, github.merge_method(info))
-    merged = True
     try:
-        repo.open_night(branch, f"{START_TAG}{night_id}", sha)
-        events.log("night", "opened", branch=branch, repo=github.repo, start=sha[:7])
-        merged = run_queue(night, github.queue())
+        queue, before = resumed(night) if resume else (opened(night, night_id, sha), ())
+        merged = run_queue(night, queue, before)
     except Stop as e:
         events.log("night", "stopped", words=e.words)
         merged = False
@@ -158,6 +208,7 @@ def start(outside, top, home, date, say=print):
         report.write(folder)
         say(f"report: {folder / report.REPORT}")
         return INTERRUPTED
+    events.log("night", "ended")
     report.write(folder)
     say(f"report: {folder / report.REPORT}")
     return 0 if merged else 1

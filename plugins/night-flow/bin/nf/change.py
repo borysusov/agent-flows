@@ -196,12 +196,17 @@ def merge(night, pr, sha):
     raise Stop(f"GitHub took the merge of {pr} but doesn't show it merged")
 
 
+def first(night, wt, onto, k):
+    """The first `k` commits of the branch in `wt` after `onto`, as a git range."""
+    mine = night.repo.git("rev-list", "--reverse", f"{onto}..HEAD", cwd=wt).split()
+    return f"{onto}..{[onto, *mine][min(k, len(mine))]}"
+
+
 def rewritten(night, change, onto):
     """The test agent's commits `written` as the rebase onto `onto` replayed them: as many of
     the rebased branch's first commits, as git replays them in order."""
     k = int(night.repo.git("rev-list", "--count", change.written, cwd=change.wt))
-    mine = night.repo.git("rev-list", "--reverse", f"{onto}..HEAD", cwd=change.wt).split()
-    return f"{onto}..{[onto, *mine][min(k, len(mine))]}"
+    return first(night, change.wt, onto, k)
 
 
 def resolve(night, change, onto, conflicts):
@@ -250,11 +255,24 @@ def take(tries, kind, words):
     tries[kind] += 1
 
 
-def land(night, change):
+def tried(events):
+    """The fix tries of each kind a ticket's `events` show taken, as land() counts them."""
+    tries = collections.Counter()
+    for e in events:
+        if e["event"].startswith(STEPS["ci-fix"].name):
+            tries["CI fix"] += 1
+        tries["rebase"] += e["event"] == "rebased"
+    return tries
+
+
+def land(night, change, pr=None, tries=None):
     """Take `change` from its review to merged; return its PR's URL. Red CI after its re-run
-    goes to a CI fix agent, within the fix budget. Raises Stop."""
-    review(night, change)
-    pr, tries = None, collections.Counter()
+    goes to a CI fix agent, within the fix budget. A resumed night gives its open PR `pr`,
+    whose pushed head had its review, and the fix `tries` (a Counter) already taken. Raises
+    Stop."""
+    if not pr:
+        review(night, change)
+    tries = tries or collections.Counter()
     while True:
         night.repo.push(change.wt, change.branch)
         sha = night.repo.head(change.wt)
