@@ -7,7 +7,7 @@ from pathlib import Path
 from . import night
 from .outside import Outside, Stop
 
-USAGE = "usage: night-flow start --v2   (one queued ticket, the new code; no other flags yet)"
+USAGE = "usage: night-flow start --v2   (tonight's queue, the new code; no other flags yet)"
 
 
 def main(argv):

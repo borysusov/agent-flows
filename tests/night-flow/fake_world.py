@@ -155,6 +155,8 @@ class FakeWorld:
             "labels": [[x, 0] for x in labels],  # [name, the read it shows from]
             "assignees": [],
             "comments": [],
+            "blockedBy": [],  # numbers of the issues that block it
+            "subIssues": 0,
             "reads": 0,
             "deleted": False,
         }
@@ -235,6 +237,8 @@ class FakeWorld:
             "pr list": self.pr_list,
             "pr view": self.pr_view,
             "pr edit": self.pr_edit,
+            "pr ready": self.pr_ready,
+            "pr comment": self.pr_comment,
             "pr close": self.pr_close,
             "pr merge": self.pr_merge,
             "run list": lambda a: [],
@@ -325,9 +329,13 @@ class FakeWorld:
             "assignees": [{"login": a} for a in i["assignees"]],
             "comments": i["comments"],
             "parent": None,
-            "blockedBy": {"nodes": []},
-            "subIssuesSummary": {"total": 0},
+            "blockedBy": {"nodes": [self.blocker(b) for b in i["blockedBy"]]},
+            "subIssuesSummary": {"total": i["subIssues"]},
         }
+
+    def blocker(self, n):
+        state = self.issues[n]["state"] if n in self.issues else "OPEN"
+        return {"number": n, "state": state}
 
     def issue_view(self, args):
         i = self.live_issue(args[2])
@@ -421,6 +429,8 @@ class FakeWorld:
             "merged_at": None,  # the read it merged on
             "merged": None,  # (head sha, commits) as it merged
             "seen": {},  # head sha -> the read its checks started on
+            "comments": [],
+            "labels": [],
         }
         return self.url(n)
 
@@ -549,7 +559,21 @@ class FakeWorld:
     def pr_edit(self, args):
         p = self.live_pr(args[2])
         p["body"] = flag(args, "--body", p["body"])
+        name = flag(args, "--add-label")
+        if name and name not in self.labels:
+            raise GhError(f"'{name}' not found")
+        if name and name not in p["labels"]:
+            p["labels"].append(name)
         return self.url(p["number"])
+
+    def pr_ready(self, args):
+        """`gh pr ready PR`, or with --undo back to a draft."""
+        self.live_pr(args[2])["draft"] = "--undo" in args
+        return ""
+
+    def pr_comment(self, args):
+        self.live_pr(args[2])["comments"].append(flag(args, "--body"))
+        return f"{self.url(self.live_pr(args[2])['number'])}#issuecomment-1"
 
     def pr_close(self, args):
         p = self.live_pr(args[2])

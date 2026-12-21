@@ -1,4 +1,5 @@
-"""report.md, from the night's events: what merged into the night branch and what stopped."""
+"""report.md, from the night's events: every ticket of tonight's queue, merged, stopped or not
+started, and why the night stopped if it did."""
 
 from . import events
 
@@ -6,11 +7,16 @@ REPORT = "report.md"
 
 
 def ticket_line(n, evs):
-    """One line for ticket `n` from its events: merged with its PR, or stopped with its words."""
-    title = next((e["title"] for e in evs if e["event"] == "started"), "")
+    """One line for ticket `n` from its events: merged with its PR, stopped with its words, or
+    not started with why."""
+    title = next((e["title"] for e in evs if "title" in e), "")
     last = evs[-1]
     if last["event"] == "merged":
         return f"- #{n} {title}: merged, {last['pr']}"
+    if last["event"] == "queued":
+        return f"- #{n} {title}: not started: the night stopped"
+    if last["event"] == "not started":
+        return f"- #{n} {title}: not started: {last['why']}"
     if last["event"] == "stopped":
         return f"- #{n} {title}: stopped: {last['words']}"
     return f"- #{n} {title}: {last['event']}"

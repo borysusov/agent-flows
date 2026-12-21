@@ -3,6 +3,7 @@
 import json
 
 TONIGHT = "night-flow:tonight"  # the night's label: prep adds it to the tickets it checked
+SPEC = "spec"  # the label of a spec: the parent of tickets, never a ticket itself
 STOPPED = "night-flow:stopped"  # the label a stopped ticket gets
 LABELS = (TONIGHT, STOPPED)
 TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}  # comment authors with write access
@@ -68,6 +69,17 @@ class GitHub:
         )  # fmt: skip
         return sorted(found, key=lambda i: i["number"])
 
+    def login(self):
+        """The signed-in user's login."""
+        return self.gh("api", "user", "--jq", ".login").strip()
+
+    def ticket_facts(self, n):
+        """Issue `n` as the night reads it before it starts the ticket: state, labels,
+        assignees, its blockers (number and state) and how many sub-issues it has."""
+        return self.json(
+            "issue", "view", n, "--json", "state,labels,assignees,blockedBy,subIssuesSummary"
+        )
+
     def ticket_text(self, n):
         """Issue `n` as its agents read it: title, body and the comments of people with write
         access only (on a public repo anyone can comment)."""
@@ -78,17 +90,35 @@ class GitHub:
                 parts += ["", f"## Comment by {c['author']['login']}", "", c["body"]]
         return "\n".join(parts) + "\n"
 
-    def find_or_open_pr(self, head, base, title, body):
-        """The URL of the open PR from `head` into `base`: the one there is, else a new one."""
+    def open_pr(self, head, base):
+        """The URL of the open PR from `head` into `base`, or "" when there is none."""
         found = self.json(
             "pr", "list", "--head", head, "--base", base, "--state", "open",
             "--json", "url", "--limit", "1",
         )  # fmt: skip
+        return found[0]["url"] if found else ""
+
+    def find_or_open_pr(self, head, base, title, body):
+        """The URL of the open PR from `head` into `base`: the one there is, else a new one."""
+        found = self.open_pr(head, base)
         if found:
-            return found[0]["url"]
+            return found
         return self.gh(
             "pr", "create", "--head", head, "--base", base, "--title", title, "--body", body
         ).strip()
+
+    def mark_stopped(self, n, pr, words):
+        """Ticket `n` stopped with `words`: its open PR `pr`, if any, back to a draft with the
+        words as a comment and the stopped label; issue `n` the label, and the comment when
+        there is no PR."""
+        said = f"night-flow stopped this ticket:\n\n{words}"
+        if pr:
+            self.gh("pr", "ready", pr, "--undo")
+            self.gh("pr", "comment", pr, "--body", said)
+            self.gh("pr", "edit", pr, "--add-label", STOPPED)
+        else:
+            self.gh("issue", "comment", n, "--body", said)
+        self.gh("issue", "edit", n, "--add-label", STOPPED)
 
     def pr_state(self, pr):
         return self.json("pr", "view", pr, "--json", "state,headRefOid,statusCheckRollup")
