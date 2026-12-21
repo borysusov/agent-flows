@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""night-flow's command: the code is in the nightflow package beside this file."""
+"""night-flow's command: the code is in the nightflow package beside this file, and the new
+code (`night-flow start --v2`) in the nf package."""
 
 import sys
 from pathlib import Path
@@ -7,7 +8,15 @@ from pathlib import Path
 # The launcher runs this file by its full path; a symlink to it resolves to the plugin's bin/.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from nightflow.cli import main
+
+def pick(argv):
+    """The main() that runs `argv`: the new code's for `start --v2`, else the old code's."""
+    if argv[1:2] == ["start"] and "--v2" in argv[2:]:
+        from nf.cli import main
+    else:
+        from nightflow.cli import main
+    return main
+
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv))
+    sys.exit(pick(sys.argv)(sys.argv))

@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.12.12
+
+- Opt-in `night-flow start --v2`, one ticket, happy path only (#525): the first slice of the rewrite in #520, in a new `bin/nf/` package beside the old code, which stays the default (`start` without `--v2`, and every other command, runs it unchanged). It runs five start checks (gh and claude signed in, origin is gh's repo, the default branch isn't already red, the night's labels exist), opens the night branch and its start tag, and takes the first queued ticket: its worktree on `ticket/<n>`, the test agent, the code agent and the ticket review agent through the existing skills, then the script pushes, opens the PR, waits until every check on that head finished (at least one reported, no workflow run still going), and merges with `--match-head-commit`. Agents run with no GitHub token, an empty gh config and a push URL that can't push. Each step is one line in `events.jsonl` and on the terminal, and `report.md` says what merged or why it stopped. Its nights live in `~/.night-flow/<owner>-<repo>/v2-<id>/`. No review fix, red-CI fix, retries or resume yet: any of those stops the ticket with its words.
+
 ## 0.12.11
 
 - `PRINCIPLES.md` and `GLOSSARY.md` now describe the redesign decided in #520, ahead of the code (#524). "Deterministic" and "A designed UI" give way to: code checks facts and agents judge meaning, one stop shape, GitHub decides what merges, one failure rule, every agent commit reviewed (agent changes to `.github/workflows/` always stop), GitHub holds the state, agents fenced by their environment, and one ticket at a time; the other five principles keep their numbers. The glossary drops lane, protected lines, second try, kept work, kind, tidy, GitHub down and red flag, and adds stop words, the one failure rule, fact list and delta review. The 0.12.x code still works the old way until the rewrite ships.

@@ -1,0 +1,70 @@
+"""The repo through git, through the gateway: the night's branches, worktrees and pushes."""
+
+import shutil
+from pathlib import Path
+
+HANDOFF = ".night-flow"  # the handoff folder in each worktree, kept out of git
+GOING = ("rebase-merge", "rebase-apply", "MERGE_HEAD")  # git's marks of a rebase or merge
+
+
+class Repo:
+    """The checkout at `top`, through `outside` (an nf.outside.Outside)."""
+
+    def __init__(self, outside, top):
+        self.outside, self.top = outside, Path(top)
+
+    def git(self, *args, cwd=None):
+        return self.outside.call("git", args, cwd=cwd or self.top).strip()
+
+    def origin_url(self):
+        return self.git("remote", "get-url", "origin")
+
+    def on_origin(self, branch):
+        """Whether origin has `branch`."""
+        return bool(self.git("ls-remote", "--heads", "origin", f"refs/heads/{branch}"))
+
+    def fetch(self, branch):
+        """origin's `branch` as origin/<branch>; return its head."""
+        self.git("fetch", "-q", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}")
+        return self.git("rev-parse", f"refs/remotes/origin/{branch}")
+
+    def open_night(self, branch, tag, sha):
+        """Create the night branch and its start tag at `sha` on origin."""
+        self.git("push", "-q", "origin", f"{sha}:refs/heads/{branch}", f"{sha}:refs/tags/{tag}")
+
+    def open_worktree(self, wt, branch, base):
+        """A fresh worktree at `wt` on a new `branch` from `base`, its handoff folder out of git."""
+        self.git("worktree", "add", "-q", "-B", branch, str(wt), base)
+        exclude = self.top / self.git("rev-parse", "--git-common-dir") / "info" / "exclude"
+        exclude.parent.mkdir(parents=True, exist_ok=True)
+        have = exclude.read_text() if exclude.exists() else ""
+        if f"{HANDOFF}/" not in have.splitlines():
+            exclude.write_text(f"{have.rstrip()}\n{HANDOFF}/\n".lstrip())
+
+    def close_worktree(self, wt):
+        self.git("worktree", "remove", "--force", str(wt))
+        shutil.rmtree(wt, ignore_errors=True)
+
+    def head(self, wt):
+        return self.git("rev-parse", "HEAD", cwd=wt)
+
+    def unclean(self, wt, branch):
+        """What keeps worktree `wt` from being pushed as it is, in git's words: changes not
+        committed, another branch checked out, or a rebase or merge in progress; "" when none."""
+        on = self.git("rev-parse", "--abbrev-ref", "HEAD", cwd=wt)
+        if on != branch:
+            return f"the worktree is on {on}, not {branch}"
+        git_dir = Path(self.git("rev-parse", "--absolute-git-dir", cwd=wt))
+        going = [d for d in GOING if (git_dir / d).exists()]
+        if going:
+            return f"git has {going[0]} in progress"
+        changed = self.git("status", "--porcelain", cwd=wt)
+        return f"not committed:\n{changed}" if changed else ""
+
+    def diff(self, wt, base):
+        """The branch's own change since it left `base`."""
+        return self.git("diff", f"{base}...HEAD", cwd=wt)
+
+    def push(self, wt, branch):
+        """Push `branch` from `wt` to origin, only over what this night last saw there."""
+        self.git("push", "-q", "--force-with-lease", "origin", f"HEAD:refs/heads/{branch}", cwd=wt)
