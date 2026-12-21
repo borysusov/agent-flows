@@ -1,12 +1,12 @@
-"""The night: its five start checks, its open (night branch and start tag), its ticket, and
-its report."""
+"""The night: its five start checks, its open (night branch and start tag), tonight's queue
+one ticket at a time, and its report."""
 
 import collections
 import json
 
 from . import report, ticket
 from .events import Events
-from .github import LABELS, GitHub
+from .github import LABELS, SPEC, TONIGHT, GitHub
 from .outside import Stop
 from .repo import Repo
 
@@ -59,21 +59,67 @@ def open_night(github, repo, info, where):
     return folder, night_id, sha
 
 
+def not_ready(night, n):
+    """Why ticket `n` can't start, from plain GitHub facts, or "" when it can."""
+    i = night.github.ticket_facts(n)
+    labels = [x["name"] for x in i["labels"]]
+    others = [a["login"] for a in i["assignees"] if a["login"] != night.github.login()]
+    blockers = [b["number"] for b in i["blockedBy"]["nodes"] if b["state"] != "CLOSED"]
+    if i["state"] != "OPEN":
+        return "closed"
+    if TONIGHT not in labels:
+        return f"no longer labelled {TONIGHT}"
+    if SPEC in labels or (i["subIssuesSummary"] or {}).get("total"):
+        return "a spec (the spec label or sub-issues), not a ticket"
+    if blockers:
+        return "blocked by " + ", ".join(f"#{b}" for b in blockers)
+    if others:
+        return "assigned to " + ", ".join(others)
+    if night.repo.on_origin(ticket.branch(n)):
+        return f"{ticket.branch(n)} is on origin from an earlier run"
+    return ""
+
+
 def run_ticket(night, issue):
+    """Start ticket `issue` if GitHub's facts let it; return None when it didn't start, ""
+    when it merged, else its stop words. A stop marks its PR, or its issue, stopped."""
     n = issue["number"]
-    night.events.log(n, "started", title=issue["title"])
     try:
+        why = not_ready(night, n)
+        if why:
+            night.events.log(n, "not started", why=why)
+            return None
+        night.events.log(n, "started")
         ticket.build(night, issue)
     except Stop as e:
         night.events.log(n, "stopped", words=e.words)
-        return False
-    return True
+        pr = night.github.open_pr(ticket.branch(n), night.branch)
+        night.github.mark_stopped(n, pr, e.words)
+        return e.words
+    return ""
+
+
+def run_queue(night, queue):
+    """Tonight's tickets `queue` (fixed when the night started), one at a time in queue order.
+    Return whether every ticket that started merged. The same stop words on two tickets in a
+    row raise Stop: the night stops."""
+    for issue in queue:
+        night.events.log(issue["number"], "queued", title=issue["title"])
+    ran = []  # each started ticket's stop words, "" for one that merged
+    for issue in queue:
+        words = run_ticket(night, issue)
+        if words is None:
+            continue
+        if words and ran and ran[-1] == words:
+            raise Stop(f"two tickets in a row stopped with: {words}")
+        ran.append(words)
+    return not any(ran)
 
 
 def start(outside, top, home, date, say=print):
     """Run a night of the repo checked out at `top`, its folder under `home`, named from
-    `date`: the start checks, the open, the first ticket in the queue, the report. Return the
-    exit code: 0 when every ticket merged."""
+    `date`: the start checks, the open, tonight's queue, the report. Return the exit code: 0
+    when every ticket that started merged and the night didn't stop."""
     github, repo = GitHub(outside), Repo(outside, top)
     try:
         info = start_checks(outside, github, repo)
@@ -88,8 +134,7 @@ def start(outside, top, home, date, say=print):
     try:
         repo.open_night(branch, f"{START_TAG}{night_id}", sha)
         events.log("night", "opened", branch=branch, repo=github.repo, start=sha[:7])
-        queue = github.queue()
-        merged = run_ticket(night, queue[0]) if queue else True
+        merged = run_queue(night, github.queue())
     except Stop as e:
         events.log("night", "stopped", words=e.words)
         merged = False
