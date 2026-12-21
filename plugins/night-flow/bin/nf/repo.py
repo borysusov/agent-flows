@@ -65,6 +65,13 @@ class Repo:
         """The branch's own change since it left `base`."""
         return self.git("diff", f"{base}...HEAD", cwd=wt)
 
+    def changed(self, wt, commits, only="ADM"):
+        """The files the commits `commits` (a git range) changed, as git names them: only
+        those git marks with a letter of `only` (A added, D deleted, M modified)."""
+        args = ["diff", "--name-only", "--no-renames", f"--diff-filter={only}", "-z", commits]
+        out = self.outside.call("git", args, cwd=wt)
+        return [name for name in out.split("\0") if name]
+
     def push(self, wt, branch):
         """Push `branch` from `wt` to origin, only over what this night last saw there."""
         self.git("push", "-q", "--force-with-lease", "origin", f"HEAD:refs/heads/{branch}", cwd=wt)
