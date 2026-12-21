@@ -14,20 +14,23 @@ import subprocess
 import sys
 
 RUN_MARK = "NIGHT_FLOW_RUN"  # night-flow sets it in each agent run's environment
+NEW_MARK = "NIGHT_FLOW_AGENT"  # the new code's agents: hooks/fence.py guards them instead
 HOME_DIR = ".night-flow"  # a night's worktrees: ~/.night-flow/<repo>/<night>/wt/<name>
 
 
 def in_night(data, environ=None):
-    """True for a night agent (its run's mark in the environment) or a command whose folder is
-    in a night's worktree."""
+    """True for a night agent of the old code (its run's mark in the environment) or a command
+    whose folder is in a night's worktree of the old code."""
     environ = os.environ if environ is None else environ
+    if environ.get(NEW_MARK):
+        return False
     if environ.get(RUN_MARK):
         return True
     cwd = data.get("cwd") or os.getcwd()
     for path in {cwd, os.path.realpath(cwd)}:
         parts = path.split(os.sep)
         for i, part in enumerate(parts[:-4]):
-            if part == HOME_DIR and parts[i + 3] == "wt":
+            if part == HOME_DIR and parts[i + 3] == "wt" and not parts[i + 2].startswith("v2-"):
                 return True
     return False
 

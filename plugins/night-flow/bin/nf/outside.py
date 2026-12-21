@@ -14,7 +14,7 @@ PAUSES = (30, 60, 120, 300) + (600,) * 5  # seconds between tries: about an hour
 RESET_WAIT = 5 * 60 * 60  # the longest wait for a reset time a service states
 MARGIN = 60  # seconds after a stated reset before the next try
 LIMIT = 10 * 60  # seconds a gh or git call may take before it fails
-LIMITS = {"claude": 3 * 60 * 60}  # an agent run's own, longer limit
+LIMITS = {"claude": 3 * 60 * 60, "sh": 30 * 60}  # an agent run's and a setup's, longer
 # a reset time claude states, as an epoch: rate_limit_info's resetsAt, or "limit reached|<epoch>"
 RESETS_AT = re.compile(r'(?:"resetsAt"\s*:\s*|limit reached\|)(\d+)')
 

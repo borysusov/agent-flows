@@ -22,7 +22,7 @@ def branch(n):
 
 def step(night, name, n, wt):
     """Run step `name`'s agent; return its Answer, or stop with its words unless done."""
-    answer = agent.run(night.outside, STEPS[name], n, wt, night.folder)
+    answer = agent.run(night, STEPS[name], n, wt)
     change.ran(night, n, f"{STEPS[name].name} {answer.status}", answer, words=answer.words)
     if answer.status != "done":
         raise Stop(answer.words)
@@ -46,6 +46,7 @@ def worktree(night, n, sha):
     night.repo.open_worktree(wt, branch(n), sha)
     change.handoff(wt, "ticket.md", night.github.ticket_text(n))
     change.handoff(wt, "review-gate.md", GATE)
+    agent.ready(night, n, wt)
     return wt
 
 

@@ -266,10 +266,12 @@ class ReviewNames(unittest.TestCase):
         self.assertEqual(nf.step_name("night", "night-review"), "night review agent")
 
     def test_later_fix_agents_see_the_ticket_reviews_findings(self):
-        # the CI fix and rebase skills name the file; it exists only when the review ran
+        # the CI fix and rebase skills name the file; it exists only when the review ran, and
+        # they read only the handoff files there are (#459)
         for skill in ("ci-fix", "rebase"):
             text = (PLUGIN / "skills" / skill / "SKILL.md").read_text()
-            self.assertIn(f"If `{nf.handoff('review-findings')}` exists", text)
+            self.assertIn(f"`{nf.handoff('review-findings')}` holds", text)
+            self.assertIn("a file that isn't there is not for this run", text)
 
 
 class FixVerified(unittest.TestCase):

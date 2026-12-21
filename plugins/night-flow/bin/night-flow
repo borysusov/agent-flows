@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """night-flow's command: the code is in the nightflow package beside this file, and the new
-code (`night-flow start --v2`) in the nf package."""
+code (`start`, `report`, `review`, `config` and `setup` with `--v2`) in the nf package."""
 
 import sys
 from pathlib import Path
@@ -10,8 +10,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 
 def pick(argv):
-    """The main() that runs `argv`: the new code's for `start --v2`, else the old code's."""
-    if argv[1:2] == ["start"] and "--v2" in argv[2:]:
+    """The main() that runs `argv`: the new code's for one of its commands with `--v2`, else
+    the old code's."""
+    if argv[1:2] in (["start"], ["report"], ["review"], ["config"], ["setup"]) and "--v2" in argv:
         from nf.cli import main
     else:
         from nightflow.cli import main

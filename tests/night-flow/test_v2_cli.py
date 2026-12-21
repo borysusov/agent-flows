@@ -1,17 +1,25 @@
-"""`night-flow start --v2` runs the new code; every other command line, `start` without
-`--v2` too, runs the old code unchanged."""
+"""`night-flow start`, `report`, `review`, `config` and `setup` with `--v2` run the new code;
+every other command line, each of those without `--v2` too, runs the old code unchanged.
+`report` and `review` read only nights the new code made."""
 
 import io
 import os
+import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
 from unittest import mock
 
+from fake_outside import night_v2
 from fake_repo import cloned
 from fakes import BIN, load  # it puts bin/ on the path
 from nf import cli, night, outside
 from nightflow import cli as old_cli
+from test_v2_config import run
+from test_v2_end import FOUND, Team, fixes, night_pr
 
 ENTRY = load("night_flow_entry", BIN / "night-flow")
 
@@ -24,8 +32,13 @@ class EntryPicksTheCode(unittest.TestCase):
         self.assertIs(ENTRY.pick(["night-flow", "start"]), old_cli.main)
         self.assertIs(ENTRY.pick(["night-flow", "start", "--cap", "2"]), old_cli.main)
 
+    def test_the_new_codes_commands_with_v2_run_the_new_code(self):
+        for name in ("report", "review", "config", "setup"):
+            self.assertIs(ENTRY.pick(["night-flow", name, "--v2"]), cli.main, name)
+            self.assertIs(ENTRY.pick(["night-flow", name]), old_cli.main, name)
+
     def test_other_commands_run_the_old_code(self):
-        self.assertIs(ENTRY.pick(["night-flow", "report", "--v2"]), old_cli.main)
+        self.assertIs(ENTRY.pick(["night-flow", "cost", "--v2"]), old_cli.main)
         self.assertIs(ENTRY.pick(["night-flow"]), old_cli.main)
 
 
@@ -60,6 +73,136 @@ class NewCli(unittest.TestCase):
         with redirect_stderr(err):
             self.assertEqual(cli.main(["night-flow", "start", "--v2", "--cap", "2"]), 2)
         self.assertIn("start --v2", err.getvalue())
+
+
+def cut_off(night):
+    """`night` as a night cut off before it ended: no `ended` event, no report.md."""
+    events = night.folder / "events.jsonl"
+    kept = [x for x in events.read_text().splitlines() if '"event": "ended"' not in x]
+    events.write_text("\n".join(kept) + "\n")
+    (night.folder / "report.md").unlink()
+
+
+class Report(unittest.TestCase):
+    def test_it_prints_the_latest_nights_report(self):
+        night = night_v2(self)
+        code, out, _ = run(night.gate, night.home, "report", "--v2")
+        self.assertEqual(code, 0)
+        self.assertEqual(out, night.report + "\n")
+
+    def test_it_prints_the_night_it_names_and_refuses_one_there_isnt(self):
+        night = night_v2(self)
+        code, out, _ = run(night.gate, night.home, "report", "--v2", "2026-12-21")
+        self.assertEqual((code, out), (0, night.report + "\n"))
+        code, _, err = run(night.gate, night.home, "report", "--v2", "2026-12-31")
+        self.assertEqual(code, 1)
+        self.assertIn("no night 2026-12-31 of the new code", err)
+
+    def test_an_old_codes_night_is_not_read(self):
+        night = night_v2(self)
+        old = night.folder.parent / "2026-12-22"
+        old.mkdir()
+        (old / "report.md").write_text("an old night's report\n")
+        _, out, _ = run(night.gate, night.home, "report", "--v2")
+        self.assertEqual(out, night.report + "\n")
+        self.assertEqual(run(night.gate, night.home, "report", "--v2", "2026-12-22")[0], 1)
+
+    def test_a_cut_off_night_says_so_and_its_report_comes_from_its_events(self):
+        night = night_v2(self)
+        cut_off(night)
+        code, out, _ = run(night.gate, night.home, "report", "--v2")
+        self.assertEqual(code, 0)
+        self.assertIn("2026-12-21 was cut off: `night-flow start --v2 --resume` continues it", out)
+        self.assertIn("- #1 Ticket 1: merged", out)
+
+    def test_no_night_yet_says_so(self):
+        night = night_v2(self)
+        shutil.rmtree(night.folder)
+        code, _, err = run(night.gate, night.home, "report", "--v2")
+        self.assertEqual(code, 1)
+        self.assertIn("no night of the new code yet", err)
+
+
+class Review(unittest.TestCase):
+    def test_it_reviews_the_night_again_and_lands_a_fix_of_its_findings(self):
+        night = night_v2(self)
+        night.fake.team = Team([FOUND])
+        code, out, _ = run(night.gate, night.home, "review", "--v2")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(night.fake.team.kinds(), ["night-review", "night-fix", "ticket-review"])
+        (fix,) = [p for p in fixes(night) if p["head"] == "review-fix/2026-12-21-again-1"]
+        self.assertEqual(fix["base"], "night/2026-12-21")
+        self.assertIsNotNone(fix["merged"])
+        report = (night.folder / "report.md").read_text()
+        self.assertIn(f"The night fix merged: {night.world.url(fix['number'])}", report)
+        self.assertIn(f"1. {FOUND}", report)
+        self.assertIn("Yes", report.split("## Can you merge?")[1].split("##")[0])
+        self.assertEqual(night_pr(night)["body"], report)
+
+    def test_a_second_review_gets_a_branch_of_its_own(self):
+        night = night_v2(self)
+        for _ in range(2):
+            night.fake.team = Team([FOUND])
+            self.assertEqual(run(night.gate, night.home, "review", "--v2")[0], 0)
+        heads = sorted(p["head"] for p in fixes(night))
+        self.assertIn("review-fix/2026-12-21-again-2", heads)
+
+    def test_a_night_that_merged_nothing_runs_no_agent(self):
+        night = night_v2(self, tickets=())
+        night.fake.asked.clear()
+        code, out, _ = run(night.gate, night.home, "review", "--v2")
+        self.assertEqual(code, 0)
+        self.assertIn("nothing merged that night, nothing to review", out)
+        self.assertEqual(night.fake.asked, [])
+
+    def test_a_night_that_didnt_end_is_resumed_first(self):
+        night = night_v2(self)
+        cut_off(night)
+        night.fake.asked.clear()
+        code, _, err = run(night.gate, night.home, "review", "--v2")
+        self.assertEqual(code, 1)
+        self.assertIn("2026-12-21 hasn't ended: `night-flow start --v2 --resume`", err)
+        self.assertEqual(night.fake.asked, [])
+
+
+class Setup(unittest.TestCase):
+    def home(self):
+        home = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, home, ignore_errors=True)
+        return home
+
+    def test_it_installs_a_launcher_that_runs_this_plugin(self):
+        home = self.home()
+        code, out, _ = run(None, home, "setup", "--v2")
+        self.assertEqual(code, 0)
+        launcher = home / ".local" / "bin" / "night-flow"
+        self.assertIn(f"Installed {launcher}", out)
+        self.assertTrue(os.access(launcher, os.X_OK))
+        p = subprocess.run(
+            [sys.executable, str(launcher), "start", "--v2", "--cap", "2"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("night-flow start --v2", p.stderr)
+
+    def test_it_never_overwrites_a_file_that_isnt_its_launcher(self):
+        home = self.home()
+        mine = home / ".local" / "bin" / "night-flow"
+        mine.parent.mkdir(parents=True)
+        mine.write_text("#!/bin/sh\necho mine\n")
+        code, _, err = run(None, home, "setup", "--v2")
+        self.assertEqual(code, 1)
+        self.assertIn("isn't night-flow's launcher", err)
+        self.assertEqual(mine.read_text(), "#!/bin/sh\necho mine\n")
+
+    def test_the_old_setups_launcher_is_replaced(self):
+        home = self.home()
+        with redirect_stdout(io.StringIO()):
+            old_cli.setup(BIN.parent, home, "")
+        self.assertEqual(run(None, home, "setup", "--v2")[0], 0)
+        self.assertIn(str(BIN.parent), (home / ".local" / "bin" / "night-flow").read_text())
 
 
 if __name__ == "__main__":

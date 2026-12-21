@@ -12,7 +12,6 @@ POLL = 30  # seconds between two looks at a PR's checks
 CI_LIMIT = 3 * 60 * 60  # seconds a PR's checks may take before its ticket stops
 MERGE_LOOKS = 10  # looks at a merged PR before GitHub must show it merged
 WORKFLOWS = ".github/workflows/"  # the repo's CI, which only the owner changes
-MAX_FIX_TRIES = 2  # tries of each kind on one ticket: review fixes per review, CI fixes, rebases
 REBASE = ("BEHIND", "DIRTY")  # GitHub's merge states of a PR the script rebases
 
 # a branch to land: its ticket's number, worktree, branch, the night branch `base` it goes
@@ -57,7 +56,7 @@ def look(night, change, delta=None):
     handoff(change.wt, "diff.patch", diff + "\n")
     listed = facts.fact_list(night.repo, change.wt, change.ticket, change.base, change.written)
     handoff(change.wt, facts.FACT_LIST, listed)
-    answer = agent.run(night.outside, STEPS["review"], change.ticket, change.wt, night.folder)
+    answer = agent.run(night, STEPS["review"], change.ticket, change.wt)
     ran(night, change.ticket, "reviewed", answer, status=answer.status)
     if answer.status != "done":
         raise Stop(answer.words)
@@ -78,21 +77,21 @@ def fix(night, change, findings):
         "review-findings.md",
         f"# Review findings for #{change.ticket}\n\n" + numbered(findings),
     )
-    answer = agent.run(night.outside, STEPS["fix"], change.ticket, change.wt, night.folder)
+    answer = agent.run(night, STEPS["fix"], change.ticket, change.wt)
     ran(night, change.ticket, f"review fix {answer.status}", answer)
     done_and_clean(night, change, answer)
 
 
 def review(night, change, delta=None):
     """The ticket review, a delta review for a `delta`, and a fix of its findings then a
-    review again, up to MAX_FIX_TRIES fixes; findings that survive them stop the ticket with
+    review again, up to maxFixTries fixes; findings that survive them stop the ticket with
     the review's words."""
     if delta:  # a first look at these commits, not a second look at older findings
         (change.wt / ".night-flow" / "review-findings.md").unlink(missing_ok=True)
         handoff(change.wt, "delta.md", delta.why)
     findings, tries = look(night, change, delta), 0
     while findings:
-        if tries == MAX_FIX_TRIES:
+        if tries == night.config["maxFixTries"]:
             words = f"the ticket review's findings stand after {tries} fix tries:\n"
             raise Stop(words + numbered(findings))
         fix(night, change, findings)
@@ -118,7 +117,7 @@ def ci_fix(night, change, red):
         f"Required CI checks ({names}) failed on this branch, also after a re-run. "
         "The failing logs are in `.night-flow/ci.log`."
     )
-    answer = agent.run(night.outside, STEPS["ci-fix"], change.ticket, change.wt, night.folder, line)
+    answer = agent.run(night, STEPS["ci-fix"], change.ticket, change.wt, line)
     ran(night, change.ticket, f"CI fix agent {answer.status}", answer)
     done_and_clean(night, change, answer)
     if night.repo.head(change.wt) == head:
@@ -223,7 +222,7 @@ def resolve(night, change, onto, conflicts):
         f"night-flow started rebasing this branch ({change.branch}) onto origin/{change.base}; "
         f"it stopped on conflicts in: {', '.join(conflicts) or 'files git did not list'}."
     )
-    answer = agent.run(night.outside, STEPS["rebase"], change.ticket, change.wt, night.folder, line)
+    answer = agent.run(night, STEPS["rebase"], change.ticket, change.wt, line)
     ran(night, change.ticket, f"rebase agent {answer.status}", answer)
     done_and_clean(night, change, answer)
     if night.repo.git("rev-list", "--count", f"HEAD..{onto}", cwd=change.wt) != "0":
@@ -253,11 +252,12 @@ def rebase(night, change):
     return change
 
 
-def take(tries, kind, words):
-    """Take a try of `kind` from the ticket's `tries` (a Counter), up to MAX_FIX_TRIES of each
+def take(night, tries, kind, words):
+    """Take a try of `kind` from the ticket's `tries` (a Counter), up to maxFixTries of each
     kind; none left, stop with `words`."""
-    if tries[kind] == MAX_FIX_TRIES:
-        raise Stop(f"{words} after {MAX_FIX_TRIES} {kind} tries")
+    most = night.config["maxFixTries"]
+    if tries[kind] == most:
+        raise Stop(f"{words} after {most} {kind} tries")
     tries[kind] += 1
 
 
@@ -295,10 +295,10 @@ def land(night, change, pr=None, tries=None, delta=None):
                 night.events.log(change.ticket, "merged", pr=pr)
                 return pr
         if state in REBASE:
-            take(tries, "rebase", f"GitHub still shows {pr} {state} against {change.base}")
+            take(night, tries, "rebase", f"GitHub still shows {pr} {state} against {change.base}")
             change = rebase(night, change)
         elif red:
             names = ", ".join(map(name, red))
             night.events.log(change.ticket, "CI red", head=sha[:7], checks=names)
-            take(tries, "CI fix", f"CI is still red on {sha[:7]} ({names})")
+            take(night, tries, "CI fix", f"CI is still red on {sha[:7]} ({names})")
             review(night, change, ci_fix(night, change, red))
