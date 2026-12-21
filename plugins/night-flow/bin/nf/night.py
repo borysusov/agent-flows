@@ -204,10 +204,11 @@ def resumed(night):
     return queue, before
 
 
-def made(night, info, say):
-    """`night` with its events (said on `say`), its branch, merge method and default branch
-    from gh's view of the repo `info`; each wait of the one failure rule is an event."""
-    events = Events(night.folder, say)
+def made(night, info, say, see=None):
+    """`night` with its events (said on `say`, or seen by `see`: Events), its branch, merge
+    method and default branch from gh's view of the repo `info`; each wait of the one failure
+    rule is an event."""
+    events = Events(night.folder, say, see)
     night.outside.waiting = lambda words, seconds: events.log(
         "night", "waiting", seconds=seconds, words=words
     )
@@ -219,22 +220,24 @@ def made(night, info, say):
     )
 
 
-def start(outside, top, home, date, say=print, resume=False):
-    """Run a night of the repo checked out at `top`, its folder under `home`, named from
-    `date`: the start checks, the open, tonight's queue, the report; with `resume`, continue
-    the latest night cut off instead, from GitHub and its events. Return the exit code: 0
-    when every ticket that started merged and the night didn't stop. Each wait of the one
-    failure rule is an event."""
+def start(outside, top, where, say=print, resume=False, see=None):
+    """Run a night of the repo checked out at `top`, named from the date `where` gives (date,
+    home), its folder under home: the start checks, the open, tonight's queue, the report;
+    with `resume`, continue the latest night cut off instead, from GitHub and its events.
+    Return the exit code: 0 when every ticket that started merged and the night didn't stop.
+    Each wait of the one failure rule is an event; with `see`, a live screen's, each event
+    goes to it instead of its line to `say`."""
     github, repo = GitHub(outside), Repo(outside, top)
+    _, home = where
     try:
         info = start_checks(outside, github, repo)
         cfg = config.load(nights(github, home))
-        found = cut_off(github, home) if resume else open_night(github, repo, info, (date, home))
+        found = cut_off(github, home) if resume else open_night(github, repo, info, where)
     except Stop as e:
         say(f"night-flow can't {'resume' if resume else 'start'} the night: {e.words}")
         return 1
     folder, night_id, sha = found
-    night = made(Night(outside, github, repo, None, folder, None, None, None, cfg), info, say)
+    night = made(Night(outside, github, repo, None, folder, None, None, None, cfg), info, say, see)
     events = night.events
     try:
         queue, before = resumed(night) if resume else (opened(night, night_id, sha), ())

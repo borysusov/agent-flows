@@ -57,7 +57,8 @@ def look(night, change, delta=None):
     listed = facts.fact_list(night.repo, change.wt, change.ticket, change.base, change.written)
     handoff(change.wt, facts.FACT_LIST, listed)
     answer = agent.run(night, STEPS["review"], change.ticket, change.wt)
-    ran(night, change.ticket, "reviewed", answer, status=answer.status)
+    found = len(answer.findings or [])  # the live screen's next step: a fix, or the push
+    ran(night, change.ticket, "reviewed", answer, status=answer.status, found=found)
     if answer.status != "done":
         raise Stop(answer.words)
     if night.repo.head(change.wt) != head:

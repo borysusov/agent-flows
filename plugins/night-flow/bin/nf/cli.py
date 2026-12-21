@@ -9,7 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import config, night, report
+from . import config, night, report, screen
 from .github import GitHub
 from .outside import Outside, Stop
 
@@ -73,13 +73,18 @@ def hang_up_as_ctrl_c():
 
 
 def start(outside, home, args):
+    """Start or resume a night: on a terminal big enough, on the live screen, shown before
+    the first outside call and given back however the command ends; else in plain lines."""
     if args not in ([], ["--resume"]):
         return usage()
-    top = checkout(outside)
-    keep_awake()
-    hang_up_as_ctrl_c()
-    date = datetime.date.today().isoformat()
-    return night.start(outside, top, home, date, resume=args == ["--resume"])
+    shown = screen.Screen(sys.stdout) if screen.wanted(sys.stdout, os.environ) else None
+    with shown or contextlib.nullcontext():
+        top = checkout(outside)
+        keep_awake()
+        hang_up_as_ctrl_c()
+        where = (datetime.date.today().isoformat(), home)
+        say, see = (shown.say, shown.see) if shown else (print, None)
+        return night.start(outside, top, where, say, args == ["--resume"], see)
 
 
 def report_command(outside, home, args):

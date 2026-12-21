@@ -16,7 +16,7 @@ from unittest import mock
 from fake_outside import night_v2
 from fake_repo import cloned
 from fakes import BIN, load  # it puts bin/ on the path
-from nf import cli, night, outside
+from nf import cli, night, outside, screen
 from nightflow import cli as old_cli
 from test_v2_config import run
 from test_v2_end import FOUND, Team, fixes, night_pr
@@ -43,11 +43,16 @@ class EntryPicksTheCode(unittest.TestCase):
 
 
 class NewCli(unittest.TestCase):
+    def setUp(self):  # the plain lines, also when the tests run in a terminal
+        patch = mock.patch.object(screen, "wanted", return_value=False)
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def test_start_v2_starts_a_night_in_the_checkout(self):
         _, _, top = cloned(self, {"README.md": "# app\n"})
         with mock.patch.object(night, "start", return_value=0) as start:
             self.assertEqual(cli.main(["night-flow", "start", "--v2"]), 0)
-        gate, at, _home, date = start.call_args.args
+        gate, at, (date, _home), *_ = start.call_args.args
         self.assertIsInstance(gate, outside.Outside)
         self.assertEqual(at.resolve(), top.resolve())
         self.assertRegex(date, r"^\d{4}-\d\d-\d\d$")
@@ -56,7 +61,7 @@ class NewCli(unittest.TestCase):
         cloned(self, {"README.md": "# app\n"})
         with mock.patch.object(night, "start", return_value=0) as start:
             self.assertEqual(cli.main(["night-flow", "start", "--v2", "--resume"]), 0)
-        self.assertEqual(start.call_args.kwargs, {"resume": True})
+        self.assertTrue(start.call_args.args[4])
         self.assertIs(ENTRY.pick(["night-flow", "start", "--v2", "--resume"]), cli.main)
 
     def test_outside_a_checkout_it_says_so(self):
