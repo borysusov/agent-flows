@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.12.11
+
+- `PRINCIPLES.md` and `GLOSSARY.md` now describe the redesign decided in #520, ahead of the code (#524). "Deterministic" and "A designed UI" give way to: code checks facts and agents judge meaning, one stop shape, GitHub decides what merges, one failure rule, every agent commit reviewed (agent changes to `.github/workflows/` always stop), GitHub holds the state, agents fenced by their environment, and one ticket at a time; the other five principles keep their numbers. The glossary drops lane, protected lines, second try, kept work, kind, tidy, GitHub down and red flag, and adds stop words, the one failure rule, fact list and delta review. The 0.12.x code still works the old way until the rewrite ships.
+
 ## 0.12.10
 
 - A test writer that answers `no-tests` and commits nothing no longer stops the ticket (#514). Before, it stopped unless every criterion was marked by hand, even when existing tests already covered the ticket. Now the implementer gets the test writer's reason and writes any acceptance test still missing, as with tests off, and the ticket review judges the result as usual. A `no-tests` that commits something still stops.
