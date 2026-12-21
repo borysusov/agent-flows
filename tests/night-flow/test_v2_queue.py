@@ -115,7 +115,9 @@ STOPPED = "night-flow:stopped"
 
 
 def red_on_ticket_2(world, top, fake):
-    world.when("pr create --head ticket/2", lambda: world.red.update({"test": 1}))
+    """CI stays red on every run of ticket 2's, and only its."""
+    world.when("pr create --head ticket/2", lambda: world.red.update({"test": 99}))
+    world.when("pr create --head ticket/3", world.red.clear)
 
 
 def labels(issue):
@@ -137,11 +139,11 @@ class AStopStopsOnlyItsTicket(unittest.TestCase):
         self.assertEqual(night.code, 1)
         pr = next(p for p in night.world.prs.values() if p["head"] == "ticket/2")
         self.assertEqual((pr["state"], pr["draft"], pr["merged"]), ("OPEN", True, None))
-        self.assertIn("CI is red on", pr["comments"][-1])
+        self.assertIn("CI is still red on", pr["comments"][-1])
         self.assertIn(STOPPED, pr["labels"])
         self.assertIn(STOPPED, labels(night.world.issues[2]))
         self.assertIsNotNone(night.world.origin.sha("ticket/2"))
-        self.assertIn("- #2 Ticket 2: stopped: CI is red on", night.report)
+        self.assertIn("- #2 Ticket 2: stopped: CI is still red on", night.report)
         self.assertIn("- #3 Ticket 3: merged", night.report)
 
     def test_a_stop_before_any_pr_comments_on_the_issue(self):

@@ -63,17 +63,6 @@ class NoEarlyMerge(unittest.TestCase):
 
 
 class CiStops(unittest.TestCase):
-    def test_red_ci_stops_the_ticket_with_the_failed_checks_name(self):
-        def red(world, top, fake):
-            world.red = {"test": 1}
-
-        night = night_v2(self, setup=red)
-        self.assertEqual(night.code, 1)
-        (pr,) = night.world.prs.values()
-        self.assertIsNone(pr["merged"])
-        self.assertIn("stopped: CI is red on", night.report)
-        self.assertIn("test", night.report)
-
     def test_checks_that_never_finish_stop_the_ticket_at_the_limit(self):
         def never(world, top, fake):
             world.running = 10**6

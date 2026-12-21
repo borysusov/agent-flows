@@ -3,6 +3,8 @@
 import shutil
 from pathlib import Path
 
+from .outside import Stop
+
 HANDOFF = ".night-flow"  # the handoff folder in each worktree, kept out of git
 GOING = ("rebase-merge", "rebase-apply", "MERGE_HEAD")  # git's marks of a rebase or merge
 
@@ -50,16 +52,32 @@ class Repo:
 
     def unclean(self, wt, branch):
         """What keeps worktree `wt` from being pushed as it is, in git's words: changes not
-        committed, another branch checked out, or a rebase or merge in progress; "" when none."""
+        committed, a rebase or merge in progress, or another branch checked out; "" when none."""
+        going = self.going(wt)
+        if going:
+            return f"git has {going} in progress"
         on = self.git("rev-parse", "--abbrev-ref", "HEAD", cwd=wt)
         if on != branch:
             return f"the worktree is on {on}, not {branch}"
-        git_dir = Path(self.git("rev-parse", "--absolute-git-dir", cwd=wt))
-        going = [d for d in GOING if (git_dir / d).exists()]
-        if going:
-            return f"git has {going[0]} in progress"
         changed = self.git("status", "--porcelain", cwd=wt)
         return f"not committed:\n{changed}" if changed else ""
+
+    def going(self, wt):
+        """git's mark of a rebase or merge in progress in worktree `wt`, or "" when none."""
+        git_dir = Path(self.git("rev-parse", "--absolute-git-dir", cwd=wt))
+        return next((d for d in GOING if (git_dir / d).exists()), "")
+
+    def rebase(self, wt, onto):
+        """Rebase the branch in `wt` onto `onto`; return the files git stopped on with a
+        conflict, the rebase left in progress, or None when it finished. The owner's commit
+        signing would wait on a pinentry no one sees."""
+        try:
+            self.git("-c", "commit.gpgsign=false", "rebase", "-q", onto, cwd=wt)
+        except Stop:
+            if not self.going(wt):
+                raise
+            return self.git("diff", "--name-only", "--diff-filter=U", cwd=wt).split()
+        return None
 
     def diff(self, wt, base):
         """The branch's own change since it left `base`."""

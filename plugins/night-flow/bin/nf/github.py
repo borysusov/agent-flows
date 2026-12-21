@@ -1,6 +1,7 @@
 """Every GitHub read and write the night makes, as a verb, through the gateway's gh."""
 
 import json
+import re
 
 TONIGHT = "night-flow:tonight"  # the night's label: prep adds it to the tickets it checked
 SPEC = "spec"  # the label of a spec: the parent of tickets, never a ticket itself
@@ -14,6 +15,8 @@ ALLOWED = {
     "merge": "mergeCommitAllowed",
 }
 RED = {"failure", "timed_out", "startup_failure"}  # a check run's conclusion that failed
+LOG_LINES = 300  # the lines of a failed job's log, from its end, the CI fix agent reads
+RUN = re.compile(r"/actions/runs/(\d+)(?:/job/(\d+))?")  # an Actions check's run and job ids
 
 
 class GitHub:
@@ -121,12 +124,31 @@ class GitHub:
         self.gh("issue", "edit", n, "--add-label", STOPPED)
 
     def pr_state(self, pr):
-        return self.json("pr", "view", pr, "--json", "state,headRefOid,statusCheckRollup")
+        fields = "state,headRefOid,mergeStateStatus,statusCheckRollup"
+        return self.json("pr", "view", pr, "--json", fields)
 
     def runs_going(self, sha):
         """The workflow runs on commit `sha` still queued or in progress."""
         runs = self.json("api", f"repos/{self.repo}/actions/runs?head_sha={sha}&per_page=100")
         return [r for r in (runs or {}).get("workflow_runs") or [] if r["status"] != "completed"]
+
+    def rerun(self, checks):
+        """Re-run the failed jobs of the Actions runs of `checks`; return the links of the
+        checks re-run (a commit status or another app's check has no run to re-run)."""
+        links = {c["detailsUrl"] for c in checks if RUN.search(c.get("detailsUrl") or "")}
+        for run in sorted({RUN.search(link).group(1) for link in links}):
+            self.gh("run", "rerun", run, "--failed")
+        return links
+
+    def failed_log(self, check):
+        """The end of the failed log of `check`, or "" for one with no Actions run (a commit
+        status, another app's check)."""
+        found = RUN.search(check.get("detailsUrl") or "")
+        if not found:
+            return ""
+        run, job = found.groups()
+        out = self.gh("run", "view", *(["--job", job] if job else [run]), "--log-failed")
+        return "\n".join(out.splitlines()[-LOG_LINES:])
 
     def merge(self, pr, sha, method):
         """Merge `pr` only if its head is still `sha`."""
