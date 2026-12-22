@@ -73,7 +73,8 @@ def look(night, change, delta=None):
     handoff(change.wt, facts.FACT_LIST, listed)
     answer = run(night, "review", change.ticket, change.wt)
     found = len(answer.findings or [])  # the live screen's next step: a fix, or the push
-    ran(night, change.ticket, "reviewed", answer, status=answer.status, found=found)
+    said = {"status": answer.status, "found": found, "head": head[:7]}
+    ran(night, change.ticket, "reviewed", answer, **said)
     if answer.status != "done":
         raise Stop(answer.words)
     if night.repo.head(change.wt) != head:
@@ -275,7 +276,8 @@ def rebase(night, change):
     agent's commits as they are on the rebased branch."""
     old, onto = night.repo.head(change.wt), night.repo.fetch(change.base)
     conflicts = night.repo.rebase(change.wt, onto)
-    night.events.log(change.ticket, "rebased", onto=onto[:7], conflicts=conflicts or [])
+    at = {} if conflicts else {"head": night.repo.head(change.wt)[:7]}
+    night.events.log(change.ticket, "rebased", onto=onto[:7], conflicts=conflicts or [], **at)
     if conflicts is not None:
         resolve(night, change, onto, conflicts)
     change = change._replace(written=rewritten(night, change, onto) if change.written else "")

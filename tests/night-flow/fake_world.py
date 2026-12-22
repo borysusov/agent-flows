@@ -434,7 +434,8 @@ class FakeWorld:
         if self.fork or not self.origin.sha(head) or not self.origin.sha(base):
             raise GhError(ff.no_head(base, head))
         old = next(
-            (p for p in self.prs.values() if p["head"] == head and p["state"] == "OPEN"), None
+            (p for p in self.prs.values() if p["head"] == head and self.pr_state(p) == "OPEN"),
+            None,
         )
         if old:
             raise GhError(
@@ -453,6 +454,8 @@ class FakeWorld:
             "reads": 0,
             "merged_at": None,  # the read it merged on
             "merged": None,  # (head sha, commits) as it merged
+            "closed": None,  # its head sha as it closed
+            "fork": False,  # from another repo's branch of that name
             "seen": {},  # head sha -> the read its checks started on
             "comments": [],
             "labels": [],
@@ -480,9 +483,13 @@ class FakeWorld:
         p["reads"] += 1
         return out
 
+    def head_of(self, p):
+        """The head commit of `p`: a merged or closed PR keeps its own, whatever its branch does."""
+        return p["merged"][0] if p["merged"] else p["closed"] or self.origin.sha(p["head"])
+
     def pr_json(self, p):
         state = self.pr_state(p)
-        head = p["merged"][0] if p["merged"] else self.origin.sha(p["head"])
+        head = self.head_of(p)
         commits = p["merged"][1] if p["merged"] else self.origin.commits(p["base"], head)
         merge_state, mergeable = self.merge_state(p, head) if state == "OPEN" else ("UNKNOWN", "")
         return {
@@ -597,6 +604,8 @@ class FakeWorld:
                 "headRefName": p["head"],
                 "state": self.pr_state(p),
                 "isDraft": p["draft"],
+                "headRefOid": self.head_of(p),
+                "isCrossRepository": p["fork"],
             }
             for p in self.prs.values()
             if p["reads"] >= self.lag.get("pr", 0)
@@ -628,7 +637,7 @@ class FakeWorld:
     def pr_close(self, args):
         p = self.live_pr(args[2])
         if p["state"] == "OPEN":
-            p["state"] = "CLOSED"
+            p["state"], p["closed"] = "CLOSED", self.origin.sha(p["head"])
         return ""
 
     def pr_merge(self, args):
