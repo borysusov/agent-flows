@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.12.28
+
+- With `--v2`, one night runs per repo at a time (#556). While a night runs, or a review of one, `start`, `start --resume` and `review` on the same repo refuse, name the running night and change nothing; before this, `--resume` could remove a running night's worktree, and a second `start` could take the same tickets. `report` and `config` still work, and nights of two repos run side by side. The operating system holds the lock (on `running.lock` in the repo's folder under `~/.night-flow`), so after a crash or a kill the next command runs with nothing to clean up, even when an agent left a server running. `report` on a night that hasn't ended no longer says it was cut off, since it may be running. The lock covers `--v2` on one machine: nights without `--v2` don't take it.
+
 ## 0.12.27
 
 - With `--v2`, a failure that waiting can't fix stops the night soon (#555). Signed out of `claude` or `gh`, out of credit, or another request the Claude API refuses: the ticket stops at once in the service's own words, and the second such ticket in a row stops the night. night-flow reads this from what the tools give (an HTTP status, an exit code, `claude auth status`), not from wording. A night started signed out of `claude` says so in plain words again. Outages, rate limits and a stated reset time are waited out as before. A stop quotes claude's message, not its whole JSON answer, and two failed calls that differ only in an id, a commit or a number now count as the same, so an outage of about an hour on two tickets in a row stops the night whatever ids GitHub prints. Two tickets in a row that hit `maxBudgetUsd` stop it too. A PR that shows no check for 5 minutes, with no workflow run going for it, stops its ticket; a run that waits for a runner still gets the whole 3 hours. An agent that hits its 3-hour limit runs once more, in a fresh worktree at the commit it started from, with setup run again; if that one stalls too, the ticket stops.

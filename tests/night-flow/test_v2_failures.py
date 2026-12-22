@@ -269,7 +269,7 @@ class CtrlC(unittest.TestCase):
 
         code, _ = self.start(top, home, ctrl_c_after_the_merge, fake.clock)
         self.assertEqual(code, 130)
-        first = sorted((home / ".night-flow").glob("*/*"))[-1]
+        first = sorted((home / ".night-flow").glob("*/v2-*"))[-1]
         self.assertIn("The night stopped: Ctrl+C", (first / "report.md").read_text())
 
         self.start(top, home, fake, fake.clock)
@@ -277,7 +277,7 @@ class CtrlC(unittest.TestCase):
         self.assertIsNotNone(pr["merged"])
         self.assertEqual(len(world.sent("pr merge")), 1)
         self.assertEqual((pr["comments"], world.issues[1]["comments"]), ([], []))
-        second = sorted((home / ".night-flow").glob("*/*"))[-1]
+        second = sorted((home / ".night-flow").glob("*/v2-*"))[-1]
         self.assertNotEqual(second, first)
         self.assertIn(
             "- #1 Ticket 1: not started: ticket/1 is on origin from an earlier run",

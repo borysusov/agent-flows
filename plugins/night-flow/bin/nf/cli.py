@@ -9,7 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import config, night, report, screen
+from . import config, lock, night, report, screen
 from .github import GitHub
 from .outside import Outside, Stop
 
@@ -74,7 +74,8 @@ def hang_up_as_ctrl_c():
 
 def start(outside, home, args):
     """Start or resume a night: on a terminal big enough, on the live screen, shown before
-    the first outside call and given back however the command ends; else in plain lines."""
+    the first outside call and given back however the command ends; else in plain lines. One
+    that finds another running on the repo is refused before it writes or sends anything."""
     if args not in ([], ["--resume"]):
         return usage()
     shown = screen.Screen(sys.stdout) if screen.wanted(sys.stdout, os.environ) else None
@@ -84,18 +85,21 @@ def start(outside, home, args):
         hang_up_as_ctrl_c()
         where = (datetime.date.today().isoformat(), home)
         say, see = (shown.say, shown.see) if shown else (print, None)
-        return night.start(outside, top, where, say, args == ["--resume"], see)
+        github, folder = github_of(outside, home)
+        with lock.held(folder, github.repo):
+            return night.start(outside, top, where, say, args == ["--resume"], see)
 
 
 def report_command(outside, home, args):
-    """Print a night's report.md, made again from its events; a night cut off says so first."""
+    """Print a night's report.md, made again from its events; one that hasn't ended says so."""
     if len(args) > 1:
         return usage()
     checkout(outside)
     github, _ = github_of(outside, home)
     folder = night.night_folder(github, home, *args)
     if "ended" not in night.said(folder):
-        print(f"{folder.name[3:]} was cut off: `night-flow start --v2 --resume` continues it\n")
+        go_on = "if it isn't running, `night-flow start --v2 --resume` continues it"
+        print(f"{folder.name[3:]} hasn't ended: {go_on}\n")
     print(report.write(folder))
     return 0
 
@@ -104,7 +108,10 @@ def review(outside, home, args):
     if len(args) > 1:
         return usage()
     hang_up_as_ctrl_c()
-    return night.review(outside, checkout(outside), home, *args)
+    top = checkout(outside)
+    github, folder = github_of(outside, home)
+    with lock.held(folder, github.repo):
+        return night.review(outside, top, home, *args)
 
 
 def config_command(outside, home, args):

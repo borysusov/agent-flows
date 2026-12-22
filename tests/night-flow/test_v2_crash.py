@@ -37,7 +37,7 @@ class ACrashMidTicket(unittest.TestCase):
         self.addCleanup(shutil.rmtree, home, ignore_errors=True)
         cut = cut_when(fake, agent("ticket", 1), cut=Boom)
         code, lines = start(self, top, home, cut, fake.clock)
-        (folder,) = (home / ".night-flow").glob("*/*")
+        (folder,) = (home / ".night-flow").glob("*/v2-*")
         return code, lines, folder
 
     def test_it_ends_the_night_with_an_event_the_report_and_the_traceback_kept(self):
@@ -85,7 +85,7 @@ class ACrashMidTicket(unittest.TestCase):
         for k in range(3):
             code, _ = start(self, top, home, always, fake.clock, resume=k > 0)
             self.assertEqual((code, len(tries)), (1, k + 1))
-        (folder,) = (home / ".night-flow").glob("*/*")
+        (folder,) = (home / ".night-flow").glob("*/v2-*")
         kept = (folder / "traceback.txt").read_text()
         self.assertEqual(kept.count("Boom: boom\n"), 3)
 

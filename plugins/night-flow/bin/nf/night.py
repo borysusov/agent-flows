@@ -4,7 +4,7 @@ cut-off one, tonight's queue one ticket at a time, its end, and its report."""
 import collections
 import traceback
 
-from . import config, end, report, ticket
+from . import config, end, lock, report, ticket
 from .events import Events, read
 from .github import LABELS, SPEC, TONIGHT, GitHub, open_blockers
 from .outside import Stop
@@ -229,7 +229,8 @@ def resumed(night):
 def made(night, info, say, see=None):
     """`night` with its events (said on `say`, or seen by `see`: Events), its branch, merge
     method and default branch from gh's view of the repo `info`; each wait of the one failure
-    rule is an event."""
+    rule is an event. The repo's lock says it is this night that runs."""
+    lock.name(night.folder.parent, night.folder.name[3:])
     events = Events(night.folder, say, see)
     night.outside.waiting = lambda words, seconds: events.log(
         "night", "waiting", seconds=seconds, words=words
