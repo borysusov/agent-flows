@@ -19,7 +19,7 @@ Run them in a checkout of your repo.
 | `night-flow start` | Runs tonight's queue |
 | `night-flow start --resume` | Goes on with the latest night, if it was cut off |
 | `night-flow report [<night>]` | Prints a night's report: the latest, or the one you name, like `2026-12-08` |
-| `night-flow review [<night>]` | Runs the end of a finished night again: the night review, its fix and the night PR |
+| `night-flow review [<night>]` | Runs the end of a night again, or for the first time if the night stopped early: the night review, its fix and the night PR |
 | `night-flow config` | Shows the settings |
 | `night-flow config set <key> <value>` | Sets one for this repo; `null` as the value removes it |
 | `night-flow setup` | Installs the short `night-flow` command in `~/.local/bin`. Prep runs it for you |
@@ -30,7 +30,7 @@ One night runs per repo at a time. While it runs, another `start` or `review` on
 
 ## Settings
 
-You rarely need any but `setup`. They are in `~/.night-flow/<owner>-<repo>/config.json`, on your machine: night-flow keeps no settings in your repo.
+You rarely set one yourself: prep proposes `setup`, asks about `envFiles`, and saves what you agree to. They are in `~/.night-flow/<owner>-<repo>/config.json`, on your machine: night-flow keeps no settings in your repo.
 
 ### Config keys
 
@@ -42,7 +42,7 @@ You rarely need any but `setup`. They are in `~/.night-flow/<owner>-<repo>/confi
 | `maxBudgetUsd` | `5` | The most one agent run may spend, in US dollars. A run that uses it up stops its ticket. Nothing caps the whole night |
 | `maxFixTries` | `2` | How often it tries each kind of fix on a branch: review findings, red CI, a rebase. With `0`, the first problem stops the ticket |
 
-`setup` is not guessed: with none, agents start in a worktree with nothing installed.
+With no `setup`, agents start in a worktree with nothing installed.
 
 A worktree is a separate folder with its own checkout of the repo, so a night never touches the files you work on.
 
@@ -99,22 +99,22 @@ If at least one ticket merged:
 3. The script opens the night PR as a draft and waits for its CI. A red check is re-run, then fixed through a PR into the night branch.
 4. The report becomes the night PR's description.
 
-night-flow never merges the night PR. When you do, GitHub closes the issues of its finished tickets.
+night-flow never merges the night PR. When you do, GitHub closes the issues of its finished tickets. The issue of a ticket that is only partly done stays open: the PR says `Part of` it, not `Closes`.
 
 ## What you see
 
-**During the night**, a terminal of at least 60 columns and 20 rows shows the live screen: progress, each ticket, what runs now and the cost so far. A smaller one, a file or a pipe gets one plain line per event.
+**During the night**, a terminal of at least 60 columns and 20 rows shows the live screen: progress, each ticket, what runs now (in bold) and the cost so far. A smaller one, a file or a pipe gets one plain line per event.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../docs/images/screen-dark.svg">
-  <img alt="The live screen in a terminal, with example tickets: progress and cost, a line per ticket, the steps of the running one, and the latest events." src="../../docs/images/screen.svg" width="680">
+  <img alt="The live screen in a terminal, with example tickets: progress and cost, a line per ticket, the running one in bold with its steps, and the latest events." src="../../docs/images/screen.svg" width="680">
 </picture>
 
 **In the morning**, the report has, in this order:
 
 - **Your decision**: a question the night review asks you, if it has one.
 - **Can you merge?** Yes, or no with each reason.
-- **Tickets**: how each one ended. For a merged one: its PR, the choices the agents made that the ticket left open, what to check by hand, and any finding left unfixed. For a stopped one: why.
+- **Tickets**: how each one ended. For a merged one: its PR, the choices the agents made that the ticket left open, what to check by hand, what is left if it is only partly done, and any finding left unfixed. For a stopped one: why.
 - **The night review**: what it found, and what became of it.
 - **Follow-ups**: things agents noticed outside their tickets. The morning offers to file them as issues.
 - The cost of all agent runs.
@@ -147,7 +147,7 @@ The next night starts it from scratch. It closes the old PR, saying which night 
 
 ## When the night stops
 
-- **Two tickets in a row stop for the same reason** (signed out, say, or no CI): the night ends there. The other tickets keep their label, so fix the cause and run `night-flow start` again. For what did merge, `night-flow review` runs the night review and opens the night PR.
+- **Two tickets in a row stop for the same reason** (signed out, say, or no CI): the night ends there. The other tickets keep their label, so fix the cause and run `night-flow start` again. For what did merge, `night-flow review` runs the night review and opens the night PR, and the report can then say yes to "Can you merge?".
 - **Ctrl+C, a closed terminal, a crash, a dead battery**: the night is cut off. `night-flow start --resume` goes on from what GitHub shows: a merged ticket is done, an open PR goes back to its CI wait, and a ticket with no PR starts again. Only the latest night can be resumed.
 - **An error night-flow didn't plan for**: the same, and the details are in `traceback.txt` in the night's folder.
 
