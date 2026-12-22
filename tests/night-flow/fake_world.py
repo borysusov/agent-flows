@@ -126,6 +126,8 @@ class FakeWorld:
     What a test switches on, besides fail() (fake_faults.py):
     - `lag`: {"pr": n, "merge": n, "checks": n, "label": n}: a new PR, a merge, a head's
       checks or an added label shows only after n reads of that PR or issue;
+    - `pushed`: checks of a CI that runs on every push: each head's have already passed when a PR
+      first shows it, while those of `ci` start only for the PR;
     - `running`: reads a run shows queued, then in progress, before it completes (2);
     - `red`: {check: n}: its next n runs fail (a re-run is a run); `statuses`: {context: n}:
       a commit status (no Actions run) that fails on the next n heads it is set on;
@@ -143,7 +145,7 @@ class FakeWorld:
         self.origin, self.repo, self.login, self.default = Origin(origin), repo, login, default
         self.issues, self.labels, self.prs = {}, {}, {}
         self.ci, self.red, self.required, self.strict, self.fork = ["test"], {}, [], False, False
-        self.blocked, self.lag, self.running = (), {}, 2
+        self.blocked, self.lag, self.running, self.pushed = (), {}, 2, []
         self.statuses, self.status_of = {}, {}  # {context: heads it fails on}; (head, context)
         self.origin_name, self.default_checks = None, []  # what origin's URL names; main's checks
         self.workflows = [{"path": ".github/workflows/ci.yml", "name": "CI"}]
@@ -314,7 +316,13 @@ class FakeWorld:
         sha = path.split("head_sha=", 1)[1].split("&", 1)[0]
         return {
             "workflow_runs": [
-                {"id": run["id"], "name": "CI", "status": self.status(run).lower()}
+                {
+                    "id": run["id"],
+                    "name": "CI",
+                    "event": run["event"],
+                    "status": self.status(run).lower(),
+                    "conclusion": (self.conclusion(run) or "").lower() or None,
+                }
                 for (head, _), run in self.runs.items()
                 if head == sha
             ]
@@ -525,15 +533,20 @@ class FakeWorld:
     def checks(self, p, head):
         """{name: its run} of the checks GitHub shows now on `p`'s `head`."""
         seen = p["seen"].setdefault(head, p["reads"])
+        found = {name: self.run_of(p, head, name, "push") for name in self.pushed}
         if p["reads"] - seen < self.lag.get("checks", 0):
-            return {}
-        return {name: self.run_of(p, head, name) for name in self.ci}
+            return found
+        return {**found, **{name: self.run_of(p, head, name) for name in self.ci}}
 
-    def run_of(self, p, head, name):
-        """The workflow run of check `name` on `head` of PR `p`: started on its first look."""
+    def run_of(self, p, head, name, event="pull_request"):
+        """The workflow run of check `name` on `head` of PR `p`, which `event` started: on its
+        first look, or for a push long enough before it to have finished."""
         if (head, name) not in self.runs:
-            self.runs[(head, name)] = {"id": len(self.runs) + 1, "attempt": 0, "pr": p}
-            self.start(self.runs[(head, name)], name)
+            run = {"id": len(self.runs) + 1, "attempt": 0, "pr": p, "event": event}
+            self.runs[(head, name)] = run
+            self.start(run, name)
+            if event == "push":
+                run["at"] -= self.running
         return self.runs[(head, name)]
 
     def start(self, run, name):

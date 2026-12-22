@@ -48,6 +48,17 @@ def gone(out):
     return False
 
 
+def going(run):
+    """Whether a workflow `run` is still queued or in progress."""
+    return run["status"] not in SETTLED
+
+
+def of_a_pr(run):
+    """Whether a pull request started the workflow `run`, and it did anything: a skipped one can
+    end before GitHub lists the others the same PR event starts."""
+    return run.get("event") == "pull_request" and run.get("conclusion") != "skipped"
+
+
 def is_notes(comment):
     return comment["body"].lstrip().startswith(NOTES)
 
@@ -288,10 +299,10 @@ class GitHub:
             self.outside.sleep(UNKNOWN_PAUSE)
         return view
 
-    def runs_going(self, sha):
-        """The workflow runs on commit `sha` still queued or in progress."""
+    def runs(self, sha):
+        """The workflow runs on commit `sha`, whatever started them."""
         runs = self.json("api", f"repos/{self.repo}/actions/runs?head_sha={sha}&per_page=100")
-        return [r for r in (runs or {}).get("workflow_runs") or [] if r["status"] not in SETTLED]
+        return (runs or {}).get("workflow_runs") or []
 
     def rerun(self, checks):
         """Re-run the failed jobs of the Actions runs of `checks`; return the links of the
