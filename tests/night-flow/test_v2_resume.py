@@ -96,6 +96,8 @@ def cut_and_resume(test, hit, cut=KeyboardInterrupt, after=False, team=None, **h
         lines=lines,
         world=world,
         fake=fake,
+        home=home,
+        gate=outside.Outside(fake, now=fake.clock.now, sleep=fake.clock.sleep),
         resumed=fake.asked[asked:],
         folders=list((home / ".night-flow").glob("*/v2-*")),
         report=(folder / "report.md").read_text(),
