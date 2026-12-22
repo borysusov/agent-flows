@@ -289,6 +289,17 @@ class CutOffInTheMiddle(unittest.TestCase):
                 with self.subTest(call=words, after=after):
                     self.cut(words, after)
 
+    def test_someones_commit_pushed_before_the_resume_stays(self):
+        first = stopped_with_pr(self)
+        run = cut_when(first.fake, lambda cmd: starts(cmd, "gh", "pr", "close"), Crash)
+        start(self, first.top, first.home, run, first.clock)
+        sha = pushed_by_someone(first)
+        start(self, first.top, first.home, first.fake, first.clock, resume=True)
+        report = (first.folder.parent / "v2-2026-12-21-2" / "report.md").read_text()
+        self.assertIn(f"- #1 Ticket 1: stopped: ticket/1 is on origin at {sha[:7]}, ", report)
+        self.assertEqual(first.world.origin.sha("ticket/1"), sha)
+        self.assertEqual(ticket_prs(first.world)[0]["state"], "OPEN")
+
 
 if __name__ == "__main__":
     unittest.main()
