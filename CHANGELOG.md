@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.12.29
+
+- With `--v2`, a stopped ticket you label `night-flow:tonight` again starts from scratch (#557). Put your answer on the issue: its agents read it. The next night says on the old draft PR which night replaces it, closes it (its commits stay readable there), replaces the `ticket/<n>` branch, and takes off `night-flow:stopped`. A ticket that stopped before it had a branch or a PR starts again too, and so does a merged `partial` one. night-flow replaces a branch only when a night's events on this computer show it made the branch's last commit; a branch with your own commit on top, or one from another computer, stays, and the report says to delete it if that work can go. So does one from a night that was cut off or couldn't take the label off, since nobody labelled its ticket again: `--resume` continues the latest cut-off night. The old worktree goes too, unless it holds files or commits that aren't on GitHub.
+
 ## 0.12.28
 
 - With `--v2`, one night runs per repo at a time (#556). While a night runs, or a review of one, `start`, `start --resume` and `review` on the same repo refuse, name the running night and change nothing; before this, `--resume` could remove a running night's worktree, and a second `start` could take the same tickets. `report` and `config` still work, and nights of two repos run side by side. The operating system holds the lock (on `running.lock` in the repo's folder under `~/.night-flow`), so after a crash or a kill the next command runs with nothing to clean up, even when an agent left a server running. `report` on a night that hasn't ended no longer says it was cut off, since it may be running. The lock covers `--v2` on one machine: nights without `--v2` don't take it.

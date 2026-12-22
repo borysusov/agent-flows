@@ -2,6 +2,8 @@
 the code agent, then the facts the script checks on their work; or, for a resumed night, where
 GitHub shows the ticket got to."""
 
+import contextlib
+
 from . import agent, change, github, report
 from .events import read
 from .outside import Stop
@@ -14,11 +16,91 @@ GATE = (
     "The tests of this ticket's test agent and the tests from before it are under the review "
     "gate: your skill says what you may change in them and how to give your reason.\n"
 )
+# the event of a resumed ticket whose branch has a commit its night didn't make
+OTHERS = "someone else's commit"
+# what the owner does about a branch that keeps its ticket from starting
+DELETE = "if that work can go, delete the branch, and the ticket starts from scratch"
 
 
 def branch(n):
     """Ticket `n`'s branch."""
     return f"ticket/{n}"
+
+
+def made(evs):
+    """The commits night-flow's agents left ticket branches at, as a ticket's events `evs` name
+    them. Those after an OTHERS event sit on someone else's commit, until the ticket starts
+    again."""
+    heads, ours = set(), True
+    for e in evs:
+        ours = e["event"] != OTHERS and (ours or e["event"] == "started")
+        if ours and "head" in e:
+            heads.add(e["head"])
+    return heads
+
+
+def maker(night, n, head):
+    """The night on this computer whose events show it made commit `head` of ticket `n`'s
+    branch, as (its id, the ticket's events there), or None. An author's name proves nothing,
+    since agents commit with the owner's git identity."""
+    for folder in night.folder.parent.glob("v2-*"):
+        with contextlib.suppress(ValueError):  # a file cut off mid line proves nothing
+            mine = [e for e in read(folder) if e["ticket"] == n]
+            if head[:7] in made(mine):
+                return folder.name[3:], mine
+    return None
+
+
+def not_ours(n, head):
+    return (
+        f"{branch(n)} is on origin at {head[:7]}, and no night on this computer shows that "
+        f"night-flow made that commit: {DELETE}"
+    )
+
+
+def held(night, n):
+    """Why ticket `n`'s branch on origin keeps it from starting, or "" when nothing does: night-flow
+    made its head, and that night took the night's label off, so someone put it back."""
+    head = night.repo.on_origin(branch(n))
+    if not head:
+        return ""
+    found = maker(night, n, head)
+    if not found:
+        return not_ours(n, head)
+    night_id, mine = found
+    if report.LABEL_OFF in [e["event"] for e in mine]:
+        return ""
+    return (
+        f"{branch(n)} is on origin from the night {night_id}, which was cut off or couldn't "
+        f"take the ticket's label off: {DELETE}"
+    )
+
+
+def clear(night, n):
+    """Make way for ticket `n` to start from scratch: say on its old PR which night replaces it
+    and close that, take away its branch and worktree, and take off its stopped label. A night
+    cut off in the middle does it again. Stop, touching nothing, over someone else's commit."""
+    head = night.repo.on_origin(branch(n))
+    if head and not maker(night, n, head):
+        raise Stop(not_ours(n, head))
+    if head:
+        replace(night, n, head)
+    night.repo.free(branch(n), night.folder.parent, head)
+    night.repo.remove(branch(n), head)
+    if github.STOPPED in [x["name"] for x in night.github.ticket_facts(n)["labels"]]:
+        night.github.not_stopped(n)
+
+
+def replace(night, n, head):
+    """Say on GitHub that tonight replaces ticket `n`'s work at `head`: on each PR that is open
+    or keeps that commit, or on the issue when none does. A merged PR stays as it is."""
+    prs = night.github.prs(branch(n))
+    prs = [p for p in prs if p["state"] == "OPEN" or p["headRefOid"] == head]
+    left = [p for p in prs if p["state"] != "MERGED"]
+    if left or not prs:
+        words = f"The night `{night.branch}` starts ticket #{n} again from scratch and replaces "
+        night.github.replaced(n, left, f"{words}this work, which ended at {head}.")
+    night.events.log(n, "replaced", at=head[:7])
 
 
 def step(night, name, n, wt):
@@ -44,7 +126,6 @@ def worktree(night, n, sha):
     wt = night.folder / "wt" / str(n)
     if wt.exists():
         night.repo.close_worktree(wt)
-    night.repo.free(branch(n), night.folder.parent)
     night.repo.open_worktree(wt, branch(n), sha)
     issue = night.github.issue(n)
     files = {"ticket.md": github.text(issue), **night.github.spec_files([issue])}
@@ -71,8 +152,10 @@ def body(night, n):
 
 
 def build(night, issue):
-    """Build ticket `issue` (number and title) and land it; return its PR's URL. Raises Stop."""
+    """Build ticket `issue` (number and title) from scratch and land it; return its PR's URL.
+    Raises Stop."""
     n = issue["number"]
+    clear(night, n)
     base = night.repo.fetch(night.branch)
     wt = worktree(night, n, base)
     step(night, "tests", n, wt)
@@ -140,6 +223,8 @@ def resume_land(night, issue, pr, before):
     n = issue["number"]
     base = night.repo.fetch(night.branch)
     head = night.repo.fetch(branch(n))
+    if head[:7] not in made(before):
+        night.events.log(n, OTHERS, at=head[:7])
     notes_as_pushed(night, n, before, head)
     wt = worktree(night, n, head)
     fork = night.repo.git("merge-base", base, "HEAD", cwd=wt)

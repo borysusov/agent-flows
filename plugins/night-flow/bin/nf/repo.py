@@ -1,6 +1,7 @@
 """The repo through git, through the gateway: the night's branches, worktrees and pushes."""
 
 import collections
+import contextlib
 import shutil
 from pathlib import Path
 
@@ -28,8 +29,9 @@ class Repo:
         return self.git("remote", "get-url", "origin")
 
     def on_origin(self, branch):
-        """Whether origin has `branch`."""
-        return bool(self.git("ls-remote", "--heads", "origin", f"refs/heads/{branch}"))
+        """The commit origin has `branch` at, or "" when it has none."""
+        found = self.git("ls-remote", "--heads", "origin", f"refs/heads/{branch}")
+        return found.partition("\t")[0]
 
     def fetch(self, branch):
         """origin's `branch` as origin/<branch>; return its head."""
@@ -55,16 +57,36 @@ class Repo:
         if new:
             exclude.write_text("\n".join([have.rstrip(), *new, ""]).lstrip(), **keep)
 
-    def free(self, branch, nights):
-        """Let go of `branch` in a worktree under `nights` that an earlier night left on it, so
-        a new worktree can have it: that one keeps its commit and files. The owner's own
-        worktrees stay on it, and git says so."""
+    def free(self, branch, nights, kept):
+        """Let go of `branch` in each worktree under `nights` that a night left on it, so a new
+        worktree can have it: one with nothing but the commit `kept`, which GitHub keeps, goes;
+        any other keeps its commit and files, a merge or rebase in progress ended as it stands.
+        The owner's own worktrees stay on it, and git says so."""
         listed = self.git("worktree", "list", "--porcelain").split("\n\n")
         for lines in (x.splitlines() for x in listed):
             wt = Path(lines[0].partition(" ")[2])
-            ours = Path(nights).resolve() in wt.resolve().parents
-            if f"branch refs/heads/{branch}" in lines and ours and wt.is_dir():
-                self.git("checkout", "-q", "--detach", cwd=wt)
+            if Path(nights).resolve() not in wt.resolve().parents or not (wt / ".git").exists():
+                continue
+            if "detached" in lines and self.going(wt).startswith("rebase"):
+                if self.place(wt).branch != branch:
+                    continue
+                self.git("rebase", "--quit", cwd=wt)  # git counts its branch as in use
+            elif f"branch refs/heads/{branch}" not in lines:
+                continue
+            self.git("update-ref", "--no-deref", "HEAD", self.head(wt), cwd=wt)
+            if self.head(wt) == kept:
+                with contextlib.suppress(Stop):  # git's refusal: files not committed
+                    args = ["worktree", "remove", str(wt)]
+                    self.outside.call("git", args, cwd=self.top, check=True)
+
+    def remove(self, branch, sha):
+        """Take `branch` off origin if it is still at `sha` there ("": it has none), and forget
+        where git last saw it, which the next push's lease goes by."""
+        ref = f"refs/heads/{branch}"
+        if sha:
+            args = ["push", "-q", f"--force-with-lease={ref}:{sha}", "origin", f":{ref}"]
+            self.pushed(args, branch, "")
+        self.git("update-ref", "-d", f"refs/remotes/origin/{branch}")
 
     def close_worktree(self, wt):
         self.git("worktree", "remove", "--force", str(wt))
@@ -138,11 +160,10 @@ class Repo:
         self.pushed(args, branch, self.head(wt), wt)
 
     def pushed(self, args, branch, sha, wt=None):
-        """git `args`, a push that leaves `branch` at `sha` on origin: one that landed and
-        errored is found there, not sent again."""
+        """git `args`, a push that leaves `branch` at `sha` on origin ("": not there): one that
+        landed and errored is found there, not sent again."""
 
         def look():
-            found = self.git("ls-remote", "origin", f"refs/heads/{branch}", cwd=wt).split()
-            return "" if found[:1] == [sha] else None
+            return "" if self.on_origin(branch) == sha else None
 
         self.outside.call("git", args, cwd=wt or self.top, look=look)

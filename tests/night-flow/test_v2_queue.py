@@ -96,7 +96,7 @@ class NotReadyTicketsDontStart(unittest.TestCase):
         self.not_started(assigned_elsewhere, "assigned to someone")
 
     def test_a_ticket_branch_from_an_earlier_run(self):
-        self.not_started(branch_from_before, "ticket/2 is on origin from an earlier run")
+        self.not_started(branch_from_before, "ticket/2 is on origin at ")
 
 
 class ReadyTicketsStart(unittest.TestCase):

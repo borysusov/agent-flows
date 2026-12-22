@@ -280,7 +280,7 @@ class CtrlC(unittest.TestCase):
         second = sorted((home / ".night-flow").glob("*/v2-*"))[-1]
         self.assertNotEqual(second, first)
         self.assertIn(
-            "- #1 Ticket 1: not started: ticket/1 is on origin from an earlier run",
+            "- #1 Ticket 1: not started: ticket/1 is on origin from the night 2026-12-21, which",
             (second / "report.md").read_text(),
         )
 

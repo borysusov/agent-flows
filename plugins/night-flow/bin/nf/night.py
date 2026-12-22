@@ -121,9 +121,7 @@ def not_ready(night, n):
         return "blocked by " + ", ".join(blockers)
     if others:
         return "assigned to " + ", ".join(others)
-    if night.repo.on_origin(ticket.branch(n)):
-        return f"{ticket.branch(n)} is on origin from an earlier run"
-    return ""
+    return ticket.held(night, n)
 
 
 def ended(event):

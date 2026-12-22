@@ -193,13 +193,15 @@ class GitHub:
         )  # fmt: skip
         return found[0]["url"] if found else ""
 
-    def prs(self, head, base):
-        """Every PR from `head` into `base`, newest first: its URL, state and whether it is a
-        draft."""
-        return self.json(
-            "pr", "list", "--head", head, "--base", base, "--state", "all",
-            "--json", "url,state,isDraft", "--limit", "20",
+    def prs(self, head, base=""):
+        """Every PR from this repo's branch `head` into `base` (into any, without it), newest
+        first: its URL, state, head commit and whether it is a draft."""
+        into = ["--base", base] if base else []
+        found = self.json(
+            "pr", "list", "--head", head, *into, "--state", "all",
+            "--json", "url,state,isDraft,headRefOid,isCrossRepository", "--limit", "50",
         )  # fmt: skip
+        return [p for p in found if not p["isCrossRepository"]]
 
     def find_or_open_pr(self, head, base, title, body, draft=False):
         """The URL of the open PR from `head` into `base`: the one there is, else a new one, a
@@ -228,6 +230,21 @@ class GitHub:
             self.comment("issue", n, said)
         self.gh("issue", "edit", n, "--add-label", STOPPED)
 
+    def not_stopped(self, n):
+        """Take the stopped label off issue `n`, which starts again."""
+        self.gh("issue", "edit", n, "--remove-label", STOPPED)
+
+    def replaced(self, n, prs, words):
+        """Say `words` once on each of ticket `n`'s old `prs`, then close it if it is open; on
+        its issue when there is none."""
+        for pr in prs:
+            if not self.has_comment("pr", pr["url"], words):
+                self.comment("pr", pr["url"], words)
+            if pr["state"] == "OPEN":
+                self.gh("pr", "close", pr["url"])
+        if not prs and not self.has_comment("issue", n, words):
+            self.comment("issue", n, words)
+
     def not_tonight(self, n):
         """Take the night's label off issue `n`: one that has none stays as it is."""
         self.gh("issue", "edit", n, "--remove-label", TONIGHT)
@@ -236,11 +253,13 @@ class GitHub:
         """Comment `body` on `kind` ("issue" or "pr") `ref` once: one that landed and errored
         is found among its comments, not sent again. A label added twice is one label."""
 
-        def look():
-            found = self.json(kind, "view", ref, "--json", "comments")["comments"]
-            return "" if any(c.get("body") == body for c in found) else None
-
+        look = lambda: "" if self.has_comment(kind, ref, body) else None  # noqa: E731
         self.gh(kind, "comment", ref, "--body", body, look=look)
+
+    def has_comment(self, kind, ref, body):
+        """Whether `kind` ("issue" or "pr") `ref` has the comment `body`."""
+        found = self.json(kind, "view", ref, "--json", "comments")["comments"]
+        return any(c.get("body") == body for c in found)
 
     def pr_state(self, pr):
         fields = "state,headRefOid,mergeStateStatus,statusCheckRollup"
