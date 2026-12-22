@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.12.37
+
+- With `--v2`, two failures now say what is wrong (#581). The start check read only the repo's first 200 labels, so on a repo with more it could say the night's labels are missing although they exist; it now reads them all. And when git can't reach origin as `night-flow review` starts, the command ends with git's own words instead of "an error night-flow didn't plan for", with no traceback, and the night's report stays as it was; a later `night-flow review` runs as usual.
+
 ## 0.12.36
 
 - With `--v2`, the night review and the night fix now read what each merged ticket's `partial` notes say is left undone, under that ticket's text (#580). The review saw only the ticket, so it could report a part the owner was already told about, and when the night fix couldn't do it, "Can you merge?" said no over it. Now such a part is a finding only when a fix on the night branch could do it or the note is wrong. The same holds after `--resume` and for `night-flow review --v2`. The script only passes the notes on: what they mean for a finding is the review's call.

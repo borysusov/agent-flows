@@ -243,7 +243,7 @@ class FakeWorld:
             "issue edit": self.issue_edit,
             "issue comment": self.issue_comment,
             "issue close": self.issue_close,
-            "label list": lambda a: [{"name": k, "description": v} for k, v in self.labels.items()],
+            "label list": self.label_list,
             "label create": self.label_create,
             "label delete": self.label_delete,
             "pr create": self.pr_create,
@@ -274,6 +274,7 @@ class FakeWorld:
             (repo + "rulesets?", lambda: []),
             (repo + "actions/workflows?", lambda: {"workflows": self.workflows}),
             (repo + "actions/runs?head_sha=", lambda: self.runs_of(path)),
+            (repo + "labels?per_page=100", lambda: self.rest_labels(args)),
         )
         for start, answer in routes:
             if path.startswith(start):
@@ -295,6 +296,12 @@ class FakeWorld:
             raise GhError("gh: Not Found (HTTP 404)", head + body)
         head = "HTTP/2.0 200 OK\n\n" if "--include" in args else ""
         return head + json.dumps({"number": i["number"], "title": i["title"]})
+
+    def rest_labels(self, args):
+        """`gh api repos/R/labels --jq .[].name`: a name a line, of the first page only without
+        --paginate."""
+        names = list(self.labels)[: None if "--paginate" in args else 100]
+        return "".join(f"{name}\n" for name in names)
 
     def rate_limit(self):
         left = {"limit": 5000, "remaining": 4999, "reset": int(time.time()) + 3600}
@@ -342,6 +349,10 @@ class FakeWorld:
             },
             args,
         )
+
+    def label_list(self, args):
+        found = [{"name": k, "description": v} for k, v in self.labels.items()]
+        return found[: int(flag(args, "--limit", 30))]
 
     # -- issues ----------------------------------------------------------------------
     def live_issue(self, n):

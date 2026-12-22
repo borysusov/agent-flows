@@ -163,7 +163,9 @@ class GitHub:
         ]
 
     def label_names(self):
-        return [x["name"] for x in self.json("label", "list", "--json", "name", "--limit", "200")]
+        """The name of every label of the repo, however many pages of them GitHub has."""
+        labels = f"repos/{self.repo}/labels?per_page=100"
+        return self.gh("api", labels, "--paginate", "--jq", ".[].name").splitlines()
 
     def queue(self):
         """Tonight's tickets, the open issues with the night's label, in_order."""

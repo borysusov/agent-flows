@@ -192,6 +192,24 @@ class Review(unittest.TestCase):
         self.assertIn("nothing merged that night, nothing to review", out)
         self.assertEqual(night.fake.asked, [])
 
+    def test_a_failed_git_call_as_it_starts_ends_in_gits_words_and_changes_no_report(self):
+        night = night_v2(self)
+        night.fake.asked.clear()
+        words = "fatal: unable to access origin: Could not resolve host"
+        fault = night.fake.fail(
+            "git ls-remote --heads origin refs/heads/review-fix/", words, times=None
+        )
+        code, out, err = run(night.gate, night.home, "review", "--v2")
+        self.assertEqual((code, err), (1, f"night-flow review --v2: {words}\n"))
+        self.assertNotIn("traceback", out)
+        self.assertFalse((night.folder / "traceback.txt").exists())
+        self.assertEqual(night.fake.asked, [])
+        _, report, _ = run(night.gate, night.home, "report", "--v2")
+        self.assertEqual(report, f"{night.report}\n")
+        night.fake.faults.remove(fault)
+        code, _, _ = run(night.gate, night.home, "review", "--v2")
+        self.assertEqual((code, [a.kind for a in night.fake.asked]), (0, ["night-review"]))
+
     def test_a_night_that_didnt_end_is_resumed_first(self):
         night = night_v2(self)
         cut_off(night)
