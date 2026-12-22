@@ -16,6 +16,14 @@ EXCLUDED = (f"{HANDOFF}/", ".venv/", "__pycache__/")
 GOING = ("rebase-merge", "rebase-apply", "MERGE_HEAD")  # git's marks of a rebase or merge
 
 
+def moved(branch, at, left):
+    """The Stop for `branch`, which origin has at `at` ("": not at all) though night-flow left it
+    at `left` ("": it never pushed it): only someone else moves it, and waiting won't undo that."""
+    did = f"pushed to {branch}, now at {at[:7]} on origin" if at else f"deleted {branch} on origin"
+    was = f"left it at {left[:7]}" if left else "had not pushed it yet"
+    return Stop(f"someone else {did}; night-flow {was}")
+
+
 class Repo:
     """The checkout at `top`, through `outside` (an nf.outside.Outside)."""
 
@@ -33,6 +41,12 @@ class Repo:
         found = self.git("ls-remote", "--heads", "origin", f"refs/heads/{branch}")
         return found.partition("\t")[0]
 
+    def still_ours(self, branch, sha):
+        """Stop unless origin has `branch` at `sha`, where night-flow left it."""
+        at = self.on_origin(branch)
+        if at != sha:
+            raise moved(branch, at, sha)
+
     def fetch(self, branch):
         """origin's `branch` as origin/<branch>; return its head."""
         self.git("fetch", "-q", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}")
@@ -41,7 +55,7 @@ class Repo:
     def open_night(self, branch, tag, sha):
         """Create the night branch and its start tag at `sha` on origin, both or neither."""
         refs = (f"{sha}:refs/heads/{branch}", f"{sha}:refs/tags/{tag}")
-        self.pushed(["push", "-q", "--atomic", "origin", *refs], branch, sha)
+        self.pushed(["push", "-q", "--atomic", "origin", *refs], branch, "", sha)
 
     def open_worktree(self, wt, branch, base):
         """A fresh worktree at `wt` on a new `branch` from `base`, its handoff folder (and
@@ -85,7 +99,7 @@ class Repo:
         ref = f"refs/heads/{branch}"
         if sha:
             args = ["push", "-q", f"--force-with-lease={ref}:{sha}", "origin", f":{ref}"]
-            self.pushed(args, branch, "")
+            self.pushed(args, branch, sha, "")
         self.git("update-ref", "-d", f"refs/remotes/origin/{branch}")
 
     def close_worktree(self, wt):
@@ -157,13 +171,25 @@ class Repo:
     def push(self, wt, branch):
         """Push `branch` from `wt` to origin, only over what this night last saw there."""
         args = ["push", "-q", "--force-with-lease", "origin", f"HEAD:refs/heads/{branch}"]
-        self.pushed(args, branch, self.head(wt), wt)
+        seen = ("for-each-ref", "--format=%(objectname)", f"refs/remotes/origin/{branch}")
+        self.pushed(args, branch, self.git(*seen), self.head(wt), wt)
 
-    def pushed(self, args, branch, sha, wt=None):
-        """git `args`, a push that leaves `branch` at `sha` on origin ("": not there): one that
-        landed and errored is found there, not sent again."""
+    def pushed(self, args, branch, left, sha, wt=None):
+        """git `args`, a push that moves `branch` on origin from `left`, where this night last saw
+        it, to `sha` ("": not there). One that landed and errored is found there, not sent again;
+        a branch someone else moved meanwhile is a Stop at once."""
+
+        def refused(_):
+            at = self.on_origin(branch)
+            if at not in (left, sha):
+                raise moved(branch, at, left)
+            return False
 
         def look():
-            return "" if self.on_origin(branch) == sha else None
+            if self.on_origin(branch) != sha:
+                return None
+            if sha:  # git may not have noted a push it saw fail, and the next one's lease reads it
+                self.git("update-ref", f"refs/remotes/origin/{branch}", sha)
+            return ""
 
-        self.outside.call("git", args, cwd=wt or self.top, look=look)
+        self.outside.call("git", args, cwd=wt or self.top, check=refused, look=look)

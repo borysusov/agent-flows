@@ -15,6 +15,10 @@ ALLOWED = {
     "merge": "mergeCommitAllowed",
 }
 RED = {"failure", "timed_out", "startup_failure"}  # a check run's conclusion that failed
+# a workflow run, or a check, that is over or that only a person's approval can start (a deploy to a
+# protected environment): neither has anything more to say about the commit
+SETTLED = ("completed", "waiting")
+UNKNOWN_LOOKS, UNKNOWN_PAUSE = 30, 10  # looks, and seconds between two, at a PR GitHub works out
 LOG_LINES = 300  # the lines of a failed job's log, from its end, the CI fix agent reads
 RUN = re.compile(r"/actions/runs/(\d+)(?:/job/(\d+))?")  # an Actions check's run and job ids
 NOTES = "## night-flow notes"  # the first line of prep's shared decisions, a comment on a spec
@@ -265,10 +269,20 @@ class GitHub:
         fields = "state,headRefOid,mergeStateStatus,statusCheckRollup"
         return self.json("pr", "view", pr, "--json", fields)
 
+    def settled(self, pr):
+        """`pr`'s state once GitHub has worked out whether it can merge, which it does anew each
+        time a branch of it moves; as it is after UNKNOWN_LOOKS."""
+        for _ in range(UNKNOWN_LOOKS):
+            view = self.pr_state(pr)
+            if view.get("state") != "OPEN" or view.get("mergeStateStatus") != "UNKNOWN":
+                break
+            self.outside.sleep(UNKNOWN_PAUSE)
+        return view
+
     def runs_going(self, sha):
         """The workflow runs on commit `sha` still queued or in progress."""
         runs = self.json("api", f"repos/{self.repo}/actions/runs?head_sha={sha}&per_page=100")
-        return [r for r in (runs or {}).get("workflow_runs") or [] if r["status"] != "completed"]
+        return [r for r in (runs or {}).get("workflow_runs") or [] if r["status"] not in SETTLED]
 
     def rerun(self, checks):
         """Re-run the failed jobs of the Actions runs of `checks`; return the links of the
@@ -294,7 +308,7 @@ class GitHub:
         GitHub's answer, and the caller reads the PR to tell a merge that landed and errored."""
 
         def refused(_):
-            view = self.pr_state(pr)
+            view = self.settled(pr)
             facts = (view.get("state"), view.get("mergeStateStatus"), view.get("headRefOid"))
             return facts != ("OPEN", "CLEAN", sha)
 

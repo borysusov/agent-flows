@@ -56,6 +56,18 @@ class NoEarlyMerge(unittest.TestCase):
         self.assertGreaterEqual(len(looks), 4)
         self.assertEqual([r["status"] for r in seen["going"]["workflow_runs"]], ["completed"])
 
+    def test_a_deploy_that_waits_for_an_approval_holds_no_merge(self):
+        def deploys(world, top, fake):
+            runs_of, rollup = world.runs_of, world.rollup
+            deploy = {"__typename": "CheckRun", "name": "deploy", "status": "WAITING"}
+            run = {"id": 99, "name": "deploy", "status": "waiting"}
+            world.runs_of = lambda path: {"workflow_runs": [*runs_of(path)["workflow_runs"], run]}
+            world.rollup = lambda p, head: [*rollup(p, head), deploy]
+
+        night = night_v2(self, setup=deploys)
+        self.assertEqual(night.code, 0, night.report)
+        self.assertLess(night.clock.now(), 10 * 60)
+
     def test_the_merge_names_the_pushed_head(self):
         seen = {}
         night = night_v2(self, setup=lambda world, top, fake: at_merge(world, seen))

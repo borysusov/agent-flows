@@ -49,6 +49,16 @@ def lands_on_night(top, files, msg="feat: someone else's change"):
     git("push", "-q", "origin", f"HEAD:{NIGHT}", cwd=theirs)
 
 
+def pushed_by_someone(root):
+    """Someone's commit on top of ticket 1's branch, pushed from a clone of their own beside
+    the origin in `root`; its sha."""
+    theirs = root / "theirs"
+    git("clone", "-q", "-b", "ticket/1", str(root / "origin"), str(theirs), cwd=root)
+    committed(theirs, {"src/mine.js": "// by hand\n"}, "by hand")
+    git("push", "-q", "origin", "HEAD:ticket/1", cwd=theirs)
+    return git("rev-parse", "HEAD", cwd=theirs)
+
+
 def moves_night(files, strict=False):
     """A setup: once ticket 1's PR opens, `files` land on the night branch; `strict`: the
     night branch's rule wants a PR up to date with it."""
@@ -218,6 +228,103 @@ class BehindOrConflicting(unittest.TestCase):
         night = night_v2(self, team=team, setup=moves_night(theirs))
         self.assertEqual(len(team.runs("ticket-review")), 1)
         self.assertIn("- #1 Ticket 1: stopped: git has rebase-merge in progress", night.report)
+
+
+class GitHubNotCaughtUp(unittest.TestCase):
+    """GitHub works out a PR's head and whether it can merge a little after a branch moved."""
+
+    def rebases(self, night):
+        self.assertEqual(night.code, 0, night.report)
+        self.assertIsNotNone(merged(night))
+        return (night.folder / "events.jsonl").read_text().count('"rebased"')
+
+    def test_a_conflict_it_still_shows_for_the_commit_before_the_push_costs_no_rebase(self):
+        def setup(world, top, fake):
+            moves_night({"src/t1.js": "export const t1 = () => 'theirs'\n"})(world, top, fake)
+            real, last, old = world.pr_json, {}, [3]
+
+            def late(p):
+                now, before = real(p), last.get(p["number"])
+                if before and before["headRefOid"] != now["headRefOid"] and old[0]:
+                    old[0] -= 1
+                    return before
+                last[p["number"]] = now
+                return now
+
+            world.pr_json = late
+
+        self.assertEqual(self.rebases(night_v2(self, setup=setup)), 1)
+
+    def refused_while_unknown(self, then):
+        """A night whose first merge GitHub refuses, not saying yet whether the PR can merge;
+        `then(world, top)` is what moved the night branch, if anything did."""
+
+        def setup(world, top, fake):
+            world.strict = True
+            real, unknown = world.merge_state, [0]
+
+            def not_yet(p, head):
+                unknown[0] -= 1
+                return ("UNKNOWN", "UNKNOWN") if unknown[0] >= 0 else real(p, head)
+
+            def moved():
+                then(world, top)
+                unknown[0] = 3
+                world.merge_state = not_yet
+
+            world.when("pr merge", moved)
+            world.fail("pr merge", ff.NOT_MERGEABLE)
+
+        return night_v2(self, setup=setup)
+
+    def test_a_merge_refused_before_it_knows_the_night_branch_moved_is_rebased(self):
+        then = lambda world, top: lands_on_night(top, {"README.md": "# late\n"})  # noqa: E731
+        self.assertEqual(self.rebases(self.refused_while_unknown(then)), 1)
+
+    def test_one_it_then_says_can_merge_is_merged(self):
+        self.assertEqual(self.rebases(self.refused_while_unknown(lambda world, top: None)), 0)
+
+
+class SomeoneElsePushes(unittest.TestCase):
+    """A person's commit on a ticket's branch during the night stops the ticket at once."""
+
+    def stopped_at_once(self, night, sha):
+        self.assertEqual(night.code, 1)
+        self.assertIsNone(merged(night))
+        self.assertEqual(night.world.origin.sha("ticket/1"), sha)
+        said = f"- #1 Ticket 1: stopped: someone else pushed to ticket/1, now at {sha[:7]} on"
+        self.assertIn(said, night.report)
+        self.assertLess(night.clock.now(), 10 * 60)
+
+    def test_while_ci_runs(self):
+        theirs = []
+
+        def setup(world, top, fake):
+            world.when("pr view", lambda: theirs.append(pushed_by_someone(top.parent)))
+
+        self.stopped_at_once(night_v2(self, setup=setup), *theirs)
+
+    def test_as_night_flow_merges(self):
+        theirs = []
+
+        def setup(world, top, fake):
+            world.when("pr merge", lambda: theirs.append(pushed_by_someone(top.parent)))
+
+        self.stopped_at_once(night_v2(self, setup=setup), *theirs)
+
+    def test_while_an_agent_works_on_the_branch(self):
+        theirs = []
+
+        def setup(world, top, fake):
+            world.red.update(test=2)
+            fake.team.root = top.parent
+
+        class Meanwhile(FakeTeam):
+            def fix(self, asked):
+                theirs.append(pushed_by_someone(self.root))
+                return super().fix(asked)
+
+        self.stopped_at_once(night_v2(self, team=Meanwhile(), setup=setup), *theirs)
 
 
 class Refused(unittest.TestCase):
