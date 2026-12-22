@@ -21,7 +21,7 @@ The night won't start while one of the first four is wrong. Tell the owner each 
 - **CI on the night's PRs.** Nothing merges without a check, and the night itself never reads the workflows, so only you can notice. Read each file `git ls-tree -r --name-only origin/<default> .github/workflows` lists, with `git show origin/<default>:<file>` (after a `git fetch`). A ticket's PR goes from `ticket/<n>` into `night/<date>`. A workflow covers it with `on: pull_request` whose `branches`, `branches-ignore` and `types` let that PR through, or with `on: push` that lets `ticket/<n>` through. A `paths` filter leaves a ticket that touches none of those paths with no check, which stops it.
   - A workflow that tests code but skips these PRs: show the owner the one-line edit, such as `branches: [main, 'night/**']`.
   - No workflow at all, yet the default branch shows checks: another app runs CI. Ask whether it runs on PRs into `night/**`.
-  - No CI: show one short workflow with the repo's own commands, such as
+  - No CI: show one short workflow with the repo's own commands (with no tests yet, ones that pass without them, as step 3 says), such as
 
     ```yaml
     on: pull_request
@@ -41,7 +41,7 @@ The night won't start while one of the first four is wrong. Tell the owner each 
 
 **Settings.** `night-flow config --v2` prints the five settings, and how to move those of an old `.night-flow.json`. They are kept outside the repo.
 
-- **`setup`** is the shell command run at the root of each fresh worktree before its agents. Nothing guesses it: unset, they start with nothing installed. When it is unset, find every lockfile and dependency file with `git ls-files`, and propose one command that installs them all, each in its folder: `npm ci && (cd api && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt)`. It leaves git clean (a frozen install, into ignored folders). A Python project at the root goes into `.venv` there, which the agents get on their PATH. With nothing to install, say nothing.
+- **`setup`** is the shell command run at the root of each fresh worktree before its agents. Nothing guesses it: unset, they start with nothing installed. When it is unset, find every lockfile and dependency file with `git ls-files`, and propose one command that installs them all, each in its folder: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt && (cd web && npm ci)`. It leaves git clean (a frozen install, into ignored folders). A Python project at the root goes into `.venv` there, which the agents get on their PATH. With nothing to install, say nothing.
 - **`envFiles`** are the git-ignored files copied into each worktree, none by default. List the candidates with `git ls-files --others --ignored --exclude-standard -- ':(glob)**/.env*'`. Name each and what it points at, since it may hold real secrets or reach real data, and ask only whether the tests need it. A test may read another ignored file, such as a local config: the same question.
 
 **Tickets.** The candidates are the open issues labelled `ready-for-agent`, or with none, the open issues the owner picks: `gh issue list --label ready-for-agent --state open --limit 500 --json number,title,body,labels,assignees`. Raise `--limit` while the list is exactly that long.
