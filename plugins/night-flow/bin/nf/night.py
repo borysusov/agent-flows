@@ -167,6 +167,20 @@ def mark_stopped(night, n, words):
         night.events.log(n, "not marked", words=e.words)
 
 
+def label_off(night, n, before=()):
+    """Take the night's label off ticket `n`, which ended: running it again is the owner's
+    decision. When GitHub won't, the event says so, for the report, and the night goes on. A
+    resumed night leaves a label its events `before` show taken off: someone put it back."""
+    if any(e["ticket"] == n and e["event"] == report.LABEL_OFF for e in before):
+        return
+    try:
+        night.github.not_tonight(n)
+    except Stop as e:
+        night.events.log(n, report.LABEL_KEPT, words=e.words)
+    else:
+        night.events.log(n, report.LABEL_OFF)
+
+
 def run_queue(night, queue, before=()):
     """Tonight's tickets `queue` (fixed when the night started), one at a time in queue order;
     `before`: the night's events before a resume. Return whether every ticket that started
@@ -176,6 +190,7 @@ def run_queue(night, queue, before=()):
         words = run_ticket(night, issue, before)
         if words is None:
             continue
+        label_off(night, issue["number"], before)
         if words and ran and ran[-1] == words:
             raise Stop(f"two tickets in a row stopped with: {words}")
         ran.append(words)

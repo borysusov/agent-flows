@@ -108,6 +108,12 @@ class Opening(unittest.TestCase):
 
 
 class Frame(unittest.TestCase):
+    def test_a_merged_tickets_time_ends_at_its_merge_not_at_its_labels_removal(self):
+        term, shown, _ = opened(self)
+        seen(shown, [*NIGHT, ev(1, "label off", 4080)])
+        shown.draw()
+        self.assertIn(" 8m ·", line_of(term, "✓ #1"))
+
     def test_the_sections_come_in_order_with_no_boxes_or_border_lines(self):
         term, shown, _ = opened(self)
         seen(shown, NIGHT)

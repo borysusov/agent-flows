@@ -50,6 +50,17 @@ class Repo:
         if new:
             exclude.write_text("\n".join([have.rstrip(), *new, ""]).lstrip())
 
+    def free(self, branch, nights):
+        """Let go of `branch` in a worktree under `nights` that an earlier night left on it, so
+        a new worktree can have it: that one keeps its commit and files. The owner's own
+        worktrees stay on it, and git says so."""
+        listed = self.git("worktree", "list", "--porcelain").split("\n\n")
+        for lines in (x.splitlines() for x in listed):
+            wt = Path(lines[0].partition(" ")[2])
+            ours = Path(nights).resolve() in wt.resolve().parents
+            if f"branch refs/heads/{branch}" in lines and ours and wt.is_dir():
+                self.git("checkout", "-q", "--detach", cwd=wt)
+
     def close_worktree(self, wt):
         self.git("worktree", "remove", "--force", str(wt))
         shutil.rmtree(wt, ignore_errors=True)

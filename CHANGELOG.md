@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.12.22
+
+- With `--v2`, a ticket that ended (merged or stopped) loses `night-flow:tonight` (#548), so a second night before you merge the night PR no longer starts it again. A ticket the night never started keeps the label. To run a stopped ticket again, label it again: it starts once origin has no `ticket/<n>` branch, and a worktree an earlier night left on that branch no longer stops it (that worktree keeps its files). `--resume` takes the label off tickets that ended just before the night was cut off, and leaves one you put back since. When GitHub won't take the label off, the ticket's end stays as it was, the night goes on, and the report says the label is still there.
+
 ## 0.12.21
 
 - `night-flow start --v2` (and `--resume`) shows a live screen in the terminal (#546), in a minimal style: no boxes or border lines, gray for everything, white for what runs now, green for merged and red for stopped. Top to bottom: the repo, the time, how long the night has run and its cost; progress (a bar, then merged, stopped, running and waiting counts); one line per ticket (a merged one with its time and cost, a stopped one with its reason in short, the running one with its step), the waiting ones folded into one line when they don't fit, then the earliest ended ones; what runs now (the ticket, its PR and time, its steps from tests to merge, and what the step does, or the night's end); the latest three events; and how to stop and go on. It opens before the first outside call with a spinner, redraws about ten times a second, and is drawn from the night's events alone, a resumed night's earlier ones counted. On the night's end, a stop or Ctrl+C the terminal comes back with a short summary and the report's path. In a pipe, a file, CI, a dumb terminal or one smaller than 60 by 20, the plain event lines print as before. The `reviewed` event now says how many findings the review gave (`found`).

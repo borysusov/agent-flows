@@ -44,6 +44,7 @@ def worktree(night, n, sha):
     wt = night.folder / "wt" / str(n)
     if wt.exists():
         night.repo.close_worktree(wt)
+    night.repo.free(branch(n), night.folder.parent)
     night.repo.open_worktree(wt, branch(n), sha)
     issue = night.github.issue(n)
     files = {"ticket.md": github.text(issue), **night.github.spec_files([issue])}
