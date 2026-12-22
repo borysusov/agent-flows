@@ -175,25 +175,34 @@ def name(check):
     return check.get("name") or check.get("context")
 
 
-def ci_wait(night, pr, sha, stale=()):
-    """Wait until GitHub shows `pr` conflicting with its base, or at head `sha` with at least
-    one check, every check finished (one whose link is in `stale`, re-run since, doesn't
-    count) and no workflow run on `sha` still going. Return (its merge state, the checks that
-    failed); checks that don't finish in CI_LIMIT stop the ticket, and so does a PR that shows
-    none for NO_CHECK_LIMIT while GitHub lists no run on `sha` going: a run that waits for a
-    runner is listed. A look that waited out a failure starts that time again. The words name no
-    commit, so the same stop on the next ticket stops the night."""
+def approval(check):
+    """Whether `check` waits for a person's approval, such as a deploy's."""
+    return check.get("status") == "WAITING"
+
+
+def ci_wait(night, change, pr, sha, stale=()):
+    """Wait until GitHub shows `pr`, of `change`'s branch, at head `sha`: conflicting with its
+    base, or with at least one check, every check finished (one whose link is in `stale`, re-run
+    since, or that waits for an approval doesn't count) and no workflow run on `sha` still going.
+    What it shows for another head is about an older push, or someone else's, which stops the
+    ticket. Return (its merge state, the checks that failed); checks that don't finish in CI_LIMIT
+    stop the ticket, and so does a PR that shows none for NO_CHECK_LIMIT while GitHub lists no run
+    on `sha` going: a run that waits for a runner is listed. A look that waited out a failure
+    starts that time again. The words of those two name no commit, so the same stop on the next
+    ticket stops the night."""
     now = night.outside.now
     start = quiet = now()  # quiet: since when it shows no check
     while True:
         asked = now()
         view = night.github.pr_state(pr)
         state = view.get("mergeStateStatus")
-        if state == "DIRTY":  # GitHub runs no CI on a PR it can't merge
-            return state, []
-        shown = view.get("statusCheckRollup") or []
-        checks = [c for c in shown if c.get("detailsUrl") not in stale]
         at_sha = view.get("headRefOid") == sha
+        if not at_sha:
+            night.repo.still_ours(change.branch, sha)
+        elif state == "DIRTY":  # GitHub runs no CI on a PR it can't merge
+            return state, []
+        shown = [c for c in view.get("statusCheckRollup") or [] if not approval(c)]
+        checks = [c for c in shown if c.get("detailsUrl") not in stale]
         done = at_sha and all(map(finished, checks)) and not night.github.runs_going(sha)
         if done and checks:
             return state, [c for c in checks if not passed(c)]
@@ -212,28 +221,31 @@ def ci_wait(night, pr, sha, stale=()):
 def checked(night, change, pr, sha):
     """CI's word on `pr` at `sha`, as ci_wait gives it, after one re-run of the Actions runs
     that failed: a flaky check gets its second chance before any agent runs."""
-    state, red = ci_wait(night, pr, sha)
+    state, red = ci_wait(night, change, pr, sha)
     if state in REBASE or not red:
         return state, red
     rerun = night.github.rerun(red)
     if not rerun:
         return state, red
     night.events.log(change.ticket, "CI re-run", checks=", ".join(map(name, red)))
-    return ci_wait(night, pr, sha, rerun)
+    return ci_wait(night, change, pr, sha, rerun)
 
 
-def merge(night, pr, sha):
-    """Merge `pr` at `sha`, then wait until GitHub shows it merged; return "", or GitHub's
-    merge state when it refused for one the script rebases. A merge that failed is looked up
-    first: one that landed and errored is merged. Another refusal stops the ticket in GitHub's
-    words: a rule is GitHub's to apply, not the script's to read."""
+def merge(night, change, pr, sha):
+    """Merge `pr`, of `change`'s branch, at `sha`, then wait until GitHub shows it merged; return
+    "", or GitHub's merge state when it refused for one the script rebases. A merge that failed is
+    looked up first: one that landed and errored is merged, and someone else's push stops the
+    ticket. So does another refusal, in GitHub's words: a rule is GitHub's to apply, not the
+    script's to read."""
     try:
         night.github.merge(pr, sha, night.method)
     except Stop:
-        view = night.github.pr_state(pr)
-        if view.get("mergeStateStatus") in REBASE:
-            return view["mergeStateStatus"]
+        view = night.github.settled(pr)
         if view.get("state") != "MERGED":
+            if view.get("headRefOid") != sha:
+                night.repo.still_ours(change.branch, sha)
+            if view.get("mergeStateStatus") in REBASE:
+                return view["mergeStateStatus"]
             raise
     for _ in range(MERGE_LOOKS):
         if night.github.pr_state(pr).get("state") == "MERGED":
@@ -332,7 +344,7 @@ def land(night, change, pr=None, tries=None, delta=None):
         state, red = checked(night, change, pr, sha)
         if not red and state not in REBASE:
             night.events.log(change.ticket, "CI green", head=sha[:7])
-            state = merge(night, pr, sha)
+            state = merge(night, change, pr, sha)
             if not state:
                 night.events.log(change.ticket, "merged", pr=pr)
                 return pr

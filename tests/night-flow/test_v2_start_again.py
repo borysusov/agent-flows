@@ -9,6 +9,7 @@ from fake_outside import night_v2, ticket_prs
 from fake_repo import git
 from fake_team import FakeTeam, committed
 from test_v2_label import STOPPED, TONIGHT, labels, next_night
+from test_v2_landing import pushed_by_someone
 from test_v2_resume import Crash, cut_when, start, starts
 
 BRANCH = "night/2026-12-21"
@@ -37,15 +38,6 @@ def stopped_with_pr(test, team=None, **how):
 
 def again(first, n=1):
     first.world.issues[n]["labels"].append([TONIGHT, 0])
-
-
-def pushed_by_someone(first):
-    """Someone's commit on top of ticket 1's branch, pushed from a clone of their own; its sha."""
-    theirs = first.root / "theirs"
-    git("clone", "-q", "-b", "ticket/1", str(first.root / "origin"), str(theirs), cwd=first.root)
-    committed(theirs, {"src/mine.js": "// by hand\n"}, "by hand")
-    git("push", "-q", "origin", "HEAD:ticket/1", cwd=theirs)
-    return git("rev-parse", "HEAD", cwd=theirs)
 
 
 def readable(world, pr):
@@ -201,7 +193,7 @@ class SomeoneElsesCommit(unittest.TestCase):
 
     def test_on_the_branch_keeps_the_ticket_from_starting(self):
         first = stopped_with_pr(self)
-        sha = pushed_by_someone(first)
+        sha = pushed_by_someone(first.root)
         second = next_night(first)
         self.assertEqual(second.asked, [])
         self.kept(first, sha, second.report)
@@ -225,7 +217,7 @@ class SomeoneElsesCommit(unittest.TestCase):
 
     def test_one_a_resumed_night_took_along_is_still_theirs(self):
         first = night_v2_cut_in_ci(self)
-        pushed_by_someone(first)
+        pushed_by_someone(first.root)
         first.world.red.update(test=99)
         code, _ = start(self, first.top, first.home, first.fake, first.clock, resume=True)
         self.assertEqual(code, 1)
@@ -237,10 +229,12 @@ class SomeoneElsesCommit(unittest.TestCase):
     def test_pushed_while_the_branch_is_being_replaced_stays(self):
         first = stopped_with_pr(self)
         theirs = []
-        first.world.when("pr close", lambda: theirs.append(pushed_by_someone(first)))
+        first.world.when("pr close", lambda: theirs.append(pushed_by_someone(first.root)))
+        before = first.clock.now()
         second = next_night(first)
         self.assertEqual(second.asked, [])
-        self.assertIn("- #1 Ticket 1: stopped: ", second.report)
+        self.assertIn("- #1 Ticket 1: stopped: someone else pushed to ticket/1", second.report)
+        self.assertLess(first.clock.now() - before, 10 * 60)  # not an hour of tries
         self.assertEqual(first.world.origin.sha("ticket/1"), theirs[0])
 
 
@@ -296,7 +290,7 @@ class CutOffInTheMiddle(unittest.TestCase):
         first = stopped_with_pr(self)
         run = cut_when(first.fake, lambda cmd: starts(cmd, "gh", "pr", "close"), Crash)
         start(self, first.top, first.home, run, first.clock)
-        sha = pushed_by_someone(first)
+        sha = pushed_by_someone(first.root)
         start(self, first.top, first.home, first.fake, first.clock, resume=True)
         report = (first.folder.parent / "v2-2026-12-21-2" / "report.md").read_text()
         self.assertIn(f"- #1 Ticket 1: stopped: ticket/1 is on origin at {sha[:7]}, ", report)
