@@ -159,6 +159,33 @@ class ResumeEndsLikeAnUncutNight(unittest.TestCase):
         self.assertEqual({a.ticket for a in resumed.resumed}, {3, "night"})
 
 
+class WhatACutLeaves(unittest.TestCase):
+    def test_a_ticket_merged_as_the_night_was_cut_leaves_no_worktree_or_branch(self):
+        for hit in (
+            lambda cmd: starts(cmd, "gh", "pr", "merge"),
+            lambda cmd: starts(cmd, "git", "worktree", "remove"),
+        ):
+            resumed = cut_and_resume(self, hit, cut=Crash, after=True)
+            self.assertFalse((resumed.folder / "wt" / "1").exists())
+            self.assertFalse((resumed.folder / "tmp" / "1").exists())
+            self.assertIsNone(resumed.world.origin.sha("ticket/1"))
+
+    def test_a_stop_not_marked_on_github_yet_is_marked_once(self):
+        blocked = {"status": "blocked", "message": "the ticket says two things"}
+        for words in (("gh", "issue", "comment"), ("gh", "issue", "edit", "1", "--add-label")):
+            for after in (False, True):
+                with self.subTest(words, after=after):
+                    team = FakeTeam()
+                    plain = team.job
+                    team.job = lambda a, plain=plain: blocked if a.ticket == 1 else plain(a)
+                    hit = lambda cmd, words=words: starts(cmd, *words)  # noqa: E731
+                    resumed = cut_and_resume(self, hit, cut=Crash, after=after, team=team)
+                    (said,) = resumed.world.issues[1]["comments"]
+                    self.assertIn("the ticket says two things", said["body"])
+                    labels = [x for x, _ in resumed.world.issues[1]["labels"]]
+                    self.assertEqual(labels, ["night-flow:stopped"])
+
+
 class BlockersAfterAResume(unittest.TestCase):
     """Ticket 1 is blocked by ticket 3, so the night runs 3, 1, 2."""
 

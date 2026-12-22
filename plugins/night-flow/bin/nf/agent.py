@@ -83,6 +83,8 @@ FENCE_GIT = (
     ("credential.helper", ""),  # an empty value drops every helper the owner's config sets
     ("commit.gpgsign", "false"),  # the owner's gpg would wait on a pinentry no one sees
 )
+# the Python environment night-flow was started from: its packages would hide the worktree's
+OWN_PYTHON = ("VIRTUAL_ENV", "PYTHONPATH", "PYTHONHOME", "__PYVENV_LAUNCHER__")
 VENV = ".venv"  # a Python worktree's own environment, which its setup makes
 FOREGROUND = {
     "CI": "1",  # test tools skip watch modes and prompts
@@ -112,8 +114,13 @@ def schema(step):
 def fenced_env(folder, n, wt):
     """The environment of an agent run on ticket `n` in worktree `wt` of the night folder
     `folder`: no GitHub token and an empty gh config, a push URL that can't push, its own temp
-    folder, and the worktree's own venv, not the owner's, once its setup made one."""
-    env = {k: v for k, v in os.environ.items() if k not in (*TOKENS, "VIRTUAL_ENV")}
+    folder, and the worktree's own venv, once its setup made one, not the Python environment
+    night-flow was started from."""
+    env = {k: v for k, v in os.environ.items() if k not in (*TOKENS, *OWN_PYTHON)}
+    active = os.environ.get("VIRTUAL_ENV")
+    if active:
+        path = env.get("PATH", "").split(os.pathsep)
+        env["PATH"] = os.pathsep.join(p for p in path if Path(p) != Path(active, "bin"))
     venv = wt / VENV / "bin"
     if venv.is_dir():
         env["PATH"] = os.pathsep.join([str(venv), env.get("PATH", "")])
@@ -233,8 +240,7 @@ def again(night, n, wt, place, files):
     `files` ({name: bytes})."""
     night.repo.anew(wt, place)
     ready(night, n, wt)
-    night.repo.git("reset", "-q", "--hard", cwd=wt)  # what setup changed was settled before
-    night.repo.git("clean", "-fdq", cwd=wt)
+    night.repo.undo(wt)  # what setup changed was settled before
     (wt / HANDOFF).mkdir(exist_ok=True)
     for name, data in files.items():
         (wt / HANDOFF / name).write_bytes(data)

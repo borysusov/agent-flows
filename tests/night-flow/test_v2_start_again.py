@@ -159,7 +159,10 @@ class NotLabelledAgain(unittest.TestCase):
 
 class PartialLabelledAgain(unittest.TestCase):
     def runs(self, deleted):
-        first = night_v2(self, tickets=(1,), files={"src/a.js": "a\n"})
+        def setup(world, top, fake):  # GitHub keeps the merged branch
+            fake.fail("git push -q --force-with-lease=refs/heads/ticket/1", "refused")
+
+        first = night_v2(self, tickets=(1,), files={"src/a.js": "a\n"}, setup=setup)
         self.assertIn("- #1 Ticket 1: merged", first.report)
         self.assertIsNotNone(first.world.origin.sha("ticket/1"))
         again(first)
