@@ -26,11 +26,13 @@ ANSWER = {
             "description": "For the owner, who reads them in the night PR, one line each. The "
             "whole list as it stands after your work, the still true ones in owner-notes.md "
             "included: each choice the ticket and spec didn't settle (decision), each criterion "
-            "only the owner can check (by hand, with what to do), and the part of the ticket left "
-            "undone (partial: the issue stays open). It replaces the list so far: an empty one "
-            "drops every note, and without this field that list stays. Besides the list, each "
-            "thing you found worth doing outside this change (follow-up, with a few-word topic: "
-            "one follow-up per topic). Name no .night-flow file.",
+            "only the owner can check (by hand, with what to do), and what the ticket asks for and "
+            "the change leaves undone, such as a criterion met only in part, whatever the reason "
+            "(partial, with what is asked and what is left out, until it is done: the issue stays "
+            "open). It replaces the list so far: an empty one drops every note, and without this "
+            "field that list stays. Besides the list, each thing you found worth doing outside "
+            "this change (follow-up, with a few-word topic: one follow-up per topic). Name no "
+            ".night-flow file.",
             "items": {
                 "type": "object",
                 "properties": {
