@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.12.33
+
+- With `--v2`, the report can say yes to "Can you merge?" once `night-flow review` ran on a night that stopped early (#573). The early stop skips the night's review and its PR; `review` runs both, but the report went on saying "No: the night stopped". Now only what happened since that review began counts against merging. The report still says that the night stopped and with what words, and lists the tickets that never started.
+
 ## 0.12.32
 
 - `/night-flow:prep` prepares the night `--v2` runs, and is much shorter (#572). It no longer plans lanes or offers labels for tickets that run alone, on Sonnet or without a test agent: tickets run one at a time, and only "blocked by" links order them. It runs only commands the new code has: instead of `night-flow check` it looks at `gh`, `claude`, the default branch, the repo's rules and the workflows itself, and says so when CI doesn't run on PRs into `night/**`. It makes the night's two labels, proposes a `setup` for all of the repo's lockfiles when none is set, asks everything on one screen, and leaves out an issue that an open night PR already closes. Its last message gives `night-flow start --v2`. For a night of the old code, use 0.12.31's prep.

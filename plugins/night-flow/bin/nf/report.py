@@ -134,10 +134,17 @@ def said(night, event):
     return next((e for e in reversed(night) if e["event"] == event), None)
 
 
-def why_not(night, merged, stops):
-    """Why the owner can't merge the night PR yet, from the night's events and those of its
-    `merged` tickets ({number: events}): each reason."""
-    why = [f"the night stopped: {w}" for w in stops]
+def stops(night):
+    """The words the night itself stopped with, in its events `night`, since a resume."""
+    since = max((i for i, e in enumerate(night) if e["event"] == "resumed"), default=-1)
+    return [e["words"] for e in night[since + 1 :] if e["event"] == "stopped"]
+
+
+def why_not(night, merged):
+    """Why the owner can't merge the night PR yet, from the events of the night's end (its last
+    run: an early stop before it is no reason) and those of its `merged` tickets ({number:
+    events}): each reason."""
+    why = [f"the night stopped: {w}" for w in stops(night)]
     if not merged:
         return [*why, "no ticket merged, so there is nothing to merge"]
     stopped = said(night, "night review stopped")
@@ -159,8 +166,8 @@ def why_not(night, merged, stops):
     return why + [f"{ask}{whose}: {one_line(x['finding'])}" for whose, x in unfixed]
 
 
-def can_merge(night, merged, stops, by_hand):
-    why = why_not(night, merged, stops)
+def can_merge(night, merged, by_hand):
+    why = why_not(night, merged)
     if why:
         return "No: " + "; ".join(why) + "."
     ok = "CI is green on the night PR, and the night review left nothing to fix."
@@ -203,8 +210,6 @@ def parts(evs):
     for e in evs:
         by.setdefault(e["ticket"], []).append(e)
     night, merged = by.pop("night", []), merged_tickets(evs)
-    since = max((i for i, e in enumerate(night) if e["event"] == "resumed"), default=-1)
-    stops = [e["words"] for e in night[since + 1 :] if e["event"] == "stopped"]  # this run's
     again = max((i for i, e in enumerate(night) if e["event"] == AGAIN), default=0)
     end = night[again:]  # the night's end: its last run, when `review --v2` ran it again
     by_hand = any(has(by[n], "by hand") for n in merged)
@@ -217,12 +222,13 @@ def parts(evs):
     asks = said(end, "night review agent question")
     if asks:
         lines += ["## Your decision", "", f"The night review asks: {asks['words']}", ""]
-    can = can_merge(end, {n: by[n] for n in merged}, stops, by_hand)
+    can = can_merge(end, {n: by[n] for n in merged}, by_hand)
     lines += ["## Can you merge?", "", can, ""]
     lines += ["## Tickets", ""]
     lines += [line for n, mine in by.items() for line in ticket_lines(n, mine)]
-    lines += [f"The night stopped: {w}" for w in stops]
-    if not by and not stops:
+    stopped = [f"The night stopped: {w}" for w in stops(night)]
+    lines += stopped
+    if not by and not stopped:
         lines.append("No ticket was queued.")
     lines += ["", *review_lines(end)]
     follow = follow_ups(by, merged, night)

@@ -17,11 +17,13 @@ from unittest import mock
 from fake_outside import night_v2
 from fake_repo import cloned
 from fakes import BIN, load  # it puts bin/ on the path
-from nf import cli, lock, night, outside, screen
+from nf import cli, events, lock, night, outside, screen
 from nf.github import signed
 from nightflow import cli as old_cli
 from test_v2_config import run
-from test_v2_end import FOUND, Team, fixes, night_pr
+from test_v2_end import FOUND, NIGHT, Team, fixes, night_pr
+from test_v2_queue import Blocks
+from test_v2_resume import agent, before_ticket, cut_and_resume, cut_when
 
 ENTRY = load("night_flow_entry", BIN / "night-flow")
 
@@ -198,6 +200,104 @@ class Review(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("2026-12-21 hasn't ended: `night-flow start --v2 --resume`", err)
         self.assertEqual(night.fake.asked, [])
+
+
+class ReviewAfterAnEarlyStop(unittest.TestCase):
+    """A night that merged ticket 1, then stopped as 2 and 3 stopped with the same words, so
+    4 never started and the night's end never ran: `review` runs it."""
+
+    STOP = "two tickets in a row stopped with: no spec"
+
+    def night(self, blocked=(2, 3)):
+        team = Blocks(dict.fromkeys(blocked, "no spec"))
+        night = night_v2(self, tickets=(1, 2, 3, 4), team=team)
+        self.assertEqual([p for p in night.world.prs.values() if p["head"] == NIGHT], [])
+        night.fake.team = Team()
+        return night
+
+    def review(self, night):
+        """Review `night`; return its exit code, its report and that report's answer to "Can
+        you merge?"."""
+        code, _, _ = run(night.gate, night.home, "review", "--v2")
+        report = (night.folder / "report.md").read_text()
+        return code, report, self.answer(report)
+
+    def answer(self, report):
+        return report.split("## Can you merge?\n\n")[1].split("\n")[0]
+
+    def test_before_the_review_the_stop_is_why_not(self):
+        self.assertIn(f"No: the night stopped: {self.STOP}", self.answer(self.night().report))
+
+    def test_a_clean_review_says_yes_and_still_tells_of_the_stop(self):
+        night = self.night()
+        code, report, answer = self.review(night)
+        self.assertEqual(code, 0, report)
+        self.assertEqual(
+            answer, "Yes: CI is green on the night PR, and the night review left nothing to fix."
+        )
+        self.assertIn(f"\nThe night stopped: {self.STOP}\n", report)
+        self.assertIn("- #3 Ticket 3: stopped: no spec\n", report)
+        self.assertIn("- #4 Ticket 4: not started: the night stopped\n", report)
+        self.assertEqual(night_pr(night)["body"], signed(report))
+
+    def test_a_review_that_stops_asks_or_leaves_a_finding_says_no_with_that_alone(self):
+        def leaves(asked):
+            return {**fix(asked), "left": [{"finding": 1, "why": "yours to pick"}]}
+
+        leaving = Team([FOUND])
+        fix, leaving.fix = leaving.fix, leaves
+        for team, why in (
+            (Team({"status": "blocked", "message": "no diff"}), "the night review stopped: no"),
+            (Team({"status": "question", "message": "ms or s?"}), "the night review asks you"),
+            (leaving, f"a finding left unfixed needs your decision: {FOUND}"),
+        ):
+            with self.subTest(why):
+                night = self.night()
+                night.fake.team = team
+                _, report, answer = self.review(night)
+                self.assertTrue(answer.startswith(f"No: {why}"), answer)
+                self.assertNotIn("the night stopped", answer)
+                self.assertEqual(night_pr(night)["body"], signed(report))
+
+    def test_a_night_pr_whose_ci_stays_red_says_no_with_that_alone(self):
+        night = self.night()
+        world = night.world
+        world.when(f"pr create --head {NIGHT}", lambda: world.red.update(test=99))
+        code, report, answer = self.review(night)
+        self.assertEqual(code, 1)
+        self.assertTrue(answer.startswith("No: CI on the night PR stopped: CI is still"), answer)
+        self.assertEqual(night_pr(night)["body"], signed(report))
+
+    def test_ctrl_c_in_the_review_says_no_and_a_later_review_can_say_yes(self):
+        night = self.night()
+        whole, night.gate.run = night.gate.run, cut_when(night.fake, agent("review", "2026-12-21"))
+        code, _, answer = self.review(night)
+        self.assertEqual((code, answer), (130, "No: CI on the night PR hasn't passed."))
+        night.gate.run = whole
+        self.assertTrue(self.review(night)[2].startswith("Yes: "))
+
+    def test_a_resumed_night_that_stopped_early_says_yes_after_its_review(self):
+        team = Blocks({2: "no spec", 3: "no spec"})
+        night = cut_and_resume(self, before_ticket(3), team=team)
+        self.assertIn(f"No: the night stopped: {self.STOP}", self.answer(night.report))
+        night.fake.team = Team()
+        _, report, answer = self.review(night)
+        self.assertTrue(answer.startswith("Yes: "), answer)
+        self.assertIn(f"\nThe night stopped: {self.STOP}\n", report)
+        self.assertNotIn("Ctrl+C", report)
+
+    def test_a_stop_after_the_review_began_is_a_reason_again(self):
+        night = self.night()
+        self.review(night)
+        events.Events(night.folder, say=lambda line: None).log("night", "stopped", words="later")
+        _, out, _ = run(night.gate, night.home, "report", "--v2")
+        self.assertEqual(self.answer(out), "No: the night stopped: later.")
+
+    def test_a_night_that_merged_nothing_still_says_no(self):
+        night = self.night(blocked=(1, 2))
+        _, _, answer = self.review(night)
+        self.assertIn(self.STOP, answer)
+        self.assertIn("no ticket merged, so there is nothing to merge", answer)
 
 
 class Setup(unittest.TestCase):

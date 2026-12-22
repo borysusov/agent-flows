@@ -4,7 +4,7 @@ A night started with `night-flow start --v2` keeps other files than the steps na
 
 **Commands.** `night-flow report --v2 <date>`, `night-flow review --v2 <date>` and `night-flow start --v2 --resume`, in place of those without `--v2`. The report has no `Page:` line and takes in no morning notes: write `morning.md` and `morning-risk.md`, and run nothing after them.
 
-**The report.** `## Can you merge?` comes first and says yes, or no with each reason: a finding left unfixed needs the owner's decision. `## Your decision`, when it is there, is a question the night review asks. `## The night review` holds its findings, what fixed them, and each one left with its reason. Without that section in a night that merged something, the review didn't run.
+**The report.** `## Can you merge?` comes first and says yes, or no with each reason: a finding left unfixed needs the owner's decision. A night that merged something and then stopped early skipped its review and its PR: offer `night-flow review --v2 <date>`, which runs both. After it the answer can be yes, and `## Tickets` still says that the night stopped and which tickets didn't start. `## Your decision`, when it is there, is a question the night review asks. `## The night review` holds its findings, what fixed them, and each one left with its reason. Without that section in a night that merged something, the review didn't run.
 
 **Issues.** A merged ticket's issue stays open until the owner merges the night PR, whose body says `Closes #<n>`. So a dropped night has no issue to reopen.
 
