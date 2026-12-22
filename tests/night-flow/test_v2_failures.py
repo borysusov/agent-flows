@@ -10,8 +10,9 @@ from pathlib import Path
 
 import fake_faults as ff
 from fake_night import world_of
-from fake_outside import FakeOutside, night_v2, ticket_prs
+from fake_outside import FakeOutside, night_v2, refused, ticket_prs
 from fake_team import FakeTeam
+from fake_world import GhError
 from nf import night, outside
 
 HOUR = 60 * 60
@@ -159,6 +160,92 @@ class OutagesThatDontEnd(unittest.TestCase):
         pr = merged_once(self, night_run)
         self.assertEqual(pr["comments"], [])
         self.assertNotIn("night-flow:stopped", [x for x, _ in night_run.world.issues[1]["labels"]])
+
+
+# what gh 2.103 prints for a token GitHub refuses: on stderr, and `gh api`'s answer
+BAD_TOKEN = (
+    "HTTP 401: Bad credentials (https://api.github.com/graphql)\n"
+    "Try authenticating with:  gh auth login -h github.com"
+)
+BAD_TOKEN_API = '{"message": "Bad credentials", "status": "401"}'
+
+
+class FailuresWaitingCantFix(unittest.TestCase):
+    def stops_soon(self, night_run, words, within=5 * 60):
+        """The night stopped at its second ticket for `words`, before `within` seconds."""
+        self.assertEqual(night_run.code, 1)
+        self.assertLess(night_run.clock.now(), within)
+        stop = f"The night stopped: two tickets in a row stopped with: {words}"
+        self.assertIn(stop, night_run.report)
+        self.assertIn("- #3 Ticket 3: not started: the night stopped", night_run.report)
+
+    def refusing(self, *answer, **more):
+        def setup(world, top, fake):
+            fake.refuse = lambda: refused(*answer, **more)
+
+        return setup
+
+    def test_signed_out_of_claude_stops_the_night_and_says_to_sign_in(self):
+        def setup(world, top, fake):
+            world.when("issue view", lambda: setattr(fake, "signed_in", False))
+
+        night_run = night_v2(self, tickets=(1, 2, 3), setup=setup)
+        self.stops_soon(night_run, "Not logged in · Please run /login")
+
+    def test_a_4xx_from_claude_is_not_waited_on(self):
+        setup = self.refusing("Credit balance is too low", 400)
+        night_run = night_v2(self, tickets=(1, 2, 3), setup=setup)
+        self.stops_soon(night_run, "Credit balance is too low")
+
+    def test_a_token_github_refuses_is_not_waited_on(self):
+        def signed_out():
+            raise GhError(BAD_TOKEN, BAD_TOKEN_API)
+
+        def setup(world, top, fake):
+            other = lambda args: args[1] != "rate_limit"  # noqa: E731
+            world.rate_limit = signed_out
+            world.when("issue view", lambda: world.fail(other, BAD_TOKEN, times=None))
+
+        night_run = night_v2(self, tickets=(1, 2, 3), setup=setup)
+        self.stops_soon(night_run, BAD_TOKEN.split("\n")[0])
+
+    def test_claude_down_is_waited_out(self):
+        for status, words in ((529, "Overloaded"), (429, "Rate limited"), (None, "No connection")):
+            with self.subTest(status=status):
+
+                def setup(world, top, fake, answer=(words, status)):
+                    fake.refusals += [refused(*answer) for _ in range(6)]
+
+                night_run = night_v2(self, setup=setup)
+                merged_once(self, night_run)
+                self.assertEqual(night_run.clock.slept[:6], [30, 60, 120, 300, 600, 600])
+
+    def test_a_stated_reset_is_waited_for_whatever_the_status(self):
+        def setup(world, top, fake):
+            limit = {"rate_limit_info": {"resetsAt": 3 * HOUR}}
+            fake.refusals.append(refused("You've hit your limit", 403, api_error_params=limit))
+
+        night_run = night_v2(self, setup=setup)
+        merged_once(self, night_run)
+        self.assertEqual(night_run.clock.slept[0], 3 * HOUR + outside.MARGIN)
+
+    def test_a_call_that_fails_with_another_id_each_time_stops_the_night_at_the_second(self):
+        ids = iter(range(100, 10**6))
+
+        def setup(world, top, fake):
+            fake.refuse = lambda: refused(f"API Error: 500 (request req_01{next(ids)}x)", 500)
+
+        night_run = night_v2(self, tickets=(1, 2, 3), setup=setup)
+        self.assertIn("The night stopped: two tickets in a row", night_run.report)
+        self.assertIn("- #3 Ticket 3: not started: the night stopped", night_run.report)
+
+    def test_what_a_failed_run_said_is_its_message_not_its_whole_answer(self):
+        def setup(world, top, fake):
+            _, out = refused(None, errors=["Reached maximum budget ($0.1)"])
+            fake.refusals.append((1, json.dumps({**json.loads(out), "total_cost_usd": 0.1})))
+
+        night_run = night_v2(self, setup=setup)
+        self.assertIn("- #1 Ticket 1: stopped: Reached maximum budget ($0.1)\n", night_run.report)
 
 
 class CtrlC(unittest.TestCase):

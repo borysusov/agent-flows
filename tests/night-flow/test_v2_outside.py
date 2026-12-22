@@ -29,6 +29,8 @@ class Script:
         self.calls.append((cmd, limit))
         if cmd[:3] == ["gh", "api", "rate_limit"]:
             return (0, json.dumps(self.limits), "") if self.limits else DOWN
+        if cmd[1:3] == ["auth", "status"]:
+            return 0, json.dumps({"loggedIn": True}), ""
         return self.answers.pop(0) if self.answers else OK
 
     def sent(self, tool):
@@ -104,10 +106,17 @@ class TheOneFailureRule(unittest.TestCase):
         script = Script((1, "no cost", ""), (1, "out of money", ""))
         gate, clock = gateway(script)
         with self.assertRaises(Stop):
-            gate.call("claude", ["-p", "x"], check=spent)
+            gate.call("git", ["push"], check=spent)
         self.assertEqual(len(script.calls), 1)
-        gate.call("claude", ["-p", "x"], check=spent)  # "out of money": retried, then OK
+        gate.call("git", ["push"], check=spent)  # "out of money": retried, then OK
         self.assertEqual((len(script.calls), clock.slept), (3, [30]))
+
+    def test_gh_with_no_login_stops_at_once(self):
+        no_login = (4, "", "To get started with GitHub CLI, please run:  gh auth login")
+        gate, clock = gateway(Script(no_login))
+        with self.assertRaises(Stop) as stop:
+            gate.call("gh", ["issue", "view", "1"])
+        self.assertEqual((stop.exception.words, clock.slept), (no_login[2], []))
 
     def test_a_write_that_landed_is_looked_up_and_not_sent_again(self):
         script = Script(DOWN)

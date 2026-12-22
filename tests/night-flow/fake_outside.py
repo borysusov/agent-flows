@@ -7,6 +7,7 @@ import json
 import shutil
 import tempfile
 import types
+import uuid
 from pathlib import Path
 
 import fake_faults as ff
@@ -32,17 +33,32 @@ KINDS = {
 }
 
 
+def refused(result, status=None, **more):
+    """What claude -p 2.1.351 prints for a run the API refused, or that never reached it: exit 1,
+    `result` its message, `status` the API's HTTP status (None: no answer), and a new session id
+    each time (trimmed; the shape of a real signed-out run)."""
+    data = {"type": "result", "subtype": "success", "is_error": True, "result": result}
+    data.update(api_error_status=status, total_cost_usd=0, session_id=str(uuid.uuid4()), **more)
+    return 1, json.dumps(data)
+
+
+class Stalled(Exception):
+    """An agent of a fake team that never answers: its run goes on to its time limit."""
+
+
 class FakeOutside:
     """run(cmd, cwd, input, env) -> (exit code, stdout, stderr), as nf.outside's real adapter.
     `world` answers gh; `team(asked)` answers each claude -p with its structured answer;
     `signed_in`: what `claude auth status` says; `refusals`: (exit code, stdout) the next
-    agent runs get instead of running, such as a usage limit. `asked`: each agent run, in
+    agent runs get instead of running, such as a usage limit; `refuse`: one every agent run
+    from now on gets, as a function. `asked`: each agent run, in
     order. `faults`: git's failures (fail()). `clock`: the night's FakeClock, which the
     world's faults read too."""
 
     def __init__(self, world, team=None, clock=None):
         self.world, self.team = world, team or FakeTeam()
         self.signed_in, self.asked, self.refusals, self.faults = True, [], [], []
+        self.refuse = None
         self.clock = clock or FakeClock()
         world.clock = self.clock.now
 
@@ -58,16 +74,20 @@ class FakeOutside:
             r = self.world.run(cmd[1:])
             return r.returncode, r.stdout, r.stderr
         if cmd[0] == "claude":
-            return self.claude(cmd, cwd, env)
+            return self.claude(cmd, cwd, env, limit)
         fault = next((f for f in self.faults if f.hits(cmd, self.clock.now())), None)
         if fault and not fault.lands:
             return 1, "", fault.error
         code, out, err = outside.run_process(cmd, cwd=cwd, input=input, env=env, limit=limit)
         return (1, out, fault.error) if fault else (code, out, err)
 
-    def claude(self, cmd, cwd, env):
+    def claude(self, cmd, cwd, env, limit):
         if cmd[1:3] == ["auth", "status"]:
-            return 0, json.dumps({"loggedIn": self.signed_in}), ""
+            return 0 if self.signed_in else 1, json.dumps({"loggedIn": self.signed_in}), ""
+        if not self.signed_in:
+            return *refused("Not logged in · Please run /login", api_error="no_credential"), ""
+        if self.refuse:
+            return *self.refuse(), ""
         if self.refusals:
             code, out = self.refusals.pop(0)
             return code, out, ""
@@ -79,7 +99,11 @@ class FakeOutside:
         n = int(n) if n.isdigit() else "night"  # the night's steps run on "night"
         asked = Asked(n, Path(cwd), prompt, KINDS[skill], schema, model, env, budget)
         self.asked.append(asked)
-        answer = self.team(asked)
+        try:
+            answer = self.team(asked)
+        except Stalled:
+            self.clock.at += limit
+            return 124, "", f"\nnight-flow stopped it: no answer in {limit} seconds"
         return 0, json.dumps({"structured_output": answer, "total_cost_usd": 0.1}), ""
 
 

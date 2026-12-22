@@ -2,7 +2,6 @@
 cut-off one, tonight's queue one ticket at a time, its end, and its report."""
 
 import collections
-import json
 import traceback
 
 from . import config, end, report, ticket
@@ -24,9 +23,9 @@ INTERRUPTED = 130  # the exit code of a night stopped by Ctrl+C, as a shell give
 
 
 def claude_signed_in(outside):
-    status = json.loads(outside.call("claude", ["auth", "status"], check=True) or "{}")
-    if not status.get("loggedIn"):
+    if outside.signed_out():
         raise Stop("claude isn't signed in (`claude auth status`): run `claude auth login`")
+    outside.call("claude", ["auth", "status"], check=True)  # another failure, such as no claude
 
 
 def start_checks(outside, github, repo):
@@ -129,13 +128,15 @@ def not_ready(night, n):
 
 def ended(event):
     """How a ticket ended, from its end `event`, as run_ticket says it."""
-    return {"merged": "", "not started": None}.get(event["event"], event.get("words"))
+    if event["event"] == "stopped":
+        return Stop(event["words"])
+    return {"merged": "", "not started": None}[event["event"]]
 
 
 def run_ticket(night, issue, before=()):
     """Start ticket `issue` if GitHub's facts let it, or pick it up from GitHub when the
     night's events `before` a resume show it started; return None when it didn't start, ""
-    when it merged, else its stop words. A ticket they show ended keeps its end. A stop marks
+    when it merged, else its Stop. A ticket they show ended keeps its end. A stop marks
     its PR, or its issue, stopped."""
     n = issue["number"]
     mine = [e for e in before if e["ticket"] == n]
@@ -154,7 +155,7 @@ def run_ticket(night, issue, before=()):
     except Stop as e:
         night.events.log(n, "stopped", words=e.words)
         mark_stopped(night, n, e.words)
-        return e.words
+        return e
     return ""
 
 
@@ -190,17 +191,17 @@ def label_off(night, n, before=()):
 def run_queue(night, queue, before=()):
     """Tonight's tickets `queue` (fixed when the night started), one at a time in queue order;
     `before`: the night's events before a resume. Return whether every ticket that started
-    merged. The same stop words on two tickets in a row raise Stop: the night stops."""
-    ran = []  # each started ticket's stop words, "" for one that merged
+    merged. The same stop (Stop.same) on two tickets in a row raises Stop: the night stops."""
+    last, good = "", True  # the last started ticket's Stop, "" when it merged
     for issue in queue:
-        words = run_ticket(night, issue, before)
-        if words is None:
+        stop = run_ticket(night, issue, before)
+        if stop is None:
             continue
         label_off(night, issue["number"], before)
-        if words and ran and ran[-1] == words:
-            raise Stop(f"two tickets in a row stopped with: {words}")
-        ran.append(words)
-    return not any(ran)
+        if stop and last and last.same == stop.same:
+            raise Stop(f"two tickets in a row stopped with: {stop.words}")
+        last, good = stop, good and not stop
+    return good
 
 
 def opened(night, night_id, sha):
