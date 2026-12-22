@@ -4,7 +4,9 @@ import datetime
 
 from .report import ENDS, end_of
 
-GRAY, WHITE, GREEN, RED, OFF = "\x1b[90m", "\x1b[97m", "\x1b[32m", "\x1b[31m", "\x1b[0m"
+# text is in the terminal's own color, which every theme makes readable, and what runs is bold;
+# not gray, white or dim: each is near its background on some common dark or light theme
+BOLD, GREEN, RED, OFF = "\x1b[1m", "\x1b[32m", "\x1b[31m", "\x1b[0m"
 STOP, TO = "\u00d7", "\u2013"  # a stopped ticket's sign, a times sign; the en dash of a fold
 SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 WIDTH = 80  # the widest a frame gets, on a wider terminal
@@ -100,19 +102,19 @@ def cut(words, room):
     return words if len(words) <= room else words[: max(0, room - 1)] + "…"
 
 
-def row(left, right, width, color=GRAY):
+def row(left, right, width, style=""):
     """One line of `width`: `left` and, at its right edge, `right`; `left` cut to fit."""
     if not right:
-        return f"{color}{cut(left, width)}{OFF}"
+        return f"{style}{cut(left, width)}{OFF}"
     right = cut(right, width - 24)
     left = cut(left, width - len(right) - 2)
-    return f"{color}{left}{' ' * (width - len(left) - len(right))}{right}{OFF}"
+    return f"{style}{left}{' ' * (width - len(left) - len(right))}{right}{OFF}"
 
 
 def mark(sign, sign_color, line):
     """A ticket's `line` (from row) with its first non-space character, `sign`, colored."""
     lead = line.index(sign)
-    return line[:lead] + sign_color + sign + GRAY + line[lead + 1 :]
+    return line[:lead] + sign_color + sign + OFF + line[lead + 1 :]
 
 
 class Night:
@@ -148,9 +150,9 @@ class Night:
 
     def counts(self, spin):
         found = [(f"{GREEN}✓", "merged"), (f"{RED}{STOP}", "stopped"), ("-", "not started")]
-        found += [(f"{WHITE}{spin}", "running"), ("·", "cut off"), ("·", "waiting")]
-        said = [f"{sign}{GRAY} {len(self.of(s))} {s}" for sign, s in found if self.of(s)]
-        return f"{GRAY}  " + "   ".join(said) + OFF
+        found += [(f"{BOLD}{spin}", "running"), ("·", "cut off"), ("·", "waiting")]
+        said = [f"{sign}{OFF} {len(self.of(s))} {s}" for sign, s in found if self.of(s)]
+        return "  " + "   ".join(said)
 
     def started(self, n):
         return min(at(e) for e in self.by[n] if e["event"] == "started")
@@ -171,7 +173,7 @@ class Night:
             return row(left.format("-"), f"not started: {short(why)}", width)
         if state == "running":
             step, _ = doing(mine, AFTER, ("tests", ""))
-            return row(left.format(spin), step, width, WHITE)
+            return row(left.format(spin), step, width, BOLD)
         return row(left.format("·"), "cut off" if state == "cut off" else "", width)
 
 
@@ -220,12 +222,12 @@ def chain(steps, step, fixed, spin):
     said = []
     for i, name in enumerate(steps):
         if i == here:
-            said.append(f"{WHITE}{spin} {name}{GRAY}")
+            said.append(f"{BOLD}{spin} {name}{OFF}")
         elif i < here and (name != "fix" or fixed):
             said.append(f"✓ {name}")
         else:
             said.append(name)
-    return f"{GRAY}  " + " → ".join(said) + OFF
+    return "  " + " → ".join(said)
 
 
 def pr_of(evs):
@@ -238,10 +240,10 @@ def running_now(night, n, now, spin, width):
     mine, title = night.by.get(n, []), f"  #{n} {night.titles[n]}"
     if night.state(n) == "waiting":
         steps = chain(CHAIN, "tests", False, " ")
-        return [row(title, "", width, WHITE), steps], f"checking #{n} can start"
+        return [row(title, "", width, BOLD), steps], f"checking #{n} can start"
     step, line = doing(mine, AFTER, ("tests", ""))
     fixed = any(e["event"] in FIXED for e in mine)
-    first = row(title, pr_of(mine) + took(now - night.started(n), fine=True), width, WHITE)
+    first = row(title, pr_of(mine) + took(now - night.started(n), fine=True), width, BOLD)
     return [first, chain(CHAIN, step, fixed, spin)], line
 
 
@@ -250,7 +252,7 @@ def end_now(night, spin, width):
     first = ("night review", "the night review agent reads the night's tickets")
     step, line = doing(night.mine, NIGHT_AFTER, first)
     fixed = any(e["event"] == "night fix agent done" for e in night.mine)
-    return [row("  the night's end", "", width, WHITE), chain(NIGHT_CHAIN, step, fixed, spin)], line
+    return [row("  the night's end", "", width, BOLD), chain(NIGHT_CHAIN, step, fixed, spin)], line
 
 
 def now_section(night, now, spin, width):
@@ -262,7 +264,7 @@ def now_section(night, now, spin, width):
         return [row(how, "", width)]
     if not night.titles and not night.mine:
         checks = f"  {spin} the start checks: gh, claude, the repo, its labels"
-        return [row(checks, "", width, WHITE)]
+        return [row(checks, "", width, BOLD)]
     going = night.of("running") + night.of("waiting")
     if going:
         rows, line = running_now(night, going[0], now, spin, width)

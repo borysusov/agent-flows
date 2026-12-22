@@ -48,6 +48,28 @@ def text(term):
     return "\n".join(frame(term))
 
 
+BOLD, RED, GREEN = "1", "31", "32"  # the numbers of a terminal's style codes
+
+
+def styled(term):
+    """What was written to `term` since its last frame began, line by line: each character
+    that shows, with the numbers of the style codes in force on it."""
+    lines, on = [[]], frozenset()
+    drawn = re.split(r"(\x1b\[[0-9;?]*[A-Za-z])", term.getvalue().split(HOME)[-1])
+    for part in drawn:
+        if ANSI.fullmatch(part):
+            if part.endswith("m"):
+                codes = part[2:-1].split(";")
+                on = frozenset() if codes == ["0"] else on | set(codes)
+            continue
+        for c in part:
+            if c == "\n":
+                lines.append([])
+            elif c != " ":
+                lines[-1].append((c, on))
+    return lines
+
+
 def opened(test, cols=80, rows=30, clock=None):
     """A screen on a fake terminal, opened, with no redraw thread: the test draws its frames."""
     term, clock = FakeTerminal(cols, rows), clock or FakeClock(1_000_000.0)
@@ -172,14 +194,21 @@ class Frame(unittest.TestCase):
         self.assertIn(running.strip()[0], screen.SPINNER)
         self.assertEqual(line_of(term, "· #4").strip(), "· #4 t4 title")
 
-    def test_merged_is_green_stopped_red_and_running_white(self):
+    def test_text_to_read_is_in_the_terminals_own_color_and_only_the_signs_are_green_or_red(self):
         term, shown, _ = opened(self)
         seen(shown, NIGHT)
-        drawn = term.getvalue().split(HOME)[-1]
-        self.assertIn("\x1b[32m✓\x1b[90m #1", drawn)
-        self.assertIn("\x1b[31m\u00d7\x1b[90m #2", drawn)
-        running = next(x for x in drawn.split("\n") if "#3 t3 title" in x)
-        self.assertTrue(running.startswith("\x1b[97m"), repr(running))
+        shown.close()  # the summary it leaves too
+        shown.close()  # its summary stays in the owner's own terminal
+        colored = {(c, code) for line in styled(term) for c, on in line for code in on - {BOLD}}
+        self.assertEqual(colored, {("✓", GREEN), ("\u00d7", RED)})
+
+    def test_only_what_is_running_is_bold(self):
+        term, shown, _ = opened(self)
+        seen(shown, NIGHT)
+        bold = ["".join(c for c, on in line if BOLD in on) for line in styled(term)]
+        spin = next(x for x in frame(term) if "#3 t3 title" in x).strip()[0]
+        said = [spin, f"{spin}#3t3titlereview", "#3t3title0s", f"{spin}review"]
+        self.assertEqual([x for x in bold if x], said)
 
     def test_now_shows_the_running_ticket_its_steps_and_what_its_step_does(self):
         term, shown, clock = opened(self)

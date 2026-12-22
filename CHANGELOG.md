@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.12.34
+
+- The live screen is readable on dark and light terminals (#574). Its text was in "bright black", which many dark themes make almost invisible, and what runs was in bright white, which disappears on a light one. Now the text is in the terminal's own text color and what runs is bold; green and red stay for merged and stopped. The layout, the words and the spinner are as before, and there is nothing to set.
+
 ## 0.12.33
 
 - With `--v2`, the report can say yes to "Can you merge?" once `night-flow review` ran on a night that stopped early (#573). The early stop skips the night's review and its PR; `review` runs both, but the report went on saying "No: the night stopped". Now only what happened since that review began counts against merging. The report still says that the night stopped and with what words, and lists the tickets that never started.
