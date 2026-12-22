@@ -15,3 +15,5 @@ Fix the red CI checks on the branch for `$ARGUMENTS` (a ticket number, or `night
 Without `review-gate.md` among them: if the only red checks are tests listed in `.night-flow/protected-tests.md` and such a test contradicts the ticket, change nothing and return status `test-wrong`, naming the test and the ticket criterion it contradicts. The test writer answers once; if CI is still red after that, you run again with its answer in `.night-flow/test-answer.md`. A second `test-wrong` stops the ticket for the owner. For `night` there is no test writer: `test-wrong` stops the fix.
 
 If the cause is outside this branch's work (another ticket's code, the CI setup, a flaky service) or needs its own ticket, change nothing and return status `blocked` with the cause.
+
+With `owner-notes.md` among your handoff files, answer that whole list in `notes` as it stands after your work, one line each: keep what still holds, merge what says the same, drop what is moot.

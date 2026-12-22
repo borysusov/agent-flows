@@ -17,14 +17,29 @@ FOLLOW_UP = "follow-up"
 AGAIN = "review again"  # the event of `night-flow review --v2`, which runs the night's end again
 
 
-def notes(evs, kinds):
-    """The notes of `kinds` the agent runs in `evs` gave, each once, in order."""
-    found = []
-    for e in evs:
-        for note in e.get("notes") or []:
-            if note.get("kind") in kinds and note not in found:
-                found.append(note)
-    return found
+def gives_list(e):
+    """Whether the agent run of event `e` gave the ticket's list: it answered notes, and not
+    follow-ups alone, which are no part of the list."""
+    notes = e.get("notes")
+    return notes is not None and (not notes or any(x["kind"] in NOTED for x in notes))
+
+
+def current(evs):
+    """A ticket's one list of notes for the owner: the last one an agent run in its events `evs`
+    gave since the ticket last started; a run that gave none leaves it as it was."""
+    since = max((i for i, e in enumerate(evs) if e["event"] == "started"), default=0)
+    lists = [e["notes"] for e in evs[since:] if gives_list(e)]
+    return [x for x in lists[-1] if x["kind"] in NOTED] if lists else []
+
+
+def listed(notes):
+    """`notes` as the next agent reads them: one line each, its kind first."""
+    return "".join(f"- {x['kind']}: {' '.join(x['text'].split())}\n" for x in notes)
+
+
+def has(evs, kind):
+    """Whether a ticket's current list has a note of `kind`."""
+    return any(x["kind"] == kind for x in current(evs))
 
 
 def end_of(evs):
@@ -57,8 +72,8 @@ def end_lines(n, evs):
     if last["event"] == "merged":
         said = [e["words"] for e in evs if e["event"] == "code agent done" and e.get("words")]
         line = f"- #{n} {title}: merged, {last['pr']}" + (f": {said[-1]}" if said else "")
-        kept = notes(evs, NOTED)
-        return [line.split("\n")[0], *(f"  - {NOTED[x['kind']]}: {x['text']}" for x in kept)]
+        kept = [f"  - {NOTED[x['kind']]}: {' '.join(x['text'].split())}" for x in current(evs)]
+        return [line.split("\n")[0], *kept]
     if last["event"] == "queued":
         return [f"- #{n} {title}: not started: the night stopped"]
     if last["event"] == "not started":
@@ -76,8 +91,8 @@ def topic(note):
 def follow_up_lines(evs, who=""):
     """The follow-ups the agent runs in `evs` gave, once per topic, each said to be `who`'s."""
     seen, lines = set(), []
-    for note in notes(evs, (FOLLOW_UP,)):
-        if topic(note) in seen:
+    for note in (x for e in evs for x in e.get("notes") or []):
+        if note["kind"] != FOLLOW_UP or topic(note) in seen:
             continue
         seen.add(topic(note))
         what = f"{note['topic']}: {note['text']}" if note.get("topic") else note["text"]
@@ -165,7 +180,7 @@ def parts(evs):
     stops = [e["words"] for e in night[since + 1 :] if e["event"] == "stopped"]  # this run's
     again = max((i for i, e in enumerate(night) if e["event"] == AGAIN), default=0)
     end = night[again:]  # the night's end: its last run, when `review --v2` ran it again
-    by_hand = any(notes(by[n], ("by hand",)) for n in merged)
+    by_hand = any(has(by[n], "by hand") for n in merged)
     lines = ["# night-flow night", ""]
     opened, pr = said(night, "opened"), said(night, "night PR opened")
     if opened:
@@ -186,7 +201,7 @@ def parts(evs):
     if follow:
         lines += ["## Follow-ups", "", *follow, ""]
     lines.append(f"Cost: ${sum(e.get('cost') or 0 for e in evs):.2f}")
-    closes = [f"{'Part of' if notes(by[n], ('partial',)) else 'Closes'} #{n}" for n in merged]
+    closes = [f"{'Part of' if has(by[n], 'partial') else 'Closes'} #{n}" for n in merged]
     return quiet("\n".join(lines)) + "\n", closes
 
 

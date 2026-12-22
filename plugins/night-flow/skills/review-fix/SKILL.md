@@ -13,3 +13,5 @@ Fix what the ticket review found in ticket #$ARGUMENTS's change. The current dir
 4. If a fix changes what the PR body in `.night-flow/pr.md` says, update that file to match the code (it is git-ignored: don't commit it); night-flow publishes it.
 
 If the cause is outside this branch's work (another ticket's code, the CI setup, a flaky service) or needs its own ticket, change nothing and return status `blocked` with the cause.
+
+With `owner-notes.md` among your handoff files, answer that whole list in `notes` as it stands after your work, one line each: keep what still holds, merge what says the same, drop what is moot.

@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.12.23
+
+- With `--v2`, each ticket has one current list of decisions, checks by hand and partial notes (#549), so the report no longer gives the same check two or three times in different words. Each later agent on the ticket reads the list so far (`owner-notes.md`) and answers with the whole list after its work: it keeps what still holds, merges what says the same and drops what its work made moot. The report shows the last list, one line per note, and `Part of #n` follows it. An agent run that gives no list leaves the earlier one as it was, and a resumed night goes on from the list as it stood at the last push. Follow-ups are collected from every agent, as before.
+
 ## 0.12.22
 
 - With `--v2`, a ticket that ended (merged or stopped) loses `night-flow:tonight` (#548), so a second night before you merge the night PR no longer starts it again. A ticket the night never started keeps the label. To run a stopped ticket again, label it again: it starts once origin has no `ticket/<n>` branch, and a worktree an earlier night left on that branch no longer stops it (that worktree keeps its files). `--resume` takes the label off tickets that ended just before the night was cut off, and leaves one you put back since. When GitHub won't take the label off, the ticket's end stays as it was, the night goes on, and the report says the label is still there.

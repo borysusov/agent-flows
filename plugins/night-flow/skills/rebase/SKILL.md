@@ -10,3 +10,5 @@ Rebase the branch for `$ARGUMENTS` (a ticket number, or `night` for the fix of t
 2. Then run the fast checks, and finish the rebase. Do not push.
 
 If you cannot resolve it cleanly, run `git rebase --abort` and return status `blocked` with why.
+
+With `owner-notes.md` among your handoff files, answer that whole list in `notes` as it stands after your work, one line each: keep what still holds, merge what says the same, drop what is moot.

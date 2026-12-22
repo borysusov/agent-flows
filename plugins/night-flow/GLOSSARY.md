@@ -36,6 +36,10 @@ _Avoid_: release PR, merge PR
 A choice the code agent made that its ticket and spec didn't settle, in its answer's notes. The night PR lists each one, for the owner to check.
 _Avoid_: assumption
 
+**Owner's notes**:
+A ticket's one current list of decisions, checks by hand and partial notes for the owner. Each agent reads the list so far (`owner-notes.md`) and answers with the whole list after its work; the report shows the last one. Follow-ups are not in it: they add up across agents.
+_Avoid_: remarks, todo list
+
 **Night folder**:
 A night's own folder under ~/.night-flow/<owner>-<repo>/, named by its id: its logs (each event, each agent run's file), its worktrees and temp folders, and the report. GitHub, not this folder, holds a ticket's progress.
 _Avoid_: state folder, night dir

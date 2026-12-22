@@ -2,7 +2,7 @@
 the code agent, then the facts the script checks on their work; or, for a resumed night, where
 GitHub shows the ticket got to."""
 
-from . import agent, change, github
+from . import agent, change, github, report
 from .events import read
 from .outside import Stop
 from .steps import STEPS
@@ -23,7 +23,7 @@ def branch(n):
 
 def step(night, name, n, wt):
     """Run step `name`'s agent; return its Answer, or stop with its words unless done."""
-    answer = agent.run(night, STEPS[name], n, wt)
+    answer = change.run(night, name, n, wt)
     change.ran(night, n, f"{STEPS[name].name} {answer.status}", answer, words=answer.words)
     if answer.status != "done":
         raise Stop(answer.words)
@@ -123,13 +123,25 @@ def pick_up(night, issue, before):
     return resume_land(night, issue, going[0]["url"], before)
 
 
+def notes_as_pushed(night, n, before, head):
+    """Take ticket `n`'s list of notes back to what its events `before` show at the push of
+    `head`, which the resumed night goes on from: the commits a later agent made are gone, so
+    its list goes with them."""
+    pushes = [i for i, e in enumerate(before) if e["event"] == "pushed" and e["head"] == head[:7]]
+    if pushes and report.current(before[: pushes[-1]]) != report.current(before):
+        notes = report.current(before[: pushes[-1]])
+        night.events.log(n, "notes as pushed", notes=notes)
+
+
 def resume_land(night, issue, pr, before):
     """Take ticket `issue`'s open PR `pr` back to its CI wait and the rest of its landing, in
     a fresh worktree at its head on GitHub: every pushed head had its review. The test
     agent's commits and the fix tries taken come from the events `before`."""
     n = issue["number"]
     base = night.repo.fetch(night.branch)
-    wt = worktree(night, n, night.repo.fetch(branch(n)))
+    head = night.repo.fetch(branch(n))
+    notes_as_pushed(night, n, before, head)
+    wt = worktree(night, n, head)
     fork = night.repo.git("merge-base", base, "HEAD", cwd=wt)
     counts = [e["commits"] for e in before if e["event"] == "tests written"]
     written = change.first(night, wt, fork, counts[-1] if counts else 0)
