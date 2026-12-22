@@ -1,4 +1,4 @@
-"""Tests for bench/smoke.py. No network: `gh` is faked; the CI gate runs in a real git repo.
+"""Tests for bench/smoke.py. No network: `gh` is faked; the CI scripts run in a real git repo.
 Run: python3 -m unittest discover -s bench"""
 
 import contextlib
@@ -17,9 +17,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import setup  # noqa: E402
 import smoke  # noqa: E402
-
-sys.path.insert(0, str(smoke.NIGHT_FLOW.parent))  # bin/night-flow runs the nightflow package
-import nightflow as nf  # noqa: E402
+import smoke_paths  # noqa: E402,F401  (it puts night-flow's bin/ on the path)
+from nf import config, github, night  # noqa: E402
 
 
 def arg(cmd, flag):
@@ -123,7 +122,7 @@ def faked(gh, home):
         mock.patch.object(setup, "run", gh),
         mock.patch.object(setup, "probe", gh.probe),
         mock.patch.object(setup.subprocess, "run", absent),
-        mock.patch.object(setup, "STATE", home / nf.HOME_DIR),
+        mock.patch.object(setup, "STATE", home / ".night-flow"),
     ):
         yield
 
@@ -152,52 +151,47 @@ class Smoke(unittest.TestCase):
         self.assertEqual(gh.calls, [])
         self.assertFalse(self.settings.parent.exists())
         for line in (
-            "me/nf-smoke: a new plain public repo (GitHub's defaults)",
+            "me/nf-smoke: a new public repo (GitHub's default settings)",
             f"settings outside the repo, in {self.settings}:",
             '"model": "claude-sonnet-5-5"',
-            "T2 API: filter the bookmark list by tag: night-flow:tonight, lane:api",
-            "T3 CLI: search bookmarks by text: night-flow:tonight, lane:cli, night-flow:tests-off",
-            "blocked by T2",
+            "#2 API: filter the bookmark list by tag: night-flow:tonight",
+            "#5 CLI: export bookmarks as JSON or CSV: night-flow:tonight, blocked by #3",
             "--yes",
         ):
             self.assertIn(line, out)
 
-    def test_with_yes_creates_a_plain_repo_and_labels_tonights_tickets(self):
+    def test_with_yes_creates_the_repo_and_labels_tonights_tickets(self):
         gh, out = cli("me/nf-smoke", "--yes", home=self.home)
         self.assertIn(("gh", "repo", "create", "me/nf-smoke"), [c[:4] for c in gh.calls])
         self.assertFalse(gh.seed[setup.CONFIG_FILE])  # no committed config
         self.assertEqual(gh.seed["CHANGES.md"], "# Changes\n")
         self.assertTrue(gh.seed["package.json"])  # the rest of the seed is there
-        titles = {t["key"]: t["title"] for t in setup.plan()[1]}
+        tonight = ["ready-for-agent", "night-flow:tonight"]
         self.assertEqual(
-            gh.issues,
+            {n: (i["title"], i["labels"], i["blockedBy"]) for n, i in gh.issues.items()},
             {
-                1: {"title": setup.plan()[0]["title"], "labels": ["spec"], "blockedBy": []},
-                2: {
-                    "title": titles["T2"],
-                    "labels": ["ready-for-agent", "night-flow:tonight", "lane:api"],
-                    "blockedBy": [],
-                },
-                3: {
-                    "title": titles["T3"],
-                    "labels": [
-                        "ready-for-agent",
-                        "night-flow:tonight",
-                        "lane:cli",
-                        "night-flow:tests-off",
-                    ],
-                    "blockedBy": [],
-                },
-                4: {
-                    "title": titles["T10"],
-                    "labels": ["ready-for-agent", "night-flow:tonight", "night-flow:tests-off"],
-                    "blockedBy": [2],
-                },
+                1: (setup.plan()[0]["title"], ["spec"], []),
+                2: ("API: filter the bookmark list by tag", tonight, []),
+                3: ("CLI: search bookmarks by text", tonight, []),
+                4: ("Don't save the same URL twice", tonight, []),
+                5: ("CLI: export bookmarks as JSON or CSV", tonight, [3]),
             },
         )
-        self.assertIn("\nOK\n", out)  # verify passed on the three tickets
-        self.assertIn("labelled #2, #3, #4 for tonight", out)
+        self.assertIn("\nOK\n", out)  # verify passed on the four tickets
+        self.assertIn("labelled #2, #3, #4, #5 for tonight", out)
         self.assertIn(f"wrote the night's settings to {self.settings}", out)
+
+    def test_creates_every_label_a_night_checks_for_at_its_start(self):
+        gh, _ = cli("me/nf-smoke", "--yes", home=self.home)
+        self.assertEqual(set(github.LABELS) - gh.labels, set())
+
+    def test_tickets_with_other_numbers_than_the_ci_expects_stop(self):
+        with (
+            mock.patch.object(setup, "create", return_value={"T2": 3}),
+            self.assertRaises(SystemExit) as e,
+        ):
+            cli("me/nf-smoke", "--yes", home=self.home)
+        self.assertIn("CI expects", str(e.exception.code))
 
     def test_changes_no_repo_setting_and_adds_no_ruleset(self):
         gh, _ = cli("me/nf-smoke", "--yes", home=self.home)
@@ -207,12 +201,11 @@ class Smoke(unittest.TestCase):
 
     def test_settings_go_outside_the_repo_where_night_flow_reads_them(self):
         cli("me/nf-smoke", "--yes", home=self.home)
-        self.assertEqual(self.settings, nf.repo_dir(self.home, "me/nf-smoke") / nf.REPO_SETTINGS)
-        self.assertEqual(json.loads(self.settings.read_text()), smoke.CONFIG)
-        cfg, sources = nf.load_config(self.home / "clone", self.home, "me/nf-smoke")
+        github_repo = mock.Mock(repo="me/nf-smoke")
+        self.assertEqual(self.settings.parent, night.nights(github_repo, self.home))
+        cfg = config.load(self.settings.parent)
         self.assertEqual(cfg["model"], "claude-sonnet-5-5")
-        self.assertEqual(sources["model"], "per-repo")
-        self.assertIsNone(cfg["requiredChecks"])  # every check that runs on the PR
+        self.assertEqual(cfg["maxFixTries"], 2)
 
     def test_a_past_nights_state_stops_before_any_write(self):
         self.settings.parent.mkdir(parents=True)
@@ -223,23 +216,30 @@ class Smoke(unittest.TestCase):
             self.assertIn("cleanup me/nf-smoke", str(e.exception.code))
             self.assertEqual(gh.calls, [])
 
-    def test_prints_this_checkouts_night_flow_and_its_version(self):
+    def test_prints_this_checkouts_night_flow_and_the_commands_in_order(self):
         _, out = cli("me/nf-smoke", "--yes")
         version = json.loads(smoke.PLUGIN_JSON.read_text())["version"]
-        self.assertIn(f"The night runs night-flow {version} at abc1234.", out)
-        self.assertIn(
-            "gh repo clone me/nf-smoke ~/bench/nf-smoke && "
-            f"cd ~/bench/nf-smoke && {smoke.NIGHT_FLOW} start",
-            out,
+        self.assertIn(f"The nights run night-flow {version} at abc1234.", out)
+        start = f"cd ~/bench/nf-smoke && {smoke.NIGHT_FLOW} start --v2"
+        commands = [
+            x for x in out.splitlines() if x.startswith(("gh repo clone", "cd ", str(HERE)))
+        ]
+        self.assertEqual(
+            commands,
+            [
+                "gh repo clone me/nf-smoke ~/bench/nf-smoke",
+                f"{HERE / 'smoke.py'} cut me/nf-smoke",
+                f"{start} --resume",
+                start,
+                f"{HERE / 'smoke.py'} check me/nf-smoke",
+                f"{HERE / 'setup.py'} cleanup me/nf-smoke --yes",
+            ],
         )
-        self.assertIn(f"cd ~/bench/nf-smoke && {smoke.NIGHT_FLOW} report", out)
-        self.assertTrue(out.rstrip().endswith(f"{smoke.SETUP} cleanup me/nf-smoke --yes"))
-        self.assertIn("Once the report is in the PR", out)
 
     def test_keep_prints_no_cleanup_step(self):
         _, out = cli("me/nf-smoke", "--yes", "--keep")
         self.assertIn("--keep: the repo, its clone and its night state stay", out)
-        self.assertNotIn("Once the report is in the PR", out)
+        self.assertNotIn("Once both are in the PR", out)
 
     def test_a_name_the_cleanup_would_refuse_needs_keep(self):
         with self.assertRaises(SystemExit) as e:
@@ -265,7 +265,7 @@ class Smoke(unittest.TestCase):
         self.assertFalse(self.settings.parent.exists())
 
     def test_bad_arguments_print_usage(self):
-        for argv in ([], ["nf-smoke"], ["me/a", "me/b"], ["--yes"]):
+        for argv in ([], ["nf-smoke"], ["me/a", "me/b"], ["--yes"], ["cut"], ["check", "nf-x"]):
             with self.assertRaises(SystemExit) as e:
                 cli(*argv)
             self.assertIn("bench/smoke.py <owner>/nf-<name>", str(e.exception.code))
@@ -302,98 +302,138 @@ class Verify(unittest.TestCase):
 
 
 class Config(unittest.TestCase):
-    """The smoke config must pass night-flow's own checks: a wrong key is ignored silently."""
+    """The smoke's settings must pass night-flow's own checks: a wrong key is ignored silently."""
 
-    def test_every_key_is_one_night_flow_reads(self):
-        self.assertEqual(set(smoke.CONFIG) - set(nf.DEFAULTS), set())
+    def test_every_setting_is_one_night_flow_takes(self):
+        for key, value in smoke.CONFIG.items():
+            self.assertIn(key, config.DEFAULTS)
+            self.assertEqual(config.wrong(key, value), "")
 
-    def test_night_flow_accepts_it(self):
-        self.assertIsNone(nf.config_error({**nf.DEFAULTS, **smoke.CONFIG}))
-
-    def test_the_seed_has_ci_on_night_prs_and_the_gate_runs_in_it(self):
-        # #262: a night needs CI on its PRs; the gate is a CI check, not a setting
-        seed = setup.SEED / ".github" / "workflows" / "ci.yml"
-        base = "night/2026-12-06"
-        self.assertEqual(nf.ci_files([("ci.yml", seed.read_text())], base), ["ci.yml"])
-        path, text = next((p, t) for p, t in smoke.FILES.items() if p.startswith(".github/"))
-        name = path.rsplit("/", 1)[-1]
-        self.assertEqual(nf.ci_files([(name, text)], base), [name])
-        self.assertIn(smoke.GATE, text)
-
-    def test_labels_are_the_ones_night_flow_reads(self):
-        self.assertEqual(smoke.LABEL, nf.TONIGHT)
-        self.assertIn(nf.TESTS_OFF, smoke.LABELS)
-
-    def test_every_ticket_label_has_a_color(self):
-        used = {x for t in smoke.TICKETS.values() for x in t["labels"]}
-        self.assertEqual(used - set(smoke.LABELS), set())
-
-    def test_tickets_run_side_by_side_until_the_blocked_one(self):
-        """T2 and T3 start together (so one must rebase), T10 waits for T2."""
-        issues = [
-            nf.Candidate(
-                number=n,
-                title=key,
-                state="OPEN",
-                labels=(smoke.LABEL, *t["labels"]),
-                assignees=(),
-                blockers=(2,) if t["blockedBy"] else (),
-                has_branch=False,
-                sub_issues=0,
-            )
-            for n, (key, t) in enumerate(smoke.TICKETS.items(), 2)
-        ]
-        starts = nf.plan(issues, {}, nf.CAP, smoke.LABEL).starts
-        self.assertEqual([c.number for c in starts], [2, 3])
+    def test_the_label_is_the_nights(self):
+        self.assertEqual(smoke.TONIGHT, github.TONIGHT)
 
 
-class Gate(unittest.TestCase):
-    """The CI gate in a real git repo, through the shell, as its workflow step runs it."""
+GH = """#!/bin/sh
+echo "$*" >> "$GH_LOG"
+case "$*" in
+  "pr view"*) cat "$GH_STATE" ;;
+  *comments*"--jq length") cat "$GH_STATE" ;;
+  *files*) echo "src/my cli.js 12" ;;
+esac
+"""
+
+
+class Scripts(unittest.TestCase):
+    """The scripts the repo's CI runs, through bash as Actions runs them, in a real git repo with
+    a fake `gh`."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.repo = Path(tmp.name)
-        self.git("init", "-q", "-b", "main")
-        (self.repo / "CHANGES.md").write_text("# Changes\n")
+        self.tmp = Path(tmp.name)
+        self.origin, self.repo = self.tmp / "origin.git", self.tmp / "repo"
+        self.log, self.state = self.tmp / "gh.log", self.tmp / "state"
+        (self.tmp / "bin").mkdir()
+        (self.tmp / "bin" / "gh").write_text(GH)
+        (self.tmp / "bin" / "gh").chmod(0o755)
+        self.git("init", "-q", "--bare", str(self.origin), cwd=self.tmp)
+        self.git("init", "-q", "-b", "night/2026-12-06", str(self.repo), cwd=self.tmp)
+        self.git("remote", "add", "origin", str(self.origin))
+        self.write("# Changes\n")
+        self.git("add", "-A")
+        self.commit("seed")
+        self.git("push", "-q", "origin", "HEAD")
 
-    def git(self, *cmd):
-        subprocess.run(["git", *cmd], cwd=self.repo, check=True, capture_output=True)
-
-    def gate(self, env=None):
-        """The gate on this repo's branch; `env` replaces the environment (a PR run's)."""
-        if env is None:  # this repo's own CI sets GITHUB_HEAD_REF: leave it out
-            env = {k: v for k, v in os.environ.items() if k != "GITHUB_HEAD_REF"}
+    def git(self, *cmd, cwd=None, check=True):
+        who = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+        cmd = ["git", *who, *cmd]
         return subprocess.run(
-            smoke.GATE,
-            shell=True,
-            cwd=self.repo,
-            capture_output=True,
-            text=True,
-            check=False,
-            env=env,
+            cmd, cwd=cwd or self.repo, check=check, capture_output=True, text=True
         )
 
-    def test_a_ticket_fails_until_changes_has_its_line(self):
-        self.git("checkout", "-q", "-b", "ticket/12-filter-by-tag")
-        r = self.gate()
-        self.assertNotEqual(r.returncode, 0)
-        self.assertIn("- #12 <what changed>", r.stdout)
-        (self.repo / "CHANGES.md").write_text("# Changes\n\n- #1 something else\n")
-        self.assertNotEqual(self.gate().returncode, 0)
-        (self.repo / "CHANGES.md").write_text("# Changes\n\n- #12 filter by tag\n")
-        self.assertEqual(self.gate().returncode, 0)
+    def commit(self, message):
+        self.git("commit", "-q", "-am", message)
 
-    def test_on_a_pr_it_reads_the_branch_from_github_head_ref(self):
-        # a pull_request run checks out the merge commit, detached: no current branch
-        env = {**os.environ, "GITHUB_HEAD_REF": "ticket/12-filter-by-tag"}
-        self.assertNotEqual(self.gate(env).returncode, 0)
-        env["GITHUB_HEAD_REF"] = "review-fix/2026-12-06-0700"
-        self.assertEqual(self.gate(env).returncode, 0)
+    def write(self, text):
+        (self.repo / "CHANGES.md").write_text(text)
 
-    def test_other_branches_pass(self):
-        self.git("checkout", "-q", "-b", "review-fix/2026-12-06-0700")
-        self.assertEqual(self.gate().returncode, 0)
+    def script(self, text, says=""):
+        self.state.write_text(says + "\n")
+        env = {
+            **os.environ,
+            "PATH": f"{self.tmp / 'bin'}{os.pathsep}{os.environ['PATH']}",
+            "GH_LOG": str(self.log),
+            "GH_STATE": str(self.state),
+            **{"PR": "6", "REPO": "me/nf-smoke", "BASE": "night/2026-12-06", "HEAD": "abc1234"},
+        }
+        cmd = ["bash", "-e", "-c", text]
+        return subprocess.run(
+            cmd, cwd=self.repo, env=env, capture_output=True, text=True, check=False
+        )
+
+    def test_the_gate_fails_until_changes_has_the_prs_line(self):
+        for text in ("# Changes\n", "- #2 filter by tag\n", "- PR #61: something else\n"):
+            self.write(text)
+            r = self.script(smoke.GATE)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("- PR #6: <what changed>", r.stdout)
+        self.write("# Changes\n\n- PR #6: filter by tag\n")
+        self.assertEqual(self.script(smoke.GATE).returncode, 0)
+
+    def test_the_move_conflicts_with_a_ticket_that_added_its_line(self):
+        self.git("checkout", "-q", "-b", "ticket/2")
+        for theirs in ("# Changes\n\n- PR #6: x\n", "# Changes\n- PR #6: x\n"):
+            self.write(theirs)
+            self.commit("line")
+        self.git("checkout", "-q", "night/2026-12-06")
+        r = self.script(smoke.MOVE, "CONFLICTING")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        moved = self.git("log", "--format=%s", "-1", "night/2026-12-06", cwd=self.origin).stdout
+        self.assertEqual(moved.strip(), smoke.MOVED)
+        self.git("checkout", "-q", "ticket/2")
+        self.assertNotEqual(self.git("rebase", "night/2026-12-06", check=False).returncode, 0)
+        self.assertIn("UU CHANGES.md", self.git("status", "--porcelain").stdout)
+
+    def test_the_night_branch_moves_once(self):
+        for _ in range(2):  # the rebased ticket's CI runs it again
+            self.assertEqual(self.script(smoke.MOVE, "CONFLICTING").returncode, 0)
+        count = self.git("rev-list", "--count", "night/2026-12-06", cwd=self.origin).stdout
+        self.assertEqual(count.strip(), "2")
+
+    def test_the_thread_is_on_a_changed_line_of_the_pr(self):
+        r = self.script(smoke.THREAD, "0")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        sent = self.log.read_text()
+        for part in (
+            "pulls/6/comments -f body=",
+            "commit_id=abc1234",
+            "path=src/my cli.js -F line=12 ",
+        ):
+            self.assertIn(part, sent)
+
+    def test_a_pr_with_a_thread_gets_no_second_one(self):
+        self.assertEqual(self.script(smoke.THREAD, "1").returncode, 0)
+        self.assertNotIn("body=", self.log.read_text())
+
+
+class Workflows(unittest.TestCase):
+    """The workflow files: each path's job runs for its own ticket's PR only."""
+
+    def test_each_job_is_for_one_ticket(self):
+        changes, thread = smoke.CHANGES_CI, smoke.THREAD_CI
+        self.assertEqual(changes.count("if: github.head_ref == 'ticket/2'"), 1)
+        self.assertIn("  outside:\n    needs: changes\n", changes)
+        self.assertIn("if: github.head_ref == 'ticket/3'", thread)
+
+    def test_each_script_sits_whole_in_its_step(self):
+        for script, text in (
+            (smoke.GATE, smoke.CHANGES_CI),
+            (smoke.MOVE, smoke.CHANGES_CI),
+            (smoke.THREAD, smoke.THREAD_CI),
+        ):
+            block = text.split("      - run: |\n")[2 if script is smoke.MOVE else 1]
+            lines = [x[10:] for x in block.split("\n\n")[0].splitlines()]
+            self.assertEqual("\n".join(lines) + "\n", script)
 
 
 class SlowCheck(unittest.TestCase):
