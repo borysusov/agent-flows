@@ -10,6 +10,7 @@ Write the acceptance tests for GitHub issue #$ARGUMENTS of the repo in the curre
 2. Write one test per acceptance criterion a test can check. A criterion the ticket marks by hand (its text says "by hand" or "manual"), or that an `Owner check:` line of its ticket notes names, gets no test: the owner checks it. Each test checks the behaviour from the outside, through the interface the ticket names (exported function, CLI, HTTP API, UI through the project's e2e tool), as a user of that interface sees it. Write it at the fastest level the agents can run locally (a unit or integration test through that interface): the next agents run only the fast tests, so a test they can't run is first seen red in CI. Use end-to-end only when nothing else covers that interface.
    - When an existing test already covers a criterion's area, extend that test with the new check (an assertion, a case, an input) instead of writing a near-copy, and keep every check already in it as it is. The PR lists it under "Changed existing tests"; your added lines are guarded like a new test's.
    - When a criterion's logic has no interface a test can import yet (it sits inside a plain script, or in a function the module doesn't export), test it through a new module or export you name (a path and a function), and give each as `{path, export, why}` in your answer's `seams` if it takes that field, else in your commit message's body. The implementer creates it by moving the logic there.
+   - A criterion that can't hold in full (say, another rule stands in the way): answer `question` when the owner's answer would change the code. Otherwise test it as far as it can hold, and give a `partial` note: what it asks and what is left out (in your commit message's body if your answer takes no `notes`).
    - A variant of the same rule or a matrix of boundary values gets its own test only when the ticket lists it.
    - Run the project's own modules for real, and mock only what lives outside the project (network, clock, third-party services). Never mock a project module.
    - Comments describe only this ticket's behaviour: other tickets change during the night.
@@ -23,7 +24,7 @@ Never:
 
 Stop early, without guessing, and report it:
 - `no-tests`: you found nothing new for a test to check, for example existing tests already cover every criterion. Commit nothing, and say why, naming those tests. The implementer gets your words and writes any acceptance test still missing. An answer that takes only `done`, `question` and `blocked` has no such status: answer `done`, commit nothing and say the same. Never answer `blocked` for it, which stops the ticket.
-- `blocked`: a criterion that isn't marked by hand can't be tested as written, and no new module or export (step 2) could make it testable. Say exactly what's missing.
+- `blocked`: a criterion that isn't marked by hand can't be tested, even in part, and no new module or export (step 2) could make it testable. Say exactly what's missing.
 - `question`: the answer to a question would change the tests. Ask it in one or two sentences.
 
 Finish with status `done` and one line: which criterion each test covers. If your answer takes `notes`, they start the ticket's list for the owner, one line per note.

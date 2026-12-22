@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.12.35
+
+- A ticket whose change meets an acceptance criterion only in part now ends the night as partly done (#578): the report says what is left, and the night PR says `Part of` instead of `Closes`, so its issue stays open. An agent that couldn't meet a criterion in full could test and build a narrower one and note that as a decision, and the ticket counted as done. Now the test agent and the code agent give a `partial` note with what is asked and what is left out, or ask when the owner's answer would change the code; the ticket review holds each criterion's own words, not its test's, against the change, and adds the note when it is missing. A choice the ticket leaves open and a check by hand don't make a ticket partial. Only what the agents are told changed: the script has no new rule.
+
 ## 0.12.34
 
 - The live screen is readable on dark and light terminals (#574). Its text was in "bright black", which many dark themes make almost invisible, and what runs was in bright white, which disappears on a light one. Now the text is in the terminal's own text color and what runs is bold; green and red stay for merged and stopped. The layout, the words and the spinner are as before, and there is nothing to set.

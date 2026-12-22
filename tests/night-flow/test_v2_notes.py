@@ -121,6 +121,17 @@ class OneListPerTicket(unittest.TestCase):
         self.assertIn("\nCloses #1\n", dropped)
         self.assertNotIn("Part of #1", dropped)
 
+    def test_a_partial_note_only_the_review_gave_keeps_the_issue_open_until_a_fix_drops_it(self):
+        narrowed = {"tests": [[ZERO]], "build": [[ZERO]], "ticket-review": [[ZERO, HALF]]}
+        night = self.night(narrowed)
+        self.assertIn(f"Partial: {HALF['text']}", said(night.report))
+        for text in (night.report, night_pr(night)["body"]):
+            self.assertIn("\nPart of #1\n", text)
+            self.assertNotIn("Closes #1", text)
+        finished = night_pr(self.night({**narrowed, "review-fix": [[ZERO]]}, [FOUND], []))["body"]
+        self.assertIn("\nCloses #1\n", finished)
+        self.assertNotIn("Partial:", finished)
+
     def test_each_note_is_one_line(self):
         night = self.night({"build": [[{**ZERO, "text": "an empty value\n\n returns 0"}]]})
         self.assertEqual(said(night.report), ["Decision: an empty value returns 0"])
