@@ -3,6 +3,7 @@ runs on and `night-flow config --v2` shows and sets."""
 
 import io
 import json
+import re
 import shutil
 import tempfile
 import unittest
@@ -11,7 +12,7 @@ from pathlib import Path
 
 from fake_night import world_of
 from fake_outside import FakeOutside, night_v2
-from nf import cli, outside
+from nf import agent, cli, config, outside
 from test_v2_review import FOUND, Reviews
 
 KEYS = ("model", "maxBudgetUsd", "maxFixTries", "setup", "envFiles")
@@ -65,6 +66,22 @@ class TheNightRunsOnTheConfig(unittest.TestCase):
     def test_the_old_codes_keys_in_the_same_file_are_left_alone(self):
         night = night_v2(self, config={"requiredChecks": ["test"], "maxFixTries": 1})
         self.assertEqual(night.code, 0)
+
+
+class TheReadme(unittest.TestCase):
+    """The plugin's README names what the new code has: each setting, and each command."""
+
+    def setUp(self):
+        self.text = (agent.PLUGIN / "README.md").read_text(encoding="utf-8")
+
+    def test_its_config_keys_table_has_each_key_and_no_other(self):
+        table = self.text.split("### Config keys", 1)[1].split("\n#", 1)[0]
+        body = [line for line in table.splitlines() if line.startswith("|")][2:]  # past the header
+        rows = {line.split("|")[1].strip().strip("`") for line in body}
+        self.assertEqual(rows, set(config.DEFAULTS))
+
+    def test_it_names_each_command_and_no_other(self):
+        self.assertEqual(set(re.findall(r"`night-flow ([a-z]+)", self.text)), set(cli.COMMANDS))
 
 
 class ConfigCommand(unittest.TestCase):
