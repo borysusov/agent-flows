@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.12.32
+
+- `/night-flow:prep` prepares the night `--v2` runs, and is much shorter (#572). It no longer plans lanes or offers labels for tickets that run alone, on Sonnet or without a test agent: tickets run one at a time, and only "blocked by" links order them. It runs only commands the new code has: instead of `night-flow check` it looks at `gh`, `claude`, the default branch, the repo's rules and the workflows itself, and says so when CI doesn't run on PRs into `night/**`. It makes the night's two labels, proposes a `setup` for all of the repo's lockfiles when none is set, asks everything on one screen, and leaves out an issue that an open night PR already closes. Its last message gives `night-flow start --v2`. For a night of the old code, use 0.12.31's prep.
+
 ## 0.12.31
 
 - With `--v2`, a PR no longer counts as green before its own CI starts (#569). GitHub lists checks per commit, so on a repo whose CI also runs on every push, the push's finished check already shows on a PR as it opens, some seconds before the PR's own run is listed. night-flow now takes CI's word on a commit only once GitHub lists a workflow run that a pull request started for it (one that was skipped doesn't count), or a minute after its first look at that commit when there is none. It holds for a ticket's PR, the night fix's and the night PR, and for every commit pushed to them. A repo whose CI runs on pull requests waits no longer than before; one with CI only on push, or from another app, waits up to a minute per commit while its checks run.

@@ -3310,81 +3310,6 @@ class TicketRecord(unittest.TestCase):
         self.assertEqual([k for k, _ in t.cut_off()], ["5"])
 
 
-class PrepSkill(unittest.TestCase):
-    """#264: prep decides no `cap`, shows no worst case, and gives the plain start command.
-    #363: fixed ports in the fast tests run alone or share a lane. #418, #421-#423: from a
-    real-project replay."""
-
-    def setUp(self):
-        self.text = (PLUGIN / "skills" / "prep" / "SKILL.md").read_text()
-
-    def test_prep_has_no_cap_step_worst_case_or_removed_setting(self):
-        for gone in (
-            "ceiling",
-            "worst",
-            "--cap",
-            "config set cap",
-            *(f"`{k}`" for k in nf.DROPPED),
-        ):
-            self.assertFalse(gone in self.text, gone)
-        # #263: the night gives no ticket a port of its own
-        for gone in ("PORT", "own port", "port of its own"):
-            self.assertNotIn(gone, self.text)
-
-    def test_fixed_ports_in_the_fast_tests_run_alone_or_share_a_lane(self):
-        # #363: fast tests on one fixed port clash across worktrees; prep proposes, the owner
-        # decides
-        step = self.text[self.text.index("7. **Run alone") : self.text.index("8. **Model")]
-        self.assertIn("Each ends when the owner has confirmed or changed it", step)
-        ports = step[step.index("- fixed ports:") :].splitlines()[0]
-        self.assertIn("Propose `night-flow:solo` for them, or one shared lane", ports)
-        self.assertIn("Name the port and the file that sets it", ports)
-        lanes = self.text[self.text.index("6. **Lanes") : self.text.index("7. **Run alone")]
-        self.assertNotIn("Shared files alone decide lanes", lanes)
-
-    def test_prep_starts_the_night_with_the_full_path(self):
-        # #296: the full path, whatever `check` said: a terminal opened before setup may not
-        # find the short command
-        self.assertIn(
-            "at the repo root: `~/.local/bin/night-flow start`. It needs nothing else.", self.text
-        )
-        self.assertNotIn("give the start command in step 10 with its full path", self.text)
-
-    def test_prep_asks_everything_on_one_screen(self):
-        # #423: the owner replies once; a follow-up only for an answer that opens one
-        self.assertIn("every question numbered, each with your recommended answer", self.text)
-        self.assertIn("`1 B, 2 yes, 3 ok`", self.text)
-        self.assertIn("only about an answer that opens a new question", self.text)
-        self.assertNotIn("one question at a time", self.text)
-        self.assertNotIn("grilling", self.text)
-
-    def test_prep_reads_blocked_by_as_a_list_or_its_nodes(self):
-        # #423: gh returns a list on one version and {nodes} on another
-        jq = '[.blockedBy | if type == "array" then .[] else .nodes[] end | .number]'
-        self.assertIn(f"--json blockedBy --jq '{jq}'", self.text)
-
-    def test_prep_writes_ticket_notes_with_docs_and_allowed_checks(self):
-        # #418, #421: one fixed form the shared agent rules name
-        self.assertIn(f"`{nf.TICKET_NOTES}`", self.text)
-        self.assertIn(f"`{nf.DOCS_LINE}", self.text)
-        self.assertIn(f"`{nf.ALLOWED_CHECK} <command> on <data>; may start <server>`", self.text)
-
-    def test_prep_writes_an_owner_check_line_for_each_check_only_the_owner_runs(self):
-        # #450: the script reads it into the night PR's checklist, whatever the criterion says
-        self.assertIn(f"`{nf.OWNER_CHECK} <criterion>`", self.text)
-
-    def test_prep_asks_about_a_brief_that_clashes_with_its_criteria(self):
-        # #421
-        self.assertIn("triage or agent-brief comment", self.text)
-        self.assertIn("disagrees with the ticket's acceptance criteria", self.text)
-
-    def test_prep_keeps_the_test_writer_on_unless_nothing_is_testable(self):
-        # #422: by-hand criteria often still have a testable part
-        self.assertIn("unless no part of the ticket can be tested automatically", self.text)
-        self.assertIn("with one line of why", self.text)
-        self.assertNotIn("every criterion by hand gets `night-flow:tests-off`", self.text)
-
-
 class AgentRulesFromPrep(unittest.TestCase):
     """#418, #421: the ticket notes prep writes reach every agent, and their allowed check wins
     over the shared rule on servers."""
@@ -3468,13 +3393,6 @@ class PastCosts(unittest.TestCase):
             [line[:10] for line in self.cost().splitlines()],
             ["2026-12-03", "2026-12-04", "2026-12-05"],
         )
-
-    def test_prep_gives_that_cost_or_none(self):
-        text = (PLUGIN / "skills" / "prep" / "SKILL.md").read_text()
-        self.assertIn("`night-flow cost`", text)
-        self.assertIn("per ticket times the set's size", text)
-        self.assertIn("With no finished nights, give no number", text)  # #423
-        self.assertNotIn("cap, not an estimate", text)
 
 
 class Attribution(unittest.TestCase):
