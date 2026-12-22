@@ -249,7 +249,7 @@ def text(evs, body=False):
 def write(folder):
     """Write the night's report.md from its events; return its text."""
     out = text(events.read(folder))
-    (folder / REPORT).write_text(out)
+    (folder / REPORT).write_text(out, encoding="utf-8", errors="replace")
     return out
 
 

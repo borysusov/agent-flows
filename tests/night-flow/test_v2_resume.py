@@ -20,8 +20,9 @@ TICKETS = (1, 2, 3)
 NIGHT = "night/2026-12-21"
 
 
-class Crash(Exception):
-    """The night's process ends at once, with no report: a closed lid, a crash."""
+class Crash(BaseException):
+    """The night's process ends at once, with no report: a closed lid, a kill. (An error in its
+    own code is an Exception: test_v2_crash.py.)"""
 
 
 def cut_when(fake, hit, cut=KeyboardInterrupt, after=False):
@@ -77,7 +78,7 @@ def cut_and_resume(test, hit, cut=KeyboardInterrupt, after=False, team=None, **h
         how["setup"](world)
     home = Path(tempfile.mkdtemp())
     test.addCleanup(shutil.rmtree, home, ignore_errors=True)
-    first, _ = start(test, top, home, cut_when(fake, hit, cut, after), fake.clock)
+    first, said = start(test, top, home, cut_when(fake, hit, cut, after), fake.clock)
     (folder,) = (home / ".night-flow").glob("*/*")
     if how.get("wipe"):
         for path in folder.iterdir():
@@ -89,6 +90,8 @@ def cut_and_resume(test, hit, cut=KeyboardInterrupt, after=False, team=None, **h
     code, lines = start(test, top, home, fake, fake.clock, resume=True)
     return types.SimpleNamespace(
         cut=first,
+        said=said,
+        folder=folder,
         code=code,
         lines=lines,
         world=world,

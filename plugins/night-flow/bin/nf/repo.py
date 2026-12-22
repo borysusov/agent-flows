@@ -45,10 +45,11 @@ class Repo:
         self.git("worktree", "add", "-q", "-B", branch, str(wt), base)
         exclude = self.top / self.git("rev-parse", "--git-common-dir") / "info" / "exclude"
         exclude.parent.mkdir(parents=True, exist_ok=True)
-        have = exclude.read_text() if exclude.exists() else ""
+        keep = {"encoding": "utf-8", "errors": "surrogateescape"}  # the owner's bytes as they are
+        have = exclude.read_text(**keep) if exclude.exists() else ""
         new = [x for x in EXCLUDED if x not in have.splitlines()]
         if new:
-            exclude.write_text("\n".join([have.rstrip(), *new, ""]).lstrip())
+            exclude.write_text("\n".join([have.rstrip(), *new, ""]).lstrip(), **keep)
 
     def free(self, branch, nights):
         """Let go of `branch` in a worktree under `nights` that an earlier night left on it, so
@@ -87,12 +88,9 @@ class Repo:
 
     def rebase(self, wt, onto):
         """Rebase the branch in `wt` onto `onto`; return the files git stopped on with a
-        conflict, the rebase left in progress, or None when it finished. The owner's commit
-        signing would wait on a pinentry no one sees."""
+        conflict, the rebase left in progress, or None when it finished."""
         try:
-            self.outside.call(
-                "git", ["-c", "commit.gpgsign=false", "rebase", "-q", onto], cwd=wt, check=True
-            )
+            self.outside.call("git", ["rebase", "-q", onto], cwd=wt, check=True)
         except Stop:
             if not self.going(wt):
                 raise

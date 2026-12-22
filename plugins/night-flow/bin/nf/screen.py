@@ -89,6 +89,7 @@ class Screen:
             self.done.set()
         if self.thread.is_alive():
             self.thread.join()
+        self.write(BACK)  # first: a summary that fails still leaves the owner their terminal
         width = min(self.size()[0], frame.WIDTH)
         lines = frame.summary(self.events, self.now(), self.since, width) + self.said
-        self.write(BACK + "".join(f"{x}\n" for x in lines))
+        self.write("".join(f"{x}\n" for x in lines))
