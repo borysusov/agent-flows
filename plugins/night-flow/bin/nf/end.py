@@ -33,11 +33,22 @@ def landed(night, merged, pr):
     return pr
 
 
+def undone(evs):
+    """What a ticket's current partial notes, in its events `evs`, say its change leaves undone,
+    as the end of its text in tickets.md; "" without one."""
+    partial = [x for x in report.current(evs) if x["kind"] == "partial"]
+    return f"\n## Left undone by its change\n\n{report.listed(partial)}" if partial else ""
+
+
 def tonights(night, wt, merged):
     """The `merged` tickets into `wt` as the night review and the night fix read them, as
-    tickets.md, with spec.md and notes.md of every spec they belong to."""
+    tickets.md, each with what its change leaves undone; with spec.md and notes.md of every
+    spec they belong to."""
     issues = [night.github.issue(n) for n in merged]
-    change.handoff(wt, "tickets.md", "\n".join(map(github.text, issues)))
+    evs = read(night.folder)
+    left = [undone([e for e in evs if e["ticket"] == n]) for n in merged]
+    texts = [github.text(issue) + said for issue, said in zip(issues, left)]
+    change.handoff(wt, "tickets.md", "\n".join(texts))
     for name, text in night.github.spec_files(issues).items():
         change.handoff(wt, name, text)
 
