@@ -55,6 +55,7 @@ All three are scored the same way, with tests none of them has seen.
 | `tickets.json` | 11 tickets in Matt's `to-tickets` issue template, with "blocked by", a suggested lane and the expected outcome (lane and outcome are not published). They become issues #2–#12, sub-issues of #1. |
 | `hidden-tests/` | Acceptance tests for every ticket. They never go into the bench repos. `run.sh <checkout>` runs them plus the seed's original tests and prints pass/fail per ticket. `BENCH_T10` picks the T10 tests that match the owner's answer. |
 | `setup.py` | Creates a bench repo, verifies it, compares two, copies the owner's answers from one to another (only with `--yes`), and prints each run's command (`prompt`). `python3 -m unittest discover -s bench` tests it with a fake `gh`. |
+| `smoke.py` | Not part of the bench: a short real night before a night-flow release, forced through its hard paths. Its docstring says how. `smoke_cut.py` cuts the night off; `smoke_paths.py` says which paths ran. |
 
 ## The tickets
 
