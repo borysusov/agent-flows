@@ -130,7 +130,9 @@ class WritesThatLandAndError(unittest.TestCase):
 
     def test_a_push_that_lands_and_errors_is_not_sent_again(self):
         def setup(world, top, fake):
-            fake.fail("git push -q --force-with-lease", "fatal: the remote end hung up", lands=True)
+            fake.fail(
+                "git push -q --force-with-lease origin", "fatal: the remote end hung up", lands=True
+            )
 
         night_run = night_v2(self, setup=setup)
         merged_once(self, night_run)
@@ -246,6 +248,24 @@ class FailuresWaitingCantFix(unittest.TestCase):
 
         night_run = night_v2(self, setup=setup)
         self.assertIn("- #1 Ticket 1: stopped: Reached maximum budget ($0.1)\n", night_run.report)
+
+
+class OverBudget(unittest.TestCase):
+    def test_two_tickets_in_a_row_over_budget_stop_only_themselves(self):
+        for code in (1, 0):
+
+            def setup(world, top, fake, code=code):
+                words = {"result": None, "errors": ["Reached maximum budget ($5)"]}
+                out = {"type": "result", "subtype": "error_max_budget_usd", "is_error": True}
+                spent = json.dumps({**out, **words, "total_cost_usd": 5.01})
+                fake.refusals += [(code, spent)] * 2
+
+            with self.subTest(exit=code):
+                night_run = night_v2(self, tickets=(1, 2, 3), setup=setup)
+                for n in (1, 2):
+                    stop = f"- #{n} Ticket {n}: stopped: Reached maximum budget ($5)"
+                    self.assertIn(stop, night_run.report)
+                self.assertIn("- #3 Ticket 3: merged", night_run.report)
 
 
 class CtrlC(unittest.TestCase):

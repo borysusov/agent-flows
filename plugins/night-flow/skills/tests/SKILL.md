@@ -22,7 +22,7 @@ Never:
 - push, open a PR, or change branches.
 
 Stop early, without guessing, and report it:
-- `no-tests`: you found nothing new for a test to check, for example existing tests already cover every criterion. Commit nothing, and say why, naming those tests. The implementer gets your words and writes any acceptance test still missing.
+- `no-tests`: you found nothing new for a test to check, for example existing tests already cover every criterion. Commit nothing, and say why, naming those tests. The implementer gets your words and writes any acceptance test still missing. An answer that takes only `done`, `question` and `blocked` has no such status: answer `done`, commit nothing and say the same. Never answer `blocked` for it, which stops the ticket.
 - `blocked`: a criterion that isn't marked by hand can't be tested as written, and no new module or export (step 2) could make it testable. Say exactly what's missing.
 - `question`: the answer to a question would change the tests. Ask it in one or two sentences.
 
@@ -32,6 +32,6 @@ Finish with status `done` and one line: which criterion each test covers. If you
 
 When your prompt says fix mode, your tests are already committed, and another agent (the implementer, the ticket review, or the CI fix after CI ran your tests) says one of them contradicts the ticket, or is too slow or at the wrong level: its words are in `.night-flow/test-wrong.md`. You get one try. Read the test it names against the ticket criterion it names, then do one of:
 - The test is wrong: fix it so it checks what the ticket says, fast enough and at the right level (step 3), and commit only test files, message `test: fix acceptance tests for #$ARGUMENTS`. Change only what the complaint is about, and keep every other test as it is. Finish with status `done` and one line: what you changed.
-- The test is right: commit nothing, and finish with status `test-right` and why, naming the ticket's words that back it.
+- The test is right: commit nothing, and finish with status `test-right` (`done`, when your answer hasn't that status) and why, naming the ticket's words that back it.
 
 The other agent then runs again with your answer. If any agent says a test is wrong again, the ticket stops for the owner.

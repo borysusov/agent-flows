@@ -8,7 +8,7 @@ import shlex
 import shutil
 from pathlib import Path
 
-from .outside import Stop, TimedOut, words_of
+from .outside import Stop, TimedOut, fields, words_of
 from .own_git import with_settings
 from .repo import HANDOFF
 
@@ -181,10 +181,16 @@ def command(step, n, wt, cfg, line=""):
 def spent(out):
     """Whether a failed claude -p printed a run that cost money: it ran and ended, on its
     budget say, so its failure is its answer, and running it again would spend as much."""
-    try:
-        return (json.loads(out).get("total_cost_usd") or 0) > 0
-    except (ValueError, AttributeError):
-        return False
+    return (fields(out).get("total_cost_usd") or 0) > 0
+
+
+def in_budget(n, out):
+    """Stop when what claude -p printed says it used up maxBudgetUsd: that is about ticket `n`,
+    not about a service every ticket needs, so no other ticket's stop is the same."""
+    data = fields(out)
+    spent_all = data.get("subtype") == "error_max_budget_usd"
+    if spent_all or data.get("terminal_reason") == "budget_exhausted":
+        raise Stop(words_of("", out), f"#{n} used up its maxBudgetUsd")
 
 
 def notes_of(got):
@@ -204,9 +210,13 @@ def run(night, step, n, wt, line=""):
     place = night.repo.place(wt)
     files = {p.name: p.read_bytes() for p in (wt / HANDOFF).glob("*") if p.is_file()}
 
+    def failed(out):
+        in_budget(n, out)
+        return spent(out)
+
     def answered():
         env = fenced_env(night.folder, n, wt)
-        return night.outside.call("claude", cmd, cwd=wt, env=env, check=spent)
+        return night.outside.call("claude", cmd, cwd=wt, env=env, check=failed)
 
     try:
         out = answered()
@@ -222,6 +232,7 @@ def run(night, step, n, wt, line=""):
         raise Stop(f"the {step.name} printed no answer: {out.strip()[-300:]}") from None
     got = data.get("structured_output") if isinstance(data, dict) else None
     if not isinstance(got, dict):
+        in_budget(n, out)
         raise Stop(f"the {step.name} gave no answer: {words_of('', out)[-300:]}")
     return Answer(
         got.get("status"),

@@ -17,7 +17,8 @@ from unittest import mock
 from fake_outside import night_v2
 from fake_repo import cloned
 from fakes import BIN, load  # it puts bin/ on the path
-from nf import cli, night, outside, screen
+from nf import cli, lock, night, outside, screen
+from nf.github import signed
 from nightflow import cli as old_cli
 from test_v2_config import run
 from test_v2_end import FOUND, Team, fixes, night_pr
@@ -129,10 +130,25 @@ class Report(unittest.TestCase):
         cut_off(night)
         code, out, _ = run(night.gate, night.home, "report", "--v2")
         self.assertEqual(code, 0)
-        self.assertIn(
-            "2026-12-21 hasn't ended: if it isn't running, `night-flow start --v2 --resume`", out
-        )
+        said = "The night 2026-12-21 was cut off: `night-flow start --v2 --resume` continues it."
+        self.assertEqual(out.splitlines()[0], said)
         self.assertIn("- #1 Ticket 1: merged", out)
+
+    def test_a_cut_off_night_that_isnt_the_latest_offers_no_resume(self):
+        night = night_v2(self)
+        cut_off(night)
+        shutil.copytree(night.folder, night.folder.parent / "v2-2026-12-22")
+        _, out, _ = run(night.gate, night.home, "report", "--v2", "2026-12-21")
+        self.assertTrue(out.startswith("The night 2026-12-21 was cut off, "), out)
+        self.assertNotIn("--resume", out)
+
+    def test_one_cut_off_while_a_later_night_runs_is_not_said_to_run(self):
+        night = night_v2(self)
+        cut_off(night)
+        with lock.held(night.folder.parent, "o/app"):
+            lock.name(night.folder.parent, "2026-12-22")
+            _, out, _ = run(night.gate, night.home, "report", "--v2", "2026-12-21")
+        self.assertTrue(out.startswith("The night 2026-12-21 was cut off"), out)
 
     def test_no_night_yet_says_so(self):
         night = night_v2(self)
@@ -156,7 +172,7 @@ class Review(unittest.TestCase):
         self.assertIn(f"The night fix merged: {night.world.url(fix['number'])}", report)
         self.assertIn(f"1. {FOUND}", report)
         self.assertIn("Yes", report.split("## Can you merge?")[1].split("##")[0])
-        self.assertEqual(night_pr(night)["body"], report)
+        self.assertEqual(night_pr(night)["body"], signed(report))
 
     def test_a_second_review_gets_a_branch_of_its_own(self):
         night = night_v2(self)

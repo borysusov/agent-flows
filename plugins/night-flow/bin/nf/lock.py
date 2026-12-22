@@ -33,6 +33,23 @@ def held(folder, repo):
         yield
 
 
+def running(folder, night_id):
+    """Whether the night `night_id` runs now: a command holds the lock in its name."""
+    try:
+        with open(folder / LOCK) as file:
+            try:
+                fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)  # let go as the file closes
+            except BlockingIOError:
+                return file.read() == named(night_id)
+    except OSError:  # no lock yet, or a disk without locks, where no night runs
+        pass
+    return False
+
+
+def named(night_id):
+    return f"night {night_id}"
+
+
 def name(folder, night_id):
     """Say in the held lock's file which night runs, for the command it refuses."""
-    (folder / LOCK).write_text(f"night {night_id}")
+    (folder / LOCK).write_text(named(night_id))

@@ -90,16 +90,29 @@ def start(outside, home, args):
             return night.start(outside, top, where, say, args == ["--resume"], see)
 
 
+def unended(github, home, folder):
+    """The report's first line for the night in `folder`, which hasn't ended: whether it still
+    runs or was cut off, by the repo's lock, and how to go on."""
+    night_id = folder.name[3:]
+    if lock.running(folder.parent, night_id):
+        return f"The night {night_id} is still running: this report is partial."
+    if folder != night.night_folder(github, home):
+        return f"The night {night_id} was cut off, and a later one started: it can't be resumed."
+    if "opened" not in night.said(folder):
+        return f"The night {night_id} was cut off before it opened: start a new one."
+    return f"The night {night_id} was cut off: `night-flow start --v2 --resume` continues it."
+
+
 def report_command(outside, home, args):
-    """Print a night's report.md, made again from its events; one that hasn't ended says so."""
+    """Print a night's report.md, made again from its events; first, for one that hasn't ended,
+    whether it still runs."""
     if len(args) > 1:
         return usage()
     checkout(outside)
     github, _ = github_of(outside, home)
     folder = night.night_folder(github, home, *args)
     if "ended" not in night.said(folder):
-        go_on = "if it isn't running, `night-flow start --v2 --resume` continues it"
-        print(f"{folder.name[3:]} hasn't ended: {go_on}\n")
+        print(f"{unended(github, home, folder)}\n")
     print(report.write(folder))
     return 0
 
