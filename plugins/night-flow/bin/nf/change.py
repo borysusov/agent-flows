@@ -4,7 +4,7 @@ after the branch's last approving review gets a delta review before the merge (P
 
 import collections
 
-from . import agent, facts, report
+from . import agent, facts, github, report
 from .events import read
 from .outside import Stop
 from .quiet import quiet
@@ -15,6 +15,9 @@ POLL = 30  # seconds between two looks at a PR's checks
 CI_LIMIT = 3 * 60 * 60  # seconds a PR's checks may take before its ticket stops
 NO_CHECK_LIMIT = 5 * 60  # seconds a PR may show no check, and no run going, before that
 MERGE_LOOKS = 10  # looks at a merged PR before GitHub must show it merged
+# seconds a PR's head waits for a run the PR itself started, which GitHub lists some seconds after
+# the PR opens or a push: it never says that none will come, as in a repo with CI only on push
+OWN_RUN_WAIT = 60
 PR_BODY = "pr.md"  # in the handoff folder: the PR body the code agent wrote
 WORKFLOWS = ".github/workflows/"  # the repo's CI, which only the owner changes
 REBASE = ("BEHIND", "DIRTY")  # GitHub's merge states of a PR the script rebases
@@ -188,17 +191,21 @@ def ci_wait(night, change, pr, sha, stale=()):
     """Wait until GitHub shows `pr`, of `change`'s branch, at head `sha`: conflicting with its
     base, or with at least one check, every check finished (one whose link is in `stale`, re-run
     since, or that waits for an approval doesn't count) and no workflow run on `sha` still going.
+    Checks are listed per commit, so a push's can have finished before the PR's own CI starts: with
+    no run on `sha` that a PR started, that answer waits until OWN_RUN_WAIT after the first look.
     What it shows for another head is about an older push, or someone else's, which stops the
     ticket. Return (its merge state, the checks that failed); checks that don't finish in CI_LIMIT
     stop the ticket, and so does a PR that shows none for NO_CHECK_LIMIT while GitHub lists no run
     on `sha` going: a run that waits for a runner is listed. A look that waited out a failure
-    starts that time again. The words of those two name no commit, so the same stop on the next
-    ticket stops the night."""
+    starts those two times again. The words of the two stops name no commit, so the same stop on the
+    next ticket stops the night."""
     now = night.outside.now
-    start = quiet = now()  # quiet: since when it shows no check
+    start = quiet = fresh = now()  # since when: it waits, shows no check, is at `sha`
     while True:
         asked = now()
+        runs = night.github.runs(sha)  # before the checks: one that ends in between shows there
         view = night.github.pr_state(pr)
+        slow = now() - asked >= POLL
         state = view.get("mergeStateStatus")
         at_sha = view.get("headRefOid") == sha
         if not at_sha:
@@ -207,10 +214,13 @@ def ci_wait(night, change, pr, sha, stale=()):
             return state, []
         shown = [c for c in view.get("statusCheckRollup") or [] if not approval(c)]
         checks = [c for c in shown if c.get("detailsUrl") not in stale]
-        done = at_sha and all(map(finished, checks)) and not night.github.runs_going(sha)
-        if done and checks:
+        done = at_sha and all(map(finished, checks)) and not any(map(github.going, runs))
+        if slow or not at_sha:
+            fresh = now()
+        own = any(map(github.of_a_pr, runs)) or now() - fresh >= OWN_RUN_WAIT
+        if done and checks and own:
             return state, [c for c in checks if not passed(c)]
-        if shown or not done or now() - asked >= POLL:
+        if shown or not done or slow:
             quiet = now()
         if now() - quiet >= NO_CHECK_LIMIT:
             raise Stop(
