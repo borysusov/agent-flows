@@ -203,6 +203,10 @@ class GitHub:
             self.comment("issue", n, said)
         self.gh("issue", "edit", n, "--add-label", STOPPED)
 
+    def not_tonight(self, n):
+        """Take the night's label off issue `n`: one that has none stays as it is."""
+        self.gh("issue", "edit", n, "--remove-label", TONIGHT)
+
     def comment(self, kind, ref, body):
         """Comment `body` on `kind` ("issue" or "pr") `ref` once: one that landed and errored
         is found among its comments, not sent again. A label added twice is one label."""

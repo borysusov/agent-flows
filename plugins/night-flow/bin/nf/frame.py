@@ -2,7 +2,7 @@
 
 import datetime
 
-from .report import ENDS
+from .report import ENDS, end_of
 
 GRAY, WHITE, GREEN, RED, OFF = "\x1b[90m", "\x1b[97m", "\x1b[32m", "\x1b[31m", "\x1b[0m"
 STOP, TO = "\u00d7", "\u2013"  # a stopped ticket's sign, a times sign; the en dash of a fold
@@ -161,7 +161,7 @@ class Night:
         left = f"  {{}} #{n} {self.titles[n]}"
         if state == "merged":
             cost = sum(e.get("cost") or 0 for e in mine)
-            right = f"{took(at(mine[-1]) - self.started(n))} · ${cost:.2f}"
+            right = f"{took(at(end_of(mine)) - self.started(n))} · ${cost:.2f}"
             return mark("✓", GREEN, row(left.format("✓"), right, width))
         if state == "stopped":
             stop = [e for e in mine if e["event"] == "stopped"][-1]

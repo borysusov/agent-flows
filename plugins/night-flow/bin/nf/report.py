@@ -5,11 +5,13 @@ the night review and its fix, the follow-ups, the cost, and the issues the night
 import re
 
 from . import events
+from .github import TONIGHT
 from .quiet import quiet
 
 REPORT = "report.md"
 ENDS = ("merged", "stopped", "not started")  # the events that say how a ticket ended
 MAX_BODY = 60_000  # characters of a PR body, under GitHub's 65,536
+LABEL_OFF, LABEL_KEPT = "label off", "label kept"  # an ended ticket's night label: gone, or not
 NOTED = {"decision": "Decision", "by hand": "Check by hand", "partial": "Partial"}
 FOLLOW_UP = "follow-up"
 AGAIN = "review again"  # the event of `night-flow review --v2`, which runs the night's end again
@@ -31,9 +33,25 @@ def end_of(evs):
     return ends[-1] if ends else evs[-1]
 
 
+def label_lines(evs):
+    """What the owner does about the night's label GitHub wouldn't take off a ticket that
+    ended, from its events."""
+    label = [e for e in evs if e["event"] in (LABEL_OFF, LABEL_KEPT)]
+    if not label or label[-1]["event"] == LABEL_OFF:
+        return []
+    said = " ".join(label[-1]["words"].split())
+    again = "so the next night may start it again: take the label off by hand"
+    return [f"  - Still labelled {TONIGHT}, {again}. GitHub said: {said}"]
+
+
 def ticket_lines(n, evs):
-    """Ticket `n`'s lines from its events: merged with its PR, the code agent's words and its
-    notes; stopped with its words; or not started with why."""
+    """Ticket `n`'s lines from its events: how it ended, and its label when it is still on."""
+    return [*end_lines(n, evs), *label_lines(evs)]
+
+
+def end_lines(n, evs):
+    """How ticket `n` ended: merged with its PR, the code agent's words and its notes; stopped
+    with its words; or not started with why."""
     title = next((e["title"] for e in evs if "title" in e), "")
     last = end_of(evs)
     if last["event"] == "merged":
