@@ -28,6 +28,16 @@ def label_missing(world, top, fake):
     del world.labels["night-flow:stopped"]
 
 
+def many_labels(world, top, fake):
+    """250 other labels, which GitHub lists before the night's two."""
+    world.labels = {**{f"area {k}": "" for k in range(250)}, **world.labels}
+
+
+def many_labels_one_missing(world, top, fake):
+    many_labels(world, top, fake)
+    label_missing(world, top, fake)
+
+
 class EachCheckStopsTheNight(unittest.TestCase):
     def stops_with(self, setup, words):
         night = night_v2(self, setup=setup)
@@ -52,8 +62,18 @@ class EachCheckStopsTheNight(unittest.TestCase):
     def test_a_label_of_the_night_missing(self):
         self.stops_with(label_missing, "the night's labels are missing: night-flow:stopped")
 
+    def test_a_label_of_the_night_missing_among_more_than_200(self):
+        self.stops_with(
+            many_labels_one_missing, "the night's labels are missing: night-flow:stopped;"
+        )
+
 
 class ChecksPass(unittest.TestCase):
+    def test_the_nights_labels_come_after_more_than_200_others(self):
+        night = night_v2(self, setup=many_labels)
+        self.assertEqual(night.code, 0, night.lines)
+        self.assertEqual(len(ticket_prs(night.world)), 1)
+
     def test_a_cancelled_check_on_the_default_branch_is_not_red(self):
         def cancelled(world, top, fake):
             world.default_checks = [{"name": "lint", "conclusion": "cancelled"}]

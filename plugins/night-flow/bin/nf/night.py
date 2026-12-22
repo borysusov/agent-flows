@@ -44,7 +44,8 @@ def start_checks(outside, github, repo):
     red = github.red_checks(default)
     if red:
         raise Stop(f"{default} is already red on its latest commit: {', '.join(red)}")
-    missing = [x for x in LABELS if x not in github.label_names()]
+    names = github.label_names()
+    missing = [x for x in LABELS if x not in names]
     if missing:
         missing = ", ".join(missing)
         raise Stop(f"the night's labels are missing: {missing}; /night-flow:prep adds them")
@@ -340,9 +341,10 @@ def review(outside, top, home, night_id=None, say=print):
     if not report.merged_tickets(read(night.folder)):
         say("nothing merged that night, nothing to review")
         return 0
+    branch = again(night)  # first: when origin can't be asked, the night's report stays as it is
     night.events.log("night", "review again")
     try:
-        good = end.finish(night, night.folder.name[3:], branch=again(night))
+        good = end.finish(night, night.folder.name[3:], branch=branch)
     except KeyboardInterrupt:
         good = None
     except Exception as e:
