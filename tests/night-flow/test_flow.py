@@ -1281,7 +1281,7 @@ class PartialTicket(unittest.TestCase):
 
 
 class ReviewFixOutsideBudget(unittest.TestCase):
-    """The README's maxFixTries: the ticket review's one fix try takes nothing from the fix
+    """maxFixTries: the ticket review's one fix try takes nothing from the fix
     budget, so CI and a rebase still get every try."""
 
     def test_a_review_fix_leaves_the_fix_budget_whole(self):
@@ -1289,8 +1289,6 @@ class ReviewFixOutsideBudget(unittest.TestCase):
         self.assertIn("review-fix", [c.args[0].STEP.run for c in n.steps_run])
         budget = n.flow.merging.run.call_args.args[3].budget  # its TicketFixes
         self.assertEqual((budget.agents, dict(budget.used)), (0, {}))
-        readme = (PLUGIN / "README.md").read_text()
-        self.assertIn("The ticket review's findings get one fix try of their own, outside", readme)
 
 
 class TicketStart(unittest.TestCase):

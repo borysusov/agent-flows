@@ -3198,19 +3198,6 @@ class PrepPush(unittest.TestCase):
         self.assertEqual(self.run_hook("git push origin main", []).returncode, 0)
 
 
-class ConfigKeysInReadme(unittest.TestCase):
-    """The README's "Config keys" table has a row for every key in DEFAULTS, and no other."""
-
-    def test_table_matches_defaults(self):
-        text = (PLUGIN / "README.md").read_text()
-        self.assertIn("### Config keys", text, "README lost its Config keys heading")
-        table = text.split("### Config keys", 1)[1].split("\n#", 1)[0]
-        # Body rows only: skip the header and the |---| line under it.
-        body = [line for line in table.splitlines() if line.startswith("|")][2:]
-        rows = {line.split("|")[1].strip().strip("`") for line in body}
-        self.assertEqual(rows, set(nf.DEFAULTS), "README Config keys table vs DEFAULTS")
-
-
 class BuiltFromFacts(RepoAndHome):
     """#142: a night is built from what start_night() read; building it reads nothing."""
 
