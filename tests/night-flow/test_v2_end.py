@@ -8,6 +8,7 @@ import unittest
 from fake_outside import night_v2
 from fake_team import DONE, FakeTeam
 from nf.github import signed
+from test_v2_config import run
 from test_v2_resume import TICKETS, cut_and_resume, starts
 
 NIGHT = "night/2026-12-21"
@@ -291,6 +292,71 @@ class QuietBody(unittest.TestCase):
         stop = night.world.issues[2]["comments"][-1]["body"]
         self.assertIn("t2 can't be reviewed", stop)
         self.assertIn("- t2 cache: t2's cache is never cleared", stop)
+
+
+HALF = "asks for every value; negative ones are left out"
+MOOT = "the CLI is left out"
+LEFT_OUT = "## Left undone by its change\n\n- partial: "
+
+
+class Narrowed(Team):
+    """The Team, whose code agents build tickets 1 and 2 in part, each with a decision too, and
+    whose ticket review of ticket 2 drops its partial note."""
+
+    def __init__(self):
+        chose = {"kind": "decision", "text": "an empty value returns 0"}
+        halves = {1: HALF, 2: MOOT}
+        notes = {n: [chose, {"kind": "partial", "text": t}] for n, t in halves.items()}
+        super().__init__(review=[FOUND], notes=notes)
+
+    def job(self, asked):
+        answer = super().job(asked)
+        done = asked.kind == "ticket-review" and asked.ticket == 2
+        return {**answer, "notes": []} if done else answer
+
+
+class WhatTheTicketsLeaveUndone(unittest.TestCase):
+    def told(self, team, kinds=("night-review", "night-fix")):
+        """Each run of `kinds` read ticket 1's partial note under its text, and no other note."""
+        for kind in kinds:
+            for files, _ in team.runs(kind):
+                tickets = files["tickets.md"]
+                first, others = tickets.split("# #2 Ticket 2")
+                self.assertTrue(first.startswith("# #1 Ticket 1\n"), first)
+                self.assertTrue(first.rstrip().endswith(f"{LEFT_OUT}{HALF}"), first)
+                self.assertNotIn("Left undone", others)
+                self.assertNotIn(MOOT, tickets)
+                self.assertNotIn("an empty value returns 0", tickets)
+
+    def test_the_night_review_and_the_night_fix_read_it_under_the_tickets_text(self):
+        team = Narrowed()
+        night = night_v2(self, tickets=(1, 2), team=team)
+        self.assertEqual(night.code, 0, night.report)
+        self.assertEqual([len(team.runs(k)) for k in ("night-review", "night-fix")], [1, 1])
+        self.told(team)
+
+    def test_a_note_of_several_lines_is_one_line(self):
+        team = Team(notes={1: [{"kind": "partial", "text": "half\n\n# of it"}]})
+        night_v2(self, team=team)
+        self.assertIn(f"{LEFT_OUT}half # of it\n", team.runs("night-review")[0][0]["tickets.md"])
+
+    def test_a_resumed_night_tells_both_too(self):
+        team = Narrowed()
+        hit = lambda cmd: cmd[0] == "claude" and "/night-flow:review " in " ".join(cmd)  # noqa: E731
+        resumed = cut_and_resume(self, hit, team=team, wipe=True)
+        self.assertEqual(
+            [a.kind for a in resumed.resumed], ["night-review", "night-fix", "ticket-review"]
+        )
+        self.told(team)
+
+    def test_a_review_of_an_ended_night_tells_both_too(self):
+        team = Narrowed()
+        night = night_v2(self, tickets=(1, 2), team=team)
+        team.read.clear()
+        code, out, err = run(night.gate, night.home, "review", "--v2")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual([len(team.runs(k)) for k in ("night-review", "night-fix")], [1, 1])
+        self.told(team)
 
 
 def views(n):

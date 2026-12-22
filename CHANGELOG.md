@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.12.36
+
+- With `--v2`, the night review and the night fix now read what each merged ticket's `partial` notes say is left undone, under that ticket's text (#580). The review saw only the ticket, so it could report a part the owner was already told about, and when the night fix couldn't do it, "Can you merge?" said no over it. Now such a part is a finding only when a fix on the night branch could do it or the note is wrong. The same holds after `--resume` and for `night-flow review --v2`. The script only passes the notes on: what they mean for a finding is the review's call.
+
 ## 0.12.35
 
 - A ticket whose change meets an acceptance criterion only in part now ends the night as partly done (#578): the report says what is left, and the night PR says `Part of` instead of `Closes`, so its issue stays open. An agent that couldn't meet a criterion in full could test and build a narrower one and note that as a decision, and the ticket counted as done. Now the test agent and the code agent give a `partial` note with what is asked and what is left out, or ask when the owner's answer would change the code; the ticket review holds each criterion's own words, not its test's, against the change, and adds the note when it is missing. A choice the ticket leaves open and a check by hand don't make a ticket partial. Only what the agents are told changed: the script has no new rule.
