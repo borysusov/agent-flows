@@ -1,72 +1,110 @@
 ---
 name: prep
-description: Evening gate for a night-flow night - read the spec and tickets, ask the owner about what's open on one screen, check every ticket, plan shared code first, and label tonight's set. Use when the owner says "prep the night" or runs /night-flow:prep.
+description: Evening gate for a night-flow night - check that the repo can run one, read the spec and tickets, ask the owner about what's open on one screen, and label tonight's set. Use when the owner says "prep the night" or runs /night-flow:prep.
 disable-model-invocation: true
 ---
 
-Prepare tonight's night-flow run for the repo in the current directory, together with the owner. The night builds only the tickets you give the night's label here, and nobody will answer its agents' questions, so everything open gets settled now. Change no code.
+Prepare tonight's night-flow run for the repo in the current directory, together with the owner. The night builds only the tickets you label here, one at a time, each from the night branch as the last one left it. Nobody will answer its agents' questions, so everything open gets settled now.
 
-A missing file is normal here, and a step that exits non-zero shows as an error, so read only files that exist. List them first with `git ls-files -- '*AGENTS.md' '*CLAUDE.md' '*adr/*'` (it exits 0 when nothing matches), then read what it lists. Never chain `cat` or `ls` over files that may be missing or over a glob: one missing name fails the whole command. Let commands that must work, such as `gh`, fail as they are.
+**You change GitHub issues and `~/.night-flow`, never the repo**: no file, commit, push or PR. A repo change the night needs is the owner's, landed the way the repo's rules say.
 
-**Nothing goes into the repo.** Prep creates no file in the repo, opens no PR and commits nothing for night-flow's own setup, and never commits or pushes to the default branch: the night merges only into `night/<date>`, and the owner merges that into the default branch in the morning. night-flow needs nothing set up in the repo ([principle 2](../../PRINCIPLES.md)): the script merges each PR itself once its checks pass. A setting the night needs goes to this repo's file under `~/.night-flow`, with `night-flow config set <key> <value>` (JSON, or a plain string; `null` removes it), which says where it wrote; tell the owner that line. Never assume a setting must be on the default branch. If the owner wants a repo change of their own (a docs note), it's theirs to make, the way the repo's rules say changes land.
+**One screen.** Steps 1 to 3 only look (but for the short command). Step 4 puts everything on one screen, once. Only an answer that opens a new question gets another.
 
-0. **Ready the machine.** Run `night-flow check` in a Bash call of its own (the plugin's `bin/` is on PATH in this session). It checks the short command, `gh` sign-in, CI and the claude token, and runs the check `night-flow start` runs before any agent. Tell the owner each line, one line each, never a multi-step guide. A `STOP:` line means `night-flow start` will refuse to start: say what the line says to change, and fix only what the owner agrees to. When it says the short command isn't installed, run `night-flow setup` yourself and check again. CI is required: a night merges only what CI checked, and runs no tests on this machine to decide a merge. With no CI on night PRs, `check` stops with one line: prep ends there, before any ticket. When the line names a workflow file (its `pull_request` trigger's branch filter leaves out `night/**`), show the owner that file's one-line edit the line names, for example `branches: [main, 'night/**']`, and no new workflow. Otherwise, when it says to add a workflow, show the owner one short workflow to add, with the repo's own install and test commands, for example `.github/workflows/ci.yml`:
+## 1. Can this repo run a night?
 
-   ```yaml
-   on: pull_request
-   jobs:
-     test:
-       runs-on: ubuntu-latest
-       steps:
-         - uses: actions/checkout@v4
-         - run: <install command> && <test command>
-   ```
+The night won't start while one of the first four is wrong. Tell the owner each problem in one line, with its fix.
 
-   The workflow edit or the new workflow is the owner's change, landed on the default branch the way the repo's rules say, not prep's; once it is there, prep runs again.
+- **Tools.** `gh --version` is 2.94 or later; `gh auth status` and `claude auth status` say signed in. Run `night-flow setup --v2`: it installs the short command, or updates it.
+- **Repo.** `gh repo view --json nameWithOwner,defaultBranchRef` and `git remote get-url origin` name the same repo (in a fork they may not).
+- **Default branch.** No check failed on its latest commit: `gh api 'repos/{owner}/{repo}/commits/<default>/check-runs?per_page=100' --jq '.check_runs[] | "\(.name): \(.conclusion)"'`, and `gh api 'repos/{owner}/{repo}/commits/<default>/status' --jq '.statuses[] | "\(.context): \(.state)"'`.
+- **Labels.** The repo has `night-flow:tonight` and `night-flow:stopped`: `gh label list --search night-flow --limit 200 --json name`. Create a missing one with `gh label create <name>` in step 5; leave one that exists as it is.
+- **CI on the night's PRs.** Nothing merges without a check, and the night itself never reads the workflows, so only you can notice. Read each file `git ls-tree -r --name-only origin/<default> .github/workflows` lists, with `git show origin/<default>:<file>` (after a `git fetch`). A ticket's PR goes from `ticket/<n>` into `night/<date>`. A workflow covers it with `on: pull_request` whose `branches`, `branches-ignore` and `types` let that PR through, or with `on: push` that lets `ticket/<n>` through. A `paths` filter leaves a ticket that touches none of those paths with no check, which stops it.
+  - A workflow that tests code but skips these PRs: show the owner the one-line edit, such as `branches: [main, 'night/**']`.
+  - No workflow at all, yet the default branch shows checks: another app runs CI. Ask whether it runs on PRs into `night/**`.
+  - No CI: show one short workflow with the repo's own commands, such as
 
-   **No test command.** When the repo has none (no `test` script, and no test framework in its config or docs), say so: a CI with no tests is green on every PR, and a test agent that adds a framework changes a non-test file, which stops its ticket. Propose one prefactor ticket that adds a test framework, one passing test and a `test` script, labelled `night-flow:tests-off` (its code agent adds the framework); every other ticket tonight is blocked by it (step 4 adds the links). The workflow's test command runs that script only once it exists (for example `npm run test --if-present`), so the owner's workflow lands green before the prefactor ticket adds the script.
+    ```yaml
+    on: pull_request
+    jobs:
+      test:
+        runs-on: ubuntu-latest
+        steps:
+          - uses: actions/checkout@v4
+          - run: <install command> && <test command>
+    ```
 
-**One screen per round.** Whenever the owner decides, put it all on one screen: what you found, then every question numbered, each with your recommended answer, so the owner replies once (`1 B, 2 yes, 3 ok`). Ask again only about an answer that opens a new question. Never recommend an answer that needs what night agents can't do or breaks a repo rule.
+  When nothing covers the night's PRs, **prep ends here**: once the owner's change is on the default branch, prep runs again.
+- **Rules.** `gh api 'repos/{owner}/{repo}/rules/branches/night/x'`, and the same for `ticket/1`. Tell the owner about a rule that would stop every ticket: an approval, signed commits, a required check that doesn't run on these PRs, a ban on creating these branches or force-pushing `ticket/*`.
+- **Last night.** `night-flow report --v2` prints it (it exits 1 when there was none). If its first line says it was cut off and `--resume` continues it, ask the owner whether to do that instead: then prep ends here.
 
-**What night agents can't do.** The guard and the agent settings stop every night agent from running `git push`, `gh issue`, `gh api` and `gh pr merge`; only the script pushes, opens PRs and merges. So a night agent can't push a commit to try something, can't read the CI log of its own push, and can't reach anything outside its worktree beyond what the ticket says (another repo, the home folder, a service). Check every option you propose and every acceptance criterion against this list. A criterion that needs one of these leaves tonight's set, unless you propose a way within the limits (a check the agent runs in its worktree, or a criterion the owner checks by hand in the morning). Never offer or recommend an option that needs one: a ticket whose only way through does is a finding.
+## 2. Settings and tickets
 
-1. **Read.** `night-flow config` prints the settings in effect, each with where it came from: the default, the checks a `night/**` ruleset requires (`ruleset`; classic branch protection on the night branch adds its own once the night starts), `setup` from the repo's lockfile (the lockfile's name), and this repo's file under `~/.night-flow` (`per-repo`), the only settings file, which `night-flow config set` writes. Show it to the owner. **A repo `.night-flow.json`** is never read: settings come only from this repo's file under `~/.night-flow`. When the repo has one, `night-flow config --v2` names each of its settings that differs, with the command that moves it: run those on the owner's OK, then tell the owner the file can be deleted (deleting it is the owner's repo change). `requiredChecks` `null` means the night waits for every GitHub Actions check on a PR; names in it add other apps' checks (CircleCI, Jenkins) to those, and never drop an Actions check. The night's label is `night-flow:tonight`, written `<label>` below; `maxBudgetUsd` caps each agent run (every `claude -p`), whatever the set's size. The candidates are the open issues labelled `ready-for-agent` (a label some teams give a ticket that is written well enough for an agent to build; the night doesn't need it): `gh issue list --label ready-for-agent --state open --limit 500 --json number,title,body,labels`. With none, the candidates are all open issues (the same command without `--label`), and the owner picks the ones to consider before you check them. While the list holds exactly as many as `--limit`, list again with a higher one; then tell the owner the count, from the same command with `--json number --jq length`. For each, `gh issue view <n> --json comments,parent`, and its blockers with `gh issue view <n> --json blockedBy --jq '[.blockedBy | if type == "array" then .[] else .nodes[] end | .number]'` (gh returns a list or `{nodes}`, by version). A ticket an earlier night stopped has night-flow's comment with the reason, on the issue or (a `--v2` night) on its draft PR: it is a candidate again, and `<label>` starts it from scratch. A `--v2` night closes that PR, which keeps the old commits, and replaces its `ticket/<n>` branch; but when the branch's last commit isn't one night-flow made on this computer, or its night was cut off, the ticket doesn't start until the owner deletes the branch. A reason that asks a question, or names a blocker or a gap in the ticket, is open: it goes to step 3. Read each spec they belong to (the parent issue), the project's AGENTS.md / CLAUDE.md and ADRs, and enough of the code to know which files each ticket will touch. Note, per ticket, the repo docs its agent needs (how to seed, deploy or run a check): step 5 points at them. Note their rules on local resources (memory, GPU, a local database, "one at a time"): step 7 keeps to them. A spec is never a ticket: it must not get `<label>`. A worktree has only tracked files, plus the git-ignored files `envFiles` names (none by default). **Env files:** list the clone's with `git ls-files --others --ignored --exclude-standard -- ':(glob)**/.env*'`. If there are any, warn the owner: night agents get none of them by default, since one may hold real secrets or point at real data (a real database or store); name each and what it points at, and ask whether the tests need one. Only on the owner's OK, name it with `night-flow config set envFiles '["<path>"]'`. If the tests read other git-ignored files (a local config), list them with `git ls-files --others --ignored --exclude-standard --directory` (`.venv` and `node_modules` aren't such files); a ticket whose tests need one is a finding. `setup` comes only from the first lockfile at the root. `night-flow config` ends with the other lockfiles at the root and those below it, when there are any, each with its install (and its folder, below the root): propose a `setup` that chains them, each in its folder (say `npm ci && python3 -m venv .venv && .venv/bin/pip install -e . && (cd web && npm ci)`), set on the owner's OK with `night-flow config set setup '<command>'`.
-2. **Check every ticket** and note what's wrong:
-   - small and atomic: one behaviour, fits one agent's context;
-   - acceptance criteria: each one a test can check, with the interface to test it through, or marked by hand (its text says "by hand" or "manual") for the owner to check in the morning, with the exact command that checks it in backticks when there is one (the night PR's checklist shows it). A criterion that is neither is a finding: the owner marks it in the issue, or says how a test checks it;
-   - within what night agents can do (above): a ticket that needs a push, a CI log, `gh api` or access outside its worktree is a finding, not an option;
-   - nothing open: no decision left to the owner, no contradiction with the spec, other tickets, existing tests or the code;
-   - brief vs criteria: a triage or agent-brief comment that disagrees with the ticket's acceptance criteria is a finding: quote both;
-   - no one-way door: no architecture change, new ADR, hard-to-revert schema or data migration, public API break. Those need a human: offer to label them `ready-for-human` (a person builds it, not the night) and leave them out of tonight;
-   - shared code: new code two or more tickets tonight need (an error class, a lookup, a data shape, a convention). With behaviour of its own, propose a prefactor ticket (one that builds the shared code first) the others are "blocked by". With none (an error class, a type), fold it into the first ticket that uses it, and the others are "blocked by" that ticket;
-   - missing "blocked by" between tickets that build on each other;
-   - duplicate: another candidate asks for the same behaviour, even in other words. The owner picks the one to keep.
-3. **Ask the owner** about everything step 2 found open, on one screen. Done when every point is settled or the owner drops the ticket.
-4. **Write it down.** Post each answer as a comment on its issue (`gh issue comment <n> --body ...`): the night shows agents comments from people with write access. Never edit an issue's text: a ticket whose text changes after the night starts is stopped. To split an issue, create its parts as sub-issues of the original (`gh issue create`, then `gh api --method POST repos/<owner>/<repo>/issues/<original>/sub_issues -F sub_issue_id=<id>`, with the part's internal id as below), with the candidates' labels: the original becomes their spec and never runs. On the owner's OK: create the prefactor tickets (shaped like the other tickets: what to build and its acceptance criteria; same parent; the same labels as the candidates), comment on each ticket that a folded prefactor goes into, close each duplicate the owner drops with `gh issue close <n> --duplicate-of <kept>`, and add the "blocked by" links (`gh api --method POST repos/<owner>/<repo>/issues/<n>/dependencies/blocked_by -F issue_id=<id>`, where `<id>` is the blocker's internal id from `gh api repos/<owner>/<repo>/issues/<blocker> --jq .id`, not its issue number).
-5. **Notes.** Write tonight's shared decisions, about 12 lines, as one comment on each spec issue whose first line is exactly `## night-flow notes`: the conventions, the shared errors (name, file, how the API and CLI show them), what a missing record returns, where shared lookups live. Every agent of a ticket under that spec reads it as `.night-flow/notes.md`; the latest such comment wins, so post a new one to change it. Then, for each ticket with docs to read, a check that starts a server or a check only the owner runs, one comment on the ticket whose first line is exactly `## night-flow ticket notes`, then one line each:
-   - `Docs: <path>, <path>`: the repo docs from step 1, as pointers, not copies;
-   - `Allowed check: <command> on <data>; may start <server>`: each check you and the owner allowed that starts a server (a timing run on a copy of the data). It wins over the agents' rule against servers, for that check only.
-   - `Owner check: <criterion>`: each check you and the owner gave to the owner, whatever its criterion's tag or wording (a slow or repo-specific check the agents may not run), with its command in backticks when there is one. The night PR's checklist lists each, one line per ticket and check; agents neither run it nor stop on it.
+**Settings.** `night-flow config --v2` prints the five settings, and how to move those of an old `.night-flow.json`. They are kept outside the repo.
 
-   Agents read it with the ticket; the latest such comment wins. Show each notes comment to the owner before posting.
+- **`setup`** is the shell command run at the root of each fresh worktree before its agents. Nothing guesses it: unset, they start with nothing installed. When it is unset, find every lockfile and dependency file with `git ls-files`, and propose one command that installs them all, each in its folder: `npm ci && (cd api && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt)`. It leaves git clean (a frozen install, into ignored folders). A Python project at the root goes into `.venv` there, which the agents get on their PATH. With nothing to install, say nothing.
+- **`envFiles`** are the git-ignored files copied into each worktree, none by default. List the candidates with `git ls-files --others --ignored --exclude-standard -- ':(glob)**/.env*'`. Name each and what it points at, since it may hold real secrets or reach real data, and ask only whether the tests need it. A test may read another ignored file, such as a local config: the same question.
 
-Steps 6 to 9 are one more screen: their tables, then their questions.
+**Tickets.** The candidates are the open issues labelled `ready-for-agent`, or with none, the open issues the owner picks: `gh issue list --label ready-for-agent --state open --limit 500 --json number,title,body,labels,assignees`. Raise `--limit` while the list is exactly that long.
 
-6. **Lanes by files.** Lanes decide what runs in parallel. For each ticket in, list the files it will likely edit, from the ticket and the code. Tickets whose lists share a file go in one lane (`lane:<name>`) and run one after another, also through a chain (A shares a file with B, B with C: one lane). Every other ticket gets a lane of its own and runs in parallel. Shared files decide lanes here, and step 7 may join lanes for a fixed port; a blocked ticket already waits for its blocker. Show a table: ticket, lane, its files; then one line per lane saying why, e.g. `lane:store: #3 and #5 both edit src/store.js`.
-7. **Run alone, ports, outside data.** Each ends when the owner has confirmed or changed it:
-   - run alone: a table of the tickets that must run alone, whatever files they touch, one line each saying why: they measure timing or performance, check real hardware or real local data, use one shared outside resource (a local database, a device, a service account), or name a check CI can't run (a run on the owner's real data). They get `night-flow:solo`: the script starts one only when nothing else runs, and nothing beside it. Tell the owner that later tickets start ahead of a solo ticket for up to 10 minutes; then no new ticket starts until the tickets in flight finish and it runs, so a solo ticket costs the night some idle slots;
-   - fixed ports: agents run the fast tests near their code in their own worktrees, several at once, so tests that listen on one fixed port clash and fail for no real reason. Read the test config and setup for a hard-coded port, or ask the owner. When the fast tests bind one, find the tickets whose files are near those tests (with a shared server fixture that is every ticket, and the night runs one ticket at a time: say so). Propose `night-flow:solo` for them, or one shared lane: their step 6 lanes merge into it. Name the port and the file that sets it as the why, in the run-alone table or the lane's line;
-   - outside data: the tickets that change data outside the repo, which a night can't easily undo (a local store or database, files in the home folder, a remote service). Ask about each: run it tonight, or leave it out.
-8. **Model and test writer.** Show a table: each ticket in, its complexity (simple, medium, hard) with one line of why, its criteria a test can check, and its setup. The owner confirms or changes each row.
-   - Model, from the complexity: simple tickets get `night-flow:model-sonnet`, Sonnet for their test writer, implementer, ticket review and fixes. The rest run on the night's model from step 1.
-   - Test writer, from the criteria, never the complexity: it stays on unless no part of the ticket can be tested automatically. A ticket checked by hand often still has a part a test can check (a helper, a rule, a parser): propose it as a new criterion (below). Only a ticket with nothing testable, or step 0's test framework prefactor, gets `night-flow:tests-off`, with one line of why in the table. A ticket with the test writer on always has a criterion a test can check.
-   - A test the ticket doesn't ask for (say a unit test for one rule) is a new criterion. Ask the owner; once they agree, comment it on the ticket under a `## Acceptance criteria` heading as a `- [ ]` item, with a line under it saying where the code it tests lives or will live (`<fn> in <path>`, or `extract <fn> into <path>` when it sits in a script no test can import). Otherwise don't promise that test.
-9. **Tonight's set.** Show the final list, each ticket in or out and why, with its labels and assignees (`gh issue view <n> --json assignees`: a ticket assigned to anyone but the signed-in user won't start, so on the owner's OK unassign them or leave it out), and the set's size from `echo <numbers in> | wc -w`. On the owner's OK (`night-flow check` already created `<label>`): `gh label create <name> --force` for each `lane:<name>` (with `--description "night-flow lane; removed when the night ends"`, so the night may delete it: it never deletes a team's own label) and each of `night-flow:solo`, `night-flow:model-sonnet`, `night-flow:tests-off` in use, then `gh issue edit <n> --add-label ...` for each ticket in, removing any other `lane:*` label, any of those three it no longer gets, and `night-flow:stopped` (a past night may have left them), and `--remove-label <label>` from anything left out.
-10. Finish with the command to start the night in a terminal at the repo root: `~/.local/bin/night-flow start`. It needs nothing else. Give it with its full path, whatever `check` said: a terminal opened before `night-flow setup` may not find the short `night-flow` until a new one opens. Then, one line each:
-    - **Awake.** On a Mac, `night-flow start` stops idle sleep, but closing the lid still sleeps it: keep the lid open and the charger in. On Linux nothing keeps the machine awake: turn off suspend for the night. A machine that sleeps loses its network, and an agent run that fails on that stops the night.
-    - **Remote machine.** Over SSH, run `night-flow start` inside `tmux` or `screen`: a dropped connection stops the night as Ctrl+C does, and `night-flow start --resume` continues it.
-    - **Cost.** Run `night-flow cost`: it prints what this repo's last finished nights cost, one line each (`2026-12-05: $7.12 for 3 tickets`). Give the likely cost of tonight's set from those lines, per ticket times the set's size, with the lines it comes from. With no finished nights, give no number: say there is no estimate before a first night. With an API key that is money; on a subscription the same runs count against its 5-hour and weekly limits, which Opus with several tickets at once can use up, so suggest Sonnet or a smaller set if the owner worries.
-    - **The short command.** `~/.local/bin` on the terminal's PATH runs `night-flow` by its short name: if `echo $PATH` lacks it, give the line `export PATH="$HOME/.local/bin:$PATH"` for the shell's startup file (`~/.zshrc` on a Mac). `night-flow setup` installs the command there.
-    - **Long night.** A `claude` sign-in can run out during a night of more than a few hours: unless `CLAUDE_CODE_OAUTH_TOKEN` is set in the terminal that starts it, suggest `claude setup-token`, then `export CLAUDE_CODE_OAUTH_TOKEN=<token>` there.
-    - **API key.** With `ANTHROPIC_API_KEY` set (check with `echo ${ANTHROPIC_API_KEY:+set}`), every agent run bills the API, not the subscription: say so.
-    End by telling the owner that after `night-flow start` nothing needs them until morning.
+- Read each with `gh issue view <n> --json comments,parent,blockedBy,subIssuesSummary`, then its spec (the parent issue, or the one its `## Parent` line names), AGENTS.md / CLAUDE.md, the ADRs, and enough code to know which files it touches.
+- A spec never runs: an issue with sub-issues or the label `spec`.
+- An issue that an open night PR closes is built, and stays open until the owner merges that PR: leave it out, and with it each ticket that builds on it. Find them with `gh pr list --state open --limit 200 --json number,headRefName,body --jq '.[] | select(.headRefName | startswith("night/"))'`.
+- One labelled `night-flow:stopped` has the reason in a comment on its draft PR or on the issue. The question or gap it names goes on the screen. Labelled again, it starts from scratch, but not while its `ticket/<n>` branch on origin ends in a commit night-flow didn't make on this computer, or comes from a night that was cut off: then the owner deletes the branch first.
+
+## 3. Check every ticket
+
+**Night agents** work only inside their worktree (tracked files and `envFiles`). They have no GitHub access: no push, no `gh`, no CI log. One that changes `.github/workflows/` stops its ticket. Check each criterion, and each option you offer, against this.
+
+A ticket passes when all of these hold. Note each that doesn't, with the fix you recommend.
+
+- **Small**: one behaviour, fits one agent's context. Else split it.
+- **Testable**: each acceptance criterion is one a test can check, through an interface the ticket names, or one marked by hand (its text says "by hand" or "manual"): the owner checks it in the morning. A ticket with only by-hand criteria gets no tests, so look first for a part a test can check.
+- **Settled**: no decision left open, and no contradiction with its spec, its comments (a triage brief), other tickets, existing tests or the code.
+- **Within reach** of a night agent.
+- **Reversible**: no architecture change or new ADR, no hard-to-revert migration, no break of a public API. Else leave it out, and offer the label `ready-for-human`.
+- **Safe outside the repo**: a ticket that changes data there (a database, the home folder, a service) runs only if the owner says so.
+- **Unique**: no other candidate asks for the same behaviour. The owner picks which stays.
+- **Free**: assigned to nobody but the signed-in user. Else unassign it or leave it out.
+
+**Order** comes from "blocked by" links alone. Without one, tickets run by number. A ticket doesn't start while a blocker is open, unless that merged tonight, so link only a real need; two tickets that just edit the same file need none.
+
+- A ticket that builds on another is blocked by it. A blocker neither closed nor in tonight's set keeps its ticket out too.
+- **Shared code**: new code two or more tickets need (an error class, a lookup, a data shape). With behaviour of its own, it becomes a prefactor ticket that blocks the others. Without, it goes into the first ticket that uses it, which blocks the others.
+- **No tests in the repo**: propose a prefactor ticket that adds a test framework, one passing test and the test command, and blocks every other. Its criteria are by hand, so no test agent runs into the missing framework. Until it merges, CI's install and test commands, and `setup`, must pass without the framework and its lockfile (`npm run test --if-present`, `[ ! -f package-lock.json ] || npm ci`).
+
+Done when every candidate has every check above answered.
+
+## 4. Ask, on one screen
+
+1. What you found, one line each: the repo, the settings, last night.
+2. The set: each ticket in or out and why, in the order it will run.
+3. What you will write: new tickets, links, notes (step 5), settings, labels.
+4. Every question, numbered, each with your recommended answer, so the owner replies once (`1 B, 2 yes, 3 ok`).
+
+Their reply is the OK for what the screen lists. Done when every point is settled or its ticket is out.
+
+## 5. Write it down
+
+1. **Settings**: `night-flow config --v2 set setup '<command>'`, `night-flow config --v2 set envFiles '["<path>"]'`. Tell the owner the line each prints.
+2. **Tickets**: `gh issue create --title <title> --body <body> --parent <spec>` with the candidates' labels. A split ticket's parts have the original as `--parent`, which makes it their spec. Links: `gh issue edit <n> --add-blocked-by <blocker>`. Duplicates: `gh issue close <n> --duplicate-of <kept>`.
+3. **Answers**: a comment on the ticket (`gh issue comment <n> --body <text>`), a new criterion or one now by hand included. Agents read the issue's text and the comments of people with write access.
+4. **Shared decisions**, about 12 lines: a comment on each spec whose first line is exactly `## night-flow notes`. Conventions, shared errors (name, file, how they show), what a missing record returns, where shared code lives. "Don't change" or "owner's call" there reserves a decision: the review stops a ticket that crosses it. Each agent under that spec reads only the latest such comment, so a new one repeats what still holds. For tickets with no spec, put these lines in each one's own notes.
+5. **A ticket's notes**, only when it needs them: a comment on it whose first line is exactly `## night-flow ticket notes`. An older one stays in what the agents read, so say when this one replaces it. Its lines:
+   - what to read first, in plain words: the repo's docs on how to seed, or run a check, by path;
+   - `Allowed check: <command> on <data>`: a check CI can't run (an end-to-end run, a timing on a copy of the data) that the agents run here;
+   - `Owner check: <criterion>`: a check only the owner runs, with its command. The agents neither test it nor stop on it.
+6. **Labels**: create the missing ones (step 1), then `gh issue edit <n> --add-label night-flow:tonight` for each ticket in, and `--remove-label` for any other issue that still has it.
+
+Done when `gh issue list --label night-flow:tonight --state open --limit 200 --json number,title,blockedBy` shows exactly the agreed set, with its links.
+
+## 6. Hand over
+
+Give the command that starts the night, to run in a terminal at the repo's root: `~/.local/bin/night-flow start --v2`. The full path works in a terminal opened before the short command was installed. Then what applies, one line each:
+
+- **Awake.** On a Mac, keep the lid open and the charger in: a closed lid sleeps it. On Linux, turn off suspend.
+- **Remote.** Over SSH, start it inside `tmux` or `screen`. After a cut-off, `~/.local/bin/night-flow start --v2 --resume` goes on.
+- **Cost.** The `Cost:` line of last night's report, per ticket times tonight's set. With no past night, give no number. `maxBudgetUsd` caps each agent run, nothing caps the night. On a subscription it counts against the usage limits.
+- **Long night.** A sign-in can run out after some hours: unless `CLAUDE_CODE_OAUTH_TOKEN` is set there, run `claude setup-token` and export what it prints under that name.
+- **API key.** With `ANTHROPIC_API_KEY` set (`echo ${ANTHROPIC_API_KEY:+set}`), the runs bill the API, not the subscription.
+
+End with: nothing needs them until morning, then `/night-flow:morning`.
