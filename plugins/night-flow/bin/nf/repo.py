@@ -1,11 +1,15 @@
 """The repo through git, through the gateway: the night's branches, worktrees and pushes."""
 
+import collections
 import shutil
 from pathlib import Path
 
 from .outside import Stop
 
 HANDOFF = ".night-flow"  # the handoff folder in each worktree, kept out of git
+# where a branch stands in its worktree: its name, its commit, and the commit `onto` that the
+# rebase in progress there goes onto, "" when none is
+Place = collections.namedtuple("Place", "branch sha onto")
 # kept out of git too: what setup and the agents add to a worktree, a venv and Python bytecode
 EXCLUDED = (f"{HANDOFF}/", ".venv/", "__pycache__/")
 GOING = ("rebase-merge", "rebase-apply", "MERGE_HEAD")  # git's marks of a rebase or merge
@@ -65,6 +69,26 @@ class Repo:
     def close_worktree(self, wt):
         self.git("worktree", "remove", "--force", str(wt))
         shutil.rmtree(wt, ignore_errors=True)
+
+    def place(self, wt):
+        """The Place of the branch in `wt`."""
+        going = self.going(wt)
+        if not going:
+            return Place(self.git("rev-parse", "--abbrev-ref", "HEAD", cwd=wt), self.head(wt), "")
+        marks = Path(self.git("rev-parse", "--absolute-git-dir", cwd=wt)) / going
+        name, sha, onto = (
+            (marks / x).read_text().strip() for x in ("head-name", "orig-head", "onto")
+        )
+        return Place(name[len("refs/heads/") :], sha, onto)
+
+    def anew(self, wt, place):
+        """A fresh worktree at `wt` with its branch back at `place`'s commit, whatever a killed
+        run left in the old one: its files, its commits, a rebase, and git's locks on it and on
+        the branch. The rebase of `place` isn't started."""
+        shutil.rmtree(wt, ignore_errors=True)  # its git folder goes in open_worktree
+        common = self.top / self.git("rev-parse", "--git-common-dir")
+        (common / "refs" / "heads" / f"{place.branch}.lock").unlink(missing_ok=True)
+        self.open_worktree(wt, place.branch, place.sha)
 
     def head(self, wt):
         return self.git("rev-parse", "HEAD", cwd=wt)

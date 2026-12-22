@@ -115,7 +115,7 @@ def pick_up(night, issue, before):
     if going and going[0]["isDraft"]:
         words = f"{going[0]['url']} is a draft: it was stopped before the night was cut off"
         night.events.log(n, "stopped", words=words)
-        return words
+        return Stop(words)
     if not going:
         night.events.log(n, "started")
         build(night, issue)

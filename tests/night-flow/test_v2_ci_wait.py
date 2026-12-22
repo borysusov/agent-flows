@@ -4,6 +4,7 @@ while a workflow run on that head is still going; the merge names that exact hea
 import unittest
 from unittest import mock
 
+import fake_faults as ff
 from fake_outside import night_v2, ticket_prs
 from fake_world import flag
 from nf import change
@@ -71,6 +72,44 @@ class CiStops(unittest.TestCase):
             night = night_v2(self, setup=never)
         self.assertEqual(night.code, 1)
         self.assertIn("didn't finish", night.report)
+
+
+class NoCheckEver(unittest.TestCase):
+    def test_a_repo_with_no_ci_on_prs_stops_the_night_at_the_second_ticket_within_minutes(self):
+        def no_ci(world, top, fake):
+            world.ci = []
+
+        night = night_v2(self, tickets=(1, 2, 3), setup=no_ci)
+        self.assertEqual(night.code, 1)
+        self.assertIn(
+            "The night stopped: two tickets in a row stopped with: no check", night.report
+        )
+        self.assertIn("- #3 Ticket 3: not started: the night stopped", night.report)
+        self.assertLessEqual(night.clock.now(), 2 * 6 * 60)
+
+    def test_a_run_that_waits_long_for_a_runner_gets_the_whole_ci_wait(self):
+        def queued(world, top, fake):
+            """GitHub lists a head's run at once, queued; its checks show 20 minutes later."""
+            world.lag, since = {"checks": 40}, {}
+
+            def runs_of(path):
+                waited = fake.clock.now() - since.setdefault(path, fake.clock.now())
+                return {"workflow_runs": [{"id": 1, "status": "queued"}] * (waited < 1200)}
+
+            world.runs_of = runs_of
+
+        night = night_v2(self, setup=queued)
+        self.assertEqual(night.code, 0, night.report)
+        self.assertGreater(night.clock.now(), 20 * 60)
+
+    def test_a_github_outage_during_the_wait_does_not_count_as_no_check(self):
+        def down(world, top, fake):
+            world.lag = {"checks": 6}
+            world.fail("pr view", ff.BAD_GATEWAY, seconds=900, skip=1)
+
+        night = night_v2(self, setup=down)
+        self.assertEqual(night.code, 0, night.report)
+        self.assertGreaterEqual(night.clock.now(), 900)
 
 
 if __name__ == "__main__":

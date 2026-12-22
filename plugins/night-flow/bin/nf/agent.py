@@ -8,7 +8,7 @@ import shlex
 import shutil
 from pathlib import Path
 
-from .outside import Stop
+from .outside import Stop, TimedOut, words_of
 from .own_git import with_settings
 from .repo import HANDOFF
 
@@ -191,17 +191,31 @@ def notes_of(got):
 def run(night, step, n, wt, line=""):
     """Run `step`'s agent of the night `night` on ticket `n` in worktree `wt`, on the night's
     settings, `line` the facts its skill reads after its name; return its Answer. A run with
-    no answer raises Stop with what claude printed."""
+    no answer raises Stop with what claude printed. One that hit its time limit runs once
+    more, from where it started (again())."""
     cmd = command(step, n, wt, night.config, line)
-    env = fenced_env(night.folder, n, wt)
-    out = night.outside.call("claude", cmd, cwd=wt, env=env, check=spent)
+    place = night.repo.place(wt)
+    files = {p.name: p.read_bytes() for p in (wt / HANDOFF).glob("*") if p.is_file()}
+
+    def answered():
+        env = fenced_env(night.folder, n, wt)
+        return night.outside.call("claude", cmd, cwd=wt, env=env, check=spent)
+
+    try:
+        out = answered()
+    except TimedOut as e:
+        who = n if isinstance(n, int) else "night"  # the night's review and fix run on its id
+        night.events.log(who, "agent run again", step=step.name, words=e.words)
+        shutil.rmtree(night.folder / "tmp" / str(n), ignore_errors=True)
+        again(night, who, wt, place, files)
+        out = answered()
     try:
         data = json.loads(out)
     except ValueError:
         raise Stop(f"the {step.name} printed no answer: {out.strip()[-300:]}") from None
     got = data.get("structured_output") if isinstance(data, dict) else None
     if not isinstance(got, dict):
-        raise Stop(f"the {step.name} gave no answer: {out.strip()[-300:]}")
+        raise Stop(f"the {step.name} gave no answer: {words_of('', out)[-300:]}")
     return Answer(
         got.get("status"),
         got.get("message", ""),
@@ -211,6 +225,21 @@ def run(night, step, n, wt, line=""):
         [x for x in got.get("left") or [] if isinstance(x, dict)],
         data.get("total_cost_usd") or 0,
     )
+
+
+def again(night, n, wt, place, files):
+    """Worktree `wt` made anew and ready for ticket `n`'s agent, as a run that hit its time limit
+    found it: its branch at `place`, with the rebase that was in progress, and its handoff
+    `files` ({name: bytes})."""
+    night.repo.anew(wt, place)
+    ready(night, n, wt)
+    night.repo.git("reset", "-q", "--hard", cwd=wt)  # what setup changed was settled before
+    night.repo.git("clean", "-fdq", cwd=wt)
+    (wt / HANDOFF).mkdir(exist_ok=True)
+    for name, data in files.items():
+        (wt / HANDOFF / name).write_bytes(data)
+    if place.onto:
+        night.repo.rebase(wt, place.onto)
 
 
 def ready(night, n, wt):
@@ -236,4 +265,4 @@ def ready(night, n, wt):
         try:
             night.outside.call("sh", ["-c", setup], cwd=wt, env=env, check=True)
         except Stop as e:
-            raise Stop(f"setup failed: {e.words}") from None
+            raise Stop(f"setup failed: {e.words}", f"setup failed: {e.same}") from None

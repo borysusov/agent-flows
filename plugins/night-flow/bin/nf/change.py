@@ -12,6 +12,7 @@ from .steps import OWNER_NOTES, STEPS
 
 POLL = 30  # seconds between two looks at a PR's checks
 CI_LIMIT = 3 * 60 * 60  # seconds a PR's checks may take before its ticket stops
+NO_CHECK_LIMIT = 5 * 60  # seconds a PR may show no check, and no run going, before that
 MERGE_LOOKS = 10  # looks at a merged PR before GitHub must show it merged
 WORKFLOWS = ".github/workflows/"  # the repo's CI, which only the owner changes
 REBASE = ("BEHIND", "DIRTY")  # GitHub's merge states of a PR the script rebases
@@ -177,21 +178,33 @@ def ci_wait(night, pr, sha, stale=()):
     """Wait until GitHub shows `pr` conflicting with its base, or at head `sha` with at least
     one check, every check finished (one whose link is in `stale`, re-run since, doesn't
     count) and no workflow run on `sha` still going. Return (its merge state, the checks that
-    failed); checks that don't finish in CI_LIMIT stop the ticket."""
-    start = night.outside.now()
+    failed); checks that don't finish in CI_LIMIT stop the ticket, and so does a PR that shows
+    none for NO_CHECK_LIMIT while GitHub lists no run on `sha` going: a run that waits for a
+    runner is listed. A look that waited out a failure starts that time again. The words name no
+    commit, so the same stop on the next ticket stops the night."""
+    now = night.outside.now
+    start = quiet = now()  # quiet: since when it shows no check
     while True:
+        asked = now()
         view = night.github.pr_state(pr)
         state = view.get("mergeStateStatus")
         if state == "DIRTY":  # GitHub runs no CI on a PR it can't merge
             return state, []
-        checks = [
-            c for c in view.get("statusCheckRollup") or [] if c.get("detailsUrl") not in stale
-        ]
-        done = view.get("headRefOid") == sha and checks and all(map(finished, checks))
-        if done and not night.github.runs_going(sha):
+        shown = view.get("statusCheckRollup") or []
+        checks = [c for c in shown if c.get("detailsUrl") not in stale]
+        at_sha = view.get("headRefOid") == sha
+        done = at_sha and all(map(finished, checks)) and not night.github.runs_going(sha)
+        if done and checks:
             return state, [c for c in checks if not passed(c)]
-        if night.outside.now() - start > CI_LIMIT:
-            raise Stop(f"CI on {sha[:7]} didn't finish in {CI_LIMIT // 60} minutes")
+        if shown or not done or now() - asked >= POLL:
+            quiet = now()
+        if now() - quiet >= NO_CHECK_LIMIT:
+            raise Stop(
+                f"no check appeared on the PR in {NO_CHECK_LIMIT // 60} minutes, and GitHub "
+                "lists no workflow run going for it: nothing merges without a check"
+            )
+        if now() - start > CI_LIMIT:
+            raise Stop(f"CI didn't finish in {CI_LIMIT // 60} minutes")
         night.outside.sleep(POLL)
 
 

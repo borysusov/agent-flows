@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.12.27
+
+- With `--v2`, a failure that waiting can't fix stops the night soon (#555). Signed out of `claude` or `gh`, out of credit, or another request the Claude API refuses: the ticket stops at once in the service's own words, and the second such ticket in a row stops the night. night-flow reads this from what the tools give (an HTTP status, an exit code, `claude auth status`), not from wording. A night started signed out of `claude` says so in plain words again. Outages, rate limits and a stated reset time are waited out as before. A stop quotes claude's message, not its whole JSON answer, and two failed calls that differ only in an id, a commit or a number now count as the same, so an outage of about an hour on two tickets in a row stops the night whatever ids GitHub prints. Two tickets in a row that hit `maxBudgetUsd` stop it too. A PR that shows no check for 5 minutes, with no workflow run going for it, stops its ticket; a run that waits for a runner still gets the whole 3 hours. An agent that hits its 3-hour limit runs once more, in a fresh worktree at the commit it started from, with setup run again; if that one stalls too, the ticket stops.
+
 ## 0.12.26
 
 - With `--v2`, your own git setup and odd bytes can't break a night (#554). Your git hooks no longer run on night-flow's own rebases and pushes; an agent's commits still run them. Your `diff.external`, textconv, color and prefix settings no longer change the diff a review reads, a file you hide with `status.showUntrackedFiles` still counts as not committed, and `push.followTags` no longer pushes your local tags. A byte that isn't UTF-8 in a diff or a log reads as `�` instead of ending the night. An error night-flow didn't plan for now ends the night like a stop: the event and `report.md` say so, the terminal comes back, the traceback is kept in `traceback.txt` in the night's folder, and `night-flow start --v2 --resume` goes on from there. If it comes back, that resume ends the same way, and nothing starts another one by itself.

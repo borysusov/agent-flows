@@ -109,7 +109,7 @@ What a stop says: the agent's own words when it answers `question` or `blocked`,
 _Avoid_: stop message, stop text
 
 **The one failure rule**:
-How every outside call (gh, git, claude) fails: retried with growing pauses for about an hour, then it stops only its own ticket. The same words stopping two tickets in a row stop the night.
+How every outside call (gh, git, claude) fails: retried with growing pauses for about an hour, then it stops only its own ticket. One that waiting can't fix stops it at once; a stalled agent runs once more. The same words stopping two tickets in a row stop the night.
 _Avoid_: retry policy, backoff rule
 
 **Gap**:
