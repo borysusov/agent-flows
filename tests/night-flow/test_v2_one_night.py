@@ -152,7 +152,7 @@ class WhileANightRuns(OneNight):
         def both(fake):
             code, out, _ = self.command(fake, "report")
             self.assertEqual(code, 0)
-            self.assertIn(f"{self.id} hasn't ended", out)
+            self.assertTrue(out.startswith(f"The night {self.id} is still running"), out)
             self.assertEqual(self.command(fake, "config")[0], 0)
             self.assertEqual(self.command(fake, "config", "set", "model", "m")[0], 0)
 

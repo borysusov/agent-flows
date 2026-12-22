@@ -24,7 +24,7 @@ These replace `plugins/night-flow/PRINCIPLES.md` #1 ("Deterministic") and #4 ("A
 *Covers:* `repo_rules.py`, most of `preflight.py` and `repo_facts.py`, the required-checks layering in settings, outside-app check rules (#298, #382), the merge-refusal regexes (#196, #471, #489).
 *Kept facts:* no merge until at least one check has reported and no workflow run for that head is still queued or running (#262, #362); a repo without required checks would otherwise merge early.
 
-**P4. One failure rule.** Every outside call (gh, git, claude) goes through one function. A failure is retried with a growing pause (30 s, 1, 2, 5, then every 10 minutes, about an hour in all), honouring a reset time the service gives (usage limit, rate limit). Then it stops only its own ticket. A failure that waiting can't fix, by a fact the tool gives (claude's `api_error_status`, `claude auth status`, `gh`'s exit code 4 or GitHub's 401), stops it at once, and a stalled agent runs once more in a fresh worktree (#555). If the same words, without their ids, stop two tickets in a row, they stop the night (signed out, out of credit). A write is looked up before it is sent again (a PR, a merge, a comment).
+**P4. One failure rule.** Every outside call (gh, git, claude) goes through one function. A failure is retried with a growing pause (30 s, 1, 2, 5, then every 10 minutes, about an hour in all), honouring a reset time the service gives (usage limit, rate limit). Then it stops only its own ticket. A failure that waiting can't fix, by a fact the tool gives (claude's `api_error_status`, `claude auth status`, `gh`'s exit code 4 or GitHub's 401), stops it at once, and a stalled agent runs once more in a fresh worktree (#555). If the same words, without their ids, stop two tickets in a row, they stop the night (signed out, out of credit); an agent run that used up `maxBudgetUsd` stops only its own ticket (#558). A push that finds its branch moved by someone else stops at once. A write is looked up before it is sent again (a PR, a merge, a comment).
 *Covers:* `outage.py` (per-class clocks, "a write counts only once a write goes through"), `landed.py`, the forced-`blocked` retry (#417), usage-limit text parsing, out-of-credit (#241), `gh` signed out, 3-hour stall (#465), the 13 timing constants in `core.py`, end-chore isolation (#467).
 
 **P5. Every agent commit is reviewed before it merges.** The script tracks one fact per branch: commits an agent made since the last approving review. The merge waits for that count to be zero. A CI fix, a rebase agent's conflict resolution or a night fix gets a short review of its own diff. The review is told, as a fact list, which files the test writer committed, which test files that existed before the night changed, and which check-config files changed; whether a change to them is acceptable is the review's judgement. The one exception: any agent change to `.github/workflows/` stops the ticket for the owner, since a PR's CI runs as the PR wrote it.
@@ -111,7 +111,7 @@ Two adapters sit behind it: the real one (subprocess, process groups, timeouts, 
 | `change.py` | P3 + P5: one branch from its review to merged. Review → fix loop; push; PR; CI wait; re-run; CI fix; rebase; delta reviews; merge | `land(change) -> Merged | Stop(words)` | 280 |
 | `ticket.py` | A ticket's own steps before `land()`: worktree, handoff files, test agent, code agent | `build(ticket) -> Merged | Stop(words)` | 140 |
 | `night.py` | Open (branch, start tag, queue), one ticket at a time in queue order, the end (night review → night fix through `land()`, night PR, its CI fixes through `land()`), labels, resume from GitHub | `start(resume)`, `review()` | 250 |
-| `lock.py` | One command that changes things runs per repo at a time, by a file lock the operating system holds (#556) | `held(folder, repo)`, `name(folder, night_id)` | 45 |
+| `lock.py` | One command that changes things runs per repo at a time, by a file lock the operating system holds (#556) | `held(folder, repo)`, `name(folder, night_id)`, `running(folder, night_id)` | 65 |
 | `events.py` | `events.jsonl`: append, read, a ticket's last state; one terminal line per event | `log(ticket, ev, **facts)`, `read(night)` | 60 |
 | `report.py` | `report.md` from events: can I merge, one line per ticket with its words and notes, not started, cost; the same text quieted and capped as the night PR body | `write(night) -> str` | 90 |
 | `cli.py` | `start [--resume]`, `review`, `report`, `config`, `setup`, caffeinate, SIGHUP | `main(argv)` | 100 |
@@ -215,6 +215,7 @@ Settled in the grill session on #520. The owner accepted every recommendation.
 10. **The end-of-night steps stay**: night review, night fix and CI fixes on the night PR, each through `land()`.
 11. **Old nights.** `report` and `review` read only nights made by the new code.
 12. **Version.** The switch ships as 0.13.0; 1.0.0 after a real night on it goes well.
+13. **No assigning.** Issues aren't assigned to the signed-in user while their ticket runs (#558). The night's label and the lock already say what runs, one ticket at a time, and assigning would add writes to each ticket and an undo for a night cut off. An issue assigned to someone else still doesn't start.
 
 ---
 
@@ -598,7 +599,7 @@ Four read-only inventories, one per layer, made against 0.12.9. Origin key: **RN
 | 72 | Branch name `ticket/<n>-<slug up to 40 chars>` | ticket_flow.py | 229-230 | early | plumbing | |
 | 73 | Existing tests are measured from the night start tag, not an earlier ticket's commit | ticket_flow.py | 231-232 | 0.11.6 #437 | P1 fact | Base for the protected-tests fact |
 | 74 | Record the ticket as started before assigning it (a crash leaves a trace) | ticket_flow.py | 235-236 | 0.4.x | plumbing | |
-| 75 | Assign the issue to @me | ticket_flow.py | 238 | early | plumbing | |
+| 75 | Assign the issue to @me | ticket_flow.py | 238 | early | drop | Decision 13 (#558) |
 | 76 | Warn about unknown labels (`config`) | ticket_flow.py | 241-247 | #62 | drop | Prep's job |
 | 77 | Board tags from labels | ticket_flow.py | 248-249 | #62 | drop | UI |
 | 78 | Free the ticket branch from an earlier night's worktree; one with uncommitted changes stops the ticket | ticket_flow.py | 253-272 | 0.11.6 #436 (**RN**) | plumbing | Remove a clean old worktree; anything else fails, P4 |

@@ -260,16 +260,18 @@ def close(night, say, code):
 
 def crashed(night, say, event, error):
     """End the night on `error`, which nobody planned for: its traceback goes in the night's
-    folder, its words in `event`, then the report. The words name no path: a report may go on
-    GitHub. Return exit code 1."""
+    folder, its kind in `event`, then the report. Its message, which may name a path or more of
+    this machine, stays here, in the traceback and on the terminal: a report may go on GitHub.
+    Return exit code 1."""
     path = night.folder / TRACEBACK
     with open(path, "a", encoding="utf-8", errors="replace") as f:
         f.write("".join(traceback.format_exception(type(error), error, error.__traceback__)) + "\n")
-    what = f"{type(error).__name__}: {' '.join(str(error).split())[:300]}"
+    what = type(error).__name__
     words = f"an error night-flow didn't plan for: {what} ({TRACEBACK} in the night's folder)"
     try:  # the report is written even when the live screen's drawing is what fails
         night.events.log("night", event, words=words)
     finally:
+        say(f"{what}: {' '.join(str(error).split())[:300]}")
         say(f"traceback: {path}")
         code = close(night, say, 1)
     return code

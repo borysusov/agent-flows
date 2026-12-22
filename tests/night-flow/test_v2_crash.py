@@ -15,7 +15,7 @@ from nf import frame, screen
 from test_v2_config import run
 from test_v2_resume import agent, cut_and_resume, cut_when, start
 
-SAID = "The night stopped: an error night-flow didn't plan for: Boom: boom"
+SAID = "The night stopped: an error night-flow didn't plan for: Boom ("
 
 
 class Boom(Exception):
@@ -45,9 +45,11 @@ class ACrashMidTicket(unittest.TestCase):
         self.assertEqual(code, 1)
         last = events(folder)[-1]
         self.assertEqual((last["ticket"], last["event"]), ("night", "stopped"))
-        self.assertIn("Boom: boom", last["words"])
+        self.assertIn("Boom", last["words"])
+        self.assertNotIn("boom", last["words"])  # it may hold a path, and a report goes on GitHub
+        self.assertIn("Boom: boom", "\n".join(lines))
         self.assertIn("traceback.txt", last["words"])
-        self.assertNotIn(str(folder), last["words"])  # the report may go on GitHub
+        self.assertNotIn(str(folder), last["words"])
         report = (folder / "report.md").read_text()
         self.assertIn(SAID, report)
         self.assertIn("No: the night stopped", report)
@@ -62,7 +64,7 @@ class ACrashMidTicket(unittest.TestCase):
         self.assertEqual((night.cut, night.code), (1, 0), night.report)
         self.assertEqual(len(ticket_prs(night.world)), 3)
         self.assertNotIn(1, [a.ticket for a in night.resumed])
-        self.assertNotIn("boom", night.report)
+        self.assertNotIn("Boom", night.report)
         self.assertIn("Yes", night.report)
 
     def test_a_crash_in_the_nights_end_resumes_too(self):
@@ -101,7 +103,7 @@ class ACrashElsewhere(unittest.TestCase):
         self.assertTrue((night.folder / "traceback.txt").exists())
         code, _, _ = run(night.gate, night.home, "review", "--v2")
         self.assertEqual(code, 0)
-        self.assertNotIn("boom", (night.folder / "report.md").read_text())
+        self.assertNotIn("Boom", (night.folder / "report.md").read_text())
 
     def test_the_terminal_is_given_back_when_drawing_is_what_fails(self):
         term = io.StringIO()

@@ -1,9 +1,11 @@
 """The new code's briefs list only the handoff files written for their run (#459): an agent's
 first read never fails on a file that isn't there."""
 
+import json
 import unittest
 
 from fake_outside import night_v2
+from nf import agent
 from test_v2_review import FOUND, Reviews
 
 LEAD = "Your handoff files, in `.night-flow/`: "
@@ -63,6 +65,43 @@ class BriefsListTheirFiles(unittest.TestCase):
                 ("night-review", ["tickets.md"]),
             ],
         )
+
+
+class OldStatuses(unittest.TestCase):
+    """A skill serves both codes: one that offers a status the new answer hasn't also says what
+    to answer without it."""
+
+    def test_each_skill_that_offers_one_says_what_to_answer_instead(self):
+        offers = []
+        for path in sorted((agent.PLUGIN / "skills").glob("*/SKILL.md")):
+            text = path.read_text()
+            if any(f"`{old}`" in text for old in ("test-wrong", "no-tests")):
+                offers.append(path.parent.name)
+                self.assertIn("only `done`, `question` and `blocked`", text, path.parent.name)
+        self.assertEqual(offers, ["ci-fix", "fix", "tests", "ticket", "ticket-review"])
+
+
+class TheMorningReadsAV2Night(unittest.TestCase):
+    """What the morning skill's page on a --v2 night names is what one writes."""
+
+    def test_its_files_events_and_facts(self):
+        def setup(world, top, fake):
+            world.red.update(test=2)
+
+        night = night_v2(self, tickets=(1,), team=Reviews([FOUND], []), setup=setup)
+        written = [json.loads(x) for x in (night.folder / "events.jsonl").read_text().splitlines()]
+        morning = agent.PLUGIN / "skills" / "morning"
+        page = (morning / "v2-night.md").read_text()
+        for name in ("SKILL.md", "retro.md", "risk.md"):
+            self.assertIn("v2-night.md", (morning / name).read_text(), name)
+        rows = {"merged": "pr", "reviewed": "findings", "review fix done": "left"}
+        rows.update({"night review agent done": "findings", "CI red": "checks"})
+        for event, fact in rows.items():
+            self.assertRegex(page, rf"`{event}`[^|]*`{fact}`")
+            self.assertTrue([e for e in written if e["event"] == event and fact in e], event)
+        for section in ("## Can you merge?", "## The night review"):
+            self.assertIn(f"`{section}`", page)
+            self.assertIn(section, night.report)
 
 
 if __name__ == "__main__":

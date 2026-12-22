@@ -2,6 +2,19 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.12.30
+
+- With `--v2`, the smaller gaps before 0.13.0 are closed (#558).
+  - **CI and merges.** A deploy that waits for an approval no longer holds a ticket's CI wait. night-flow believes what GitHub says about a PR only for the commit it pushed, so an old conflict costs no rebase try, and when GitHub hasn't worked out yet whether a refused PR can merge, it waits for the answer.
+  - **Someone else's push.** A commit someone pushes to a ticket's branch during the night stops that ticket at once and the report says so, whether night-flow is waiting for CI, pushing, merging or replacing an old branch.
+  - **Reviews.** Files a ticket review's test run rewrote are undone instead of stopping the ticket. The review's findings are in the events, not only their count.
+  - **On GitHub.** A ticket PR's body is what the code agent wrote for it, its @-mentions and closing keywords made harmless. Every comment and PR body ends with a line saying night-flow wrote it. A stopped ticket's comment names its night, and `--resume` marks a stopped ticket the cut-off night didn't get to mark.
+  - **Cleanup.** A merged ticket's worktree, temp folder and `ticket/<n>` branch are removed, on GitHub too; its PR keeps the commits. A branch with a later commit on it stays.
+  - **Agents** get none of the Python environment night-flow was started from (an active venv, `PYTHONPATH`, `PYTHONHOME`). One that used up `maxBudgetUsd` stops only its ticket, also twice in a row.
+  - **Reports.** An error night-flow didn't plan for shows only its kind in the report, which may go on GitHub; its message is on the terminal and in `traceback.txt`. `night-flow report --v2` says whether an unended night is still running or was cut off.
+  - **Skills.** `/night-flow:morning` reads a `--v2` night's files, and each skill says what to answer when its answer has only `done`, `question` and `blocked`.
+  - Issues are not assigned to you while their ticket runs: the redesign doc says why.
+
 ## 0.12.29
 
 - With `--v2`, a stopped ticket you label `night-flow:tonight` again starts from scratch (#557). Put your answer on the issue: its agents read it. The next night says on the old draft PR which night replaces it, closes it (its commits stay readable there), replaces the `ticket/<n>` branch, and takes off `night-flow:stopped`. A ticket that stopped before it had a branch or a PR starts again too, and so does a merged `partial` one. night-flow replaces a branch only when a night's events on this computer show it made the branch's last commit; a branch with your own commit on top, or one from another computer, stays, and the report says to delete it if that work can go. So does one from a night that was cut off or couldn't take the label off, since nobody labelled its ticket again: `--resume` continues the latest cut-off night. The old worktree goes too, unless it holds files or commits that aren't on GitHub.
