@@ -42,7 +42,7 @@ Each Claude step is a fresh `claude -p` run with one job, so the reviewer never 
 
 Say your repo has three open issues: "Add CSV export", "Show a spinner while saving" and "Fix the date format on invoices".
 
-1. **Evening.** In Claude, run `/night-flow:prep`. It reads the issues, asks about anything unclear ("which date format?") and labels the three for tonight.
+1. **Evening.** In Claude, run `/night-flow:prep`. It checks the repo, reads the issues, asks about anything unclear ("which date format?") and labels the three for tonight.
 2. **Before bed.** In a terminal, run `night-flow start`. Leave the laptop open and plugged in.
 3. **Overnight.** The tickets run one after another, each on its own branch. A ticket whose review and CI pass merges into the night branch, `night/2026-12-08`, so the next one starts from its code.
 4. **Morning.** Run `/night-flow:morning`. The report says whether you can merge, and if not, why. CSV export and the date format are in one draft PR into `main`, with CI already run. The spinner ticket stopped with a question on its issue: "Which button gets the spinner?"
@@ -52,14 +52,14 @@ While it runs, the terminal shows where the night is:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/screen-dark.svg">
-  <img alt="The live screen in a terminal, with example tickets: the time and cost so far, a progress bar at 2 of 5 done, a line for each ticket (one merged, one stopped with the question 'Which button gets the spinner?', one running, two waiting), the running ticket's steps from tests to merge, and the latest events." src="docs/images/screen.svg" width="680">
+  <img alt="The live screen in a terminal, with example tickets: the time and cost so far, a progress bar at 2 of 5 done, a line for each ticket (one merged, one stopped with the question 'Which button gets the spinner?', one running in bold, two waiting), the running ticket's steps from tests to merge, and the latest events." src="docs/images/screen.svg" width="680">
 </picture>
 
 ## What you need
 
 - Python 3.9 or later (no packages).
 - `gh` 2.94 or later and `claude`, both signed in.
-- CI that runs on pull requests into `night/**`. Nothing merges without a check. A workflow with plain `on: pull_request` is enough; one limited to `branches: [main]` needs `'night/**'` added.
+- CI that runs on pull requests into `night/**`. Nothing merges without a check. A workflow with plain `on: pull_request` is enough; one limited to `branches: [main]` needs `'night/**'` added. Prep checks this and shows you the line to add.
 - A machine that stays awake all night. On a Mac: lid open, charger in.
 - A budget. Each Claude run is capped at $5 by default, but nothing caps a whole night. A ticket takes at least three runs, so ten tickets take 30 or more.
 
@@ -74,11 +74,9 @@ In the evening, in Claude, in your repo:
 
     /night-flow:prep
 
-Prep is a chat. It reads your open issues, asks about anything unclear, and labels the ones you agree on for tonight. The first time, it also installs the short `night-flow` command and makes the labels.
+Prep is a chat. It checks that your repo can run a night, reads your open issues, asks about anything unclear, and labels the ones you agree on for tonight.
 
-If your repo installs packages before its tests can run, say how, once:
-
-    night-flow config set setup 'npm ci'
+The first time, it also installs the short `night-flow` command, makes the labels, and proposes the command that installs your repo's packages, like `npm ci`. Once you agree, it saves that for every night.
 
 Then, in a terminal (prep's last message gives the exact command):
 
