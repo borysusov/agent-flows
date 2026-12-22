@@ -86,7 +86,7 @@ class TheMorningReadsAV2Night(unittest.TestCase):
 
     def test_its_files_events_and_facts(self):
         def setup(world, top, fake):
-            world.red.update(test=2)
+            world.red.update(test=1)
 
         night = night_v2(self, tickets=(1,), team=Reviews([FOUND], []), setup=setup)
         written = [json.loads(x) for x in (night.folder / "events.jsonl").read_text().splitlines()]
@@ -95,7 +95,7 @@ class TheMorningReadsAV2Night(unittest.TestCase):
         for name in ("SKILL.md", "retro.md", "risk.md"):
             self.assertIn("v2-night.md", (morning / name).read_text(), name)
         rows = {"merged": "pr", "reviewed": "findings", "review fix done": "left"}
-        rows.update({"night review agent done": "findings", "CI red": "checks"})
+        rows.update({"night review agent done": "findings", "CI re-run": "checks"})
         for event, fact in rows.items():
             self.assertRegex(page, rf"`{event}`[^|]*`{fact}`")
             self.assertTrue([e for e in written if e["event"] == event and fact in e], event)
