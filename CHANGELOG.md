@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.12.25
+
+- With `--v2`, the report never says yes over a finding left unfixed (#553). A fix agent, the night fix's or a ticket's review fix, answers which findings it didn't fix and why. The report lists each one with its reason, under the night review or under its merged ticket, and "Can you merge?" says no and names it, so you decide. A finding that a later fix took care of isn't listed. The night fix's own PR no longer says its agent fixed every finding when it left some. The skills now say which answer fields are only for the old code's nights.
+
 ## 0.12.24
 
 - With `--v2`, a ticket blocked by another of tonight's tickets starts once that one merged into the night branch (#552). Its issue closes only when you merge the night PR, so before this such a ticket never started. The queue still goes by number, but a blocker now runs before the tickets it blocks. A blocker that stopped, didn't start or isn't one of tonight's and is still open keeps the ticket from starting, and the report names it, one in another repo as `owner/name#n`. Tickets that block each other in a circle don't start, and the night goes on. `--resume` keeps the same order and the same rule.

@@ -182,6 +182,41 @@ class TheOwnersDecision(unittest.TestCase):
         self.assertIn(f"1. {FOUND}", body)
 
 
+GAP = "src/t2.js:1 spec: t2 has no answer for a negative value (#2)"
+
+
+def leaving(team, *left):
+    """`team`, whose night fix agent commits a fix and answers `left` as what it didn't fix."""
+    plain = team.fix
+    team.fix = lambda asked: {**plain(asked), "left": list(left)}
+    return team
+
+
+class FindingsLeftUnfixed(unittest.TestCase):
+    def test_a_finding_the_night_fix_left_is_listed_with_why_and_is_no_yes(self):
+        why = "a negative value\nneeds your decision"
+        team = leaving(Team(review=[FOUND, GAP]), {"finding": 2, "why": why})
+        night = night_v2(self, tickets=(1, 2), team=team)
+        self.assertEqual(night.code, 0, night.report)
+        body = night_pr(night)["body"]
+        self.assertIn(f"\nNo: a finding left unfixed needs your decision: {GAP}.\n", body)
+        self.assertIn(f"\n- Left unfixed: {GAP}: a negative value needs your decision\n", body)
+        self.assertNotIn(f"Left unfixed: {FOUND}", body)
+        self.assertIn("The night fix merged: https://github.com/o/app/pull/", body)
+        (fix_pr,) = fixes(night)
+        delta = team.runs("ticket-review")[-1][0]
+        for text in (fix_pr["body"], delta["ticket.md"]):  # neither says it was fixed
+            self.assertIn(f"- Left unfixed: {GAP}: a negative value needs your decision", text)
+            self.assertNotIn("fixed them", text)
+
+    def test_with_nothing_left_the_answer_is_yes(self):
+        night = night_v2(self, tickets=(1, 2), team=Team(review=[FOUND, GAP]))
+        body = night_pr(night)["body"]
+        self.assertIn("\nYes: CI is green on the night PR, and the night review left", body)
+        self.assertNotIn("Left unfixed", body)
+        self.assertIn("fixed them on this branch", fixes(night)[0]["body"])
+
+
 class RedNightPr(unittest.TestCase):
     def test_a_red_night_pr_gets_a_ci_fix_with_a_delta_review_merged_into_the_night(self):
         def red_night_pr(world, top, fake):

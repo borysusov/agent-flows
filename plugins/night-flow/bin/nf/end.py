@@ -99,14 +99,18 @@ def fix(night, night_id, merged, findings, mine, branch):
     tonights(night, wt, merged)
     head = night.repo.head(wt)
     answer = agent.run(night, STEPS["night-fix"], night_id, wt)
-    change.ran(night, NIGHT, f"night fix agent {answer.status}", answer)
+    left = change.left(findings, answer)
+    change.ran(night, NIGHT, f"night fix agent {answer.status}", answer, left=left)
     fixing = landing(night, wt, branch, f"Fixes from the night review of {night.branch}")
     change.done_and_clean(night, fixing, answer)
     if night.repo.head(wt) == head:
         raise Stop(f"the night fix agent changed nothing: {answer.words}")
+    unfixed = "".join(f"{line}\n" for line in report.left_lines(left))
+    did = "worked on" if left else "fixed"
     what = (
-        f"The night review of `{night.branch}` found:\n\n{found}\nThe night fix agent fixed "
+        f"The night review of `{night.branch}` found:\n\n{found}\nThe night fix agent {did} "
         f"them on this branch, and said: {answer.words}\n"
+        + (f"\nIt left these for the owner:\n\n{unfixed}" if left else "")
     )
     change.handoff(wt, "ticket.md", f"# The night fix\n\n{what}")
     body = report.cut(quiet(f"{what}\nOpened by night-flow.\n"))

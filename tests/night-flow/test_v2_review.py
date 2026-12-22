@@ -88,6 +88,42 @@ class TheFixLoop(unittest.TestCase):
         self.assertIn("- #1 Ticket 1: stopped: not committed:", night.report)
 
 
+GAP = "src/t1.js:1 standards: t1 has no doc comment"
+
+
+class Leaves(Reviews):
+    """Reviews, whose review fix agents leave `left` in turn: a list of findings' numbers."""
+
+    def __init__(self, *findings, left):
+        super().__init__(*findings)
+        self.left = left
+
+    def fix(self, asked):
+        left = self.left[len(self.runs("review-fix")) - 1]
+        return {**super().fix(asked), "left": [{"finding": n, "why": f"why {n}"} for n in left]}
+
+
+class FindingsLeftUnfixed(unittest.TestCase):
+    def test_a_finding_the_fix_left_on_a_merged_ticket_is_listed_and_is_no_yes(self):
+        night = night_v2(self, team=Leaves([FOUND, GAP], [], left=[[2]]))
+        self.assertEqual(night.code, 0)
+        self.assertIn("- #1 Ticket 1: merged", night.report)
+        self.assertIn(f"\n  - Left unfixed: {GAP}: why 2\n", night.report)
+        self.assertIn(
+            f"\nNo: a finding left unfixed needs your decision (#1): {GAP}.\n", night.report
+        )
+        self.assertNotIn(f"Left unfixed: {FOUND}", night.report)
+
+    def test_a_finding_a_later_fix_took_care_of_is_not_left(self):
+        night = night_v2(self, team=Leaves([FOUND, GAP], [GAP], [], left=[[2], []]))
+        self.assertNotIn("Left unfixed", night.report)
+        self.assertIn("\nYes: ", night.report)
+
+    def test_a_finding_an_earlier_fix_left_stays_left_when_the_next_fix_is_about_another(self):
+        night = night_v2(self, team=Leaves([GAP], [FOUND], [], left=[[1], []]))
+        self.assertIn(f"\n  - Left unfixed: {GAP}: why 1\n", night.report)
+
+
 REASON = "test: raise t1's timeout to 20 s, as t1 starts a server (#1)"
 BEFORE = {"test/old.test.js": "it('old', () => {})\n", "jest.config.js": "module.exports = {}\n"}
 

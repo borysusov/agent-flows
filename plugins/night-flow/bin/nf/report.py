@@ -37,6 +37,28 @@ def listed(notes):
     return "".join(f"- {x['kind']}: {' '.join(x['text'].split())}\n" for x in notes)
 
 
+def left(evs):
+    """The findings the fix agents in `evs` (a ticket's, or the night's) left unfixed, since
+    the ticket or the night fix last started: a later fix agent given the same finding has the
+    last word on it."""
+    first = ("started", "night fix agent done")
+    since = max((i for i, e in enumerate(evs) if e["event"] in first), default=0)
+    found = []
+    for e in evs[since:]:
+        if "left" in e:
+            found = [x for x in found if x["finding"] not in e.get("findings", ())] + e["left"]
+    return found
+
+
+def left_lines(found):
+    """The findings `found` left unfixed, one line each with the fix agent's reason."""
+    return [f"- Left unfixed: {one_line(x['finding'])}: {one_line(x['why'])}" for x in found]
+
+
+def one_line(words):
+    return " ".join((words or "").split())
+
+
 def has(evs, kind):
     """Whether a ticket's current list has a note of `kind`."""
     return any(x["kind"] == kind for x in current(evs))
@@ -65,15 +87,15 @@ def ticket_lines(n, evs):
 
 
 def end_lines(n, evs):
-    """How ticket `n` ended: merged with its PR, the code agent's words and its notes; stopped
-    with its words; or not started with why."""
+    """How ticket `n` ended: merged with its PR, the code agent's words, its notes and the
+    findings left unfixed; stopped with its words; or not started with why."""
     title = next((e["title"] for e in evs if "title" in e), "")
     last = end_of(evs)
     if last["event"] == "merged":
         said = [e["words"] for e in evs if e["event"] == "code agent done" and e.get("words")]
         line = f"- #{n} {title}: merged, {last['pr']}" + (f": {said[-1]}" if said else "")
         kept = [f"  - {NOTED[x['kind']]}: {' '.join(x['text'].split())}" for x in current(evs)]
-        return [line.split("\n")[0], *kept]
+        return [line.split("\n")[0], *kept, *(f"  {x}" for x in left_lines(left(evs)))]
     if last["event"] == "queued":
         return [f"- #{n} {title}: not started: the night stopped"]
     if last["event"] == "not started":
@@ -113,7 +135,8 @@ def said(night, event):
 
 
 def why_not(night, merged, stops):
-    """Why the owner can't merge the night PR yet, from the night's events: each reason."""
+    """Why the owner can't merge the night PR yet, from the night's events and those of its
+    `merged` tickets ({number: events}): each reason."""
     why = [f"the night stopped: {w}" for w in stops]
     if not merged:
         return [*why, "no ticket merged, so there is nothing to merge"]
@@ -130,7 +153,10 @@ def why_not(night, merged, stops):
         why.append(f"CI on the night PR stopped: {ci['words']}")
     elif not said(night, "night PR green"):
         why.append("CI on the night PR hasn't passed")
-    return why
+    unfixed = [("", x) for x in left(night)]
+    unfixed += [(f" (#{n})", x) for n, evs in merged.items() for x in left(evs)]
+    ask = "a finding left unfixed needs your decision"
+    return why + [f"{ask}{whose}: {one_line(x['finding'])}" for whose, x in unfixed]
 
 
 def can_merge(night, merged, stops, by_hand):
@@ -142,7 +168,8 @@ def can_merge(night, merged, stops, by_hand):
 
 
 def review_lines(night):
-    """What the night review found and what came of it: the night fix, the night PR's CI fixes."""
+    """What the night review found and what came of it: the night fix, the night PR's CI fixes,
+    and the findings left unfixed."""
     review = said(night, "night review agent done")
     if not review and not said(night, "night review stopped"):
         return []
@@ -158,7 +185,7 @@ def review_lines(night):
         ("CI fix on the night PR merged", "CI fix on the night PR merged: {pr}"),
     ):
         lines += [say.format(**e) for e in night if e["event"] == event]
-    return [*lines, ""]
+    return [*lines, *left_lines(left(night)), ""]
 
 
 def merged_tickets(evs):
@@ -190,7 +217,8 @@ def parts(evs):
     asks = said(end, "night review agent question")
     if asks:
         lines += ["## Your decision", "", f"The night review asks: {asks['words']}", ""]
-    lines += ["## Can you merge?", "", can_merge(end, merged, stops, by_hand), ""]
+    can = can_merge(end, {n: by[n] for n in merged}, stops, by_hand)
+    lines += ["## Can you merge?", "", can, ""]
     lines += ["## Tickets", ""]
     lines += [line for n, mine in by.items() for line in ticket_lines(n, mine)]
     lines += [f"The night stopped: {w}" for w in stops]
