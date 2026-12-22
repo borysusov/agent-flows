@@ -311,6 +311,13 @@ class ResumeDuringTheEnd(unittest.TestCase):
         self.assertEqual(len([p for p in resumed.world.prs.values() if p["head"] == NIGHT]), 1)
         self.assertEqual(resumed.report, uncut.report)
 
+    def test_a_finding_the_night_fix_left_before_the_cut_is_still_no_yes(self):
+        team = leaving(Team(review=[FOUND, GAP]), {"finding": 2, "why": "yours to decide"})
+        resumed = cut_and_resume(self, views(103), team=team)
+        self.assertEqual(team.kinds().count("night-fix"), 1)
+        self.assertIn(f"\nNo: a finding left unfixed needs your decision: {GAP}.\n", resumed.report)
+        self.assertEqual(resumed.report.count("Left unfixed"), 1)
+
     def test_ctrl_c_mid_the_night_prs_ci_wait_waits_again_and_opens_no_second_pr(self):
         uncut = night_v2(self, tickets=TICKETS, team=Team())
         team = Team()
