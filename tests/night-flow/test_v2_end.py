@@ -7,6 +7,7 @@ import unittest
 
 from fake_outside import night_v2
 from fake_team import DONE, FakeTeam
+from nf.github import signed
 from test_v2_resume import TICKETS, cut_and_resume, starts
 
 NIGHT = "night/2026-12-21"
@@ -87,7 +88,7 @@ class TheEndOfANight(unittest.TestCase):
         self.assertIsNone(pr["merged"])  # night-flow never merges it
         files = night.world.origin.git("ls-tree", "-r", "--name-only", NIGHT).stdout.split()
         self.assertIn("src/fix-night.js", files)
-        self.assertEqual(pr["body"], night.report)
+        self.assertEqual(pr["body"], signed(night.report))
 
     def test_the_night_pr_body_says_can_you_merge_each_ticket_and_closes(self):
         notes = {
@@ -326,7 +327,7 @@ class ResumeDuringTheEnd(unittest.TestCase):
         self.assertEqual(resumed.resumed, [])  # the night review isn't run again
         (pr,) = [p for p in resumed.world.prs.values() if p["head"] == NIGHT]
         self.assertEqual(len(resumed.world.sent(f"pr create --head {NIGHT}")), 1)
-        self.assertEqual(pr["body"], resumed.report)
+        self.assertEqual(pr["body"], signed(resumed.report))
         self.assertEqual(resumed.report, uncut.report)
 
     def test_a_crash_in_the_night_review_runs_it_again(self):

@@ -2,9 +2,11 @@
 up to the fix budget; the fact list the review judges test changes by; and a workflow change by
 any agent, which stops the ticket whatever the review says."""
 
+import json
 import unittest
 
 from fake_outside import night_v2, ticket_prs
+from fake_repo import write
 from fake_team import DONE, FakeTeam, committed
 from nf import config
 
@@ -41,6 +43,27 @@ class Reviews(FakeTeam):
 
     def runs(self, kind):
         return [files for k, files in self.read if k == kind]
+
+
+class WhatAReviewLeaves(unittest.TestCase):
+    def test_what_its_test_run_wrote_is_undone_and_the_ticket_merges(self):
+        class TestRun(Reviews):
+            def job(self, asked):
+                if asked.kind == "ticket-review":
+                    write(asked.worktree, {"src/app.js": "rewritten\n", "coverage/a.txt": "1\n"})
+                return super().job(asked)
+
+        night = night_v2(self, team=TestRun([FOUND], []))
+        self.assertEqual(night.code, 0, night.report)
+        (pr,) = ticket_prs(night.world)
+        show = night.world.origin.git("show", f"{pr['merged'][0]}:src/app.js").stdout
+        self.assertEqual(show, "export const app = 1\n")
+
+    def test_its_findings_are_in_the_events(self):
+        night = night_v2(self, team=Reviews([FOUND], []))
+        events = map(json.loads, (night.folder / "events.jsonl").read_text().splitlines())
+        found = [e["findings"] for e in events if e["event"] == "reviewed"]
+        self.assertEqual(found, [[FOUND], []])
 
 
 class TheFixLoop(unittest.TestCase):

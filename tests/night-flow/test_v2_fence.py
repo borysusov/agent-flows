@@ -57,6 +57,20 @@ class AgentsAreFenced(unittest.TestCase):
         self.assertNotIn("GITHUB_TOKEN", team.env)
         self.assertEqual(list(Path(team.env["GH_CONFIG_DIR"]).iterdir()), [])
 
+    def test_an_agent_gets_nothing_of_the_python_environment_night_flow_started_from(self):
+        mine = {
+            "VIRTUAL_ENV": "/home/me/app/.venv",
+            "PATH": os.pathsep.join(["/home/me/app/.venv/bin", os.environ["PATH"]]),
+            "PYTHONPATH": "/home/me/app/src",
+            "PYTHONHOME": "/home/me/python",
+        }
+        team = PushingTeam()
+        with mock.patch.dict(os.environ, mine):
+            night_v2(self, team=team)
+        for name in mine:
+            self.assertNotIn("/home/me", team.env.get(name, ""), name)
+        self.assertEqual(team.env["PATH"], os.environ["PATH"])
+
     def test_the_owners_own_git_config_through_the_environment_stays(self):
         owner = {
             "GIT_CONFIG_COUNT": "1",

@@ -27,6 +27,12 @@ def landing(night, wt, branch, title="", body=""):
     return change.Change(NIGHT, wt, branch, night.branch, title, body, "")
 
 
+def landed(night, merged, pr):
+    """The PR `pr` of the `merged` landing, its worktree closed."""
+    ticket.closed(night, merged.ticket, merged.wt)
+    return pr
+
+
 def tonights(night, wt, merged):
     """The `merged` tickets into `wt` as the night review and the night fix read them, as
     tickets.md, with spec.md and notes.md of every spec they belong to."""
@@ -80,7 +86,7 @@ def pick_up(night, name, branch, before):
     if done or not going:
         return (done or [None])[0]
     found = landing(night, worktree(night, name, branch, night.repo.fetch(branch)), branch)
-    return ticket.landed(night, found, change.land(night, found, going[0], change.tried(before)))
+    return landed(night, found, change.land(night, found, going[0], change.tried(before)))
 
 
 def fix(night, night_id, merged, findings, mine, branch):
@@ -113,8 +119,8 @@ def fix(night, night_id, merged, findings, mine, branch):
         + (f"\nIt left these for the owner:\n\n{unfixed}" if left else "")
     )
     change.handoff(wt, "ticket.md", f"# The night fix\n\n{what}")
-    body = report.cut(quiet(f"{what}\nOpened by night-flow.\n"))
-    pr = ticket.landed(night, fixing, change.land(night, fixing._replace(body=body)))
+    body = report.cut(quiet(what))
+    pr = landed(night, fixing, change.land(night, fixing._replace(body=body)))
     night.events.log(NIGHT, "night fix merged", pr=pr)
     return pr
 
@@ -130,7 +136,7 @@ def ci_fix(night, pr, red, branch, k):
     change.handoff(wt, "ticket.md", f"# A CI fix for the night PR\n\n{what}")
     fixing = landing(night, wt, branch, f"CI fix for the night PR {pr}", quiet(what))
     delta = change.ci_fix(night, fixing, red)
-    merged = ticket.landed(night, fixing, change.land(night, fixing, delta=delta))
+    merged = landed(night, fixing, change.land(night, fixing, delta=delta))
     night.events.log(NIGHT, "CI fix on the night PR merged", pr=merged)
 
 

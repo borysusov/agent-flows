@@ -7,6 +7,7 @@ import collections
 from . import agent, facts, report
 from .events import read
 from .outside import Stop
+from .quiet import quiet
 from .repo import HANDOFF
 from .steps import OWNER_NOTES, STEPS
 
@@ -14,11 +15,13 @@ POLL = 30  # seconds between two looks at a PR's checks
 CI_LIMIT = 3 * 60 * 60  # seconds a PR's checks may take before its ticket stops
 NO_CHECK_LIMIT = 5 * 60  # seconds a PR may show no check, and no run going, before that
 MERGE_LOOKS = 10  # looks at a merged PR before GitHub must show it merged
+PR_BODY = "pr.md"  # in the handoff folder: the PR body the code agent wrote
 WORKFLOWS = ".github/workflows/"  # the repo's CI, which only the owner changes
 REBASE = ("BEHIND", "DIRTY")  # GitHub's merge states of a PR the script rebases
 
 # a branch to land: its ticket's number, worktree, branch, the night branch `base` it goes
-# into, the PR's title and body, and the test agent's commits `written` (a git range, or "")
+# into, the PR's title and the end of its body, and the test agent's commits `written` (a git
+# range, or "")
 Change = collections.namedtuple("Change", "ticket wt branch base title body written")
 # what a delta review reads: `why` the commits since the branch's last approving review were
 # made, and `shows`, the git commands (each its args) whose output shows only them
@@ -73,12 +76,13 @@ def look(night, change, delta=None):
     handoff(change.wt, facts.FACT_LIST, listed)
     answer = run(night, "review", change.ticket, change.wt)
     found = len(answer.findings or [])  # the live screen's next step: a fix, or the push
-    said = {"status": answer.status, "found": found, "head": head[:7]}
+    said = {"status": answer.status, "found": found, "head": head[:7], "findings": answer.findings}
     ran(night, change.ticket, "reviewed", answer, **said)
     if answer.status != "done":
         raise Stop(answer.words)
     if night.repo.head(change.wt) != head:
         raise Stop("the ticket review agent committed, and a review commits nothing")
+    night.repo.undo(change.wt)  # what its test run rewrote, such as a snapshot
     return answer.findings
 
 
@@ -325,6 +329,15 @@ def tried(events):
     return tries
 
 
+def body(change):
+    """The body of `change`'s PR: what its code agent wrote for it (pr.md), made harmless, then
+    `change`'s own."""
+    path = change.wt / HANDOFF / PR_BODY
+    said = path.read_text(encoding="utf-8", errors="replace").strip() if path.is_file() else ""
+    whole = f"{report.cut(quiet(said), 'too long for a PR body')}\n\n" if said else ""
+    return whole + change.body
+
+
 def land(night, change, pr=None, tries=None, delta=None):
     """Take `change` from its review to merged; return its PR's URL. Red CI after its re-run
     goes to a CI fix agent, within the fix budget. A resumed night gives its open PR `pr`,
@@ -339,7 +352,8 @@ def land(night, change, pr=None, tries=None, delta=None):
         sha = night.repo.head(change.wt)
         night.events.log(change.ticket, "pushed", branch=change.branch, head=sha[:7])
         if not pr:
-            pr = night.github.find_or_open_pr(change.branch, change.base, change.title, change.body)
+            into = (change.branch, change.base, change.title, body(change))
+            pr = night.github.find_or_open_pr(*into)
             night.events.log(change.ticket, "PR opened", pr=pr)
         state, red = checked(night, change, pr, sha)
         if not red and state not in REBASE:

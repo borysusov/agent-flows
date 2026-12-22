@@ -27,6 +27,15 @@ GONE = ("404", "410")  # the HTTP status of an issue this repo hasn't (any more)
 ISSUE = "number,title,body,comments,parent"  # an issue, as its agents read it
 
 
+# the last line of each comment and PR body, which the owner's own account posts
+WROTE = "🤖 Written by night-flow, an AI agent workflow"
+
+
+def signed(body):
+    """`body` as night-flow posts it: its last line says night-flow wrote it."""
+    return f"{body.rstrip()}\n\n{WROTE}"
+
+
 class Gone(Exception):
     """GitHub answered that this repo has no such issue."""
 
@@ -213,19 +222,19 @@ class GitHub:
         found = self.open_pr(head, base)
         if found:
             return found
-        args = ("pr", "create", "--head", head, "--base", base, "--title", title, "--body", body)
-        args += ("--draft",) if draft else ()
+        args = ("pr", "create", "--head", head, "--base", base, "--title", title)
+        args += ("--body", signed(body), *(["--draft"] if draft else []))
         return self.gh(*args, look=lambda: self.open_pr(head, base) or None).strip()
 
     def edit_body(self, pr, body):
         """`pr`'s description, now `body`: sending it twice gives the same PR."""
-        self.gh("pr", "edit", pr, "--body", body)
+        self.gh("pr", "edit", pr, "--body", signed(body))
 
-    def mark_stopped(self, n, pr, words):
-        """Ticket `n` stopped with `words`: its open PR `pr`, if any, back to a draft with the
-        words as a comment and the stopped label; issue `n` the label, and the comment when
-        there is no PR."""
-        said = f"night-flow stopped this ticket:\n\n{words}"
+    def mark_stopped(self, n, pr, words, night):
+        """Ticket `n` stopped with `words` in the night of branch `night`: its open PR `pr`, if
+        any, back to a draft with the words as a comment and the stopped label; issue `n` the
+        label, and the comment when there is no PR. Marking it again changes nothing."""
+        said = f"night-flow stopped this ticket in `{night}`:\n\n{words}"
         if pr:
             self.gh("pr", "ready", pr, "--undo")
             self.comment("pr", pr, said)
@@ -242,11 +251,10 @@ class GitHub:
         """Say `words` once on each of ticket `n`'s old `prs`, then close it if it is open; on
         its issue when there is none."""
         for pr in prs:
-            if not self.has_comment("pr", pr["url"], words):
-                self.comment("pr", pr["url"], words)
+            self.comment("pr", pr["url"], words)
             if pr["state"] == "OPEN":
                 self.gh("pr", "close", pr["url"])
-        if not prs and not self.has_comment("issue", n, words):
+        if not prs:
             self.comment("issue", n, words)
 
     def not_tonight(self, n):
@@ -254,16 +262,17 @@ class GitHub:
         self.gh("issue", "edit", n, "--remove-label", TONIGHT)
 
     def comment(self, kind, ref, body):
-        """Comment `body` on `kind` ("issue" or "pr") `ref` once: one that landed and errored
-        is found among its comments, not sent again. A label added twice is one label."""
-
+        """Comment `body` on `kind` ("issue" or "pr") `ref` once: one already there, from before
+        a cut-off or a call that landed and errored, isn't sent again. A label added twice is one
+        label."""
         look = lambda: "" if self.has_comment(kind, ref, body) else None  # noqa: E731
-        self.gh(kind, "comment", ref, "--body", body, look=look)
+        if look() is None:
+            self.gh(kind, "comment", ref, "--body", signed(body), look=look)
 
     def has_comment(self, kind, ref, body):
         """Whether `kind` ("issue" or "pr") `ref` has the comment `body`."""
         found = self.json(kind, "view", ref, "--json", "comments")["comments"]
-        return any(c.get("body") == body for c in found)
+        return any(c.get("body") == signed(body) for c in found)
 
     def pr_state(self, pr):
         fields = "state,headRefOid,mergeStateStatus,statusCheckRollup"

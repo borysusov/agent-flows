@@ -3,6 +3,7 @@ the code agent, then the facts the script checks on their work; or, for a resume
 GitHub shows the ticket got to."""
 
 import contextlib
+import shutil
 
 from . import agent, change, github, report
 from .events import read
@@ -171,16 +172,35 @@ def build(night, issue):
     if code.checks:
         change.handoff(wt, "checks.md", check_record(code.checks))
     landing = change.Change(n, wt, branch(n), night.branch, issue["title"], body(night, n), written)
-    return landed(night, landing, change.land(night, landing))
+    return change.land(night, landing)
 
 
-def landed(night, landing, pr):
-    """The merged `landing`'s PR `pr`, its worktree closed: one left behind is no stop."""
+def closed(night, n, wt):
+    """Close the merged `n`'s worktree `wt`: one left behind is no stop."""
     try:
-        night.repo.close_worktree(landing.wt)
+        night.repo.close_worktree(wt)
     except Stop as e:
-        night.events.log(landing.ticket, "worktree kept", words=e.words)
-    return pr
+        night.events.log(n, "worktree kept", words=e.words)
+
+
+def tidy(night, n):
+    """Remove what the merged ticket `n` needs no more, its PR keeping its commits: its worktree,
+    its temp folder and its branch, here and on origin. What can't go is an event, no stop: a
+    branch with a commit that didn't merge stays."""
+    wt = night.folder / "wt" / str(n)
+    if wt.exists():
+        closed(night, n, wt)
+    shutil.rmtree(night.folder / "tmp" / str(n), ignore_errors=True)
+    night.repo.drop(branch(n))
+    try:
+        head = night.repo.on_origin(branch(n))
+        prs = night.github.prs(branch(n), night.branch) if head else []
+        if head and head not in [p["headRefOid"] for p in prs if p["state"] == "MERGED"]:
+            raise Stop(f"its last commit, {head[:7]}, didn't merge")
+        if head:
+            night.repo.remove(branch(n), head, once=True)
+    except Stop as e:
+        night.events.log(n, "branch kept", words=e.words)
 
 
 def pick_up(night, issue, before):
@@ -231,5 +251,5 @@ def resume_land(night, issue, pr, before):
     counts = [e["commits"] for e in before if e["event"] == "tests written"]
     written = change.first(night, wt, fork, counts[-1] if counts else 0)
     landing = change.Change(n, wt, branch(n), night.branch, issue["title"], body(night, n), written)
-    landed(night, landing, change.land(night, landing, pr, change.tried(before)))
+    change.land(night, landing, pr, change.tried(before))
     return ""

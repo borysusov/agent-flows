@@ -19,6 +19,7 @@ Night = collections.namedtuple(
 
 START_TAG = "night-start-"  # the tag at the commit the night started from
 TRACEBACK = "traceback.txt"  # in the night folder: every unplanned error's, the latest last
+MARKED = "marked"  # the event of a stopped ticket whose words and label are on GitHub
 INTERRUPTED = 130  # the exit code of a night stopped by Ctrl+C, as a shell gives one
 
 
@@ -135,12 +136,16 @@ def run_ticket(night, issue, before=()):
     """Start ticket `issue` if GitHub's facts let it, or pick it up from GitHub when the
     night's events `before` a resume show it started; return None when it didn't start, ""
     when it merged, else its Stop. A ticket they show ended keeps its end. A stop marks
-    its PR, or its issue, stopped."""
+    its PR, or its issue, stopped, also one they show stopped but not marked yet."""
     n = issue["number"]
     mine = [e for e in before if e["ticket"] == n]
     ends = [e for e in mine if e["event"] in report.ENDS]
     if ends:
-        return ended(ends[-1])
+        end = ends[-1]
+        since = [e["event"] for e in mine[mine.index(end) :]]
+        if end["event"] == "stopped" and MARKED not in since:
+            mark_stopped(night, n, end["words"])
+        return ended(end)
     try:
         if "started" in [e["event"] for e in mine]:
             return ticket.pick_up(night, issue, mine)
@@ -167,9 +172,11 @@ def mark_stopped(night, n, words):
         words += "\n\nFollow-ups:\n" + quiet("\n".join(follow))
     try:
         pr = night.github.open_pr(ticket.branch(n), night.branch)
-        night.github.mark_stopped(n, pr, words)
+        night.github.mark_stopped(n, pr, words, night.branch)
     except Stop as e:
         night.events.log(n, "not marked", words=e.words)
+    else:
+        night.events.log(n, MARKED)
 
 
 def label_off(night, n, before=()):
@@ -189,13 +196,16 @@ def label_off(night, n, before=()):
 def run_queue(night, queue, before=()):
     """Tonight's tickets `queue` (fixed when the night started), one at a time in queue order;
     `before`: the night's events before a resume. Return whether every ticket that started
-    merged. The same stop (Stop.same) on two tickets in a row raises Stop: the night stops."""
+    merged; a merged one leaves nothing behind. The same stop (Stop.same) on two tickets in a
+    row raises Stop: the night stops."""
     last, good = "", True  # the last started ticket's Stop, "" when it merged
     for issue in queue:
         stop = run_ticket(night, issue, before)
         if stop is None:
             continue
         label_off(night, issue["number"], before)
+        if not stop:
+            ticket.tidy(night, issue["number"])
         if stop and last and last.same == stop.same:
             raise Stop(f"two tickets in a row stopped with: {stop.words}")
         last, good = stop, good and not stop

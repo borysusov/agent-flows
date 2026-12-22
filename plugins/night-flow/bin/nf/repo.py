@@ -93,14 +93,25 @@ class Repo:
                     args = ["worktree", "remove", str(wt)]
                     self.outside.call("git", args, cwd=self.top, check=True)
 
-    def remove(self, branch, sha):
+    def remove(self, branch, sha, once=False):
         """Take `branch` off origin if it is still at `sha` there ("": it has none), and forget
-        where git last saw it, which the next push's lease goes by."""
+        where git last saw it, which the next push's lease goes by. With `once`, a failure isn't
+        tried again."""
         ref = f"refs/heads/{branch}"
         if sha:
             args = ["push", "-q", f"--force-with-lease={ref}:{sha}", "origin", f":{ref}"]
-            self.pushed(args, branch, sha, "")
+            self.pushed(args, branch, sha, "", once=once)
         self.git("update-ref", "-d", f"refs/remotes/origin/{branch}")
+
+    def drop(self, branch):
+        """Delete the checkout's own `branch`, unless a worktree of the owner's is on it."""
+        with contextlib.suppress(Stop):
+            self.outside.call("git", ["branch", "-D", branch], cwd=self.top, check=True)
+
+    def undo(self, wt):
+        """Worktree `wt` as its last commit has it; the files git ignores stay."""
+        self.git("reset", "-q", "--hard", cwd=wt)
+        self.git("clean", "-fdq", cwd=wt)
 
     def close_worktree(self, wt):
         self.git("worktree", "remove", "--force", str(wt))
@@ -174,16 +185,17 @@ class Repo:
         seen = ("for-each-ref", "--format=%(objectname)", f"refs/remotes/origin/{branch}")
         self.pushed(args, branch, self.git(*seen), self.head(wt), wt)
 
-    def pushed(self, args, branch, left, sha, wt=None):
+    def pushed(self, args, branch, left, sha, wt=None, once=False):
         """git `args`, a push that moves `branch` on origin from `left`, where this night last saw
         it, to `sha` ("": not there). One that landed and errored is found there, not sent again;
-        a branch someone else moved meanwhile is a Stop at once."""
+        a branch someone else moved meanwhile is a Stop at once, and with `once` so is any
+        failure."""
 
         def refused(_):
             at = self.on_origin(branch)
             if at not in (left, sha):
                 raise moved(branch, at, left)
-            return False
+            return once and at != sha
 
         def look():
             if self.on_origin(branch) != sha:

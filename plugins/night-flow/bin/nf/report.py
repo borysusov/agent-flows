@@ -233,11 +233,12 @@ def parts(evs):
     return quiet("\n".join(lines)) + "\n", closes
 
 
-def cut(text):
-    """`text` cut at a line to fit a PR body, saying so."""
+def cut(text, why="the whole report is report.md"):
+    """`text` cut to fit a PR body, at a line if it has one, saying so and `why`."""
     if len(text) <= MAX_BODY:
         return text
-    return text[: text.rindex("\n", 0, MAX_BODY)] + "\n\n(cut: the whole report is report.md)\n"
+    fits = text[:MAX_BODY]
+    return (fits.rpartition("\n")[0] or fits) + f"\n\n(cut: {why})\n"
 
 
 def text(evs, body=False):
