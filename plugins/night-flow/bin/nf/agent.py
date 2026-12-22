@@ -14,8 +14,7 @@ from .repo import HANDOFF
 PLUGIN = Path(__file__).resolve().parents[2]  # bin/nf/agent.py: the plugin's root
 
 NOTES = ("decision", "by hand", "partial", "follow-up")  # the kinds of an agent's notes
-# what an agent may answer: one of three statuses, its own words and notes for the owner; a
-# review also lists its findings, and the code agent its check record
+# what every agent may answer: one of three statuses, its own words and notes for the owner
 ANSWER = {
     "type": "object",
     "properties": {
@@ -41,21 +40,35 @@ ANSWER = {
                 "required": ["kind", "text"],
             },
         },
-        "checks": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "command": {"type": "string"},
-                    "exit": {"type": "integer"},
-                    "tail": {"type": "string"},
-                },
-            },
-        },
     },
     "required": ["status", "message"],
 }
-FINDINGS = {"findings": {"type": "array", "items": {"type": "string"}}}
+# what a step's agent also answers, by its Step's `gives`: the only fields of a skill's answer
+# this code reads besides ANSWER's, so a skill asks for any other only "if your answer takes" it
+GIVES = {
+    "findings": {"type": "array", "items": {"type": "string"}},
+    "checks": {
+        "type": "array",
+        "items": {
+            "type": "object",
+            "properties": {
+                "command": {"type": "string"},
+                "exit": {"type": "integer"},
+                "tail": {"type": "string"},
+            },
+        },
+    },
+    "left": {
+        "type": "array",
+        "description": "Each finding you didn't fix, by its number, and why in one line, for the "
+        "owner, who reads it in the night PR. None left: an empty list.",
+        "items": {
+            "type": "object",
+            "properties": {"finding": {"type": "integer"}, "why": {"type": "string"}},
+            "required": ["finding", "why"],
+        },
+    },
+}
 
 # the fence: no GitHub token reaches an agent, its pushes to origin go to a path that is no
 # repo (the empty value first drops a push URL the repo's own config sets), a push over HTTPS
@@ -80,18 +93,18 @@ FOREGROUND = {
 }
 
 # an agent's answer: `status` done, question or blocked; `words` its own; `notes` for the owner,
-# None when it gave none; `findings` a review's; `checks` the code agent's check record; `cost`
-# in USD
-Answer = collections.namedtuple("Answer", "status words notes findings checks cost")
+# None when it gave none; `findings` a review's; `checks` the code agent's check record; `left`
+# the findings a fix agent didn't fix ({finding: its number, why}); `cost` in USD
+Answer = collections.namedtuple("Answer", "status words notes findings checks left cost")
 
 
 def schema(step):
-    if not step.findings:
+    if not step.gives:
         return ANSWER
     return {
         **ANSWER,
-        "properties": {**ANSWER["properties"], **FINDINGS},
-        "required": [*ANSWER["required"], "findings"],
+        "properties": {**ANSWER["properties"], step.gives: GIVES[step.gives]},
+        "required": [*ANSWER["required"], step.gives],
     }
 
 
@@ -198,6 +211,7 @@ def run(night, step, n, wt, line=""):
         notes_of(got),
         got.get("findings") or [],
         got.get("checks") or [],
+        [x for x in got.get("left") or [] if isinstance(x, dict)],
         data.get("total_cost_usd") or 0,
     )
 

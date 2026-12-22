@@ -18,9 +18,10 @@ Never push, open or merge a PR, or change branches.
 
 Finish with status `done` and:
 - `message`: a one-line summary;
-- `fixed`: every finding you fixed, as `{"finding": <number>, "file": "<the file you changed>", "test": "<the test that fails without the fix and passes with it, or the check that shows it>"}`;
-- `left`: every finding you didn't fix, as `{"finding": <number>, "why": "<one line>"}`;
-- `checks`: each check you ran on your last commit, as `{"command": "<command>", "result": "<pass counts, e.g. 212 passed>"}`. A run on the owner's real data gives numbers only, never its content;
-- `danger`: what could go wrong once this merges, in one or two lines.
+- `left`: every finding you didn't fix, as `{"finding": <number>, "why": "<one line>"}`: the owner reads it in the night PR, and decides. None left: an empty list;
+- only the fields of these three that your answer takes (an older night's does):
+  - `fixed`: every finding you fixed, as `{"finding": <number>, "file": "<the file you changed>", "test": "<the test that fails without the fix and passes with it, or the check that shows it>"}`;
+  - `checks`: each check you ran on your last commit, as `{"command": "<command>", "result": "<pass counts, e.g. 212 passed>"}`. A run on the owner's real data gives numbers only, never its content;
+  - `danger`: what could go wrong once this merges, in one or two lines.
 
 The script writes the PR body from these. If you fixed none, commit nothing and put them all in `left`. Return `blocked` only if you can't work at all (the tests don't run, the checkout is broken), and say why. If an acceptance test contradicts the ticket it came with, return `test-wrong`: change nothing, and name the test and the criterion.

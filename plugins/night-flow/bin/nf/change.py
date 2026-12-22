@@ -84,6 +84,16 @@ def numbered(findings):
     return "".join(f"{i}. {' '.join(f.split())}\n" for i, f in enumerate(findings, 1))
 
 
+def left(findings, answer):
+    """What a fix agent's `answer` says it didn't fix of `findings`: each finding's own text,
+    for its number, and why."""
+    said = dict(enumerate(findings, 1))
+    return [
+        {"finding": said.get(x.get("finding"), f"finding {x.get('finding')}"), "why": x.get("why")}
+        for x in answer.left
+    ]
+
+
 def fix(night, change, findings):
     """The review fix agent on `findings`; stop with its words unless it is done and left its
     worktree clean. It may commit nothing: the next review decides."""
@@ -93,7 +103,9 @@ def fix(night, change, findings):
         f"# Review findings for #{change.ticket}\n\n" + numbered(findings),
     )
     answer = run(night, "fix", change.ticket, change.wt)
-    ran(night, change.ticket, f"review fix {answer.status}", answer)
+    unfixed = left(findings, answer)
+    event = f"review fix {answer.status}"
+    ran(night, change.ticket, event, answer, findings=findings, left=unfixed)
     done_and_clean(night, change, answer)
 
 

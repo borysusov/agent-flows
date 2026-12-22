@@ -14,4 +14,6 @@ Fix what the ticket review found in ticket #$ARGUMENTS's change. The current dir
 
 If the cause is outside this branch's work (another ticket's code, the CI setup, a flaky service) or needs its own ticket, change nothing and return status `blocked` with the cause.
 
+If your answer takes `left`, give every finding you didn't fix there, as `{"finding": <its number in review-findings.md>, "why": "<one line>"}`: when the ticket still merges, the owner reads it in the night PR, and decides. None left: an empty list.
+
 With `owner-notes.md` among your handoff files, answer that whole list in `notes` as it stands after your work, one line each: keep what still holds, merge what says the same, drop what is moot.

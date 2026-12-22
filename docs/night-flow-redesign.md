@@ -52,7 +52,7 @@ The same rules grouped by theme:
 | Test writer verify (only tests, `no-tests`, by-hand skip, seams) | `steps/test_writer.py` 86 | #321, #445 | P1 (did it commit?) + skill. By-hand criteria are skill text |
 | Build verify (no-commit done, partial, check record) | `steps/build.py` 102 | #505 (real night), #320, #251 | P2: `done` with its words stands; the review judges |
 | Review findings (`file:line` filter, one fix try, read-only, undo rewrites) | `steps/ticket_review.py` 102, `agent/findings.py` 95, `flows/review_flow.py` 270 | #320, #136 | P2 + one generic review → fix loop |
-| Night fix "left to the owner", the don't-merge line | `steps/night_fix.py` 50, report code | #512 (real night) | P2: the night review answers `question`; the report puts it first |
+| Night fix "left to the owner", the don't-merge line | `steps/night_fix.py` 50, report code | #512 (real night) | P2: the night review answers `question`; the report puts it first. A finding a fix agent answers it left is named under "Can you merge?" (#553) |
 | Half-done rebase, held changes, tidy | `git/half_done.py` 56, `held_changes.py` 26 | #465, #484 | P1: after each agent the worktree must be clean, on its branch, no rebase in progress, else the ticket stops with git's words |
 | Guard hook lexer, current-command hook | `hooks/guard.py` 428, `now.py` 31 | #453 (real night: stash shared across tickets), #469 | P7 |
 | Agent run: usage limits, forced blocked, budget, credit, stall, leftovers | `agent/agent_run.py` 261, `agent_output.py` 87, `agent_launch.py` 140, `agent_processes.py` 94 | #417, #241, #465, #109 (real night: leftover servers) | P4 + P7; budget cap and process-group kill kept |
