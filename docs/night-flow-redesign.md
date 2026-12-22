@@ -59,7 +59,7 @@ The same rules grouped by theme:
 | GitHub outage classes, write look-ups, second try, kept work | `github/outage.py` 206, `landed.py` 68, `flows/second_try.py` 91, `folder/kept_work.py` 40, `github/github.py` 206 | #447 (real night: a 3-minute outage cost half of 13 tickets), #448 (real night: cleanup closed green PRs), #454, #463, #290 | P4 + P6 |
 | CI wait and merge rules | `flows/ci_wait.py` 533, `merge_flow.py` 265, `github/repo_facts.py` 218 | #59, #112, #178, #196, #262, #362, #380, #471, #489 | P3. Kept: head-sha match, at least one check, no runs going, one re-run of a failed run, rebase on conflict or behind |
 | Rulesets and preflight | `github/repo_rules.py` 202, `github/preflight.py` 712 | #222, #262, #298, #322, #381, #382, #473 | P3 + prep skill. Kept: `gh` and `claude` signed in, origin is gh's repo |
-| Queue rules | `night/queue_rules.py` 190, `night_queue.py` 332 | #182, #470, #507, solo and lane rules | One ticket at a time: lanes, the cap and solo go. Kept as facts before a ticket starts: open, still labelled, not a spec, no open `blockedBy`, not assigned elsewhere, no ticket branch yet. Spec-missing becomes the agent's `blocked`; "a new labelled issue stops the night" drops |
+| Queue rules | `night/queue_rules.py` 190, `night_queue.py` 332 | #182, #470, #507, solo and lane rules | One ticket at a time: lanes, the cap and solo go. Kept as facts before a ticket starts: open, still labelled, not a spec, no `blockedBy` that is still open and hasn't merged tonight (#552), not assigned elsewhere, no ticket branch yet. Spec-missing becomes the agent's `blocked`; "a new labelled issue stops the night" drops |
 | Night open, cleanup, resume | `night/night_open.py` 208, `cleanup.py` 338, `nights.py` 175 | #322, #387, #436 (real night: labels stripped from tickets never run), #467, #504 | P6. Kept: branch + start tag, fetch only our tags, labels touched only on tickets the night ran |
 | Issue text | `github/issues.py` 229 | #146, #484 | Kept: trusted comments only (prompt injection), `quiet()` for @-mentions and closing keywords, body cap. "Issue edited after start stops the ticket" drops |
 | Stop kinds and gaps | `kinds.py` 250, `stops.py` 87, `night/night_stops.py` 61, `report/report_gaps.py` 176 | many | P2; gap-finding moves to the morning retro skill |
@@ -205,8 +205,8 @@ Settled in the grill session on #520. The owner accepted every recommendation.
 2. **Code checks facts; agents judge meaning** ([ADR 0001](adr/0001-code-checks-facts-agents-judge-meaning.md)). Replaces principle #1 "Deterministic". The flow itself stays fixed code.
 3. **No live board, no HTML report.** One plain line per event, `report.md`, and the morning skill. Replaces principle #4.
 4. **Test-writer tests: a review gate** ([ADR 0003](adr/0003-review-gate-for-test-writer-tests.md)), not a hard freeze.
-5. **One ticket at a time** ([ADR 0002](adr/0002-one-ticket-at-a-time.md)). Lanes, `--cap`, solo, parking and second tries go.
-6. **Finished work lives on GitHub.** Issues close through `Closes #n` when the owner merges the night PR; a stopped ticket keeps its draft PR and branch.
+5. **One ticket at a time** ([ADR 0002](adr/0002-one-ticket-at-a-time.md)). Lanes, `--cap`, solo, parking and second tries go. The queue is by number, but a blocker runs before the tickets it blocks (#552).
+6. **Finished work lives on GitHub.** Issues close through `Closes #n` when the owner merges the night PR; a stopped ticket keeps its draft PR and branch. So a blocker counts as done when its issue is closed or its ticket has merged into tonight's branch (#552).
 7. **Workflow files.** Any agent change to `.github/workflows/` stops the ticket; no review can approve it.
 8. **Start checks: five facts.** gh and claude signed in, origin is gh's repo, the default branch isn't already red, the night's labels exist. Advice moves into prep's text.
 9. **Labels.** Only the night's own labels stay; `lane:*`, solo, tests-off and model-sonnet go.
@@ -485,7 +485,7 @@ Four read-only inventories, one per layer, made against 0.12.9. Origin key: **RN
 | Not ready: the spec line names a missing issue | queue_rules.py | 109-110 | #507 | P2 | Agent says blocked |
 | Not ready: assigned to someone other than me | queue_rules.py | 111-112 | #182 (0.4.38) | P1 fact | Team safety |
 | Not ready: a ticket branch exists from an earlier run | queue_rules.py | 113-114 | 0.1, #385 | P1 fact | — |
-| Not ready: an open issue blocks it (blockedBy) | queue_rules.py | 115-116 | 0.4.x | P1 fact | GitHub dependency fact |
+| Not ready: an open issue blocks it (blockedBy) | queue_rules.py | 115-116 | 0.4.x | P1 fact | GitHub dependency fact; one whose ticket merged tonight is done (#552) |
 | A back-from-CI ticket fits under the cap and the solo rule | queue_rules.py | 125-133 | #115 | plumbing | — |
 | plan(): start in queue order, one per free lane, under the cap; the lanes of parked tickets stay held | queue_rules.py | 141-174 | C37-C39 refactor, #115 | plumbing | — |
 | Solo starts only when nothing runs; others go first until SOLO_WAIT (600 s), then drain | queue_rules.py | 10-12,148-151,166-169 | #458 | drop | Simplify: solo starts when its turn comes and the machine is empty |

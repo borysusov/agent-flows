@@ -70,6 +70,31 @@ def spec_of(issue):
     return int(found.group(1)) if found else None
 
 
+def open_blockers(issue, repo):
+    """The open issues that block `issue` of `repo`, as #n, or owner/name#n in another repo."""
+    still = [b for b in issue["blockedBy"]["nodes"] if b["state"] != "CLOSED"]
+    refs = ["/".join(b["url"].split("/")[-4:-2]) + f"#{b['number']}" for b in still]
+    return [ref[len(repo) :] if ref.startswith(f"{repo}#") else ref for ref in refs]
+
+
+def in_order(issues, repo):
+    """`issues` of `repo` by number, but each after the ones among them that block it. In a
+    cycle some ticket comes before its blocker, and none of them can start anyway."""
+    left, out = {i["number"]: i for i in sorted(issues, key=lambda i: i["number"])}, []
+
+    def place(n):
+        issue = left.pop(n, None)  # popped before its blockers, so a cycle ends here
+        if issue:
+            blockers = open_blockers(issue, repo)
+            for b in [k for k in left if f"#{k}" in blockers]:
+                place(b)
+            out.append(issue)
+
+    for n in list(left):
+        place(n)
+    return out
+
+
 class GitHub:
     """The repo on GitHub as gh sees it, through `outside` (an nf.outside.Outside)."""
 
@@ -117,12 +142,12 @@ class GitHub:
         return [x["name"] for x in self.json("label", "list", "--json", "name", "--limit", "200")]
 
     def queue(self):
-        """Tonight's tickets, by number: open issues with the night's label."""
+        """Tonight's tickets, the open issues with the night's label, in_order."""
         found = self.json(
             "issue", "list", "--label", TONIGHT, "--state", "open",
-            "--json", "number,title", "--limit", "200",
+            "--json", "number,title,blockedBy", "--limit", "200",
         )  # fmt: skip
-        return sorted(found, key=lambda i: i["number"])
+        return in_order(found, self.repo)
 
     def login(self):
         """The signed-in user's login."""
