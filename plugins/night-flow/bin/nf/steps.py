@@ -9,8 +9,9 @@ import collections
 Step = collections.namedtuple("Step", "skill name findings reads")
 
 SPECS = ("spec.md", "notes.md")  # its spec and prep's notes on it; at the end, of every spec
+OWNER_NOTES = "owner-notes.md"  # the ticket's current list of notes for the owner
 # what every agent of a ticket reads; the test and code agents also read tonight's tickets
-TICKET = ("ticket.md", *SPECS, "review-gate.md")
+TICKET = ("ticket.md", *SPECS, "review-gate.md", OWNER_NOTES)
 REVIEW = (*TICKET, "diff.patch", "fact-list.md", "checks.md", "review-findings.md", "delta.md")
 STEPS = {
     "tests": Step("tests", "test agent", False, (*TICKET, "tonight.md")),

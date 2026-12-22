@@ -23,11 +23,14 @@ ANSWER = {
         "message": {"type": "string"},
         "notes": {
             "type": "array",
-            "description": "For the owner, who reads them in the night PR. Each choice the "
-            "ticket and spec didn't settle (decision), each criterion only the owner can check "
-            "(by hand, with what to do), the part of the ticket left undone (partial: the issue "
-            "stays open), and each thing worth doing outside this change (follow-up, with a "
-            "few-word topic: one follow-up per topic). Name no .night-flow file.",
+            "description": "For the owner, who reads them in the night PR, one line each. The "
+            "whole list as it stands after your work, the still true ones in owner-notes.md "
+            "included: each choice the ticket and spec didn't settle (decision), each criterion "
+            "only the owner can check (by hand, with what to do), and the part of the ticket left "
+            "undone (partial: the issue stays open). It replaces the list so far: an empty one "
+            "drops every note, and without this field that list stays. Besides the list, each "
+            "thing you found worth doing outside this change (follow-up, with a few-word topic: "
+            "one follow-up per topic). Name no .night-flow file.",
             "items": {
                 "type": "object",
                 "properties": {
@@ -76,8 +79,9 @@ FOREGROUND = {
     "NIGHT_FLOW_AGENT": "1",  # hooks/fence.py holds for this run; the old code's guard doesn't
 }
 
-# an agent's answer: `status` done, question or blocked; `words` its own; `notes` for the owner;
-# `findings` a review's; `checks` the code agent's check record; `cost` in USD
+# an agent's answer: `status` done, question or blocked; `words` its own; `notes` for the owner,
+# None when it gave none; `findings` a review's; `checks` the code agent's check record; `cost`
+# in USD
 Answer = collections.namedtuple("Answer", "status words notes findings checks cost")
 
 
@@ -166,6 +170,14 @@ def spent(out):
         return False
 
 
+def notes_of(got):
+    """The notes of the answer `got`, or None when it has no list of them."""
+    given = got.get("notes")
+    if given is None:
+        return None
+    return [x for x in given if isinstance(x, dict) and x.get("kind") in NOTES]
+
+
 def run(night, step, n, wt, line=""):
     """Run `step`'s agent of the night `night` on ticket `n` in worktree `wt`, on the night's
     settings, `line` the facts its skill reads after its name; return its Answer. A run with
@@ -183,7 +195,7 @@ def run(night, step, n, wt, line=""):
     return Answer(
         got.get("status"),
         got.get("message", ""),
-        [x for x in got.get("notes") or [] if isinstance(x, dict) and x.get("kind") in NOTES],
+        notes_of(got),
         got.get("findings") or [],
         got.get("checks") or [],
         data.get("total_cost_usd") or 0,

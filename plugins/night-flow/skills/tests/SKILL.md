@@ -26,7 +26,7 @@ Stop early, without guessing, and report it:
 - `blocked`: a criterion that isn't marked by hand can't be tested as written, and no new module or export (step 2) could make it testable. Say exactly what's missing.
 - `question`: the answer to a question would change the tests. Ask it in one or two sentences.
 
-Finish with status `done` and one line: which criterion each test covers.
+Finish with status `done` and one line: which criterion each test covers. If your answer takes `notes`, they start the ticket's list for the owner, one line per note.
 
 ## Fix mode
 
