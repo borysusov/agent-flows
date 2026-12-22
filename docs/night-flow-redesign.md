@@ -111,6 +111,7 @@ Two adapters sit behind it: the real one (subprocess, process groups, timeouts, 
 | `change.py` | P3 + P5: one branch from its review to merged. Review → fix loop; push; PR; CI wait; re-run; CI fix; rebase; delta reviews; merge | `land(change) -> Merged | Stop(words)` | 280 |
 | `ticket.py` | A ticket's own steps before `land()`: worktree, handoff files, test agent, code agent | `build(ticket) -> Merged | Stop(words)` | 140 |
 | `night.py` | Open (branch, start tag, queue), one ticket at a time in queue order, the end (night review → night fix through `land()`, night PR, its CI fixes through `land()`), labels, resume from GitHub | `start(resume)`, `review()` | 250 |
+| `lock.py` | One command that changes things runs per repo at a time, by a file lock the operating system holds (#556) | `held(folder, repo)`, `name(folder, night_id)` | 45 |
 | `events.py` | `events.jsonl`: append, read, a ticket's last state; one terminal line per event | `log(ticket, ev, **facts)`, `read(night)` | 60 |
 | `report.py` | `report.md` from events: can I merge, one line per ticket with its words and notes, not started, cost; the same text quieted and capped as the night PR body | `write(night) -> str` | 90 |
 | `cli.py` | `start [--resume]`, `review`, `report`, `config`, `setup`, caffeinate, SIGHUP | `main(argv)` | 100 |

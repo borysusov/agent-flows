@@ -18,6 +18,7 @@ from fake_night import world_of
 from fake_outside import FakeOutside, night_v2
 from fake_repo import cloned
 from nf import cli, night, outside, screen
+from test_v2_cli import no_gh
 from test_v2_resume import agent, cut_when
 
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
@@ -392,6 +393,7 @@ class FromTheCommandLine(unittest.TestCase):
             self.addCleanup(p.stop)
         os.environ.pop("CI", None)
         _, _, self.top = cloned(self, {"README.md": "# app\n"})
+        no_gh(self)
 
     def run_start(self, first_call):
         """`night-flow start --v2` whose first outside call is `first_call(cmd)`."""

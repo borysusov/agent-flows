@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -42,11 +43,22 @@ class EntryPicksTheCode(unittest.TestCase):
         self.assertIs(ENTRY.pick(["night-flow"]), old_cli.main)
 
 
+def no_gh(test):
+    """The command line without gh for `test`: the repo is o/app, its nights in a temp folder."""
+    folder = Path(tempfile.mkdtemp())
+    test.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+    found = types.SimpleNamespace(repo="o/app"), folder
+    patch = mock.patch.object(cli, "github_of", return_value=found)
+    patch.start()
+    test.addCleanup(patch.stop)
+
+
 class NewCli(unittest.TestCase):
     def setUp(self):  # the plain lines, also when the tests run in a terminal
         patch = mock.patch.object(screen, "wanted", return_value=False)
         patch.start()
         self.addCleanup(patch.stop)
+        no_gh(self)
 
     def test_start_v2_starts_a_night_in_the_checkout(self):
         _, _, top = cloned(self, {"README.md": "# app\n"})
@@ -117,7 +129,9 @@ class Report(unittest.TestCase):
         cut_off(night)
         code, out, _ = run(night.gate, night.home, "report", "--v2")
         self.assertEqual(code, 0)
-        self.assertIn("2026-12-21 was cut off: `night-flow start --v2 --resume` continues it", out)
+        self.assertIn(
+            "2026-12-21 hasn't ended: if it isn't running, `night-flow start --v2 --resume`", out
+        )
         self.assertIn("- #1 Ticket 1: merged", out)
 
     def test_no_night_yet_says_so(self):

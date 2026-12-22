@@ -79,7 +79,7 @@ def cut_and_resume(test, hit, cut=KeyboardInterrupt, after=False, team=None, **h
     home = Path(tempfile.mkdtemp())
     test.addCleanup(shutil.rmtree, home, ignore_errors=True)
     first, said = start(test, top, home, cut_when(fake, hit, cut, after), fake.clock)
-    (folder,) = (home / ".night-flow").glob("*/*")
+    (folder,) = (home / ".night-flow").glob("*/v2-*")
     if how.get("wipe"):
         for path in folder.iterdir():
             if path.name != "events.jsonl":
@@ -97,7 +97,7 @@ def cut_and_resume(test, hit, cut=KeyboardInterrupt, after=False, team=None, **h
         world=world,
         fake=fake,
         resumed=fake.asked[asked:],
-        folders=list((home / ".night-flow").glob("*/*")),
+        folders=list((home / ".night-flow").glob("*/v2-*")),
         report=(folder / "report.md").read_text(),
         events=[json.loads(x) for x in (folder / "events.jsonl").read_text().splitlines()],
     )
