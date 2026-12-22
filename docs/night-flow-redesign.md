@@ -102,6 +102,7 @@ Two adapters sit behind it: the real one (subprocess, process groups, timeouts, 
 | Module | Owns | Interface | Lines |
 |---|---|---|---|
 | `outside.py` | P4: every gh, git, claude call; backoff; reset times; "same words twice stops the night"; process groups; Ctrl+C | `call()` above; `Stop(words)`; `NightStop(words)` | 150 |
+| `own_git.py` | The settings that make the script's own git calls ignore the owner's hooks, diff tools and config (#554) | `own(once, args, how)`, `with_settings(env, settings)` | 50 |
 | `config.py` | The one settings file: `model`, `maxBudgetUsd`, `maxFixTries`, `setup`, `envFiles` | `load(repo) -> Config`; `set(key, value)` | 50 |
 | `github.py` | Every GitHub read and write as a domain verb | `queue()`, `ticket_text(n)` (trusted comments), `find_or_open_pr()`, `pr_state(pr)` (checks, runs going, `mergeStateStatus`, merged), `failed_logs()`, `rerun()`, `merge(pr, sha)`, `comment()`, `label()`, `night_pr(body)` | 230 |
 | `repo.py` | Git: worktrees, setup, push, rebase, facts | `open_worktree(branch, base)`, `run_setup()`, `push(branch)`, `rebase(onto) -> clean/conflict`, `is_clean()`, `agent_commits_since(sha)`, `changed_files(a, b)` | 170 |

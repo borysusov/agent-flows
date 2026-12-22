@@ -9,6 +9,7 @@ import shutil
 from pathlib import Path
 
 from .outside import Stop
+from .own_git import with_settings
 from .repo import HANDOFF
 
 PLUGIN = Path(__file__).resolve().parents[2]  # bin/nf/agent.py: the plugin's root
@@ -119,11 +120,7 @@ def fenced_env(folder, n, wt):
     gh, tmp = folder / "gh", folder / "tmp" / str(n)
     for d in (gh, tmp):
         d.mkdir(parents=True, exist_ok=True)
-    count = env.get("GIT_CONFIG_COUNT", "")
-    at = int(count) if count.isdigit() else 0
-    for i, (key, value) in enumerate(FENCE_GIT, at):
-        env[f"GIT_CONFIG_KEY_{i}"], env[f"GIT_CONFIG_VALUE_{i}"] = key, value
-    env["GIT_CONFIG_COUNT"] = str(at + len(FENCE_GIT))
+    env = with_settings(env, FENCE_GIT)
     return {**env, **FOREGROUND, **ssh(env), "GH_CONFIG_DIR": str(gh), "TMPDIR": str(tmp)}
 
 

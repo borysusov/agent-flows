@@ -3,6 +3,7 @@ cut-off one, tonight's queue one ticket at a time, its end, and its report."""
 
 import collections
 import json
+import traceback
 
 from . import config, end, report, ticket
 from .events import Events, read
@@ -18,6 +19,7 @@ Night = collections.namedtuple(
 )
 
 START_TAG = "night-start-"  # the tag at the commit the night started from
+TRACEBACK = "traceback.txt"  # in the night folder: every unplanned error's, the latest last
 INTERRUPTED = 130  # the exit code of a night stopped by Ctrl+C, as a shell gives one
 
 
@@ -90,7 +92,8 @@ def said(folder):
 
 def cut_off(github, home):
     """The folder and id of the repo's latest night, to resume: it must have opened and not
-    ended (a night cut off by Ctrl+C, a closed lid or a crash has no `ended` event)."""
+    ended (a night cut off by Ctrl+C, a closed lid or an error nobody planned for has no
+    `ended` event)."""
     folder = night_folder(github, home)
     night_id, said_so = folder.name[3:], said(folder)
     if "ended" in said_so:
@@ -238,10 +241,35 @@ def made(night, info, say, see=None):
     )
 
 
+def close(night, say, code):
+    """Write the night's report, say where it is, and return the exit `code`."""
+    report.write(night.folder)
+    say(f"report: {night.folder / report.REPORT}")
+    return code
+
+
+def crashed(night, say, event, error):
+    """End the night on `error`, which nobody planned for: its traceback goes in the night's
+    folder, its words in `event`, then the report. The words name no path: a report may go on
+    GitHub. Return exit code 1."""
+    path = night.folder / TRACEBACK
+    with open(path, "a", encoding="utf-8", errors="replace") as f:
+        f.write("".join(traceback.format_exception(type(error), error, error.__traceback__)) + "\n")
+    what = f"{type(error).__name__}: {' '.join(str(error).split())[:300]}"
+    words = f"an error night-flow didn't plan for: {what} ({TRACEBACK} in the night's folder)"
+    try:  # the report is written even when the live screen's drawing is what fails
+        night.events.log("night", event, words=words)
+    finally:
+        say(f"traceback: {path}")
+        code = close(night, say, 1)
+    return code
+
+
 def start(outside, top, where, say=print, resume=False, see=None):
     """Run a night of the repo checked out at `top`, named from the date `where` gives (date,
     home), its folder under home: the start checks, the open, tonight's queue, the report;
-    with `resume`, continue the latest night cut off instead, from GitHub and its events.
+    with `resume`, continue the latest night cut off instead, from GitHub and its events. An
+    error nobody planned for, like Ctrl+C, leaves the night cut off, for `resume` to go on from.
     Return the exit code: 0 when every ticket that started merged and the night didn't stop.
     Each wait of the one failure rule is an event; with `see`, a live screen's, each event
     goes to it instead of its line to `say`."""
@@ -266,13 +294,11 @@ def start(outside, top, where, say=print, resume=False, see=None):
         merged = False
     except KeyboardInterrupt:  # GitHub keeps what landed; nothing more is sent
         events.log("night", "stopped", words="Ctrl+C")
-        report.write(folder)
-        say(f"report: {folder / report.REPORT}")
-        return INTERRUPTED
+        return close(night, say, INTERRUPTED)
+    except Exception as e:
+        return crashed(night, say, "stopped", e)
     events.log("night", "ended")
-    report.write(folder)
-    say(f"report: {folder / report.REPORT}")
-    return 0 if merged else 1
+    return close(night, say, 0 if merged else 1)
 
 
 def ended_night(outside, top, home, night_id, say):
@@ -307,7 +333,7 @@ def review(outside, top, home, night_id=None, say=print):
         good = end.finish(night, night.folder.name[3:], branch=again(night))
     except KeyboardInterrupt:
         good = None
+    except Exception as e:
+        return crashed(night, say, "night review stopped", e)
     night.events.log("night", "ended")
-    report.write(night.folder)
-    say(f"report: {night.folder / report.REPORT}")
-    return INTERRUPTED if good is None else 0 if good else 1
+    return close(night, say, INTERRUPTED if good is None else 0 if good else 1)

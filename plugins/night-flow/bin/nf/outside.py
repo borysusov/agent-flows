@@ -10,6 +10,8 @@ import subprocess
 import tempfile
 import time
 
+from .own_git import own
+
 PAUSES = (30, 60, 120, 300) + (600,) * 5  # seconds between tries: about an hour in all
 RESET_WAIT = 5 * 60 * 60  # the longest wait for a reset time a service states
 MARGIN = 60  # seconds after a stated reset before the next try
@@ -17,6 +19,7 @@ LIMIT = 10 * 60  # seconds a gh or git call may take before it fails
 LIMITS = {"claude": 3 * 60 * 60, "sh": 30 * 60}  # an agent run's and a setup's, longer
 # a reset time claude states, as an epoch: rate_limit_info's resetsAt, or "limit reached|<epoch>"
 RESETS_AT = re.compile(r'(?:"resetsAt"\s*:\s*|limit reached\|)(\d+)')
+TEXT = {"encoding": "utf-8", "errors": "replace"}  # how a call's bytes become text
 
 
 class Stop(Exception):
@@ -31,8 +34,9 @@ class Stop(Exception):
 def run_process(cmd, cwd=None, input=None, env=None, limit=None):
     """The real adapter: run `cmd` in its own process group, its output in files (a server it
     leaves behind would hold a pipe open), for at most `limit` seconds, then stop what is left
-    of the group, also on Ctrl+C. Return (exit code, stdout, stderr)."""
-    with tempfile.TemporaryFile("w+") as out, tempfile.TemporaryFile("w+") as err:
+    of the group, also on Ctrl+C. Return (exit code, stdout, stderr), any byte that isn't
+    UTF-8 as U+FFFD: this is where what the outside prints becomes text."""
+    with tempfile.TemporaryFile("w+", **TEXT) as out, tempfile.TemporaryFile("w+", **TEXT) as err:
         try:
             p = subprocess.Popen(  # noqa: S603
                 cmd,
@@ -41,7 +45,7 @@ def run_process(cmd, cwd=None, input=None, env=None, limit=None):
                 stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL,
                 stdout=out,
                 stderr=err,
-                text=True,
+                **TEXT,
                 start_new_session=True,
             )
         except OSError as e:  # no such program
@@ -82,13 +86,15 @@ class Outside:
         self.waiting = lambda words, seconds: None
 
     def call(self, tool, args, *, check=False, look=None, **how):
-        """Run `tool` with `args` (`how`: its cwd, input and env); return its stdout. A
-        failure is tried again after each of PAUSES, then raises Stop with the call's own
-        words. `check`: True when a failure is the call's answer (a conflict, a refusal), or a
-        function of its stdout that says so: it raises Stop at once. `look`, for a write:
-        after a failure, before it is sent again, a function that gives what the call would
-        have, or None when it didn't land."""
+        """Run `tool` with `args` (`how`: its cwd, input and env), git free of the owner's setup
+        (own_git); return its stdout. A failure is tried again after each of PAUSES, then
+        raises Stop with the call's own words. `check`: True when a failure is the call's
+        answer (a conflict, a refusal), or a function of its stdout that says so: it raises
+        Stop at once. `look`, for a write: after a failure, before it is sent again, a function
+        that gives what the call would have, or None when it didn't land."""
         cmd = [tool, *map(str, args)]
+        if tool == "git":
+            cmd, how = own(self.once, cmd[1:], how)
         for pause in PAUSES:
             code, out, err = self.once(cmd, how)
             if not code:

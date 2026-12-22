@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.12.26
+
+- With `--v2`, your own git setup and odd bytes can't break a night (#554). Your git hooks no longer run on night-flow's own rebases and pushes; an agent's commits still run them. Your `diff.external`, textconv, color and prefix settings no longer change the diff a review reads, a file you hide with `status.showUntrackedFiles` still counts as not committed, and `push.followTags` no longer pushes your local tags. A byte that isn't UTF-8 in a diff or a log reads as `�` instead of ending the night. An error night-flow didn't plan for now ends the night like a stop: the event and `report.md` say so, the terminal comes back, the traceback is kept in `traceback.txt` in the night's folder, and `night-flow start --v2 --resume` goes on from there. If it comes back, that resume ends the same way, and nothing starts another one by itself.
+
 ## 0.12.25
 
 - With `--v2`, the report never says yes over a finding left unfixed (#553). A fix agent, the night fix's or a ticket's review fix, answers which findings it didn't fix and why. The report lists each one with its reason, under the night review or under its merged ticket, and "Can you merge?" says no and names it, so you decide. A finding that a later fix took care of isn't listed. The night fix's own PR no longer says its agent fixed every finding when it left some. The skills now say which answer fields are only for the old code's nights.

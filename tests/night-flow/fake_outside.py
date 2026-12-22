@@ -1,11 +1,10 @@
 """The tests' adapter behind the new code's gateway (nf.outside): `gh` goes to a FakeWorld,
-`git` to the real git over a real bare origin, and `claude` to an agent function such as
+`git` to the real adapter and git over a real bare origin, and `claude` to an agent function such as
 FakeTeam, which does its job in the ticket's real worktree with the environment it was given."""
 
 import collections
 import json
 import shutil
-import subprocess
 import tempfile
 import types
 from pathlib import Path
@@ -63,10 +62,8 @@ class FakeOutside:
         fault = next((f for f in self.faults if f.hits(cmd, self.clock.now())), None)
         if fault and not fault.lands:
             return 1, "", fault.error
-        r = subprocess.run(
-            cmd, cwd=cwd, input=input, env=env, capture_output=True, text=True, check=False
-        )
-        return (1, r.stdout, fault.error) if fault else (r.returncode, r.stdout, r.stderr)
+        code, out, err = outside.run_process(cmd, cwd=cwd, input=input, env=env, limit=limit)
+        return (1, out, fault.error) if fault else (code, out, err)
 
     def claude(self, cmd, cwd, env):
         if cmd[1:3] == ["auth", "status"]:

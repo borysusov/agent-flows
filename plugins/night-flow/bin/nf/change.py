@@ -45,7 +45,7 @@ def ran(night, n, event, answer, **facts):
 def handoff(wt, name, text):
     path = wt / HANDOFF / name
     path.parent.mkdir(exist_ok=True)
-    path.write_text(text)
+    path.write_text(text, encoding="utf-8")
 
 
 def no_workflows(night, change):
