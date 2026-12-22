@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.12.38
+
+- The ticket review now catches a change that reaches past its ticket (#582). A shared value the change alters (a constant, a default, a setting) counts like a changed function: the review looks at every other use of it. And a `decision` note that tells of behaviour the ticket didn't ask for no longer settles it: the review judges what the note says, and only a choice the ticket leaves open stays a decision. Before, a wait shortened for one measurement could shorten another's too, and pass because the note said so. Skill text only, for the old code and `--v2` alike.
+
 ## 0.12.37
 
 - With `--v2`, two failures now say what is wrong (#581). The start check read only the repo's first 200 labels, so on a repo with more it could say the night's labels are missing although they exist; it now reads them all. And when git can't reach origin as `night-flow review` starts, the command ends with git's own words instead of "an error night-flow didn't plan for", with no traceback, and the night's report stays as it was; a later `night-flow review` runs as usual.
