@@ -156,6 +156,38 @@ class ResumeEndsLikeAnUncutNight(unittest.TestCase):
         self.assertEqual({a.ticket for a in resumed.resumed}, {3, "night"})
 
 
+class BlockersAfterAResume(unittest.TestCase):
+    """Ticket 1 is blocked by ticket 3, so the night runs 3, 1, 2."""
+
+    def cut(self, hit, **how):
+        def setup(world):
+            world.issues[1]["blockedBy"] = [3]
+
+        return cut_and_resume(self, hit, setup=setup, **how)
+
+    def test_a_blocker_merged_before_the_cut_lets_its_ticket_start(self):
+        resumed = self.cut(before_ticket(1))
+        prs = [p["head"] for p in ticket_prs(resumed.world)]
+        self.assertEqual(prs, ["ticket/3", "ticket/1", "ticket/2"])
+        self.assertEqual({a.ticket for a in resumed.resumed}, {1, 2, "night"})
+        self.assertEqual(resumed.code, 0)
+
+    def test_a_blocker_whose_merge_the_cut_hid_from_the_events_does_too(self):
+        merge = lambda cmd: starts(cmd, "gh", "pr", "merge")  # noqa: E731
+        resumed = self.cut(merge, cut=Crash, after=True, wipe=True)
+        prs = [p["head"] for p in ticket_prs(resumed.world)]
+        self.assertEqual(prs, ["ticket/3", "ticket/1", "ticket/2"])
+        self.assertEqual(resumed.code, 0)
+
+    def test_a_blocker_that_stopped_before_the_cut_still_holds_it(self):
+        team = FakeTeam()
+        plain, blocked = team.job, {"status": "blocked", "message": "the ticket says two things"}
+        team.job = lambda asked: blocked if asked.ticket == 3 else plain(asked)
+        resumed = self.cut(before_ticket(1), team=team)
+        self.assertEqual([p["head"] for p in ticket_prs(resumed.world)], ["ticket/2"])
+        self.assertIn("- #1 Ticket 1: not started: blocked by #3\n", resumed.report)
+
+
 class Stopped(unittest.TestCase):
     def test_a_stopped_ticket_stays_stopped_and_is_not_marked_twice(self):
         team = FakeTeam()

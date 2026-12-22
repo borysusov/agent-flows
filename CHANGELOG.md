@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.12.24
+
+- With `--v2`, a ticket blocked by another of tonight's tickets starts once that one merged into the night branch (#552). Its issue closes only when you merge the night PR, so before this such a ticket never started. The queue still goes by number, but a blocker now runs before the tickets it blocks. A blocker that stopped, didn't start or isn't one of tonight's and is still open keeps the ticket from starting, and the report names it, one in another repo as `owner/name#n`. Tickets that block each other in a circle don't start, and the night goes on. `--resume` keeps the same order and the same rule.
+
 ## 0.12.23
 
 - With `--v2`, each ticket has one current list of decisions, checks by hand and partial notes (#549), so the report no longer gives the same check two or three times in different words. Each later agent on the ticket reads the list so far (`owner-notes.md`) and answers with the whole list after its work: it keeps what still holds, merges what says the same and drops what its work made moot. The report shows the last list, one line per note, and `Part of #n` follows it. An agent run that gives no list leaves the earlier one as it was, and a resumed night goes on from the list as it stood at the last push. Follow-ups are collected from every agent, as before.

@@ -111,6 +111,69 @@ class ReadyTicketsStart(unittest.TestCase):
         self.assertEqual(len(ticket_prs(night.world)), 2)
 
 
+def blocked(by):
+    """A setup that links the tickets' blockers: `by` is {ticket: the issues that block it}."""
+
+    def setup(world, top, fake):
+        for n, blockers in by.items():
+            world.issues[n]["blockedBy"] = blockers
+
+    return setup
+
+
+def heads(night):
+    """The ticket branches whose PRs the night opened, in the order it opened them."""
+    return [p["head"] for p in ticket_prs(night.world)]
+
+
+class ABlockerThatMergedTonightIsDone(unittest.TestCase):
+    def test_the_ticket_it_blocked_starts_on_a_branch_with_its_work(self):
+        night = night_v2(self, tickets=(1, 2), setup=blocked({2: [1]}))
+        self.assertEqual(night.world.issues[1]["state"], "OPEN")  # the owner's merge closes it
+        self.assertIn("- #2 Ticket 2: merged", night.report)
+        head = ticket_prs(night.world)[1]["merged"][0]
+        files = night.world.origin.git("ls-tree", "-r", "--name-only", head).stdout.split()
+        self.assertTrue({"src/t1.js", "src/t2.js"} <= set(files))
+        self.assertEqual(night.code, 0)
+
+    def test_a_blocker_runs_before_the_tickets_it_blocks_whatever_their_numbers(self):
+        night = night_v2(self, tickets=(1, 2, 3, 4), setup=blocked({1: [3], 3: [4]}))
+        self.assertEqual(heads(night), ["ticket/4", "ticket/3", "ticket/1", "ticket/2"])
+        self.assertEqual(night.code, 0)
+        self.assertEqual(len(night.world.sent("issue list")), 1)  # one read orders the queue
+
+    def test_a_cycle_starts_none_of_its_tickets_and_the_night_goes_on(self):
+        night = night_v2(self, tickets=(1, 2, 3, 4), setup=blocked({1: [2], 2: [1], 3: [1]}))
+        self.assertEqual(heads(night), ["ticket/4"])
+        for n, by in ((1, 2), (2, 1), (3, 1)):
+            self.assertIn(f"- #{n} Ticket {n}: not started: blocked by #{by}\n", night.report)
+        self.assertEqual(night.code, 0)
+
+    def test_a_blocker_that_stopped_or_didnt_start_holds_the_ticket_and_is_named(self):
+        def setup(world, top, fake):
+            world.issue(9)
+            blocked({3: [2], 4: [5], 5: [9]})(world, top, fake)
+
+        night = night_v2(self, tickets=(1, 2, 3, 4, 5), setup=setup, team=AsksOn2())
+        self.assertEqual(heads(night), ["ticket/1"])
+        self.assertIn("- #2 Ticket 2: stopped: Which unit, ms or s?", night.report)
+        for n, by in ((3, 2), (4, 5), (5, 9)):
+            self.assertIn(f"- #{n} Ticket {n}: not started: blocked by #{by}\n", night.report)
+
+    def test_only_the_blockers_still_open_and_unmerged_are_named(self):
+        def setup(world, top, fake):
+            world.issue(9)
+            blocked({2: [1, 9]})(world, top, fake)
+
+        night = night_v2(self, tickets=(1, 2), setup=setup)
+        self.assertIn("- #2 Ticket 2: not started: blocked by #9\n", night.report)
+
+    def test_another_repos_blocker_with_a_merged_tickets_number_still_holds_it(self):
+        night = night_v2(self, tickets=(1, 2), setup=blocked({2: ["o/lib#1"]}))
+        self.assertEqual(heads(night), ["ticket/1"])
+        self.assertIn("- #2 Ticket 2: not started: blocked by o/lib#1\n", night.report)
+
+
 STOPPED = "night-flow:stopped"
 
 

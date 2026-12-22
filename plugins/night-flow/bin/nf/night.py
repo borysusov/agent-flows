@@ -6,7 +6,7 @@ import json
 
 from . import config, end, report, ticket
 from .events import Events, read
-from .github import LABELS, SPEC, TONIGHT, GitHub
+from .github import LABELS, SPEC, TONIGHT, GitHub, open_blockers
 from .outside import Stop
 from .quiet import quiet
 from .repo import Repo
@@ -101,11 +101,14 @@ def cut_off(github, home):
 
 
 def not_ready(night, n):
-    """Why ticket `n` can't start, from plain GitHub facts, or "" when it can."""
+    """Why ticket `n` can't start, from plain GitHub facts, or "" when it can. A blocker is
+    done once its issue is closed or its ticket merged into tonight's branch: the issue itself
+    closes only when the owner merges the night PR."""
     i = night.github.ticket_facts(n)
     labels = [x["name"] for x in i["labels"]]
     others = [a["login"] for a in i["assignees"] if a["login"] != night.github.login()]
-    blockers = [b["number"] for b in i["blockedBy"]["nodes"] if b["state"] != "CLOSED"]
+    merged = [f"#{m}" for m in report.merged_tickets(read(night.folder))]
+    blockers = [b for b in open_blockers(i, night.github.repo) if b not in merged]
     if i["state"] != "OPEN":
         return "closed"
     if TONIGHT not in labels:
@@ -113,7 +116,7 @@ def not_ready(night, n):
     if SPEC in labels or (i["subIssuesSummary"] or {}).get("total"):
         return "a spec (the spec label or sub-issues), not a ticket"
     if blockers:
-        return "blocked by " + ", ".join(f"#{b}" for b in blockers)
+        return "blocked by " + ", ".join(blockers)
     if others:
         return "assigned to " + ", ".join(others)
     if night.repo.on_origin(ticket.branch(n)):

@@ -165,7 +165,7 @@ class FakeWorld:
             "labels": [[x, 0] for x in labels],  # [name, the read it shows from]
             "assignees": [],
             "comments": [],
-            "blockedBy": [],  # numbers of the issues that block it
+            "blockedBy": [],  # the issues that block it: numbers, or another repo's owner/name#n
             "parent": None,  # the number of its parent issue, as GitHub's sub-issues link it
             "subIssues": 0,
             "reads": 0,
@@ -358,7 +358,9 @@ class FakeWorld:
 
     def blocker(self, n):
         state = self.issues[n]["state"] if n in self.issues else "OPEN"
-        return {"number": n, "state": state}
+        repo, k = n.split("#") if isinstance(n, str) else (self.repo, n)
+        url = f"https://github.com/{repo}/issues/{k}"
+        return {"number": int(k), "state": state, "url": url}
 
     def issue_view(self, args):
         i = self.live_issue(args[2])
