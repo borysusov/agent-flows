@@ -33,9 +33,8 @@ The paths, each with its cause:
 Also, the repo's AGENTS.md asks for a check of about 2 minutes before each commit, so each agent
 that commits waits for a long check in the foreground (#417).
 
-Cost and time, an estimate until a smoke night has run: 16 to 23 agent runs. In a real night
-on the default, larger model most runs cost $0.25 to $0.55, so expect $4 to $10 here, and 1 to 1.5
-hours, nearly all of it the first night's. The second night runs no agent.
+Cost and time, as measured on 0.13.5: 18 agent runs on the model CONFIG names, $1.76 and 21
+minutes, nearly all of it the first night's. The second night runs no agent.
 
 `check` reads the nights' events and GitHub, never an agent's words, and exits 1 when a path did
 not run. A ticket that stops early skips its later paths, and `check` says so.
