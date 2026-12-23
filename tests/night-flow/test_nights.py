@@ -173,10 +173,9 @@ class ReviewCommand(unittest.TestCase):
         night.parts.flow.night_review.assert_called_once_with()
 
     def test_the_morning_runs_it_only_when_something_merged(self):
-        skill = (PLUGIN / "skills" / "morning" / "SKILL.md").read_text()
-        step = next(line for line in skill.splitlines() if line.startswith("2. "))
-        self.assertIn("nothing merged has no `## Review`", step)
-        self.assertIn("If something merged and it is missing, run `night-flow review", step)
+        page = (PLUGIN / "skills" / "morning" / "v1-night.md").read_text()
+        self.assertIn("nothing merged has no `## Review`", page)
+        self.assertIn("If something merged and it is missing, run `night-flow review --v1", page)
 
 
 if __name__ == "__main__":

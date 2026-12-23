@@ -1,4 +1,4 @@
-"""One night-flow `--v2` command that changes things runs per repo at a time: while one does,
+"""One night-flow command that changes things runs per repo at a time: while one does,
 `start`, `start --resume` and `review` refuse, name its night and change nothing. The operating
 system holds the lock, so a killed night leaves nothing to clean up."""
 
@@ -44,7 +44,7 @@ def run(cmd, **how):
         return 0, json.dumps({"nameWithOwner": "o/app"}), ""
     print(run_process([sys.executable, "-c", SERVER])[1], flush=True)
     time.sleep(300)
-cli.command(["night-flow", "start", "--v2"], Outside(run), Path(sys.argv[2]))
+cli.command(["night-flow", "start"], Outside(run), Path(sys.argv[2]))
 """
 
 
@@ -89,7 +89,7 @@ class OneNight(unittest.TestCase):
 
     def command(self, fake, *words):
         gate = Outside(fake, now=fake.clock.now, sleep=fake.clock.sleep)
-        return run(gate, self.home, *words, "--v2")
+        return run(gate, self.home, *words)
 
     def refused(self, fake, *words, names=None):
         """`words` while another runs: refused with `names`, and nothing written or sent."""
@@ -101,7 +101,7 @@ class OneNight(unittest.TestCase):
             return fake(cmd, **how)
 
         gate = Outside(seen, now=fake.clock.now, sleep=fake.clock.sleep)
-        code, out, err = run(gate, self.home, *words, "--v2")
+        code, out, err = run(gate, self.home, *words)
         self.assertEqual((code, out), (1, ""), err)
         self.assertIn(names or self.running, err)
         self.assertEqual((everything(repo), origin.git("show-ref").stdout), before)
@@ -140,7 +140,7 @@ class WhileANightRuns(OneNight):
             gate = Outside(fake, now=fake.clock.now, sleep=fake.clock.sleep)
             shown = mock.patch.object(screen, "wanted", return_value=True)
             with shown, contextlib.redirect_stdout(both), contextlib.redirect_stderr(both):
-                self.assertEqual(cli.command(["night-flow", "start", "--v2"], gate, self.home), 1)
+                self.assertEqual(cli.command(["night-flow", "start"], gate, self.home), 1)
             self.assertTrue(both.getvalue().startswith(screen.OWN))
             left = both.getvalue().split(screen.BACK)[1]
             self.assertEqual(left.count("\n"), 1, left)

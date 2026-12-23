@@ -60,7 +60,7 @@ class NightOpen:
             say.log(line, plain)
         if not plain:
             self.view.print(
-                f"log and report: {folder.path} · settings: `night-flow config` · "
+                f"log and report: {folder.path} · settings: `night-flow config --v1` · "
                 "Ctrl+C stops the night"
             )
         folder.drop_report()
@@ -135,8 +135,8 @@ class NightOpen:
         if self.snap is None:
             sys.exit(
                 f"STOP: the night's queue ({self.folder.snapshot}) is missing or can't "
-                f"be read, so the night of {date} can't go on: `night-flow start` starts a new "
-                "night, with its own id and branch, from the queue as GitHub has it now"
+                f"be read, so the night of {date} can't go on: `night-flow start --v1` starts a "
+                "new night, with its own id and branch, from the queue as GitHub has it now"
             )
         return self.snap
 

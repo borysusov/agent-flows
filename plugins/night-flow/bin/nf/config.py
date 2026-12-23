@@ -1,5 +1,5 @@
 """The night's settings: five keys in the repo's one file, ~/.night-flow/<owner>-<repo>/config.json,
-which `night-flow config --v2` shows and sets. Other keys in it (the old code's) are left alone."""
+which `night-flow config` shows and sets. Other keys in it (the old code's) are left alone."""
 
 import json
 import shlex
@@ -89,12 +89,12 @@ def put(folder, key, text):
 
 
 def lines(folder):
-    """What `config --v2` shows: the file, then each setting, its value and whether it is set."""
+    """What `config` shows: the file, then each setting, its value and whether it is set."""
     have = read(folder / FILE)
     cfg = load(folder)
     width = max(map(len, DEFAULTS))
     return [
-        f"settings, from {folder / FILE} (`night-flow config --v2 set KEY VALUE`, null removes):",
+        f"settings, from {folder / FILE} (`night-flow config set KEY VALUE`, null removes):",
         *(
             f"  {k:<{width}}  {json.dumps(cfg[k])}  ({'set' if k in have else 'default'})"
             for k in DEFAULTS
@@ -114,7 +114,7 @@ def to_move(top, folder):
         return [f"{e.words}; night-flow never reads it: delete it"]
     cfg = load(folder)
     moves = [
-        f"  night-flow config --v2 set {k} {shlex.quote(json.dumps(v))}"
+        f"  night-flow config set {k} {shlex.quote(json.dumps(v))}"
         for k, v in theirs.items()
         if k in DEFAULTS and v != cfg[k] and not wrong(k, v)
     ]

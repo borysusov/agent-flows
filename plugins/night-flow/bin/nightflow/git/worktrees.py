@@ -158,7 +158,7 @@ def repo_top():
 def need_repo(cmd):
     """Outside a git repo, one line and exit 1, not a traceback."""
     if process.try_run("git", "rev-parse", "--show-toplevel").returncode:
-        sys.exit(f"Run night-flow {cmd} from the root of the repo you want to build")
+        sys.exit(f"Run night-flow {cmd} --v1 from the root of the repo you want to build")
 
 
 def head(wt):

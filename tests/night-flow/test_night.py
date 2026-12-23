@@ -400,7 +400,7 @@ class Terminal(unittest.TestCase):
         out = Path(tempfile.mkdtemp())
         for cmd in ("start", "review", "report"):
             p = subprocess.run(
-                [sys.executable, str(BIN / "night-flow"), cmd],
+                [sys.executable, str(BIN / "night-flow"), cmd, "--v1"],
                 check=False,
                 cwd=out,
                 env={**os.environ, "GIT_CEILING_DIRECTORIES": str(out.parent)},
@@ -409,14 +409,15 @@ class Terminal(unittest.TestCase):
             )
             self.assertEqual(p.returncode, 1, cmd)
             self.assertEqual(
-                p.stderr, f"Run night-flow {cmd} from the root of the repo you want to build\n"
+                p.stderr,
+                f"Run night-flow {cmd} --v1 from the root of the repo you want to build\n",
             )
 
     def test_the_next_line_names_resume_then_the_report(self):
         self.assertEqual(
             nf.next_line(" once GitHub answers"),
-            "Next: `night-flow start --resume` continues this night once GitHub answers; "
-            "`night-flow report` shows the night so far.",
+            "Next: `night-flow start --v1 --resume` continues this night once GitHub answers; "
+            "`night-flow report --v1` shows the night so far.",
         )
 
     def cut_off(self, n):
@@ -431,12 +432,12 @@ class Terminal(unittest.TestCase):
         # #484 L10: with no snapshot, --resume finds no night to continue
         text = self.cut_off(queue_night([1]))
         self.assertNotIn("--resume", text)
-        self.assertIn("`night-flow start` starts it again once GitHub answers", text)
+        self.assertIn("`night-flow start --v1` starts it again once GitHub answers", text)
 
     def test_cut_off_after_its_queue_the_night_says_resume(self):
         n = queue_night([1])
         n.folder.write_snapshot({"started": "x", "tickets": [1]})
-        self.assertIn("`night-flow start --resume` continues this night", self.cut_off(n))
+        self.assertIn("`night-flow start --v1 --resume` continues this night", self.cut_off(n))
 
     def test_the_first_lines_say_where_the_log_and_state_are_and_how_to_stop(self):
         n = agent_night(())
@@ -473,7 +474,7 @@ class Terminal(unittest.TestCase):
         self.assertEqual(
             before,
             [
-                f"log and report: {n.folder.path} · settings: `night-flow config` · "
+                f"log and report: {n.folder.path} · settings: `night-flow config --v1` · "
                 "Ctrl+C stops the night"
             ],
         )
@@ -509,7 +510,7 @@ class Terminal(unittest.TestCase):
         out = out.getvalue()
         back = out.rindex("\x1b[?1049l")
         self.assertIn("No ticket was in flight.", out[back:])
-        self.assertIn("Next: `night-flow start --resume`", out[back:])
+        self.assertIn("Next: `night-flow start --v1 --resume`", out[back:])
 
     def test_ctrl_c_stops_the_gh_and_git_calls_running(self):
         # each runs in a group of its own, which the terminal's Ctrl+C doesn't reach (#464)
@@ -586,7 +587,9 @@ class Terminal(unittest.TestCase):
         self.assertIn("Stopped by you", "\n".join(n.lines))
         text = out.getvalue()
         self.assertIn("#1 Sum", text)
-        self.assertIn("`night-flow start --resume` continues this night, and runs them again", text)
+        self.assertIn(
+            "`night-flow start --v1 --resume` continues this night, and runs them again", text
+        )
         self.assertNotIn("Traceback", err.getvalue())
         self.assertEqual(n.tickets.data["1"]["status"], "stopped")
         self.assertEqual(n.tickets.data["1"]["reason"], "stopped by you")
@@ -623,7 +626,7 @@ class Terminal(unittest.TestCase):
         self.assertEqual(len(pids), 1)
         with self.assertRaises(ProcessLookupError):
             os.kill(pids[0], 0)
-        self.assertIn("`night-flow review` runs", out.getvalue())
+        self.assertIn("`night-flow review --v1` runs", out.getvalue())
 
     @unittest.skipUnless(hasattr(signal, "SIGHUP"), "no SIGHUP on Windows")
     def test_a_hang_up_stops_the_agents_and_leaves_the_ticket_to_resume(self):
@@ -695,7 +698,7 @@ class Terminal(unittest.TestCase):
         self.assertEqual([k for k, _ in n.tickets.cut_off()], ["1"])  # --resume runs it again
         report = nf.render_report(state)
         self.assertIn(
-            "stopped: the terminal closed; `night-flow start --resume` runs it again", report
+            "stopped: the terminal closed; `night-flow start --v1 --resume` runs it again", report
         )
         self.assertIn("## Gaps\n\nNone", report)  # the owner's terminal, not night-flow's gap
 

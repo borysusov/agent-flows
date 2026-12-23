@@ -1,4 +1,4 @@
-"""`night-flow start --v2 --resume` on the fake GitHub: a night cut off (Ctrl+C, a closed lid, a
+"""`night-flow start --resume` on the fake GitHub: a night cut off (Ctrl+C, a closed lid, a
 crash) at one of several points, then resumed from GitHub and its own event log alone, ends as
 the same night uncut would have."""
 
@@ -68,7 +68,7 @@ def start(test, top, home, run, clock, resume=False):
 
 
 def cut_and_resume(test, hit, cut=KeyboardInterrupt, after=False, team=None, **how):
-    """A night of TICKETS cut off at `hit` (cut_when), then `start --v2 --resume`. `how`:
+    """A night of TICKETS cut off at `hit` (cut_when), then `start --resume`. `how`:
     `setup(world)` changes the world first, and `between(world)` after the cut; `wipe`, the
     night folder keeps only its event log in between. Return a namespace as night_v2's, and
     the cut-off run's exit code (`cut`)."""

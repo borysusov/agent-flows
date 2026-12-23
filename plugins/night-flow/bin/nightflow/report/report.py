@@ -15,7 +15,7 @@ from .report_gaps import gap_lines, gaps
 def next_step(entry):
     """What happens to a stopped ticket, after its reason in the report."""
     if entry.get("reason") in TERMINAL_STOPS:
-        return "; `night-flow start --resume` runs it again"
+        return "; `night-flow start --v1 --resume` runs it again"
     kept = entry.get("kept")
     if kept:  # #448
         return f"; kept for the next night: {kept_what(kept)}"

@@ -105,12 +105,12 @@ def unfinished_line(folder_path):
     if unfinished_night(folder_path.parent) != folder_path.name:
         return (
             f"night-flow: the night of {folder_path.name} was cut off before its end and can't be "
-            "continued: `night-flow start --resume` continues only the latest night, once it "
+            "continued: `night-flow start --v1 --resume` continues only the latest night, once it "
             "got its queue."
         )
     return (
         f"night-flow: the night of {folder_path.name} was cut off before its end; "
-        "`night-flow start --resume` continues it."
+        "`night-flow start --v1 --resume` continues it."
     )
 
 

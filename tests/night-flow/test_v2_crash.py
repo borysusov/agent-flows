@@ -96,12 +96,12 @@ class ACrashElsewhere(unittest.TestCase):
     def test_review_again_says_it_and_a_later_review_can_say_yes(self):
         night = night_v2(self)
         night.gate.run = cut_when(night.fake, agent("review", "2026-12-21"), cut=Boom)
-        code, _, _ = run(night.gate, night.home, "review", "--v2")
+        code, _, _ = run(night.gate, night.home, "review")
         report = (night.folder / "report.md").read_text()
         self.assertEqual(code, 1)
         self.assertIn("No: the night review stopped: an error night-flow didn't plan for", report)
         self.assertTrue((night.folder / "traceback.txt").exists())
-        code, _, _ = run(night.gate, night.home, "review", "--v2")
+        code, _, _ = run(night.gate, night.home, "review")
         self.assertEqual(code, 0)
         self.assertNotIn("Boom", (night.folder / "report.md").read_text())
 

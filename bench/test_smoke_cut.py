@@ -21,7 +21,7 @@ REPO = "me/nf-smoke"
 NIGHT = """#!{python}
 import json, sys, time
 from pathlib import Path
-assert sys.argv[1:] == ["start", "--v2"]
+assert sys.argv[1:] == ["start"]
 folder = Path({state!r}) / "me-nf-smoke" / "v2-2026-12-06"
 folder.mkdir(parents=True)
 def log(ticket, event, **facts):

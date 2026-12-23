@@ -48,7 +48,7 @@ def run_until(repo, n, night_flow):
     """Start a night of `repo` with `night_flow`, and stop it as Ctrl+C does once ticket `n`'s PR
     is open, before its CI can end."""
     night = subprocess.Popen(  # noqa: S603  (this checkout's own night-flow)
-        [str(night_flow), "start", "--v2"], cwd=setup.CLONES / repo.split("/")[1]
+        [str(night_flow), "start"], cwd=setup.CLONES / repo.split("/")[1]
     )
     try:
         while night.poll() is None:

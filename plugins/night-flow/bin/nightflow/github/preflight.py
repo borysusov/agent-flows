@@ -264,7 +264,7 @@ def short_command_problem(home, shell=None):
     """Why the owner's terminal can't run the short `night-flow` command, with what to do; None
     when it can (#206). Their login shell is asked, since this process's PATH isn't theirs."""
     if not (home / ".local" / "bin" / "night-flow").exists():
-        return "the short command `night-flow` isn't installed: run `night-flow setup`"
+        return "the short command `night-flow` isn't installed: run `night-flow setup --v1`"
     shell = shell or os.environ.get("SHELL") or "/bin/sh"
     found = process.try_run(
         "env", "-i", f"HOME={home}", "TERM=dumb", shell, "-lic", "command -v night-flow"
@@ -273,7 +273,7 @@ def short_command_problem(home, shell=None):
         return (
             "~/.local/bin isn't on your terminal's PATH: add "
             '`export PATH="$HOME/.local/bin:$PATH"` to your shell\'s startup file (~/.zshrc on '
-            "a Mac), or start the night with `~/.local/bin/night-flow start`"
+            "a Mac), or start the night with `~/.local/bin/night-flow start --v1`"
         )
     return None
 
@@ -288,7 +288,7 @@ def token_line(environ=os.environ):
     return (
         "token: claude -p runs on your claude.ai login, which can expire overnight; for a night "
         "of more than a few hours, run `claude setup-token` and export CLAUDE_CODE_OAUTH_TOKEN "
-        "in the terminal that runs `night-flow start`"
+        "in the terminal that runs `night-flow start --v1`"
     )
 
 
@@ -376,7 +376,7 @@ def outside_actions(repo, default, cfg, github):
     have = list(cfg["requiredChecks"] or [])
     outside = sorted(c for c in required if c in apps and apps[c] != ACTIONS and c not in have)
     every = have + sorted(c for c in required if c not in have and apps.get(c) != ACTIONS)
-    command = f"night-flow config set requiredChecks '{json.dumps(every)}'"
+    command = f"night-flow config --v1 set requiredChecks '{json.dumps(every)}'"
     return [
         f'{default} requires the check "{c}", which GitHub Actions doesn\'t run, so a night PR '
         f"would merge without waiting for it: add it with `{command}`"

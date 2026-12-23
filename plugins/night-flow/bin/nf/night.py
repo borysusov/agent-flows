@@ -82,7 +82,7 @@ def night_folder(github, home, night_id=None):
         return folder
     found = list(nights(github, home).glob("v2-*"))
     if not found:
-        raise Stop(f"{github.repo} has no night of the new code yet: `night-flow start --v2`")
+        raise Stop(f"{github.repo} has no night of the new code yet: `night-flow start`")
     return max(found, key=lambda f: (f.name[3:13], int(f.name[14:] or 1)))
 
 
@@ -98,7 +98,7 @@ def cut_off(github, home):
     folder = night_folder(github, home)
     night_id, said_so = folder.name[3:], said(folder)
     if "ended" in said_so:
-        raise Stop(f"the latest night, {night_id}, ended: run `night-flow start --v2`")
+        raise Stop(f"the latest night, {night_id}, ended: run `night-flow start`")
     if "opened" not in said_so:
         raise Stop(f"the night {night_id} was cut off before it opened: start a new one")
     return folder, night_id, None
@@ -322,7 +322,7 @@ def ended_night(outside, top, home, night_id, say):
     cfg = config.load(nights(github, home))
     folder = night_folder(github, home, night_id)
     if "ended" not in said(folder):
-        raise Stop(f"{folder.name[3:]} hasn't ended: `night-flow start --v2 --resume` it first")
+        raise Stop(f"{folder.name[3:]} hasn't ended: `night-flow start --resume` it first")
     return made(Night(outside, github, repo, None, folder, None, None, None, cfg), info, say)
 
 
@@ -335,7 +335,7 @@ def again(night):
 
 
 def review(outside, top, home, night_id=None, say=print):
-    """`night-flow review --v2`: run an ended night's end again, from its night review on, on a
+    """`night-flow review`: run an ended night's end again, from its night review on, on a
     branch of its own; a night that merged no ticket runs no agent. Return the exit code."""
     night = ended_night(outside, top, home, night_id, say)
     if not report.merged_tickets(read(night.folder)):

@@ -1,5 +1,5 @@
-"""The new code's command line, each command with `--v2`: start a night, or resume one; print a
-night's report; review a night again; show or set the settings; install the launcher."""
+"""The new code's command line: start a night, or resume one; print a night's report; review a
+night again; show or set the settings; install the launcher."""
 
 import contextlib
 import datetime
@@ -13,12 +13,13 @@ from . import config, lock, night, report, screen
 from .github import GitHub
 from .outside import Outside, Stop
 
-USAGE = """usage, from a checkout of the repo (each command with --v2: the new code):
-  night-flow start --v2 [--resume]        run tonight's queue; --resume: the latest night, cut off
-  night-flow report --v2 [<night>]        a night's report (default: the latest night)
-  night-flow review --v2 [<night>]        review an ended night again and land a fix of it
-  night-flow config --v2 [set KEY VALUE]  the settings, or set one (null removes it)
-  night-flow setup --v2                   once: install the short `night-flow` command"""
+USAGE = """usage, from a checkout of the repo:
+  night-flow start [--resume]        run tonight's queue; --resume: the latest night, cut off
+  night-flow report [<night>]        a night's report (default: the latest night)
+  night-flow review [<night>]        review an ended night again and land a fix of it
+  night-flow config [set KEY VALUE]  the settings, or set one (null removes it)
+  night-flow setup                   once: install the short `night-flow` command
+With --v1 a command runs the old code, 0.12's, in this release only."""
 PLUGIN = Path(__file__).resolve().parents[2]  # bin/nf/cli.py: the plugin's root
 LAUNCHER_MARK = "# written by `night-flow setup`"  # the old code's setup writes it too
 LAUNCHER = f"""#!/usr/bin/env python3
@@ -100,7 +101,7 @@ def unended(github, home, folder):
         return f"The night {night_id} was cut off, and a later one started: it can't be resumed."
     if "opened" not in night.said(folder):
         return f"The night {night_id} was cut off before it opened: start a new one."
-    return f"The night {night_id} was cut off: `night-flow start --v2 --resume` continues it."
+    return f"The night {night_id} was cut off: `night-flow start --resume` continues it."
 
 
 def report_command(outside, home, args):
@@ -150,7 +151,7 @@ def setup(outside, home, args):
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(LAUNCHER.format(plugin=str(PLUGIN)))
     dest.chmod(0o755)
-    print(f"Installed {dest}: `night-flow start --v2` from a repo's checkout starts a night.")
+    print(f"Installed {dest}: `night-flow start` from a repo's checkout starts a night.")
     return 0
 
 
@@ -171,13 +172,13 @@ def usage():
 def command(argv, outside, home):
     """Run the command `argv` names through `outside`, for the owner whose home is `home`;
     return its exit code. A Stop says its words and exits 1; Ctrl+C before a night, 130."""
-    words = [w for w in argv[1:] if w != "--v2"]
+    words = [w for w in argv[1:] if w != "--v2"]  # an old habit: it does nothing now
     if not words or words[0] not in COMMANDS:
         return usage()
     try:
         return COMMANDS[words[0]](outside, home, words[1:])
     except Stop as e:
-        print(f"night-flow {words[0]} --v2: {e.words}", file=sys.stderr)
+        print(f"night-flow {words[0]}: {e.words}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         print("\nStopped by you.", file=sys.stderr)
@@ -185,5 +186,5 @@ def command(argv, outside, home):
 
 
 def main(argv):
-    """Run `argv` (["night-flow", <command>, "--v2", ...]); return the exit code."""
+    """Run `argv` (["night-flow", <command>, ...]); return the exit code."""
     return command(argv, Outside(), Path.home())

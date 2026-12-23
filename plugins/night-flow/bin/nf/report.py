@@ -14,7 +14,7 @@ MAX_BODY = 60_000  # characters of a PR body, under GitHub's 65,536
 LABEL_OFF, LABEL_KEPT = "label off", "label kept"  # an ended ticket's night label: gone, or not
 NOTED = {"decision": "Decision", "by hand": "Check by hand", "partial": "Partial"}
 FOLLOW_UP = "follow-up"
-AGAIN = "review again"  # the event of `night-flow review --v2`, which runs the night's end again
+AGAIN = "review again"  # the event of `night-flow review`, which runs the night's end again
 
 
 def gives_list(e):
@@ -211,7 +211,7 @@ def parts(evs):
         by.setdefault(e["ticket"], []).append(e)
     night, merged = by.pop("night", []), merged_tickets(evs)
     again = max((i for i, e in enumerate(night) if e["event"] == AGAIN), default=0)
-    end = night[again:]  # the night's end: its last run, when `review --v2` ran it again
+    end = night[again:]  # the night's end: its last run, when `review` ran it again
     by_hand = any(has(by[n], "by hand") for n in merged)
     lines = ["# night-flow night", ""]
     opened, pr = said(night, "opened"), said(night, "night PR opened")

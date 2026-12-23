@@ -73,7 +73,7 @@ class LaptopConfig(unittest.TestCase):
             self.assertIn(str(path), line)
             self.assertIn("ignored", line)
             self.assertIn(str(self.mine), line)
-            self.assertIn("night-flow config set", line)
+            self.assertIn("night-flow config --v1 set", line)
         self.assertNotIn("(repo)", out)
         self.assertNotIn("(laptop)", out)
         self.laptop.unlink()
@@ -256,7 +256,7 @@ class LaptopConfig(unittest.TestCase):
                 self.assertIn(str(self.mine), line, key)
                 self.assertIn(f'"{key}" is no longer a setting', line)
                 self.assertIn(instead, line, key)
-                self.assertIn(f"night-flow config set {key} null", line)
+                self.assertIn(f"night-flow config --v1 set {key} null", line)
             self.mine.unlink()
 
     def test_config_set_removes_a_dropped_key_and_refuses_to_set_one(self):

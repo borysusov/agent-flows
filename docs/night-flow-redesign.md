@@ -193,8 +193,8 @@ The new code lives in `plugins/night-flow/bin/nf/`, beside `bin/nightflow/`. Eve
 | 1 | `outside.py`, `config.py`, `events.py`, the fakes adapted to `call()`; unit tests | unused code |
 | 2 | `github.py`, `repo.py`, `agent.py`, the new guard hook (used only by new-code runs) | unused code |
 | 3 | `change.py`, `ticket.py`; whole-night ticket scenarios ported | unused code |
-| 4 | `night.py`, `report.py`, `cli.py` behind `night-flow start --v2`; the rest of the whole-night scenarios; skills updated so each reads its handoff files as optional and works for both | opt-in |
-| 5 | Release 0.13.0: `--v2` becomes the default, `--v1` keeps the old one for one release. Fresh-user review and smoke night per AGENTS.md, plus one real night on a sample repo | default |
+| 4 | `night.py`, `report.py`, `cli.py` behind an opt-in flag of `night-flow start`; the rest of the whole-night scenarios; skills updated so each reads its handoff files as optional and works for both | opt-in |
+| 5 | Release 0.13.0: the new code becomes the default, `--v1` keeps the old one for one release. Fresh-user review and smoke night per AGENTS.md, plus one real night on a sample repo | default |
 | 6 | Delete `bin/nightflow/`, its tests, `--v1`, `now.py`; README rewritten | 0.13.1 |
 
 While this runs, the old code takes only fixes for nights that can't finish. PR #518 and similar per-bug rules wait for the rewrite.
