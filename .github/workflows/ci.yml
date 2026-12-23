@@ -13,7 +13,7 @@ jobs:
   test:
     name: tests (python ${{ matrix.python }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20 # only stops a stuck job: the 3.9 tests take 5 to over 10 minutes
     strategy:
       fail-fast: false
       matrix:
