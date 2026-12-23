@@ -287,9 +287,7 @@ class WhatResumes(unittest.TestCase):
         self.addCleanup(shutil.rmtree, home, ignore_errors=True)
         code, lines = start(self, top, home, fake, fake.clock, resume=True)
         self.assertEqual(code, 1)
-        self.assertIn(
-            "night-flow can't resume the night: o/app has no night of the new code", lines[-1]
-        )
+        self.assertIn("night-flow can't resume the night: o/app has no night yet", lines[-1])
         self.assertEqual(world.prs, {})
 
     def test_a_night_that_ended_is_not_resumed(self):
