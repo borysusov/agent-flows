@@ -131,7 +131,7 @@ The night goes on with the next ticket. The stop is always in someone's own word
 - an agent leaves changes uncommitted, or commits nothing where it had to;
 - an agent changes a file in `.github/workflows/`: your CI is yours to change;
 - review findings, red CI or conflicts are still there after `maxFixTries` tries;
-- the PR shows no check for 5 minutes, or CI takes over 3 hours;
+- for 5 minutes no check on the PR runs, passes or fails (a skipped one doesn't count), or CI takes over 3 hours;
 - GitHub refuses the merge;
 - someone else pushes to the ticket's branch;
 - `setup` fails, or an agent run uses up its budget;
@@ -160,7 +160,7 @@ The next night starts it from scratch. It closes the old PR, saying which night 
 - **Read strangers' comments.** They see an issue's text and only the comments of people with write access.
 - **Use your personal setup.** They start with the repo's own Claude settings and `.mcp.json`, not your skills, hooks or MCP servers.
 
-What an agent leaves running, like a server, is stopped when its run ends.
+What an agent leaves running, like a server, is stopped when its run ends. On a Mac, a program that comes with macOS, like `sleep`, can be missed.
 
 The script posts on GitHub from your account. Each comment and PR ends with `🤖 Written by night-flow, an AI agent workflow`. Its own git commands skip your git hooks, and no commit of a night is signed.
 
