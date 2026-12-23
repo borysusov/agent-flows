@@ -80,7 +80,7 @@ class Tests(unittest.TestCase):
             "Run your new fast tests once",
             "fails on a failed assertion, or because the code the ticket asks for doesn't exist",
             "under 30 seconds",
-            "`timeout 120 <the test command>`",
+            "a `timeout` of 120000 (2 minutes)",
             "a test that hits the limit is too slow",
             "fix it and run it again",
             "answer `blocked`, naming the test and why",
