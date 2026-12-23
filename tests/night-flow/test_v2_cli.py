@@ -131,6 +131,16 @@ class NewCli(unittest.TestCase):
         start.assert_not_called()
         self.assertIn("not a git repository", err.getvalue())
 
+    def test_start_and_review_keep_the_mac_awake(self):
+        cloned(self, {"README.md": "# app\n"})
+        for command in ("start", "review"):
+            awake = mock.Mock()
+            kept = lambda *a, awake=awake: awake.assert_called_once_with() or 0  # noqa: E731
+            patch = mock.patch.object(night, command, side_effect=kept)
+            with mock.patch.object(cli, "keep_awake", awake), patch as ran:
+                self.assertEqual(cli.main(["night-flow", command]), 0)
+            ran.assert_called_once()
+
     def test_an_unknown_flag_says_what_start_takes(self):
         err = io.StringIO()
         with redirect_stderr(err):

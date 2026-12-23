@@ -121,8 +121,9 @@ def report_command(outside, home, args):
 def review(outside, home, args):
     if len(args) > 1:
         return usage()
-    hang_up_as_ctrl_c()
     top = checkout(outside)
+    keep_awake()
+    hang_up_as_ctrl_c()
     github, folder = github_of(outside, home)
     with lock.held(folder, github.repo):
         return night.review(outside, top, home, *args)
