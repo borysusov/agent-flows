@@ -9,7 +9,9 @@ import signal
 import subprocess
 import tempfile
 import time
+import uuid
 
+from . import leftovers
 from .own_git import own
 
 HUNG = 124  # the exit code of a call stopped at its time limit, as timeout(1) gives it
@@ -49,11 +51,31 @@ def call_stop(words, kind=Stop):
     return kind(words, " ".join(A_NUMBER.sub("", words).split()))
 
 
+def end(p, mark):
+    """Stop what is left of the call `p`: its process group; for an agent run, whose `mark` isn't
+    "", after claude had GRACE to stop the commands it runs, and with what it left running."""
+    try:
+        if mark and p.poll() is None:
+            with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+                os.killpg(p.pid, signal.SIGTERM)
+                p.wait(leftovers.GRACE)
+    finally:  # a second Ctrl+C too
+        with contextlib.suppress(OSError):  # the group is gone already
+            os.killpg(p.pid, signal.SIGKILL if p.poll() is None else signal.SIGTERM)
+        p.wait()
+        if mark:
+            leftovers.stop(mark)
+
+
 def run_process(cmd, cwd=None, input=None, env=None, limit=None):
     """The real adapter: run `cmd` in its own process group, its output in files (a server it
     leaves behind would hold a pipe open), for at most `limit` seconds, then stop what is left
-    of the group, also on Ctrl+C. Return (exit code, stdout, stderr), any byte that isn't
-    UTF-8 as U+FFFD: this is where what the outside prints becomes text."""
+    of the group, also on Ctrl+C, and what an agent run (claude) started outside it (leftovers).
+    Return (exit code, stdout, stderr), any byte that isn't UTF-8 as U+FFFD: this is where what
+    the outside prints becomes text."""
+    mark = uuid.uuid4().hex if cmd[0] == "claude" else ""
+    if mark:
+        env = {**(os.environ if env is None else env), leftovers.MARK: mark}
     with tempfile.TemporaryFile("w+", **TEXT) as out, tempfile.TemporaryFile("w+", **TEXT) as err:
         try:
             p = subprocess.Popen(  # noqa: S603
@@ -74,9 +96,7 @@ def run_process(cmd, cwd=None, input=None, env=None, limit=None):
         except subprocess.TimeoutExpired:
             hung = True
         finally:
-            with contextlib.suppress(OSError):  # the group is gone already
-                os.killpg(p.pid, signal.SIGKILL if p.poll() is None else signal.SIGTERM)
-            p.wait()
+            end(p, mark)
         out.seek(0)
         err.seek(0)
         if hung:
