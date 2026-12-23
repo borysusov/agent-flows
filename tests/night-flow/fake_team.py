@@ -2,12 +2,15 @@
 worktree as an agent would (the test writer commits a test, the build commits code, a fix
 commits a fix, the reviews find nothing), so the script's own checks of their work run."""
 
+import itertools
 import subprocess
+import time
 
 from fake_repo import write
 
 # git as an agent runs it: the owner's hooks and signing are the script's problem, not the fake's
 AGENT_GIT = ("git", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null")
+COMMITS = itertools.count()  # how many the agents have made
 
 
 def agent_git(wt, *args):
@@ -17,10 +20,12 @@ def agent_git(wt, *args):
 
 
 def committed(wt, files, msg):
-    """Write `files` ({path: text or bytes}) in the worktree `wt` and commit them as `msg`."""
+    """Write `files` ({path: text or bytes}) in the worktree `wt` and commit them as `msg`, each
+    commit at a second of its own: a ticket built again on a real night never gives the same one."""
     write(wt, files)
     agent_git(wt, "add", "-A", *files)
-    agent_git(wt, "commit", "-q", "--no-verify", "-m", msg)
+    date = f"{int(time.time()) + next(COMMITS)} +0000"
+    agent_git(wt, "commit", "-q", "--no-verify", "--date", date, "-m", msg)
 
 
 DONE = {"status": "done", "message": "ok"}
