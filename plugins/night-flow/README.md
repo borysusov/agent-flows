@@ -67,7 +67,7 @@ An issue labelled `spec`, or one with sub-issues, never runs: it is the plan its
 4. The latest commit of your default branch has no failed check.
 5. The two labels above exist. Prep makes them.
 
-Then it creates the night branch and reads the queue once. A ticket you label later waits for the next night.
+Then it creates the night branch and the tag `night-start-<date>`, and reads the queue once. The tag marks the commit the night started from, so the night's whole change can be read later; nothing removes it. A ticket you label later waits for the next night.
 
 ## The queue
 
@@ -166,7 +166,7 @@ The script posts on GitHub from your account. Each comment and PR ends with `ðŸ¤
 
 ## Requirements and limits
 
-- Python 3.9 or later with no packages, `gh` 2.94 or later, and `claude`.
+- Python 3.9 or later with no packages, `gh` 2.94 or later, and `claude` 2.1.280 or later.
 - **CI on pull requests into `night/**`.** `night-flow start` doesn't check this, prep does. Without it the first ticket stops after 5 minutes with no check, and the second one ends the night.
 - **It runs on your machine.** On a Mac it stops idle sleep, but a closed lid still sleeps: keep it open and the charger in. On Linux, turn off suspend.
 - **Keep the terminal open.** On a remote machine, run the night inside `tmux` or `screen`.
