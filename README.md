@@ -58,7 +58,7 @@ While it runs, the terminal shows where the night is:
 ## What you need
 
 - Python 3.9 or later (no packages).
-- `gh` 2.94 or later and `claude`, both signed in.
+- `gh` 2.94 or later and `claude` 2.1.280 or later, both signed in.
 - CI that runs on pull requests into `night/**`. Nothing merges without a check. A workflow with plain `on: pull_request` is enough; one limited to `branches: [main]` needs `'night/**'` added. Prep checks this and shows you the line to add.
 - A machine that stays awake all night. On a Mac: lid open, charger in.
 - A budget. Each Claude run is capped at $5 by default, but nothing caps a whole night. A ticket takes at least three runs, so ten tickets take 30 or more.
