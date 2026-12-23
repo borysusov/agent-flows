@@ -2,6 +2,14 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.13.3
+
+Clearer instructions for the night's agents (#520):
+
+- **Fast checks** are now spelled out for the CI fix, review fix and rebase agents: lint, typecheck and the unit tests for the files they touched.
+- **The test agent's time limit** no longer needs a `timeout` command, which a Mac doesn't have.
+- **Screenshots**: the code agent no longer saves images nobody sees; the PR says what to look at instead.
+
 ## 0.13.2
 
 - **Keep it simple (KISS)** is now the first principle that every night-flow change is reviewed against (#520): no special cases, and no code for what no real night has hit, unless it could lose work or merge something wrong. The other principles move down by one.

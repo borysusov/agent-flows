@@ -25,7 +25,7 @@ Build GitHub issue #$ARGUMENTS of the repo in the current directory, working onl
 6. Write the PR body to `.night-flow/pr.md` (git-ignored; the script publishes it and adds the `Closes` (or `Part of`) and attribution lines):
    - the repo's own PR rules shape it: its PR template in `.github/`, `AGENTS.md`, `CLAUDE.md`. With none: a short summary of what changed, and the test that covers each acceptance criterion;
    - each check from step 4, its command and its result (a comparison's numbers);
-   - images those rules ask for (screenshots, charts) in `.night-flow/evidence/`; don't link them in `pr.md`. They stay on this machine.
+   - in place of an image those rules ask for (a screenshot, a chart), what the owner should look at and where: the PR can't show one.
 
    Done when `pr.md` covers every section the rules ask for and every check.
 

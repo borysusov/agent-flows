@@ -14,7 +14,7 @@ How night-flow's code is shaped, so a person can read it like a story. The words
 
 A night runs unattended for hours against a real GitHub, a real git and real agents. Every PR body answers these three questions for its change, and the review checks the answers:
 
-1. **What if GitHub, git or an agent fails halfway?** A call can fail temporarily, fail only for writes, land and still return an error, hang, or be refused by a rule. An agent can stop, run past its limit, or leave a half-done rebase. Say what the change does in each case that applies, and name the test that shows it (the fake world in `tests/night-flow/fake_world.py` can switch each of these on).
+1. **What if GitHub, git or an agent fails halfway?** A call can fail temporarily, fail only for writes, land and still return an error, hang, or be refused by a rule. An agent can stop, run past its limit, or leave a half-done rebase. Say what the change does in each case that applies, and name the test that shows it (the fake world in `tests/night-flow/fake_world.py` can switch each of these on). Stopping the ticket with the failing call's own words is the usual answer: more code needs a real night that hit it, or work it would lose (principle 1).
 2. **What if something else runs at the same time?** Tickets run one at a time, but the live screen has a thread of its own, the owner works in the same checkout, and a second command or another repo's night may start. Name any state the change shares with them (files, git refs, the terminal) and what keeps it safe.
 3. **What does the owner see?** The event's line, the report and the night PR, for success and for each failure above. A stop says why in a few words, never a whole command line or PR body.
 

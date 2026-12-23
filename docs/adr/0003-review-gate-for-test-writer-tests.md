@@ -1,6 +1,6 @@
 # A review gate, not a freeze, for the test writer's tests
 
-A later agent (the code agent, a CI fix, a night fix) may change a test the test writer wrote, or a test that existed before the night, if it gives a reason; the ticket review must accept that change before the merge. The script supplies the fact list: which of those test files changed, file by file, from git. Line-level protection, with its timeout regex and per-language test parsing, caused false stops on every new framework (#101, #437, #452, #506, #514).
+A later agent (the code agent, a review fix, a CI fix) may change a test the test writer wrote, or a test that existed before the night, if it gives a reason; the ticket review must accept that change before the merge. The night fix changes no such test: a finding that needs one changed is left for the owner. The script supplies the fact list: which of those test files changed, file by file, from git. Line-level protection, with its timeout regex and per-language test parsing, caused false stops on every new framework (#101, #437, #452, #506, #514).
 
 ## Considered options
 
