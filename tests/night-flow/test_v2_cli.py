@@ -209,8 +209,15 @@ class Report(unittest.TestCase):
         night = night_v2(self)
         shutil.rmtree(night.folder)
         code, _, err = run(night.gate, night.home, "report")
+        said = "night-flow report: o/app has no night yet: `night-flow start` runs one\n"
+        self.assertEqual((code, err), (1, said))
+
+    def test_with_only_old_code_nights_it_says_how_to_read_them(self):
+        night = night_v2(self)
+        night.folder.rename(night.folder.parent / "2026-12-21")
+        code, _, err = run(night.gate, night.home, "report")
         self.assertEqual(code, 1)
-        self.assertIn("no night of the new code yet", err)
+        self.assertIn("o/app has only nights of the old code (0.12): add `--v1` for those", err)
 
 
 class Review(unittest.TestCase):

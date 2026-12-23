@@ -81,8 +81,11 @@ def night_folder(github, home, night_id=None):
             raise Stop(f"{github.repo} has no night {night_id} of the new code")
         return folder
     found = list(nights(github, home).glob("v2-*"))
+    if not found and any(f.is_dir() for f in nights(github, home).glob("20*")):
+        only = f"{github.repo} has only nights of the old code (0.12): add `--v1` for those"
+        raise Stop(f"{only}, or run `night-flow start` for a new one")
     if not found:
-        raise Stop(f"{github.repo} has no night of the new code yet: `night-flow start`")
+        raise Stop(f"{github.repo} has no night yet: `night-flow start` runs one")
     return max(found, key=lambda f: (f.name[3:13], int(f.name[14:] or 1)))
 
 
