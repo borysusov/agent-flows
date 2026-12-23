@@ -13,7 +13,8 @@ from .steps import OWNER_NOTES, STEPS
 
 POLL = 30  # seconds between two looks at a PR's checks
 CI_LIMIT = 3 * 60 * 60  # seconds a PR's checks may take before its ticket stops
-NO_CHECK_LIMIT = 5 * 60  # seconds a PR may show no check, and no run going, before that
+# seconds a PR may show no check that counts (counts()), and no run going, before that
+NO_CHECK_LIMIT = 5 * 60
 MERGE_LOOKS = 10  # looks at a merged PR before GitHub must show it merged
 # seconds a PR's head waits for a run the PR itself started, which GitHub lists some seconds after
 # the PR opens or a push: it never says that none will come, as in a repo with CI only on push
@@ -173,9 +174,7 @@ def finished(check):
 
 
 def passed(check):
-    return check.get("conclusion") in ("SUCCESS", "NEUTRAL", "SKIPPED") or (
-        check.get("state") == "SUCCESS"
-    )
+    return "SUCCESS" in (check.get("conclusion"), check.get("state"))
 
 
 def name(check):
@@ -187,10 +186,18 @@ def approval(check):
     return check.get("status") == "WAITING"
 
 
+def counts(check):
+    """Whether `check` is one a PR's CI is read from: not one that waits for an approval, nor one
+    that ended with no verdict. A skipped check never ran; a neutral one, an app's advice say,
+    ran but claims no pass. Neither holds a merge, and neither alone shows that anything was
+    tested."""
+    return not approval(check) and check.get("conclusion") not in ("SKIPPED", "NEUTRAL")
+
+
 def ci_wait(night, change, pr, sha, stale=()):
     """Wait until GitHub shows `pr`, of `change`'s branch, at head `sha`: conflicting with its
-    base, or with at least one check, every check finished (one whose link is in `stale`, re-run
-    since, or that waits for an approval doesn't count) and no workflow run on `sha` still going.
+    base, or with at least one check that counts (counts(); one whose link is in `stale`, re-run
+    since, doesn't), every such check finished and no workflow run on `sha` still going.
     Checks are listed per commit, so a push's can have finished before the PR's own CI starts: with
     no run on `sha` that a PR started, that answer waits until OWN_RUN_WAIT after the first look.
     What it shows for another head is about an older push, or someone else's, which stops the
@@ -200,7 +207,7 @@ def ci_wait(night, change, pr, sha, stale=()):
     starts those two times again. The words of the two stops name no commit, so the same stop on the
     next ticket stops the night."""
     now = night.outside.now
-    start = quiet = fresh = now()  # since when: it waits, shows no check, is at `sha`
+    start = quiet = fresh = now()  # since when: it waits, no check counts, it is at `sha`
     while True:
         asked = now()
         runs = night.github.runs(sha)  # before the checks: one that ends in between shows there
@@ -212,7 +219,7 @@ def ci_wait(night, change, pr, sha, stale=()):
             night.repo.still_ours(change.branch, sha)
         elif state == "DIRTY":  # GitHub runs no CI on a PR it can't merge
             return state, []
-        shown = [c for c in view.get("statusCheckRollup") or [] if not approval(c)]
+        shown = [c for c in view.get("statusCheckRollup") or [] if counts(c)]
         checks = [c for c in shown if c.get("detailsUrl") not in stale]
         done = at_sha and all(map(finished, checks)) and not any(map(github.going, runs))
         if slow or not at_sha:
@@ -224,8 +231,9 @@ def ci_wait(night, change, pr, sha, stale=()):
             quiet = now()
         if now() - quiet >= NO_CHECK_LIMIT:
             raise Stop(
-                f"no check appeared on the PR in {NO_CHECK_LIMIT // 60} minutes, and GitHub "
-                "lists no workflow run going for it: nothing merges without a check"
+                f"no check passed or failed on the PR in {NO_CHECK_LIMIT // 60} minutes (a "
+                "skipped or neutral one says neither), and GitHub lists no workflow run going "
+                "for it: nothing merges without a check that passed"
             )
         if now() - start > CI_LIMIT:
             raise Stop(f"CI didn't finish in {CI_LIMIT // 60} minutes")

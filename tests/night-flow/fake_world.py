@@ -129,6 +129,8 @@ class FakeWorld:
     - `pushed`: checks of a CI that runs on every push: each head's have already passed when a PR
       first shows it, while those of `ci` start only for the PR;
     - `running`: reads a run shows queued, then in progress, before it completes (2);
+    - `concludes`: {check: conclusion} of a check whose runs that don't fail end in another
+      conclusion than SUCCESS, such as SKIPPED;
     - `red`: {check: n}: its next n runs fail (a re-run is a run); `statuses`: {context: n}:
       a commit status (no Actions run) that fails on the next n heads it is set on;
       `required`: checks a ruleset requires, which CI may never report (one not in `ci`);
@@ -146,6 +148,7 @@ class FakeWorld:
         self.issues, self.labels, self.prs = {}, {}, {}
         self.ci, self.red, self.required, self.strict, self.fork = ["test"], {}, [], False, False
         self.blocked, self.lag, self.running, self.pushed = (), {}, 2, []
+        self.concludes = {}
         self.statuses, self.status_of = {}, {}  # {context: heads it fails on}; (head, context)
         self.origin_name, self.default_checks = None, []  # what origin's URL names; main's checks
         self.workflows = [{"path": ".github/workflows/ci.yml", "name": "CI"}]
@@ -567,7 +570,7 @@ class FakeWorld:
         run["at"] = run["pr"]["reads"]
         failing = self.red.get(name, 0) > 0
         self.red[name] = max(self.red.get(name, 0) - 1, 0)
-        run["conclusion"] = "FAILURE" if failing else "SUCCESS"
+        run["conclusion"] = "FAILURE" if failing else self.concludes.get(name, "SUCCESS")
 
     def status(self, run):
         """QUEUED, IN_PROGRESS, then COMPLETED, a read of its PR each."""

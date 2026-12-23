@@ -11,6 +11,7 @@ The new night is the default (#533). `night-flow start`, `report`, `review`, `co
 - **One ticket at a time.** Each ticket starts from the night branch as the last one left it. The order is by number, and a ticket runs after the ones that block it.
 - **The review judges what scripts used to.** The script checks only what git and GitHub can prove, and gives the review a list of the test files and check settings that changed. Whether a test got weaker, a loosened setting is fine or a doc is out of date is the review's call. Every commit an agent makes is reviewed before it merges, a CI fix and a rebase too.
 - **One failure rule.** A failed `gh`, `git` or `claude` call is tried again for about an hour, then stops only its own ticket, in the call's own words. The same words on two tickets in a row stop the night.
+- **A PR whose checks were all skipped doesn't merge.** Nothing tested it, so it stops like a PR with no check. A skipped or neutral check beside one that passed changes nothing.
 - **A live screen** in the terminal: progress, each ticket, what runs now and the cost. In a pipe or a file it is one plain line per event.
 - **Five settings, kept outside the repo**: `setup`, `envFiles`, `model`, `maxBudgetUsd` and `maxFixTries`, in `~/.night-flow/<owner>-<repo>/config.json`.
 - **Two labels**: `night-flow:tonight` and `night-flow:stopped`.

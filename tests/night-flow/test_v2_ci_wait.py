@@ -10,6 +10,7 @@ from fake_night import world_of
 from fake_outside import FakeOutside, night_v2, ticket_prs
 from fake_world import flag
 from nf import change, events, github, outside, repo
+from test_v2_end import FOUND, Team, fixes
 
 
 def at_merge(world, seen):
@@ -126,6 +127,47 @@ class NoCheckEver(unittest.TestCase):
         self.assertGreaterEqual(night.clock.now(), 900)
 
 
+class NoVerdict(unittest.TestCase):
+    """A skipped or a neutral check says neither passed nor failed: alone, it is no CI."""
+
+    def test_tickets_whose_checks_were_all_skipped_stop_the_night_unmerged(self):
+        def skips(world, top, fake):
+            world.ci, world.concludes = ["test", "lint"], {"test": "SKIPPED", "lint": "SKIPPED"}
+
+        night = night_v2(self, tickets=(1, 2, 3), setup=skips)
+        self.assertEqual(night.code, 1)
+        self.assertEqual([p["merged"] for p in ticket_prs(night.world)], [None, None])
+        self.assertIn(
+            "The night stopped: two tickets in a row stopped with: no check passed or failed on "
+            "the PR in 5 minutes (a skipped or neutral one says neither)",
+            night.report,
+        )
+        self.assertIn("- #3 Ticket 3: not started: the night stopped", night.report)
+        self.assertLessEqual(night.clock.now(), 2 * 6 * 60)
+
+    def test_a_night_fix_whose_check_was_skipped_does_not_merge(self):
+        def setup(world, top, fake):
+            skips = lambda: world.concludes.update(test="SKIPPED")  # noqa: E731
+            world.when("pr create --head review-fix/", skips)
+
+        night = night_v2(self, team=Team([FOUND]), setup=setup)
+        (fix,) = fixes(night)
+        self.assertIsNone(fix["merged"])
+        self.assertIn("the night fix stopped: no check passed or failed", night.report)
+
+    def test_a_night_pr_whose_check_was_skipped_is_not_green(self):
+        def setup(world, top, fake):
+            skips = lambda: world.concludes.update(test="SKIPPED")  # noqa: E731
+            world.when("pr create --head night/", skips)
+
+        night = night_v2(self, setup=setup)
+        self.assertEqual(night.code, 1)
+        self.assertIsNotNone(ticket_prs(night.world)[0]["merged"])
+        self.assertIn(
+            "No: CI on the night PR stopped: no check passed or failed on the PR", night.report
+        )
+
+
 def late(world, red):
     """CI on every push, green on each head before its PR shows it, and a check of the PR's own
     that shows a look later and whose next `red` runs fail."""
@@ -218,6 +260,29 @@ class ItsOwnChecks(OnePr):
         late(self.world, red=99)
         self.world.lag = {"checks": 2}
         self.world.fail("pr view", ff.BAD_GATEWAY, seconds=900, skip=1)
+        self.assertEqual(self.red()[0], ["test"])
+
+
+class SkippedChecks(OnePr):
+    def test_beside_a_check_that_passed_they_hold_nothing(self):
+        self.world.ci = ["test", "deploy", "advice"]
+        self.world.concludes = {"deploy": "SKIPPED", "advice": "NEUTRAL"}
+        self.assertEqual(self.red(), ([], 60))
+
+    def test_beside_a_check_that_failed_the_pr_is_red(self):
+        self.world.ci, self.world.concludes = ["test", "deploy"], {"deploy": "SKIPPED"}
+        self.world.red = {"test": 99}
+        self.assertEqual(self.red()[0], ["test"])
+
+    def test_neutral_alone_is_no_check_either(self):
+        self.world.concludes = {"test": "NEUTRAL"}
+        with self.assertRaises(outside.Stop) as stop:
+            self.red()
+        self.assertIn("no check passed or failed", stop.exception.words)
+
+    def test_a_check_that_shows_long_after_a_skipped_one_is_waited_for(self):
+        self.world.pushed, self.world.concludes = ["deploy"], {"deploy": "SKIPPED"}
+        self.world.lag, self.world.red = {"checks": 6}, {"test": 99}
         self.assertEqual(self.red()[0], ["test"])
 
 
