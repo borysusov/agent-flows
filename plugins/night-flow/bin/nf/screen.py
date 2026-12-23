@@ -9,8 +9,7 @@ from . import frame
 
 EVERY = 0.1  # seconds between two frames
 SMALLEST = (60, 20)  # columns and rows: on a smaller terminal, the plain event lines
-SPINNER = frame.SPINNER
-OWN, BACK = "\x1b[?1049h\x1b[?25l", "\x1b[?25h\x1b[?1049l"  # a screen of its own; given back
+OWN_SCREEN, BACK = "\x1b[?1049h\x1b[?25l", "\x1b[?25h\x1b[?1049l"  # a screen of its own; given back
 HOME, CLEAR_LINE, CLEAR_REST = "\x1b[H", "\x1b[K", "\x1b[J"
 
 
@@ -46,7 +45,7 @@ class Screen:
 
     def open(self):
         """Clear the terminal to a screen of its own and draw the first frame at once."""
-        self.write(OWN)
+        self.write(OWN_SCREEN)
         self.draw()
         if self.every:
             self.thread.start()

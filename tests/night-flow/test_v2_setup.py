@@ -1,4 +1,4 @@
-"""The new code's worktree setup: the config's `setup` runs in each worktree before its agents,
+"""The worktree setup: the config's `setup` runs in each worktree before its agents,
 and `envFiles` copies only the git-ignored files it names from the checkout."""
 
 import os

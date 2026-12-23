@@ -27,7 +27,7 @@ DONE = {"status": "done", "message": "ok"}
 
 
 class FakeTeam:
-    """A FakeLaunch answer (fake_launch.py): each agent run does what its kind's agent would.
+    """A FakeOutside's team (fake_outside.py): each agent run does what its kind's agent would.
     `code`: {ticket: {path: text}} the build writes (else a file of its own); `fails`: {kind:
     answer} an agent of that kind gives instead."""
 
@@ -50,8 +50,8 @@ class FakeTeam:
             "review-fix": self.fix,
             "night-fix": self.fix,
             "rebase": self.rebase,
-            "ticket-review": lambda a: {**DONE, "findings": [], "redFlags": []},
-            "night-review": lambda a: {**DONE, "findings": [], "covered": []},
+            "ticket-review": lambda a: {**DONE, "findings": []},
+            "night-review": lambda a: {**DONE, "findings": []},
         }.get(asked.kind)
         return job(asked) if job else DONE
 
@@ -73,7 +73,7 @@ class FakeTeam:
         path = asked.worktree / name
         before = path.read_text() if path.exists() else ""
         committed(asked.worktree, {name: before + "// fixed\n"}, "fix: CI")
-        return {**DONE, "left": [], "fixed": [], "checks": []}
+        return {**DONE, "left": []}
 
     def rebase(self, asked):
         """Keep the ticket's side of each conflicted file, then go on with the rebase."""

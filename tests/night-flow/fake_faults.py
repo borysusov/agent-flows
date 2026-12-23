@@ -10,9 +10,8 @@ SOMETHING_WENT_WRONG = (
     "timeout, or it could be a GitHub bug. Please include `C0DE:1A2B:3C4D5E:6F7A8B:9C0D1E2F` "
     "when reporting this issue."
 )
-# a 5xx: REST calls name the status; GraphQL calls print the body gh got
+# a 5xx, as a REST call prints it
 BAD_GATEWAY = "HTTP 502: Bad Gateway (https://api.github.com/repos/o/app/issues/1)"
-GRAPHQL_BAD_GATEWAY = 'non-200 OK status code: 502 Bad Gateway body: "<html>502</html>"'
 # the network itself: a call that waited and gave up
 TIMED_OUT = (
     'Post "https://api.github.com/graphql": net/http: request canceled '
@@ -24,8 +23,6 @@ SECONDARY_LIMIT = (
     "try again. If you reach out to GitHub Support for help, please include the request ID "
     "C0DE:1A2B:3C4D5E. (https://api.github.com/graphql)"
 )
-# a label edit GitHub refuses
-LABEL_FAILED = "failed to update https://github.com/o/app/issues/1: could not add label"
 # gh's own refusal before it merges (pr merge's blockedReason, gh 2.103), by merge state
 BLOCKED_REASONS = {
     "BLOCKED": "the base branch policy prohibits the merge",
@@ -50,10 +47,6 @@ def not_mergeable(repo, n, why):
 
 
 # the merge mutation's refusals, in the race after a look said CLEAN:
-# a merge refused because the branch must be up to date with its base (strict checks, #471)
-OUT_OF_DATE = (
-    "GraphQL: Head branch is out of date. Review and try the merge again. (mergePullRequest)"
-)
 # a merge GitHub refuses because the PR conflicts with its base
 NOT_MERGEABLE = "GraphQL: Pull Request is not mergeable (mergePullRequest)"
 # a merge a ruleset refuses, whatever the checks say
@@ -93,18 +86,12 @@ def no_head(base, head):
 
 
 HANG = "hang"  # an error that is no text: the call never answers until the world lets it go
-# no text either: the call holds until the night's stop kills it (stop_calls), then exits as
-# Ctrl+C does; with `lands`, GitHub did it first (#504)
-STOPPED = "stopped"
 
 
 # the commands that change something on GitHub; every other one only reads
 WRITES = (
     "issue edit",
     "issue comment",
-    "issue close",
-    "label create",
-    "label delete",
     "pr create",
     "pr edit",
     "pr close",

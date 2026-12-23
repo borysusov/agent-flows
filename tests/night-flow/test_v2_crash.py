@@ -1,4 +1,4 @@
-"""An error nobody planned for in the new code ends the night like a stop: an event, the report,
+"""An error nobody planned for ends the night like a stop: an event, the report,
 the terminal given back and the traceback kept in the night's folder; `--resume` goes on."""
 
 import io

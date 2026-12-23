@@ -14,7 +14,7 @@ _Avoid_: run, session, batch
 
 **Step**:
 One agent's job.
-_Avoid_: role, agent (when meaning the step)
+_Avoid_: agent (when meaning the step)
 
 **Gap**:
 Something that went wrong, with no avoid list.
@@ -27,7 +27,7 @@ _Avoid_: state folder, night dir
 
 class AvoidWords(unittest.TestCase):
     def test_glossary_avoid_lists_skip_qualified_and_noisy_words(self):
-        # "agent (when meaning the step)" can't be checked; run, session and role are too common
+        # "agent (when meaning the step)" can't be checked; run and session are too common
         self.assertEqual(
             cc.avoid_words(GLOSSARY),
             {"batch": "Night", "state folder": "Night folder", "night dir": "Night folder"},
@@ -61,48 +61,37 @@ class AvoidWords(unittest.TestCase):
 
 
 class RemovedModules(unittest.TestCase):
-    def test_imports_of_a_removed_module_are_found(self):
+    MODULES = ("night", "cli")
+
+    def hits(self, text, python=False):
+        return cc.removed_hits(text, self.MODULES, python)
+
+    def test_imports_of_a_module_there_isnt_are_found(self):
         text = (
-            "from .agents import x\nfrom . import (\n    core,\n    errors,\n)\n"
-            "import nightflow.shipping\n"
+            "from .board import x\nfrom . import (\n    night,\n    stops,\n)\nimport nf.core\n"
+            "from nf.text import y\nfrom .night import board\nimport nf\n"
         )
         self.assertEqual(
-            cc.removed_hits(text, python=True), [(1, "agents"), (2, "errors"), (6, "shipping")]
+            self.hits(text, python=True), [(1, "board"), (2, "stops"), (6, "core"), (7, "text")]
         )
 
     def test_imports_from_other_packages_are_not_night_flow_modules(self):
-        text = "from email import errors\nimport agents\nfrom os.errors import x\n"
-        self.assertEqual(cc.removed_hits(text, python=True), [])
+        text = "from email import errors\nimport agents\nfrom os.path import x\n"
+        self.assertEqual(self.hits(text, python=True), [])
 
     def test_a_module_path_in_any_text_is_found(self):
-        text = (
-            'patch("nightflow.night_agents.go")\nsee `nightflow/errors.py`\nand shipping.py\n'
-            "# was from .agents import x\n"
-        )
-        self.assertEqual(
-            cc.removed_hits(text, python=False),
-            [(1, "night_agents"), (2, "errors"), (3, "shipping"), (4, "agents")],
-        )
+        text = 'patch("nf.board.go")\nsee `nf/core.py`, `bin/nf/night.py` and nf.cli\nnf-smoke\n'
+        self.assertEqual(self.hits(text), [(1, "board"), (2, "core")])
 
     def test_a_python_import_in_markdown_code_is_found(self):
-        text = "```\nfrom nightflow import core, shipping\nimport nightflow.errors\n```\n"
-        self.assertEqual(cc.removed_hits(text, python=False), [(2, "shipping"), (3, "errors")])
+        self.assertEqual(self.hits("```\nfrom nf import night, core\n```\n"), [(2, "core")])
 
-    def test_a_plain_english_name_is_found_only_as_a_module(self):
-        # the trade-off: prose like "the shipping module" is not found either
-        text = (
-            "agents start no servers\nerrors, then shipping\nresults.errors\nthe shipping module\n"
-        )
-        self.assertEqual(cc.removed_hits(text, python=False), [])
-
-    def test_a_name_no_prose_uses_is_found_anywhere(self):
-        text = "the nightfiles helper\nwith patch_all(n):\n"
-        self.assertEqual(cc.removed_hits(text, python=False), [(1, "nightfiles"), (2, "patch_all")])
+    def test_the_old_package_is_found_anywhere_and_night_flow_is_not_it(self):
+        text = "the nightflow package\nfrom nightflow import cli\nnight-flow, night_flow\n"
+        self.assertEqual(self.hits(text, python=True), [(1, "nightflow"), (2, "nightflow")])
 
     def test_python_that_does_not_parse_still_gets_the_text_check(self):
-        self.assertEqual(
-            cc.removed_hits("def (:\nnightflow.agents\n", python=True), [(2, "agents")]
-        )
+        self.assertEqual(self.hits("def (:\nnf.board\n", python=True), [(2, "board")])
 
 
 class Constants(unittest.TestCase):
@@ -118,13 +107,6 @@ class Constants(unittest.TestCase):
         sources = {
             "a.py": "limit = 1\ndef f():\n    LIMIT = 2\n",
             "b.py": "limit = 1\nLIMIT_2 = 3\n",
-        }
-        self.assertEqual(cc.constant_hits(sources), [])
-
-    def test_each_step_module_declares_the_step_contract(self):
-        sources = {
-            "steps/build.py": "STEP = Step('build')\nSCHEMA = {}\n",
-            "steps/rebase.py": "STEP = Step('rebase')\nSCHEMA = {}\n",
         }
         self.assertEqual(cc.constant_hits(sources), [])
 
@@ -156,28 +138,26 @@ class Scan(unittest.TestCase):
             tree(
                 d,
                 {
-                    "bin/nightflow/a.py": '"""The batch maker."""\nLIMIT = 3\n',
-                    "bin/nightflow/steps/b.py": "LIMIT = 4\n",
+                    "bin/nf/a.py": '"""The batch maker."""\nLIMIT = 3\n',
+                    "bin/nf/b.py": "LIMIT = 4\n",
                     "skills/prep/SKILL.md": "Keep the state folder.\n",
-                    "README.md": "see nightfiles\n",
-                    "CHANGELOG.md": "removed nightfiles\n",
+                    "README.md": "see nf/board.py\n",
                 },
                 tests={
-                    "test_a.py": "from nightflow import agents\n",
+                    "test_a.py": "from nf import tickets\n",
                     "test_b.py": "batch = 1  # tests may say any word\n",
                 },
             )
             self.assertEqual(
                 cc.scan(d, known={}),
                 [
-                    "plugins/night-flow/README.md:1: removed-module: nightfiles",
-                    "plugins/night-flow/bin/nightflow/a.py:1: avoid-word: batch "
-                    "(the glossary says Night)",
-                    "plugins/night-flow/bin/nightflow/steps/b.py:1: constant-twice: LIMIT also at"
-                    " plugins/night-flow/bin/nightflow/a.py:2",
+                    "plugins/night-flow/README.md:1: removed-module: board",
+                    "plugins/night-flow/bin/nf/a.py:1: avoid-word: batch (the glossary says Night)",
+                    "plugins/night-flow/bin/nf/b.py:1: constant-twice: LIMIT also at"
+                    " plugins/night-flow/bin/nf/a.py:2",
                     "plugins/night-flow/skills/prep/SKILL.md:1: avoid-word: state folder"
                     " (the glossary says Night folder)",
-                    "tests/night-flow/test_a.py:1: removed-module: agents",
+                    "tests/night-flow/test_a.py:1: removed-module: tickets",
                 ],
             )
 
@@ -186,8 +166,8 @@ class Scan(unittest.TestCase):
             tree(
                 d,
                 {
-                    "bin/nightflow/a.py": "x = Batch()\ny = 1  # one batch\n",
-                    "bin/nightflow/c.py": "batch\n",
+                    "bin/nf/a.py": "x = Batch()\ny = 1  # one batch\n",
+                    "bin/nf/c.py": "batch\n",
                 },
             )
             known = {(f"{NF}/a.py", "batch"): (2, "#9")}
@@ -198,7 +178,7 @@ class Scan(unittest.TestCase):
 
     def test_a_new_hit_in_a_known_file_fails_and_shows_every_hit(self):
         with tempfile.TemporaryDirectory() as d:
-            tree(d, {"bin/nightflow/a.py": "x = Batch()\ny = 1  # one batch\n"})
+            tree(d, {"bin/nf/a.py": "x = Batch()\ny = 1  # one batch\n"})
             known = {(f"{NF}/a.py", "batch"): (1, "#9")}
             self.assertEqual(
                 cc.scan(d, known=known),
@@ -211,7 +191,7 @@ class Scan(unittest.TestCase):
 
     def test_fewer_hits_than_known_fails_so_the_list_shrinks(self):
         with tempfile.TemporaryDirectory() as d:
-            tree(d, {"bin/nightflow/a.py": "x = 1  # a batch\n"})
+            tree(d, {"bin/nf/a.py": "x = 1  # a batch\n"})
             known = {(f"{NF}/a.py", "batch"): (3, "#9"), (f"{NF}/b.py", "LIMIT"): (1, "#9")}
             self.assertEqual(
                 cc.scan(d, known=known),
@@ -222,7 +202,7 @@ class Scan(unittest.TestCase):
             )
 
 
-NF = "plugins/night-flow/bin/nightflow"
+NF = "plugins/night-flow/bin/nf"
 
 
 if __name__ == "__main__":

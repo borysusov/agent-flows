@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PreToolUse hook for Bash: for a new code night agent, block only what its environment can't
+"""PreToolUse hook for Bash: for a night agent, block only what its environment can't
 fence (principle 12): `git stash` but `list` and `show` (one stack for every worktree of the
 repo), and `git reset --hard` in a night worktree. Its pushes and merges fail by its
 environment. Reads the hook JSON on stdin; exits 2 with the reason on stderr to block.
@@ -12,8 +12,8 @@ import os
 import re
 import sys
 
-MARK = "NIGHT_FLOW_AGENT"  # the new code sets it in each agent run's environment
-# a night worktree of the new code: ~/.night-flow/<owner>-<repo>/v2-<id>/wt/<name>
+MARK = "NIGHT_FLOW_AGENT"  # night-flow sets it in each agent run's environment
+# a night worktree: ~/.night-flow/<owner>-<repo>/v2-<id>/wt/<name>
 WORKTREE = re.compile(r"/\.night-flow/[^/]+/v2-[^/]+/wt/[^/]+(/|$)")
 GIT = r"\bgit(?:\s+(?:-[Cc]\s+\S+|--?[\w-]+(?:=\S+)?))*\s+"  # git and its global options
 STASH = re.compile(GIT + r"stash\b(?!\s+(?:list|show)\b)")
@@ -32,7 +32,7 @@ def in_worktree(cwd):
 
 
 def reason(command, cwd, environ):
-    """Why a new code night agent must not run `command` in `cwd`, or ""."""
+    """Why a night agent must not run `command` in `cwd`, or ""."""
     if not (environ.get(MARK) or in_worktree(cwd)):
         return ""
     if STASH.search(command):

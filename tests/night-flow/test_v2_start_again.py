@@ -1,4 +1,4 @@
-"""A ticket the owner labels again, over two nights of the new code: the second night starts it
+"""A ticket the owner labels again, over two nights: the second night starts it
 from scratch, in place of what the first left on GitHub, and never over someone else's commit."""
 
 import shutil

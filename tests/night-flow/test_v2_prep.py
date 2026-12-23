@@ -1,5 +1,5 @@
-"""/night-flow:prep prepares the night the new code runs (#572): each command, setting, label and
-notes line its text names is one the new code, or an agent's skill, really has."""
+"""/night-flow:prep prepares the night a start runs (#572): each command, setting, label and
+notes line its text names is one the script, or an agent's skill, really has."""
 
 import re
 import unittest
@@ -12,11 +12,11 @@ def skill(name):
     return (PLUGIN / "skills" / name / "SKILL.md").read_text()
 
 
-class PrepNamesOnlyWhatTheNewNightHas(unittest.TestCase):
+class PrepNamesOnlyWhatANightHas(unittest.TestCase):
     def setUp(self):
         self.text = skill("prep")
 
-    def test_each_night_flow_command_is_the_new_codes(self):
+    def test_each_night_flow_command_is_one_there_is(self):
         found = re.findall(r"`(?:~/\.local/bin/)?night-flow ([^`]+)`", self.text)
         self.assertTrue(found)
         self.assertNotRegex(self.text, r"--v\d")

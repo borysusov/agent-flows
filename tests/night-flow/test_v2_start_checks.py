@@ -1,4 +1,4 @@
-"""The new code's five start checks: each one failing stops the night before any agent runs,
+"""The five start checks: each one failing stops the night before any agent runs,
 with that check's words, and the night opens no branch."""
 
 import unittest

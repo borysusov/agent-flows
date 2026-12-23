@@ -275,7 +275,7 @@ def check(repo):
     """Say for each hard path whether the nights on `repo` took it; exit 1 when one is missing."""
     found = smoke_paths.nights(repo)
     if not found:
-        sys.exit(f"{setup.STATE / repo.replace('/', '-')} has no night of the new code yet")
+        sys.exit(f"{setup.STATE / repo.replace('/', '-')} has no night yet")
     tickets = {"red": RED, "refused": REFUSED, "moved": MOVED}
     lines, every = smoke_paths.verdicts(repo, tickets, found)
     print("\n".join(lines))

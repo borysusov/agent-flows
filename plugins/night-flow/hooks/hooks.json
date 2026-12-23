@@ -1,13 +1,12 @@
 {
-  "description": "For a night agent, blocks git stash but list and show, and git reset --hard in a night worktree. For an old code (--v1) night agent or inside its night's worktree, blocks the git push, gh pr merge and git stash commands it can see, git reset --hard and merging the default branch into a branch; in a prep session, any push to the default branch. For an old code night agent, also keeps the command each Bash call starts, for its live board.",
+  "description": "For a night agent, blocks git stash but list and show, and git reset --hard in a night worktree. In a session where the owner ran /night-flow:prep, blocks a push to the default branch.",
   "hooks": {
     "PreToolUse": [
       {
         "matcher": "Bash",
         "hooks": [
           { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/guard.py\"", "timeout": 10 },
-          { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/fence.py\"", "timeout": 10 },
-          { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/now.py\"", "timeout": 10 }
+          { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/fence.py\"", "timeout": 10 }
         ]
       }
     ]

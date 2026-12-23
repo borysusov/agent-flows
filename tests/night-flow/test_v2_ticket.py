@@ -1,4 +1,4 @@
-"""The new code's ticket steps: the handoff files each agent reads, and a ticket that stops
+"""The ticket steps: the handoff files each agent reads, and a ticket that stops
 with an agent's words or a fact the script checks, before anything is pushed."""
 
 import unittest

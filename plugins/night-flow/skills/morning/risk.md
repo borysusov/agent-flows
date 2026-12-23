@@ -4,7 +4,7 @@ Every hunk goes in one of two buckets: **read these lines** (risky) or **routine
 
 ## What the night already recorded
 
-Build the split from these, in the report and the night folder's `events.jsonl` (for a night the old code ran, [v1-night.md](v1-night.md) says where each one is).
+Build the split from these, in the report and the night folder's `events.jsonl`.
 
 - **Ticket of a hunk**: each merged ticket's PR, in the report's `## Tickets`; the night's own, in `## The night review` (`The night fix merged`, `CI fix on the night PR merged`). `gh pr view <pr> --json files` names the files each one changed. A hunk in a file two PRs changed names both tickets.
 - **Scope**: what the ticket asks for, from `gh issue view <n>`, and the spec's `## night-flow notes` comment, if there is one.

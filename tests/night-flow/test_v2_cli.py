@@ -1,93 +1,117 @@
-"""`night-flow start`, `report`, `review`, `config` and `setup` run the new code; with `--v1`,
-which it never sees, the old code runs, as it does for the commands only it has.
-`report` and `review` read only nights the new code made."""
+"""night-flow's commands: `start`, `report`, `review`, `config` and `setup`, the launcher that
+runs them, and the usage for anything else. `report` and `review` can't read a night from before
+0.13.0, and say so."""
 
-import ast
 import io
 import os
-import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import types
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import redirect_stderr
 from pathlib import Path
 from unittest import mock
 
 from fake_outside import night_v2
 from fake_repo import cloned
-from fakes import BIN, load  # it puts bin/ on the path
+from fakes import BIN  # it puts bin/ on the path
 from nf import cli, events, lock, night, outside, screen
 from nf.github import signed
-from nightflow import cli as old_cli
 from test_v2_config import run
 from test_v2_end import FOUND, NIGHT, Team, fixes, night_pr
 from test_v2_queue import Blocks
 from test_v2_resume import agent, before_ticket, cut_and_resume, cut_when
 
-ENTRY = load("night_flow_entry", BIN / "night-flow")
+
+def entry(home, *words):
+    """The real bin/night-flow with `words`, in the folder `home`, which is no checkout: no
+    night can start there."""
+    exe = [sys.executable, str(BIN / "night-flow")]
+    return subprocess.run([*exe, *words], cwd=home, capture_output=True, text=True, check=False)
 
 
-class EntryPicksTheCode(unittest.TestCase):
-    def picked(self, main, given, *words):
-        """`night-flow <words>` runs `main`, which gets the words `given`."""
-        self.assertEqual(
-            ENTRY.pick(["night-flow", *words]), (main, ["night-flow", *given]), " ".join(words)
-        )
+class TheEntry(unittest.TestCase):
+    def test_no_command_or_one_there_isnt_gets_the_usage(self):
+        gone = (["check"], ["clean"], ["cost"], ["--v1"], ["start", "--v1"], ["report", "--v1"])
+        for words in ([], ["strat"], *gone, ["review", "--v1"]):
+            p = entry(tempfile.mkdtemp(), *words)
+            self.assertEqual((p.returncode, p.stdout), (2, ""), words)
+            self.assertEqual(p.stderr, cli.USAGE + "\n", words)
 
-    def test_the_new_codes_commands_run_it(self):
+    def test_the_usage_names_each_command(self):
         for name in cli.COMMANDS:
-            self.picked(cli.main, [name], name)
-        self.picked(cli.main, ["start", "--resume"], "start", "--resume")
+            self.assertIn(f"  night-flow {name} ", cli.USAGE)
 
-    def test_with_v1_the_old_code_runs_and_never_sees_the_flag(self):
-        for name in cli.COMMANDS:
-            self.picked(old_cli.main, [name], name, "--v1")
-        given = ["start", "--cap", "2", "--resume"]
-        self.picked(old_cli.main, given, "start", "--v1", "--cap", "2", "--resume")
-        self.picked(old_cli.main, given, *given, "--v1")
-        self.picked(old_cli.main, [], "--v1")
-
-    def test_the_commands_only_the_old_code_has_run_it_without_a_flag(self):
-        for name in ("check", "clean", "cost"):
-            self.assertIn(name, old_cli.IN_A_REPO)
-            self.picked(old_cli.main, [name], name)
-
-    def test_no_command_or_an_unknown_one_gets_the_new_usage(self):
-        self.picked(cli.main, [])
-        self.picked(cli.main, ["strat"], "strat")
+    def test_a_command_runs_and_exits_with_its_code(self):
+        p = entry(tempfile.mkdtemp(), "report")
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("not a git repository", p.stderr)
 
     def test_a_leftover_v2_does_nothing(self):
         for words in (["start"], ["start", "--resume"], ["config", "set", "setup", "npm ci"]):
-            main, argv = ENTRY.pick(["night-flow", *words, "--v2"])
-            self.assertIs(main, cli.main)
             ran = mock.Mock(return_value=0)
             with mock.patch.dict(cli.COMMANDS, {words[0]: ran}):
-                self.assertEqual(main(argv), 0)
+                self.assertEqual(cli.main(["night-flow", *words, "--v2"]), 0)
             self.assertEqual(ran.call_args.args[2], words[1:])
 
 
-class OldMessages(unittest.TestCase):
-    def test_a_command_an_old_message_names_runs_the_old_code(self):
-        named = re.compile(r"(?<!# )night-flow (?:start|report|review|config|setup)\b(?! --v1)")
-        for path in sorted((BIN / "nightflow").rglob("*.py")):
-            tree = ast.parse(path.read_text())
-            docs = {
-                id(node.body[0].value)
-                for node in ast.walk(tree)
-                if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef))
-                and ast.get_docstring(node)
-            }
-            if path.name == "cli.py":  # its module's docstring is the usage
-                docs.remove(id(tree.body[0].value))
-            for node in ast.walk(tree):
-                if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
-                    continue
-                if id(node) in docs or node.value == old_cli.LAUNCHER_MARK:
-                    continue
-                self.assertNotRegex(node.value, named, f"{path.name}:{node.lineno}")
+class KeepAwake(unittest.TestCase):
+    def kept(self, platform, **popen):
+        on = mock.patch.object(cli.sys, "platform", platform)
+        with on, mock.patch.object(cli.subprocess, "Popen", **popen) as started:
+            cli.keep_awake()
+        return started
+
+    def test_on_a_mac_caffeinate_lives_as_long_as_this_process(self):
+        awake = ["caffeinate", "-i", "-w", str(os.getpid())]
+        self.kept("darwin").assert_called_once_with(awake)
+
+    def test_elsewhere_nothing_and_a_mac_without_it_goes_on(self):
+        self.kept("linux").assert_not_called()
+        self.kept("darwin", side_effect=FileNotFoundError("caffeinate"))
+
+
+@unittest.skipUnless(hasattr(signal, "SIGHUP"), "no SIGHUP on Windows")
+class HangUp(unittest.TestCase):
+    """A closed terminal or a dropped SSH, in a process of its own: it closes its output."""
+
+    CODE = (
+        "import os, signal; from nf import cli\n"
+        "cli.hang_up_as_ctrl_c()\n"
+        "try:\n    os.kill(os.getpid(), signal.SIGHUP); code = 3\n"
+        "except KeyboardInterrupt:\n"
+        "    os.kill(os.getpid(), signal.SIGHUP); print('to nobody', flush=True); code = 4\n"
+        "os._exit(code)"
+    )
+
+    def hung_up(self, before):
+        cmd = [sys.executable, "-c", f"import signal; {before}\n{self.CODE}"]
+        env = {**os.environ, "PYTHONPATH": str(BIN)}
+        return subprocess.run(cmd, env=env, capture_output=True, text=True, check=False)
+
+    def test_it_ends_as_ctrl_c_and_a_second_one_cant_cut_the_stop_short(self):
+        p = self.hung_up("signal.signal(signal.SIGHUP, signal.SIG_DFL)")
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (4, "", ""))
+
+    def test_under_nohup_it_stays_ignored(self):
+        p = self.hung_up("signal.signal(signal.SIGHUP, signal.SIG_IGN)")
+        self.assertEqual((p.returncode, p.stderr), (3, ""))
+
+    def test_start_and_review_hold_it(self):
+        cloned(self, {"README.md": "# app\n"})
+        no_gh(self)
+        for command in ("start", "review"):
+            with (
+                mock.patch.object(screen, "wanted", return_value=False),
+                mock.patch.object(cli, "keep_awake"),
+                mock.patch.object(cli, "hang_up_as_ctrl_c") as held,
+                mock.patch.object(night, command, return_value=0),
+            ):
+                self.assertEqual(cli.main(["night-flow", command]), 0)
+            held.assert_called_once_with()
 
 
 def no_gh(test):
@@ -169,16 +193,21 @@ class Report(unittest.TestCase):
         self.assertEqual((code, out), (0, night.report + "\n"))
         code, _, err = run(night.gate, night.home, "report", "2026-12-31")
         self.assertEqual(code, 1)
-        self.assertIn("no night 2026-12-31 of the new code", err)
+        self.assertIn("o/app has no night 2026-12-31\n", err)
 
-    def test_an_old_codes_night_is_not_read(self):
+    def test_a_night_from_before_0_13_0_is_not_read(self):
         night = night_v2(self)
         old = night.folder.parent / "2026-12-22"
         old.mkdir()
         (old / "report.md").write_text("an old night's report\n")
         _, out, _ = run(night.gate, night.home, "report")
         self.assertEqual(out, night.report + "\n")
-        self.assertEqual(run(night.gate, night.home, "report", "2026-12-22")[0], 1)
+        for command in ("report", "review"):
+            code, _, err = run(night.gate, night.home, command, "2026-12-22")
+            self.assertEqual(code, 1)
+            self.assertIn("2026-12-22 is a night from before 0.13.0", err)
+            self.assertIn(f"the files stay in {old.parent}\n", err)
+        self.assertEqual((old / "report.md").read_text(), "an old night's report\n")
 
     def test_a_cut_off_night_says_so_and_its_report_comes_from_its_events(self):
         night = night_v2(self)
@@ -212,12 +241,14 @@ class Report(unittest.TestCase):
         said = "night-flow report: o/app has no night yet: `night-flow start` runs one\n"
         self.assertEqual((code, err), (1, said))
 
-    def test_with_only_old_code_nights_it_says_how_to_read_them(self):
+    def test_with_only_nights_from_before_0_13_0_each_command_says_so(self):
         night = night_v2(self)
         night.folder.rename(night.folder.parent / "2026-12-21")
-        code, _, err = run(night.gate, night.home, "report")
-        self.assertEqual(code, 1)
-        self.assertIn("o/app has only nights of the old code (0.12): add `--v1` for those", err)
+        said = "o/app has only nights from before 0.13.0, which night-flow can't show or resume"
+        for words in (["report"], ["review"], ["start", "--resume"]):
+            code, out, err = run(night.gate, night.home, *words)
+            self.assertEqual(code, 1, words)
+            self.assertIn(said, out + err, words)
 
 
 class Review(unittest.TestCase):
@@ -411,12 +442,49 @@ class Setup(unittest.TestCase):
         self.assertIn("isn't night-flow's launcher", err)
         self.assertEqual(mine.read_text(), "#!/bin/sh\necho mine\n")
 
-    def test_the_old_setups_launcher_is_replaced(self):
+    def test_an_earlier_versions_launcher_is_replaced(self):
         home = self.home()
-        with redirect_stdout(io.StringIO()):
-            old_cli.setup(BIN.parent, home, "")
+        launcher = home / ".local" / "bin" / "night-flow"
+        launcher.parent.mkdir(parents=True)
+        # the comment every version's setup has written, 0.12's too
+        launcher.write_text("# written by `night-flow setup`: runs the newest night-flow\n")
         self.assertEqual(run(None, home, "setup")[0], 0)
-        self.assertIn(str(BIN.parent), (home / ".local" / "bin" / "night-flow").read_text())
+        self.assertIn(str(BIN.parent), launcher.read_text())
+
+
+class Launcher(unittest.TestCase):
+    """The launcher setup writes, on a fake plugin cache and a fake home."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+
+    def plugin(self, *path):
+        """A plugin at `path` whose command prints that folder's name and its words."""
+        exe = self.root.joinpath(*path, "bin", "night-flow")
+        exe.parent.mkdir(parents=True)
+        exe.write_text(f"import sys\nprint({path[-1]!r}, *sys.argv[1:])\n")
+        return exe.parents[1]
+
+    def launch(self, *words):
+        exe = str(self.root / ".local" / "bin" / "night-flow")
+        return subprocess.run([exe, *words], check=True, capture_output=True, text=True).stdout
+
+    def install(self, plugin):
+        with mock.patch.object(cli, "PLUGIN", plugin):
+            self.assertEqual(run(None, self.root, "setup")[0], 0)
+
+    def test_it_runs_the_newest_version_also_after_an_update(self):
+        first, *_ = [self.plugin("cache", v) for v in ("0.2.0", "0.10.0", "0.9.1")]
+        self.install(first)
+        self.assertEqual(self.launch("start"), "0.10.0 start\n")
+        self.plugin("cache", "0.11.0")  # a plugin update; setup doesn't run again
+        self.assertEqual(self.launch("start", "--resume"), "0.11.0 start --resume\n")
+
+    def test_a_plugin_outside_the_cache_runs_itself(self):
+        self.plugin("plugins", "9.9.9")
+        self.install(self.plugin("plugins", "night-flow"))
+        self.assertEqual(self.launch(), "night-flow\n")
 
 
 if __name__ == "__main__":

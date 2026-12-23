@@ -203,7 +203,7 @@ def ci_wait(night, change, pr, sha, stale=()):
     What it shows for another head is about an older push, or someone else's, which stops the
     ticket. Return (its merge state, the checks that failed); checks that don't finish in CI_LIMIT
     stop the ticket, and so does a PR that shows none for NO_CHECK_LIMIT while GitHub lists no run
-    on `sha` going: a run that waits for a runner is listed. A look that waited out a failure
+    on `sha` going: a run that waits for a machine is listed. A look that waited out a failure
     starts those two times again. The words of the two stops name no commit, so the same stop on the
     next ticket stops the night."""
     now = night.outside.now

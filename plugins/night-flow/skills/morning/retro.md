@@ -2,7 +2,7 @@
 
 Every stop, finding and failed run of the night is a **lesson**. Turn each into a proposed change to this repo's agent **environment** (its checks, rules and docs), so tomorrow's agents don't repeat the mistake. You propose; you change nothing, file nothing. Your brief gives the night folder, the night's report, and what the owner found this morning.
 
-1. **Read the lessons**, in the night folder's `events.jsonl` (for a night the old code ran, [v1-night.md](v1-night.md) says where each one is). It has one JSON object per line: `at`, `ticket` (a number, or `night`), `event`, and what that event says. An agent run's event has its `cost` in USD, and its `notes` when it gave some.
+1. **Read the lessons**, in the night folder's `events.jsonl`. It has one JSON object per line: `at`, `ticket` (a number, or `night`), `event`, and what that event says. An agent run's event has its `cost` in USD, and its `notes` when it gave some.
 
    | To find | Read |
    |---|---|

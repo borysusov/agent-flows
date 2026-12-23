@@ -1,6 +1,6 @@
 # night-flow redesign: from 13,500 lines to about 1,700
 
-Status: decided (grill session, #520). The open questions are settled: see [Decisions](#decisions) and the ADRs in `docs/adr/`. Where this doc and the decisions disagree, the decisions win. Nothing is built yet. Baseline: night-flow 0.12.9 (`fd65b9c`).
+Status: done. Decided in a grill session (#520), built in 0.12.12 to 0.12.38, the default since 0.13.0, and the old code deleted in 0.13.1 (#534). The text below is the plan as it was, against night-flow 0.12.9 (`fd65b9c`); where it and the [Decisions](#decisions) or the ADRs in `docs/adr/` disagree, those win. Three things came out otherwise: the script is about 3,600 lines, a terminal shows a live screen (#546), and `hooks/guard.py` still blocks a push to the default branch in a prep session, with a short scan in place of the lexer; the agents' hook is `hooks/fence.py`.
 
 ## Why
 

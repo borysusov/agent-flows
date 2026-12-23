@@ -1,4 +1,4 @@
-"""The new code's agents are fenced by their environment: no GitHub token, an empty gh
+"""The agents are fenced by their environment: no GitHub token, an empty gh
 config, no stored credentials, a push URL that can't push and an ssh that won't push, so only
 the script pushes and merges; fetching over SSH still works."""
 

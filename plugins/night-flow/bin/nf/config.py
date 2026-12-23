@@ -1,5 +1,5 @@
 """The night's settings: five keys in the repo's one file, ~/.night-flow/<owner>-<repo>/config.json,
-which `night-flow config` shows and sets. Other keys in it (the old code's) are left alone."""
+which `night-flow config` shows and sets. Other keys in it (an earlier version's) are left alone."""
 
 import json
 import shlex

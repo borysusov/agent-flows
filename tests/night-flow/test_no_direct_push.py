@@ -2,126 +2,59 @@
 branch or the default branch, which a repo may protect with required checks and no bypass."""
 
 import ast
+import re
 import unittest
-from pathlib import Path
-from unittest import mock
 
-from fakes import PLUGIN, fix_night, nf
+from fake_outside import night_v2
+from fakes import PLUGIN
+from test_v2_end import FOUND, Team
 
-# every `git push` in night-flow's code, as its source reads: the night branch and its start
-# tag created as the night opens (only when no earlier start made it), a ticket branch's push
-# (a ticket's, the night fix's, a CI fix's: each into the night branch through its PR), and a
-# merged branch deleted on GitHub
+# every `git push` in night-flow's code, as its source reads: the night branch and its start tag
+# created as the night opens, a branch deleted on GitHub, and a branch's push (a ticket's or a
+# night fix's: each into the night branch through its PR)
 ALLOWED = {
-    """process.run(
-                "git",
-                "push",
-                "--no-verify",  # no owner's hook (#464)
-                "--atomic",
-                "origin",
-                f"{sha}:refs/tags/{night_start_tag(date)}",
-                f"{sha}:refs/heads/{base}",
-            )""",
-    """process.run(
-                "git",
-                "push",
-                "--no-verify",
-                "--force-with-lease",
-                "origin",
-                branch,
-                cwd=ticket.worktree,
-            )""",
-    'process.try_run("git", "push", "--no-verify", "origin", "--delete", branch)',
+    '["push", "-q", "--atomic", "origin", *refs]',
+    '["push", "-q", f"--force-with-lease={ref}:{sha}", "origin", f":{ref}"]',
+    '["push", "-q", "--force-with-lease", "origin", f"HEAD:refs/heads/{branch}"]',
 }
 
 
 def pushes():
-    """The source of each call in night-flow's code whose arguments are "git" then "push"."""
-    found = []
-    for path in sorted((PLUGIN / "bin" / "nightflow").rglob("*.py")):
+    """The source of each list in night-flow's code that starts with "push": git's arguments."""
+    for path in sorted((PLUGIN / "bin" / "nf").glob("*.py")):
         text = path.read_text()
         for node in ast.walk(ast.parse(text)):
-            if not isinstance(node, ast.Call):
-                continue
-            words = [a.value for a in node.args if isinstance(a, ast.Constant)]
-            if words[:2] == ["git", "push"]:
-                found.append((path.name, ast.get_source_segment(text, node)))
-    return found
+            first = node.elts[:1] if isinstance(node, (ast.List, ast.Tuple)) else []
+            if [getattr(x, "value", None) for x in first] == ["push"]:
+                yield ast.get_source_segment(text, node)
 
 
 class NoDirectPush(unittest.TestCase):
-    def test_every_git_push_is_a_ticket_branch_s_or_a_branch_deleted(self):
-        for name, call in pushes():
-            self.assertIn(call, ALLOWED, f"{name}: a push night-flow may not make")
+    def test_the_code_has_these_pushes_and_no_other(self):
+        self.assertEqual(set(pushes()), ALLOWED)
 
-    def test_the_ticket_branch_push_refuses_the_night_and_default_branches(self):
-        n = fix_night()
-        for branch in ("night/2026-12-06", "main", "night/x"):
-            ticket = nf.Ticket(1, Path("."), branch, None)
-            with mock.patch.object(nf.process, "run") as run, self.assertRaises(RuntimeError):
-                n.ticket_branch.push(ticket)
-            run.assert_not_called()
+    def test_a_whole_night_creates_its_branch_and_pushes_only_ticket_and_fix_branches(self):
+        sent = []
+
+        def setup(world, top, fake):
+            class Watched(type(fake)):
+                def __call__(self, cmd, *args, **kw):
+                    sent.extend([cmd] if cmd[0] == "git" and "push" in cmd else [])
+                    return super().__call__(cmd, *args, **kw)
+
+            fake.__class__ = Watched
+
+        night = night_v2(self, tickets=(1, 2), team=Team([FOUND]), setup=setup)
+        self.assertEqual(night.code, 0)
+        self.assertIn("refs/heads/night/2026-12-21", " ".join(sent[0]))
+        self.assertGreater(len(sent), 3)
+        for cmd in sent[1:]:
+            (ref,) = re.findall(r"^(?:HEAD)?:refs/heads/(\S+)$", "\n".join(cmd), re.M)
+            self.assertRegex(ref, r"^(ticket|review-fix)/")
 
     def test_the_principle_says_so(self):
         text = (PLUGIN / "PRINCIPLES.md").read_text()
         self.assertIn("night-flow changes branches only through PRs", text)
-
-
-LONG = "https://github.com/" + "o" * 200 + "/app.git"  # past the 300 a message keeps (#449)
-RULE = (
-    "remote: error: GH013: Repository rule violations found for refs/heads/ticket/1-x.\n"
-    "remote: - Cannot force-push to this branch\n"
-    f"To {LONG}\n"
-    " ! [remote rejected] HEAD -> ticket/1-x (push declined due to repository rule violations)\n"
-    f"error: failed to push some refs to '{LONG}'"
-)
-STALE = (
-    "To https://github.com/o/app.git\n ! [rejected]        HEAD -> ticket/1-x (stale info)\n"
-    "error: failed to push some refs to 'https://github.com/o/app.git'"
-)
-SERVER = (
-    "To https://github.com/o/app.git\n"
-    " ! [remote rejected] HEAD -> ticket/1-x (Internal Server Error)\n"
-    "error: failed to push some refs to 'https://github.com/o/app.git'"
-)
-
-
-class RejectedPush(unittest.TestCase):
-    """#487: a push GitHub rejects stops only its ticket, for the reason git gives."""
-
-    def push(self, stderr):
-        n = fix_night()
-        ticket = nf.Ticket(1, Path("."), "ticket/1-x", None)
-        error = nf.process.failed(("git", "push", "origin", "HEAD:refs/heads/ticket/1-x"), stderr)
-        with mock.patch.object(nf.process, "run", mock.Mock(side_effect=error)):
-            n.ticket_branch.push(ticket)
-
-    def test_a_ruleset_s_rejection_stops_the_ticket_with_github_s_words(self):
-        with self.assertRaises(nf.TicketStop) as e:
-            self.push(RULE)
-        reason = nf.reason_of(e.exception)
-        self.assertEqual(reason.kind, "push-rejected")
-        # GitHub's words and git's, wherever git prints them and however long its output
-        self.assertIn("GH013: Repository rule violations found", reason)
-        self.assertIn("Cannot force-push to this branch", reason)
-        self.assertIn("(push declined due to repository rule violations)", reason)
-        self.assertNotIn("To https://", reason)
-
-    def test_a_lease_that_no_longer_holds_is_a_branch_someone_else_pushed(self):
-        with self.assertRaises(nf.TicketStop) as e:
-            self.push(STALE)
-        reason = nf.reason_of(e.exception)
-        self.assertEqual(reason.kind, "changed-by-person")
-        self.assertIn("moved on GitHub", reason)
-
-    def test_github_failing_on_its_side_is_a_network_error(self):
-        with self.assertRaises(nf.NetworkError):
-            self.push(SERVER)
-
-    def test_any_other_failure_is_no_ticket_stop(self):
-        with self.assertRaises(RuntimeError) as e:
-            self.push("fatal: not a git repository")
-        self.assertNotIsInstance(e.exception, (nf.TicketStop, nf.NetworkError))
 
 
 if __name__ == "__main__":

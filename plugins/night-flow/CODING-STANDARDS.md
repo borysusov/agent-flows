@@ -15,22 +15,24 @@ How night-flow's code is shaped, so a person can read it like a story. The words
 A night runs unattended for hours against a real GitHub, a real git and real agents. Every PR body answers these three questions for its change, and the review checks the answers:
 
 1. **What if GitHub, git or an agent fails halfway?** A call can fail temporarily, fail only for writes, land and still return an error, hang, or be refused by a rule. An agent can stop, run past its limit, or leave a half-done rebase. Say what the change does in each case that applies, and name the test that shows it (the fake world in `tests/night-flow/fake_world.py` can switch each of these on).
-2. **What if two tickets run at the same time?** Name any state the change shares between ticket threads (files, counters, clocks, git refs, the queue) and what keeps it safe.
-3. **What does the owner see?** The night.log line, the report and the night PR, for success and for each failure above. A stop says why in a few words, never a whole command line or PR body.
+2. **What if something else runs at the same time?** Tickets run one at a time, but the live screen has a thread of its own, the owner works in the same checkout, and a second command or another repo's night may start. Name any state the change shares with them (files, git refs, the terminal) and what keeps it safe.
+3. **What does the owner see?** The event's line, the report and the night PR, for success and for each failure above. A stop says why in a few words, never a whole command line or PR body.
 
 ## Layout (a test checks this)
 
-`bin/nightflow/` is in layers. Each layer imports only the basics and the layers below it, never one beside it or above it; `tests/night-flow/test_layers.py` names any import that does.
+The script is one flat package, `bin/nf/`, one module per job, and `bin/night-flow` starts it. A module imports only the ones on the lines above its own; `tests/night-flow/test_layers.py` names any import that doesn't.
 
-1. **Basics**, at the top of the package: `core`, `text`, `kinds`, `stops`, `process`, `settings`.
-2. **`folder/`** (the night folder and its files), **`git/`** (the repo through git: worktrees, test files, protected lines), **`github/`** (every `gh` call, issue text, the repo's CI facts, preflight).
-3. **`agent/`**: one agent run, from its command to its answer, and the step cards in `agent/steps/`.
-4. **`report/`**: what the owner sees: the board and view, the report, its page and gaps.
-5. **`flows/`**: a ticket's way to merged, and the night review's.
-6. **`night/`**: the night itself: its open, queue, stops and cleanup, and the nights on disk.
-7. **`cli`**, at the top of the package, runs it all.
+1. **No imports of ours**: `events` (the log), `facts` (the fact list), `github` (every GitHub read and write), `leftovers`, `own_git`, `quiet`, `steps` (the steps table).
+2. `outside` (the one gateway to gh, git and claude) and `report`.
+3. `config`, `frame` (what the live screen shows), `lock` and `repo` (git).
+4. `agent` (one agent run) and `screen`.
+5. `change`: a branch from its review to merged.
+6. `ticket`: a ticket's steps before that.
+7. `end`: the night's review, its fix and the night PR.
+8. `night`: the whole night.
+9. `cli`: the commands.
 
-A new module goes in the lowest layer whose modules it needs. `nightflow/__init__.py` gathers every module and its names as `nf.<name>` for the tests.
+A new module goes on the highest line below the ones it needs.
 
 ## Mechanical rules (ruff checks these)
 

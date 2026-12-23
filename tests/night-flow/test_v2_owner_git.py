@@ -1,4 +1,4 @@
-"""The owner's own machine can't break a night of the new code: bytes that aren't UTF-8 in a
+"""The owner's own machine can't break a night: bytes that aren't UTF-8 in a
 diff or a git file, the owner's git hooks, and the owner's diff tools and git settings."""
 
 import subprocess

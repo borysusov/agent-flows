@@ -1,4 +1,4 @@
-"""The new code's settings: five keys in the repo's one file under ~/.night-flow, which a night
+"""The settings: five keys in the repo's one file under ~/.night-flow, which a night
 runs on and `night-flow config` shows and sets."""
 
 import io
@@ -28,7 +28,7 @@ def here(test):
 
 
 def run(gate, home, *words):
-    """`night-flow <words>` through the new code's command line, with no caffeinate: (exit code,
+    """`night-flow <words>` through its command line, with no caffeinate: (exit code,
     out, err)."""
     out, err = io.StringIO(), io.StringIO()
     awake = mock.patch.object(cli, "keep_awake")
@@ -72,7 +72,7 @@ class TheNightRunsOnTheConfig(unittest.TestCase):
 
 
 class TheReadme(unittest.TestCase):
-    """The plugin's README names what the new code has: each setting, and each command."""
+    """The plugin's README names what the code has: each setting, and each command."""
 
     def setUp(self):
         self.text = (agent.PLUGIN / "README.md").read_text(encoding="utf-8")
@@ -150,7 +150,7 @@ class TheRepoFile(unittest.TestCase):
         self.assertIn(f"{top / '.night-flow.json'} is ignored", out)
         self.assertIn("  night-flow config set maxFixTries 1\n", out)
         self.assertNotIn("set model", out)  # the same as the config's
-        self.assertNotIn("set requiredChecks", out)  # no setting of the new code
+        self.assertNotIn("set requiredChecks", out)  # no setting any more
         self.assertIn("then delete .night-flow.json", out)
 
     def test_once_moved_config_says_nothing_of_it(self):

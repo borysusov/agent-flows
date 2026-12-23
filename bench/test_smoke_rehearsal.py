@@ -1,4 +1,4 @@
-"""`bench/smoke.py check` on the events night-flow itself writes: a whole night of the new code
+"""`bench/smoke.py check` on the events night-flow itself writes: a whole night
 through the smoke's paths, on night-flow's own fake GitHub (tests/night-flow), real git and fake
 agents. No network. Run: python3 -m unittest discover -s bench"""
 

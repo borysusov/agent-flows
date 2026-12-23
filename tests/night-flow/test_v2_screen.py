@@ -1,4 +1,4 @@
-"""The new code's live screen (`night-flow start` in a terminal), driven by the night's
+"""The live screen (`night-flow start` in a terminal), driven by the night's
 events through a fake terminal: what each frame shows, and the terminal given back."""
 
 import datetime
@@ -13,10 +13,10 @@ from pathlib import Path
 from unittest import mock
 
 import fakes  # noqa: F401  # it puts bin/ on the path
-from fake_launch import FakeClock
 from fake_night import world_of
 from fake_outside import FakeOutside, night_v2
 from fake_repo import cloned
+from fakes import FakeClock
 from nf import cli, night, outside, screen
 from test_v2_cli import no_gh
 from test_v2_resume import agent, cut_when
@@ -127,7 +127,7 @@ class Opening(unittest.TestCase):
         self.assertIn("\x1b[?25l", term.getvalue())  # no cursor
         lines = frame(term)
         self.assertTrue(lines[0].startswith("night-flow"), lines[0])
-        self.assertTrue(any(c in text(term) for c in screen.SPINNER), text(term))
+        self.assertTrue(any(c in text(term) for c in screen.frame.SPINNER), text(term))
 
 
 class Frame(unittest.TestCase):
@@ -191,7 +191,7 @@ class Frame(unittest.TestCase):
         seen(shown, NIGHT)
         running = next(x for x in frame(term) if "#3 t3 title" in x)
         self.assertTrue(running.endswith("review"), running)
-        self.assertIn(running.strip()[0], screen.SPINNER)
+        self.assertIn(running.strip()[0], screen.frame.SPINNER)
         self.assertEqual(line_of(term, "· #4").strip(), "· #4 t4 title")
 
     def test_text_to_read_is_in_the_terminals_own_color_and_only_the_signs_are_green_or_red(self):
@@ -446,7 +446,7 @@ class FromTheCommandLine(unittest.TestCase):
         with mock.patch("sys.stderr", io.StringIO()) as err:
             self.assertEqual(self.run_start(first), 1)
         self.assertTrue(drawn[0].startswith("night-flow"), drawn)
-        self.assertTrue(any(c in drawn[0] for c in screen.SPINNER), drawn)
+        self.assertTrue(any(c in drawn[0] for c in screen.frame.SPINNER), drawn)
         self.assertIn("\x1b[?25h\x1b[?1049l", self.term.getvalue())
         self.assertIn("not a git repository", err.getvalue())
 

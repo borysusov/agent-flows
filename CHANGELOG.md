@@ -2,6 +2,15 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.13.1
+
+The code from before 0.13.0 is gone, and `--v1` with it (#534).
+
+- **Nights from before 0.13.0** can no longer be resumed, shown or reviewed: to finish one that was cut off, use 0.13.0 or the version that started it before you update. Their folders in `~/.night-flow/<owner>-<repo>/` stay as they are, reports included; `night-flow` says so when it finds nothing newer.
+- **The commands** `check`, `clean` and `cost` are gone: like any unknown command, they print the usage. `night-flow config` still says how to move a `.night-flow.json`.
+- **The hooks**: the one that kept the current command for the old live board is gone. In a session where you ran `/night-flow:prep`, a push to the default branch is still blocked, by about 80 lines instead of 430.
+- **The skills** no longer describe files, answers and statuses only the old code had.
+
 ## 0.13.0
 
 The new night is the default (#533). `night-flow start`, `report`, `review`, `config` and `setup` run the new code, which 0.12.12 to 0.12.38 built behind a flag. `--v1` after a command runs the old code, in this release only.

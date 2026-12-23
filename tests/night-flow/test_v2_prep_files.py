@@ -1,4 +1,4 @@
-"""What prep wrote for the night reaches the new code's agents: the spec a ticket belongs to with
+"""What prep wrote for the night reaches a night's agents: the spec a ticket belongs to with
 its trusted comments as spec.md, prep's shared decisions on it (the latest trusted comment whose
 first line is the notes marker) as notes.md, and tonight's other tickets as tonight.md. The
 night review and the night fix get those of every spec tonight's merged tickets belong to."""

@@ -73,20 +73,21 @@ def open_night(github, repo, info, where):
 
 
 def night_folder(github, home, night_id=None):
-    """The folder of the repo's night `night_id` that the new code made (its folder's name
-    starts with v2-), or of its latest; Stop when there is none."""
+    """The folder of the repo's night `night_id`, or of its latest; Stop when there is none. A
+    night from before 0.13.0, whose folder's name has no v2-, can't be read any more."""
+    mine = nights(github, home)
+    if night_id and (mine / f"v2-{night_id}").is_dir():
+        return mine / f"v2-{night_id}"
+    found = [] if night_id else list(mine.glob("v2-*"))
+    if found:
+        return max(found, key=lambda f: (f.name[3:13], int(f.name[14:] or 1)))
+    if any(f.is_dir() for f in ([mine / night_id] if night_id else mine.glob("20*"))):
+        which = f"{night_id} is a night" if night_id else f"{github.repo} has only nights"
+        gone = "from before 0.13.0, which night-flow can't show or resume any more"
+        raise Stop(f"{which} {gone}: the files stay in {mine}")
     if night_id:
-        folder = nights(github, home) / f"v2-{night_id}"
-        if not folder.is_dir():
-            raise Stop(f"{github.repo} has no night {night_id} of the new code")
-        return folder
-    found = list(nights(github, home).glob("v2-*"))
-    if not found and any(f.is_dir() for f in nights(github, home).glob("20*")):
-        only = f"{github.repo} has only nights of the old code (0.12): add `--v1` for those"
-        raise Stop(f"{only}, or run `night-flow start` for a new one")
-    if not found:
-        raise Stop(f"{github.repo} has no night yet: `night-flow start` runs one")
-    return max(found, key=lambda f: (f.name[3:13], int(f.name[14:] or 1)))
+        raise Stop(f"{github.repo} has no night {night_id}")
+    raise Stop(f"{github.repo} has no night yet: `night-flow start` runs one")
 
 
 def said(folder):

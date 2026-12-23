@@ -1,4 +1,4 @@
-"""The new code's briefs list only the handoff files written for their run (#459): an agent's
+"""Briefs list only the handoff files written for their run (#459): an agent's
 first read never fails on a file that isn't there."""
 
 import json
@@ -67,20 +67,6 @@ class BriefsListTheirFiles(unittest.TestCase):
         )
 
 
-class OldStatuses(unittest.TestCase):
-    """A skill serves both codes: one that offers a status the new answer hasn't also says what
-    to answer without it."""
-
-    def test_each_skill_that_offers_one_says_what_to_answer_instead(self):
-        offers = []
-        for path in sorted((agent.PLUGIN / "skills").glob("*/SKILL.md")):
-            text = path.read_text()
-            if any(f"`{old}`" in text for old in ("test-wrong", "no-tests")):
-                offers.append(path.parent.name)
-                self.assertIn("only `done`, `question` and `blocked`", text, path.parent.name)
-        self.assertEqual(offers, ["ci-fix", "fix", "tests", "ticket", "ticket-review"])
-
-
 class TheMorningReadsANight(unittest.TestCase):
     """What the morning skill's pages name is what a night writes."""
 
@@ -110,13 +96,6 @@ class TheMorningReadsANight(unittest.TestCase):
         text = report.text([question])
         for said in (text, self.page("SKILL.md")):
             self.assertLess(said.index("## Your decision"), said.index("## Can you merge?"))
-
-    def test_only_the_old_codes_page_tells_of_its_files(self):
-        for name in ("SKILL.md", "retro.md", "risk.md"):
-            text = self.page(name)
-            self.assertIn("[v1-night.md](v1-night.md)", text, name)
-            for old in ("results.json", "report.html", "night.log", "fix.json", "--v1"):
-                self.assertNotIn(old, text, name)
 
 
 if __name__ == "__main__":
