@@ -7,7 +7,6 @@ from . import agent, change, github, report, ticket
 from .events import read
 from .outside import Stop
 from .quiet import quiet
-from .steps import STEPS
 
 NIGHT = "night"  # what the night's own steps run on, as a ticket's run on its number
 
@@ -55,7 +54,13 @@ def attempt(night, mine, event, run):
         return None
 
 
-def review(night, night_id, merged, mine, branch):
+def found_or_words(answer):
+    """What the night review's event keeps of its `answer`."""
+    done = answer.status == "done"
+    return {"findings": answer.findings} if done else {"words": answer.words}
+
+
+def review(night, merged, mine, branch):
     """The night review's findings: the ones it gave before a resume, else those of a run of its
     agent on the night branch, in a worktree on `branch`. Stop unless it is done and committed
     nothing."""
@@ -64,18 +69,11 @@ def review(night, night_id, merged, mine, branch):
         return done["findings"]
     wt = agent.worktree(night, NIGHT, NIGHT, branch, night.repo.fetch(night.branch))
     tonights(night, wt, merged)
-    head = night.repo.head(wt)
-    answer = agent.run(night, STEPS["night-review"], night_id, wt)
-    if night.repo.head(wt) != head:
-        raise Stop("the night review agent committed, and a review commits nothing")
-    said = {"findings": answer.findings} if answer.status == "done" else {"words": answer.words}
-    change.ran(night, NIGHT, f"night review agent {answer.status}", answer, **said)
-    if answer.status != "done":
-        raise Stop(answer.words)
-    return answer.findings
+    reviewed = landing(night, wt, branch)
+    return change.run(night, "night-review", reviewed, on=night.id, facts=found_or_words).findings
 
 
-def fix(night, night_id, merged, findings, mine, branch):
+def fix(night, merged, findings, mine, branch):
     """The night fix of the night review's `findings` on its own `branch`, landed into the night
     branch; return its PR's URL. Stop unless it is done, clean and committed."""
     done = report.said(mine, "night fix merged")
@@ -91,14 +89,10 @@ def fix(night, night_id, merged, findings, mine, branch):
     found = change.numbered(findings)
     change.handoff(wt, "findings.md", f"# The night review's findings\n\n{found}")
     tonights(night, wt, merged)
-    head = night.repo.head(wt)
-    answer = agent.run(night, STEPS["night-fix"], night_id, wt)
-    left = change.left(findings, answer)
-    change.ran(night, NIGHT, f"night fix agent {answer.status}", answer, left=left)
     fixing = landing(night, wt, branch, f"Fixes from the night review of {night.branch}")
-    change.done_and_clean(night, fixing, answer)
-    if night.repo.head(wt) == head:
-        raise Stop(f"the night fix agent changed nothing: {answer.words}")
+    kept = lambda a: {"left": change.left(findings, a)}  # noqa: E731
+    answer = change.run(night, "night-fix", fixing, on=night.id, facts=kept)
+    left = kept(answer)["left"]
     unfixed = "".join(f"{line}\n" for line in report.left_lines(left))
     did = "worked on" if left else "fixed"
     what = (
@@ -130,11 +124,11 @@ def ci_fix(night, pr, red, branch, k):
     night.events.log(NIGHT, "CI fix on the night PR merged", pr=merged)
 
 
-def night_pr(night, night_id, mine, base):
+def night_pr(night, mine, base):
     """Open the night PR as a draft (or find the one open) and wait for its CI: red after its
     re-run goes to a CI fix on a branch named from `base`, within the fix budget; return its URL
     once green. Raises Stop."""
-    title = f"night-flow: the night {night_id}"
+    title = f"night-flow: the night {night.id}"
     body = report.body(night.folder)
     pr = night.github.find_or_open_pr(night.branch, night.default, title, body, draft=True)
     night.events.log(NIGHT, "night PR opened", pr=pr)
@@ -169,26 +163,23 @@ def publish(night):
         night.events.log(NIGHT, "night PR not edited", words=e.words)
 
 
-def finish(night, night_id, before=(), branch=""):
+def finish(night, before=(), branch=""):
     """The end of the night, once its tickets ended, with the night's events `before` a
     resume: the night review, a night fix of its findings on `branch` (review-fix/<id> unless
     given), the night PR and its CI; then the night PR's body. Return whether each ended well;
     a night that merged no ticket has none."""
-    branch = branch or f"review-fix/{night_id}"
+    branch = branch or f"review-fix/{night.id}"
     merged = report.merged_tickets(read(night.folder))
     if not merged:
         return True
     mine = [e for e in before if e["ticket"] == NIGHT]
     findings = attempt(
-        night, mine, "night review stopped", lambda: review(night, night_id, merged, mine, branch)
+        night, mine, "night review stopped", lambda: review(night, merged, mine, branch)
     )
     good = findings is not None
     if findings:
-        run = lambda: fix(night, night_id, merged, findings, mine, branch)  # noqa: E731
+        run = lambda: fix(night, merged, findings, mine, branch)  # noqa: E731
         good = attempt(night, mine, "night fix stopped", run) is not None and good
-    good = (
-        attempt(night, mine, "night PR stopped", lambda: night_pr(night, night_id, mine, branch))
-        and good
-    )
+    good = attempt(night, mine, "night PR stopped", lambda: night_pr(night, mine, branch)) and good
     publish(night)
     return bool(good)

@@ -25,3 +25,5 @@ Finish with status `done` and:
 Your test run may rewrite tracked files (a snapshot, a lockfile): the script undoes that, but a commit of yours stops the review.
 
 A problem in code the night didn't change is a follow-up, not a finding.
+
+With `owner-notes.md` among your handoff files, answer that whole list in `notes` as it stands after your work, one line each: keep what still holds, merge what says the same, drop what is moot.

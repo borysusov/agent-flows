@@ -121,6 +121,38 @@ class TheEndOfANight(unittest.TestCase):
         self.assertNotIn("Closes #3", body)
         self.assertNotIn("Part of #3", body)
 
+    def test_a_night_review_that_commits_stops_and_its_cost_is_in_the_report(self):
+        class Committing(FakeTeam):
+            def __call__(self, asked):
+                if asked.kind == "night-review":
+                    self.fix(asked)
+                return super().__call__(asked)
+
+        cost = [
+            float(night_v2(self, team=team).report.split("Cost: $")[1].split()[0])
+            for team in (FakeTeam(), Committing())
+        ]
+        self.assertEqual(cost[0], cost[1])
+
+    def test_the_nights_own_notes_are_in_the_report_and_its_checks_by_hand_in_the_answer(self):
+        class Noting(Team):
+            def __call__(self, asked):
+                kind, text = {
+                    "night-review": ("decision", "the old route stays"),
+                    "night-fix": ("by hand", "log in and see the page"),
+                }.get(asked.kind, ("", ""))
+                read = asked.worktree / ".night-flow" / "owner-notes.md"
+                if asked.kind == "night-fix":
+                    self.so_far = read.read_text()
+                answer = super().__call__(asked)
+                return {**answer, "notes": [{"kind": kind, "text": text}]} if kind else answer
+
+        team = Noting(review=[FOUND])
+        report = night_v2(self, team=team).report
+        self.assertIn("- decision: the old route stays", team.so_far)
+        self.assertIn("Yes, after your checks by hand below", report)
+        self.assertIn("\n- Check by hand: log in and see the page\n", report)
+
     def test_merging_the_night_pr_closes_each_merged_tickets_issue(self):
         notes = {2: [{"kind": "partial", "text": "half"}]}
         night = night_v2(self, tickets=(1, 2, 3), team=Team(notes=notes), setup=not_ready(3))
@@ -181,7 +213,7 @@ class TheOwnersDecision(unittest.TestCase):
         self.assertEqual(night.code, 1)
         self.assertEqual(fixes(night), [])
         body = night_pr(night)["body"]
-        self.assertIn("No: the night fix stopped: the night fix agent changed nothing: ok", body)
+        self.assertIn("No: the night fix stopped: the night fix agent committed nothing: ok", body)
         self.assertIn(f"1. {FOUND}", body)
 
 

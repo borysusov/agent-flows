@@ -13,7 +13,8 @@ Every stop, finding and failed run of the night is a **lesson**. Turn each into 
    | the night review and its fix | `night review agent done` (its `findings`), `night fix agent done` (its `left`), `night fix merged` (its `pr`) |
    | red CI | `CI re-run`, `CI red`, `night PR red` (their `checks`) |
    | conflicts | `rebased` (its `conflicts`) |
-   | waits and runs done again | `waiting` (its `words` and `seconds`), `agent run again` |
+   | waits | `waiting` (its `words` and `seconds`) |
+   | a run that gave no answer, over its budget say | `<agent's name> failed` (its `cost`) |
 
    Also a run whose `cost` is far above the night's others, and what the owner found or asked about this morning. An agent's transcript is in `~/.claude/projects/*v2-<date>-wt-<n>/`, if it is still on this machine: read it only for a run that holds a lesson. An error night-flow didn't plan for is in the night folder's `traceback.txt`: a lesson about night-flow itself.
 

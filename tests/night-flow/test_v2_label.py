@@ -6,12 +6,14 @@ import unittest
 
 import fake_faults as ff
 from fake_outside import night_v2
+from fake_repo import commit, git
 from fake_team import FakeTeam
 from nf import night
 from test_v2_resume import Crash, before_ticket, cut_and_resume, starts
 
 TONIGHT = "night-flow:tonight"
 STOPPED = "night-flow:stopped"
+BRANCH = "night/2026-12-21"
 
 
 def labels(world, n):
@@ -55,6 +57,17 @@ class TheNextNight(unittest.TestCase):
         self.assertIn("No ticket was queued.", second.report)
         merged = [bool(p["merged"]) for p in first.world.prs.values()]
         self.assertEqual(merged, [True, False])  # ticket 1's PR, and the night PR still open
+
+    def test_one_on_the_same_day_after_the_first_ones_branch_is_gone_gets_an_id_of_its_own(self):
+        first = night_v2(self)
+        origin = first.world.origin
+        origin.git("update-ref", "refs/heads/main", origin.sha(BRANCH))  # its PR merged
+        origin.git("branch", "-D", BRANCH)
+        git("pull", "-q", "--ff-only", "origin", "main", cwd=first.top)
+        commit(first.top, {"later.md": "later\n"}, "docs: later")
+        git("push", "-q", "origin", "HEAD:main", cwd=first.top)
+        self.assertIn("No ticket was queued.", next_night(first).report)
+        self.assertEqual((first.folder / "report.md").read_text(), first.report)
 
     def test_a_stopped_ticket_labelled_again_by_hand_starts_again(self):
         first = night_v2(self, tickets=(1, 2), team=Blocks(2))

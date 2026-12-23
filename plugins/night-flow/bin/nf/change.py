@@ -9,7 +9,7 @@ from .events import read
 from .outside import Stop
 from .quiet import quiet
 from .repo import HANDOFF
-from .steps import OWNER_NOTES, STEPS
+from .steps import CLEAN, COMMIT, NOTHING, OWNER_NOTES, STEPS
 
 POLL = 30  # seconds between two looks at a PR's checks
 CI_LIMIT = 3 * 60 * 60  # seconds a PR's checks may take before its ticket stops
@@ -32,22 +32,35 @@ Change = collections.namedtuple("Change", "ticket wt branch base title body writ
 Delta = collections.namedtuple("Delta", "why shows")
 
 
-def run(night, name, n, wt, line=""):
-    """Run step `name`'s agent on `n` in `wt`, with `n`'s current list of notes as a handoff
-    file when it has any; return its Answer."""
+def run(night, name, change, on=None, line="", facts=lambda answer: {}):
+    """Run step `name`'s agent on `change`'s branch, its skill on `on` (its ticket, unless
+    given): hand over the current list of notes when there is one, log its answer with its
+    cost, its notes when it gave a list, an empty one too, and the `facts` of the answer the
+    event keeps. Return the answer; raise Stop with the agent's words unless it is done, then
+    unless git shows what the step leaves (STEPS)."""
+    step, n, wt = STEPS[name], change.ticket, change.wt
     listed = report.current([e for e in read(night.folder) if e["ticket"] == n])
     if listed:
         handoff(wt, OWNER_NOTES, "# The notes for the owner so far\n\n" + report.listed(listed))
     else:
         (wt / HANDOFF / OWNER_NOTES).unlink(missing_ok=True)
-    return agent.run(night, STEPS[name], n, wt, line)
-
-
-def ran(night, n, event, answer, **facts):
-    """Log `event` of an agent run on `n` with its cost and `facts`, and its notes when
-    it gave a list, an empty one too."""
-    said = {} if answer.notes is None else {"notes": answer.notes}
-    night.events.log(n, event, **facts, cost=answer.cost, **said)
+    head = night.repo.head(wt)
+    answer = agent.run(night, step, n, wt, on or n, line)
+    notes = {} if answer.notes is None else {"notes": answer.notes}
+    event = {"review": "reviewed", "fix": f"review fix {answer.status}"}.get(name)
+    event = event or f"{step.name} {answer.status}"
+    night.events.log(n, event, **facts(answer), cost=answer.cost, **notes)
+    if answer.status != "done":
+        raise Stop(answer.words)
+    committed = night.repo.head(wt) != head
+    if step.leaves == NOTHING and committed:
+        raise Stop(f"the {step.name} committed, and a review commits nothing")
+    unclean = night.repo.unclean(wt, change.branch) if step.leaves in (CLEAN, COMMIT) else ""
+    if unclean:
+        raise Stop(unclean)
+    if step.leaves == COMMIT and not committed:
+        raise Stop(f"the {step.name} committed nothing: {answer.words}")
+    return answer
 
 
 def handoff(wt, name, text):
@@ -65,6 +78,13 @@ def no_workflows(night, change):
         raise Stop(f"an agent changed {', '.join(ci)}, and workflow changes are the owner's")
 
 
+def seen(answer, head):
+    """What a ticket review's event keeps of its `answer` on the commit `head`: `found` is the
+    live screen's next step, a fix or the push."""
+    found = answer.findings
+    return {"status": answer.status, "found": len(found), "head": head[:7], "findings": found}
+
+
 def look(night, change, delta=None):
     """One ticket review agent run over the branch's whole change, or for a `delta` (a Delta)
     over only its commits; return its findings, or stop unless it is done and committed
@@ -78,16 +98,9 @@ def look(night, change, delta=None):
     handoff(change.wt, "diff.patch", diff + "\n")
     listed = facts.fact_list(night.repo, change.wt, change.ticket, change.written)
     handoff(change.wt, facts.FACT_LIST, listed)
-    answer = run(night, "review", change.ticket, change.wt)
-    found = len(answer.findings or [])  # the live screen's next step: a fix, or the push
-    said = {"status": answer.status, "found": found, "head": head[:7], "findings": answer.findings}
-    ran(night, change.ticket, "reviewed", answer, **said)
-    if answer.status != "done":
-        raise Stop(answer.words)
-    if night.repo.head(change.wt) != head:
-        raise Stop("the ticket review agent committed, and a review commits nothing")
+    found = run(night, "review", change, facts=lambda a: seen(a, head)).findings
     night.repo.undo(change.wt)  # what its test run rewrote, such as a snapshot
-    return answer.findings
+    return found
 
 
 def numbered(findings):
@@ -112,11 +125,7 @@ def fix(night, change, findings):
         "review-findings.md",
         f"# Review findings for #{change.ticket}\n\n" + numbered(findings),
     )
-    answer = run(night, "fix", change.ticket, change.wt)
-    unfixed = left(findings, answer)
-    event = f"review fix {answer.status}"
-    ran(night, change.ticket, event, answer, findings=findings, left=unfixed)
-    done_and_clean(night, change, answer)
+    run(night, "fix", change, facts=lambda a: {"findings": findings, "left": left(findings, a)})
 
 
 def review(night, change, delta=None):
@@ -135,15 +144,6 @@ def review(night, change, delta=None):
         findings, tries = look(night, change, delta), tries + 1
 
 
-def done_and_clean(night, change, answer):
-    """Stop with the agent's words unless it is done, then unless its worktree is clean."""
-    if answer.status != "done":
-        raise Stop(answer.words)
-    unclean = night.repo.unclean(change.wt, change.branch)
-    if unclean:
-        raise Stop(unclean)
-
-
 def ci_fix(night, change, red):
     """The CI fix agent on the `red` checks, with their failed logs; stop unless it is done,
     clean and committed. Return the Delta of its commits."""
@@ -154,11 +154,7 @@ def ci_fix(night, change, red):
         f"Required CI checks ({names}) failed on this branch, also after a re-run. "
         "The failing logs are in `.night-flow/ci.log`."
     )
-    answer = run(night, "ci-fix", change.ticket, change.wt, line)
-    ran(night, change.ticket, f"CI fix agent {answer.status}", answer)
-    done_and_clean(night, change, answer)
-    if night.repo.head(change.wt) == head:
-        raise Stop(f"the CI fix agent committed nothing: {answer.words}")
+    answer = run(night, "ci-fix", change, line=line)
     why = (
         "# A delta review\n\n`diff.patch` holds only the CI fix agent's commits since this "
         f"branch's last approving review, made to turn {names} green. The agent said:\n\n"
@@ -292,9 +288,7 @@ def resolve(night, change, onto, conflicts):
         f"night-flow started rebasing this branch ({change.branch}) onto origin/{change.base}; "
         f"it stopped on conflicts in: {', '.join(conflicts) or 'files git did not list'}."
     )
-    answer = run(night, "rebase", change.ticket, change.wt, line)
-    ran(night, change.ticket, f"rebase agent {answer.status}", answer)
-    done_and_clean(night, change, answer)
+    run(night, "rebase", change, line=line)
     if night.repo.git("rev-list", "--count", f"HEAD..{onto}", cwd=change.wt) != "0":
         raise Stop(f"the rebase agent finished, but {change.branch} isn't on {onto[:7]}")
 

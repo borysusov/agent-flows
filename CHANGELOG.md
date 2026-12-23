@@ -2,6 +2,16 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.13.5
+
+What a review of the whole script found (#592):
+
+- **Fixed**: a second night on the same day, after the first one's PR was merged and its branch deleted, gets a name of its own. It took the first night's, waited about an hour and stopped.
+- **Fixed**: the report's cost counts a run that gave no answer, such as one that used up its budget. The night's log has it as `<agent's name> failed`.
+- **Fixed**: the report shows the notes of the night review and the night fix. A check by hand they ask for is in the answer to "Can you merge?".
+- **Fixed**: the live screen shows "fix" until the night fix has landed.
+- **Gone**: the hook that blocked a push to the default branch while you run `/night-flow:prep`. Prep still never pushes; to block such pushes for everyone, protect the branch on GitHub.
+
 ## 0.13.4
 
 Less code, the same night (#588). What you may notice:

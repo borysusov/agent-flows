@@ -21,3 +21,5 @@ Finish with status `done` and:
 - `left`: every finding you didn't fix, as `{"finding": <number>, "why": "<one line>"}`: the owner reads it in the night PR, and decides. None left: an empty list.
 
 The script writes the PR body from these. If you fixed none, commit nothing and put them all in `left`. Return `blocked` only if you can't work at all (the tests don't run, the checkout is broken), and say why. If an acceptance test contradicts the ticket it came with, leave that finding, naming the test and the criterion in its `why`, and fix the others.
+
+With `owner-notes.md` among your handoff files, answer that whole list in `notes` as it stands after your work, one line each: keep what still holds, merge what says the same, drop what is moot.

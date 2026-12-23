@@ -257,6 +257,19 @@ class Frame(unittest.TestCase):
         self.assertRegex(now[1], r"✓ night review → . fix → night PR → CI")
         self.assertIn("the night fix agent fixes 2 findings", now[2])
 
+    def test_the_night_fixs_own_review_and_ci_are_still_the_fix(self):
+        term, shown, _ = opened(self)
+        found = ev("night", "night review agent done", 600, findings=["a"], cost=0.2)
+        landing = [
+            ev("night", "night fix agent done", 700, left=[], cost=0.2),
+            ev("night", "reviewed", 800, status="done", found=0, head="abc1234", findings=[]),
+            ev("night", "pushed", 810, head="abc1234"),
+        ]
+        merged = [ev(1, "started", 0), ev(1, "merged", 480, pr="https://github.com/o/app/pull/7")]
+        seen(shown, [*OPENED, *queued(1), *merged, found, *landing])
+        self.assertRegex(text(term), r"✓ night review → . fix → night PR → CI")
+        self.assertIn("landing the night fix", text(term))
+
     def test_a_wait_of_the_one_failure_rule_says_so(self):
         term, shown, _ = opened(self)
         wait = ev("night", "waiting", 950, seconds=60, words="HTTP 502: Bad Gateway")

@@ -11,6 +11,7 @@ from pathlib import Path
 
 from . import config, lock, night, report, screen
 from .agent import PLUGIN
+from .events import id_of
 from .github import GitHub
 from .outside import Outside, Stop
 
@@ -93,7 +94,7 @@ def start(outside, home, args):
 def unended(github, home, folder):
     """The report's first line for the night in `folder`, which hasn't ended: whether it still
     runs or was cut off, by the repo's lock, and how to go on."""
-    night_id = folder.name[3:]
+    night_id = id_of(folder)
     if lock.running(folder.parent, night_id):
         return f"The night {night_id} is still running: this report is partial."
     if folder != night.night_folder(github, home):

@@ -266,6 +266,8 @@ class OverBudget(unittest.TestCase):
                     stop = f"- #{n} Ticket {n}: stopped: Reached maximum budget ($5)"
                     self.assertIn(stop, night_run.report)
                 self.assertIn("- #3 Ticket 3: merged", night_run.report)
+                cost = float(night_run.report.split("Cost: $")[1].split()[0])
+                self.assertGreater(cost, 10.02)  # what the two spent, and the third's
 
 
 class Stalls(FakeTeam):

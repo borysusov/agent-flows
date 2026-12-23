@@ -2,6 +2,7 @@
 worktree made ready for its agents in that environment (envFiles, then setup)."""
 
 import collections
+import functools
 import json
 import os
 import shlex
@@ -179,19 +180,19 @@ def command(step, n, wt, cfg, line=""):
     ]
 
 
-def spent(out):
-    """Whether a failed claude -p printed a run that cost money: it ran and ended, on its
-    budget say, so its failure is its answer, and running it again would spend as much."""
-    return (fields(out).get("total_cost_usd") or 0) > 0
-
-
-def in_budget(n, out):
-    """Stop when what claude -p printed says it used up maxBudgetUsd: that is about ticket `n`,
-    not about a service every ticket needs, so no other ticket's stop is the same."""
+def failed(night, step, n, out):
+    """Log what the run of `step`'s agent on `n` that printed `out` and gave no answer cost;
+    return whether it cost anything: then it ran and ended, on its budget say, so running it
+    again would spend as much. One that used up maxBudgetUsd raises Stop here: that is about
+    `n`, not about a service every ticket needs, so no other ticket's stop is the same."""
     data = fields(out)
-    spent_all = data.get("subtype") == "error_max_budget_usd"
-    if spent_all or data.get("terminal_reason") == "budget_exhausted":
+    cost = data.get("total_cost_usd") or 0
+    if cost:
+        night.events.log(n, f"{step.name} failed", cost=cost)
+    over = data.get("subtype") == "error_max_budget_usd"
+    if over or data.get("terminal_reason") == "budget_exhausted":
         raise Stop(words_of("", out), f"#{n} used up its maxBudgetUsd")
+    return cost > 0
 
 
 def notes_of(got):
@@ -202,25 +203,21 @@ def notes_of(got):
     return [x for x in given if isinstance(x, dict) and x.get("kind") in NOTE_KINDS]
 
 
-def run(night, step, n, wt, line=""):
-    """Run `step`'s agent of the night `night` on ticket `n` in worktree `wt`, on the night's
-    settings, `line` the facts its skill reads after its name; return its Answer. A run with
-    no answer raises Stop with what claude printed."""
-    cmd = command(step, n, wt, night.config, line)
+def run(night, step, n, wt, on, line=""):
+    """Run `step`'s agent of the night `night` for `n` (a ticket, or "night") in worktree `wt`,
+    on the night's settings: its skill on `on`, then `line`, the facts it reads; return its
+    Answer. A run with no answer raises Stop with what claude printed."""
+    cmd = command(step, on, wt, night.config, line)
     env = fenced_env(night.folder, n, wt)
-
-    def failed(out):
-        in_budget(n, out)
-        return spent(out)
-
-    out = night.outside.call("claude", cmd, cwd=wt, env=env, check=failed)
+    check = functools.partial(failed, night, step, n)
+    out = night.outside.call("claude", cmd, cwd=wt, env=env, check=check)
     try:
         data = json.loads(out)
     except ValueError:
         raise Stop(f"the {step.name} printed no answer: {out.strip()[-300:]}") from None
     got = data.get("structured_output") if isinstance(data, dict) else None
     if not isinstance(got, dict):
-        in_budget(n, out)
+        failed(night, step, n, out)
         raise Stop(f"the {step.name} gave no answer: {words_of('', out)[-300:]}")
     return Answer(
         got.get("status"),

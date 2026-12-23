@@ -1,9 +1,26 @@
-"""The night's events: one JSON line each in events.jsonl, and one plain line on the terminal."""
+"""A night's folder: the night's id in its name, and the night's events, one JSON line each in
+events.jsonl and one plain line on the terminal."""
 
 import datetime
 import json
 
 EVENTS = "events.jsonl"
+V2 = "v2-"  # what a night's folder has before the night's id
+
+
+def folder_of(nights, night_id):
+    """The folder of the night `night_id` in `nights`, the repo's."""
+    return nights / f"{V2}{night_id}"
+
+
+def id_of(folder):
+    """The id of the night in `folder`: its date, then -2 and up for a later one that day."""
+    return folder.name[len(V2) :]
+
+
+def all_in(nights):
+    """The folder of each night in `nights`, the repo's, oldest first."""
+    return sorted(nights.glob(f"{V2}*"), key=lambda f: (id_of(f)[:10], int(id_of(f)[11:] or 1)))
 
 
 class Events:
