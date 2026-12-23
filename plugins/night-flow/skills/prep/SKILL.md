@@ -14,12 +14,13 @@ Prepare tonight's night-flow run for the repo in the current directory, together
 
 The night won't start while one of the first four is wrong. Tell the owner each problem in one line, with its fix.
 
-- **Tools.** `gh --version` is 2.94 or later; `gh auth status` and `claude auth status` say signed in. Run `night-flow setup`: it installs the short command, or updates it.
+- **Tools.** `gh --version` is 2.94 or later, `claude --version` 2.1.280 or later (else `claude update`); `gh auth status` and `claude auth status` say signed in. Run `night-flow setup`: it installs the short command, or updates it.
 - **Repo.** `gh repo view --json nameWithOwner,defaultBranchRef` and `git remote get-url origin` name the same repo (in a fork they may not).
 - **Default branch.** No check failed on its latest commit: `gh api 'repos/{owner}/{repo}/commits/<default>/check-runs?per_page=100' --jq '.check_runs[] | "\(.name): \(.conclusion)"'`, and `gh api 'repos/{owner}/{repo}/commits/<default>/status' --jq '.statuses[] | "\(.context): \(.state)"'`.
 - **Labels.** The repo has `night-flow:tonight` and `night-flow:stopped`: `gh label list --search night-flow --limit 200 --json name`. Create a missing one with `gh label create <name>` in step 5; leave one that exists as it is.
-- **CI on the night's PRs.** Nothing merges without a check, and the night itself never reads the workflows, so only you can notice. Read each file `git ls-tree -r --name-only origin/<default> .github/workflows` lists, with `git show origin/<default>:<file>` (after a `git fetch`). A ticket's PR goes from `ticket/<n>` into `night/<date>`. A workflow covers it with `on: pull_request` whose `branches`, `branches-ignore` and `types` let that PR through, or with `on: push` that lets `ticket/<n>` through. A `paths` filter leaves a ticket that touches none of those paths with no check, which stops it.
-  - A workflow that tests code but skips these PRs: show the owner the one-line edit, such as `branches: [main, 'night/**']`.
+- **CI on the night's PRs.** Nothing merges without a check, and only you read the workflows. Read each file `git ls-tree -r --name-only origin/<default> .github/workflows` lists, with `git show origin/<default>:<file>` (after a `git fetch`). A ticket's PR goes from `ticket/<n>` into `night/<date>`; the night PR, a draft, from there into the default branch. A workflow covers a ticket's PR with `on: pull_request` whose `branches`, `branches-ignore` and `types` let that PR through, or with `on: push` that lets `ticket/<n>` through. A `paths` filter leaves a ticket that touches none of those paths with no check, which stops it. So does an `if:` that is false on the PR: on the job, or one it `needs`, it leaves no real check; on the test step, a green check that tested nothing.
+  - A workflow that tests code but skips either PR (`branches: [main]`, `if: github.base_ref == 'main'`, `if: "!github.event.pull_request.draft"`): show the owner the one-line edit, such as `branches: [main, 'night/**']`, or an `if:` that lets both through.
+  - The night's opening also pushes the tag `night-start-<date>`. A workflow that runs on it (`on: create`, or `on: push` with a `tags` that matches, or with neither `branches` nor `tags`) and releases or deploys: show the owner the edit that keeps this tag out, such as `tags: ['v*']` beside the `branches` it needs.
   - No workflow at all, yet the default branch shows checks: another app runs CI. Ask whether it runs on PRs into `night/**`.
   - No CI: show one short workflow with the repo's own commands (with no tests yet, ones that pass without them, as step 3 says), such as
 
@@ -34,7 +35,15 @@ The night won't start while one of the first four is wrong. Tell the owner each 
     ```
 
   When nothing covers the night's PRs, **prep ends here**: once the owner's change is on the default branch, prep runs again.
-- **Rules.** `gh api 'repos/{owner}/{repo}/rules/branches/night/x'`, and the same for `ticket/1`. Tell the owner about a rule that would stop every ticket: an approval, signed commits, a required check that doesn't run on these PRs, a ban on creating these branches or force-pushing `ticket/*`.
+- **Rules.** Rulesets on branches: `gh api 'repos/{owner}/{repo}/rules/branches/night/x'`, and the same for `ticket/1`. Classic branch protection, and rulesets on tags:
+
+  ```bash
+  gh api graphql -F owner='{owner}' -F name='{repo}' -f query='query($owner:String!,$name:String!){repository(owner:$owner,name:$name){viewerPermission branchProtectionRules(first:100){nodes{pattern requiresApprovingReviews requiredApprovingReviewCount requiresCommitSignatures requiredStatusCheckContexts restrictsPushes blocksCreations lockBranch allowsForcePushes}} rulesets(first:100,includeParents:true,targets:[TAG]){nodes{name enforcement conditions{refName{include exclude}} rules(first:50){nodes{type}}}}}}'
+  ```
+
+  A classic rule counts when its `pattern` matches `night/x` or `ticket/1` (`*` stops at a slash). Tell the owner about a rule that would stop tickets: an approval, signed commits, a required check that doesn't run on these PRs, a limit on who pushes, a ban on creating these branches or force-pushing `ticket/*`; on `ticket/1`, also a required PR or any required check: the script pushes there directly. An `ACTIVE` tag ruleset with `CREATION` that covers `refs/tags/night-start-x` stops the night as it opens.
+
+  Unless `viewerPermission` is `ADMIN`, GitHub hides classic rules behind an empty list: say you couldn't check them, and that an admin can, under Settings → Branches.
 - **Last night.** `night-flow report` prints it (it exits 1 when there was none). If its first line says it was cut off and `--resume` continues it, ask the owner whether to do that instead: then prep ends here.
 
 ## 2. Settings and tickets

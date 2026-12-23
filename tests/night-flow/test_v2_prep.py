@@ -5,7 +5,7 @@ import re
 import unittest
 
 from fakes import PLUGIN
-from nf import cli, config, github
+from nf import cli, config, github, night
 
 
 def skill(name):
@@ -36,6 +36,19 @@ class PrepNamesOnlyWhatTheNewNightHas(unittest.TestCase):
         made = self.text.index("gh label create")
         self.assertLess(made, self.text.index(f"--add-label {github.TONIGHT}"))
         self.assertNotIn("--force", self.text)  # a label that exists stays as it is
+
+    def test_the_lowest_versions_are_the_same_wherever_they_are_stated(self):
+        pages = [self.text, (PLUGIN / "README.md").read_text()]
+        pages.append((PLUGIN.parents[1] / "README.md").read_text())
+        for tool in ("gh", "claude"):
+            found = [re.findall(rf"`{tool}(?: --version)?` (?:is )?(\d[\d.]*\d)", p) for p in pages]
+            self.assertEqual([len(x) for x in found], [1, 1, 1], tool)
+            self.assertEqual(len({x[0] for x in found}), 1, found)
+
+    def test_it_and_the_reference_name_the_tag_the_night_pushes(self):
+        self.assertIn(f"`{night.START_TAG}<date>`", self.text)
+        self.assertIn(f"refs/tags/{night.START_TAG}", self.text)
+        self.assertIn(f"`{night.START_TAG}<date>`", (PLUGIN / "README.md").read_text())
 
     def test_its_notes_start_as_the_night_looks_for_them(self):
         self.assertIn(f"`{github.NOTES}`", self.text)
