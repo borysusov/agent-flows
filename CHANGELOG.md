@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.13.2
+
+- **Keep it simple (KISS)** is now the first principle that every night-flow change is reviewed against (#520): no special cases, and no code for what no real night has hit, unless it could lose work or merge something wrong. The other principles move down by one.
+
 ## 0.13.1
 
 The code from before 0.13.0 is gone, and `--v1` with it (#534).
