@@ -39,7 +39,10 @@ CUT_TICKET = [
     (3, "PR opened", {"pr": f"{PR}7"}),
     ("night", "stopped", {"words": "Ctrl+C"}),
     ("night", "resumed", {}),
+    (3, "started", {}),
+    (3, "replaced", {"was": "1a2b3c4"}),
     (3, "pushed", {}),
+    (3, "PR opened", {"pr": f"{PR}9"}),
     (3, "CI green", {}),
     (3, "stopped", {"words": REFUSAL}),
 ]
@@ -78,10 +81,11 @@ class FakeGitHub:
         self.commits = [("def5678aa", "Filter by tag"), ("abc1234ff", smoke.MOVED)]
         said = f"night-flow stopped this ticket:\n\n{REFUSAL}"
         self.prs = {
-            f"{PR}7": {"state": "OPEN", "comments": [{"body": said}]},
+            f"{PR}7": {"state": "CLOSED", "comments": []},
+            f"{PR}9": {"state": "OPEN", "comments": [{"body": said}]},
             f"{PR}8": {"state": "OPEN", "createdAt": "2026-12-06T01:00:00Z", "closedAt": None},
         }
-        self.from_branch = {"ticket/3": [f"{PR}7"]}
+        self.from_branch = {"ticket/3": [f"{PR}7", f"{PR}9"]}
 
     def __call__(self, *cmd, **_):
         if cmd[:3] == ("gh", "pr", "view"):
@@ -90,7 +94,8 @@ class FakeGitHub:
         if cmd[:3] == ("gh", "pr", "list"):
             assert cmd[cmd.index("--state") + 1] == "all"
             head = cmd[cmd.index("--head") + 1]
-            return json.dumps([{"url": u} for u in self.from_branch.get(head, [])])
+            urls = self.from_branch.get(head, [])
+            return json.dumps([{"url": u, "state": self.prs[u]["state"]} for u in urls])
         assert cmd[:2] == ("gh", "api") and len(cmd) == 3, f"a read only: {cmd}"
         if cmd[2].startswith(f"repos/{REPO}/actions/runs?branch=ticket/2&"):
             return json.dumps({"workflow_runs": self.runs})
@@ -217,7 +222,7 @@ class RefusedMerge(Nights):
     def test_github_shows_the_pr_merged_or_without_the_words(self):
         for change, why in (({"state": "MERGED"}, "MERGED"), ({"comments": []}, "comment")):
             github = FakeGitHub()
-            github.prs[f"{PR}7"].update(change)
+            github.prs[f"{PR}9"].update(change)
             self.assert_only_missing(self.PATH, why, github=github)
 
 
@@ -237,9 +242,9 @@ class CutOff(Nights):
         first = without(FIRST, "night", "ended")
         self.assert_only_missing(self.PATH, "no `ended`", first=first)
 
-    def test_a_resume_that_opened_a_second_pr(self):
+    def test_a_resume_that_left_the_old_pr_open(self):
         github = FakeGitHub()
-        github.from_branch["ticket/3"].append(f"{PR}9")
+        github.prs[f"{PR}7"]["state"] = "OPEN"
         self.assert_only_missing(self.PATH, "2 PRs", github=github)
 
 

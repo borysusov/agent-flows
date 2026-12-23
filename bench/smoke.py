@@ -20,8 +20,8 @@ The paths, each with its cause:
   pushes a line of its own to CHANGES.md on the night branch, and ends when GitHub shows the
   conflict. So #2 is rebased, and the rebase agent runs;
 - a night cut off mid-ticket: `cut` starts the night, and stops it as Ctrl+C does when the night's
-  events show #3's PR opened. Then you resume it. Only this comes from outside the repo: nothing
-  in a repo can stop a process on this machine;
+  events show #3's PR opened. Then you resume it, and #3 starts again with a new PR. Only this
+  comes from outside the repo: nothing in a repo can stop a process on this machine;
 - a merge GitHub refuses: CI on #3's PR opens a review thread there that nobody resolves, and
   `cut` adds a ruleset to the night branch that wants every thread resolved. It can't be there
   sooner: it would refuse the push that moves the night branch for #2. So #3 stops, and the night
@@ -31,7 +31,7 @@ The paths, each with its cause:
 Also, the repo's AGENTS.md asks for a check of about 2 minutes before each commit, so each agent
 that commits waits for a long check in the foreground (#417).
 
-Cost and time, an estimate until a smoke night has run: 13 to 20 agent runs. In a real night
+Cost and time, an estimate until a smoke night has run: 16 to 23 agent runs. In a real night
 on the default, larger model most runs cost $0.25 to $0.55, so expect $4 to $10 here, and 1 to 1.5
 hours, nearly all of it the first night's. The second night runs no agent.
 

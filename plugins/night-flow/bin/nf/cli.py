@@ -134,14 +134,14 @@ def review(outside, home, args):
 
 
 def config_command(outside, home, args):
-    top = checkout(outside)
+    checkout(outside)
     _, folder = github_of(outside, home)
     if args[:1] == ["set"] and len(args) == 3:
         print(config.put(folder, args[1], args[2]))
     elif args:
         return usage()
     else:
-        print("\n".join(config.lines(folder) + config.to_move(top, folder)))
+        print("\n".join(config.lines(folder)))
     return 0
 
 
@@ -177,13 +177,12 @@ def usage():
 def command(argv, outside, home):
     """Run the command `argv` names through `outside`, for the owner whose home is `home`;
     return its exit code. A Stop says its words and exits 1; Ctrl+C before a night, 130."""
-    words = [w for w in argv[1:] if w != "--v2"]  # an old habit: it does nothing now
-    if not words or words[0] not in COMMANDS:
+    if not argv[1:] or argv[1] not in COMMANDS:
         return usage()
     try:
-        return COMMANDS[words[0]](outside, home, words[1:])
+        return COMMANDS[argv[1]](outside, home, argv[2:])
     except Stop as e:
-        print(f"night-flow {words[0]}: {e.words}", file=sys.stderr)
+        print(f"night-flow {argv[1]}: {e.words}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         print("\nStopped by you.", file=sys.stderr)

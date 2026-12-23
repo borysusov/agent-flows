@@ -48,7 +48,7 @@ The night won't start while one of the first four is wrong. Tell the owner each 
 
 ## 2. Settings and tickets
 
-**Settings.** `night-flow config` prints the five settings, and how to move those of an old `.night-flow.json`. They are kept outside the repo.
+**Settings.** `night-flow config` prints the five settings. They are kept outside the repo.
 
 - **`setup`** is the shell command run at the root of each fresh worktree before its agents. Nothing guesses it: unset, they start with nothing installed. When it is unset, find every lockfile and dependency file with `git ls-files`, and propose one command that installs them all, each in its folder: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt && (cd web && npm ci)`. It leaves git clean (a frozen install, into ignored folders). A Python project at the root goes into `.venv` there, which the agents get on their PATH. With nothing to install, say nothing.
 - **`envFiles`** are the git-ignored files copied into each worktree, none by default. List the candidates with `git ls-files --others --ignored --exclude-standard -- ':(glob)**/.env*'`. Name each and what it points at, since it may hold real secrets or reach real data, and ask only whether the tests need it. A test may read another ignored file, such as a local config: the same question.

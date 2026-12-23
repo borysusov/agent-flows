@@ -1,6 +1,5 @@
 """The repo through git, through the gateway: the night's branches, worktrees and pushes."""
 
-import collections
 import contextlib
 import shutil
 from pathlib import Path
@@ -8,9 +7,6 @@ from pathlib import Path
 from .outside import Stop
 
 HANDOFF = ".night-flow"  # the handoff folder in each worktree, kept out of git
-# where a branch stands in its worktree: its name, its commit, and the commit `onto` that the
-# rebase in progress there goes onto, "" when none is
-Place = collections.namedtuple("Place", "branch sha onto")
 # kept out of git too: what setup and the agents add to a worktree, a venv and Python bytecode
 EXCLUDED = (f"{HANDOFF}/", ".venv/", "__pycache__/")
 GOING = ("rebase-merge", "rebase-apply", "MERGE_HEAD")  # git's marks of a rebase or merge
@@ -58,9 +54,10 @@ class Repo:
         self.pushed(["push", "-q", "--atomic", "origin", *refs], branch, "", sha)
 
     def open_worktree(self, wt, branch, base):
-        """A fresh worktree at `wt` on a new `branch` from `base`, its handoff folder (and
-        EXCLUDED's others) out of git;
-        git first forgets a worktree whose folder is gone."""
+        """A fresh worktree at `wt`, in place of what is there, on a new `branch` from `base`,
+        its handoff folder (and EXCLUDED's others) out of git; git first forgets a worktree
+        whose folder is gone."""
+        shutil.rmtree(wt, ignore_errors=True)
         self.git("worktree", "prune")
         self.git("worktree", "add", "-q", "-B", branch, str(wt), base)
         exclude = self.top / self.git("rev-parse", "--git-common-dir") / "info" / "exclude"
@@ -70,28 +67,6 @@ class Repo:
         new = [x for x in EXCLUDED if x not in have.splitlines()]
         if new:
             exclude.write_text("\n".join([have.rstrip(), *new, ""]).lstrip(), **keep)
-
-    def free(self, branch, nights, kept):
-        """Let go of `branch` in each worktree under `nights` that a night left on it, so a new
-        worktree can have it: one with nothing but the commit `kept`, which GitHub keeps, goes;
-        any other keeps its commit and files, a merge or rebase in progress ended as it stands.
-        The owner's own worktrees stay on it, and git says so."""
-        listed = self.git("worktree", "list", "--porcelain").split("\n\n")
-        for lines in (x.splitlines() for x in listed):
-            wt = Path(lines[0].partition(" ")[2])
-            if Path(nights).resolve() not in wt.resolve().parents or not (wt / ".git").exists():
-                continue
-            if "detached" in lines and self.going(wt).startswith("rebase"):
-                if self.place(wt).branch != branch:
-                    continue
-                self.git("rebase", "--quit", cwd=wt)  # git counts its branch as in use
-            elif f"branch refs/heads/{branch}" not in lines:
-                continue
-            self.git("update-ref", "--no-deref", "HEAD", self.head(wt), cwd=wt)
-            if self.head(wt) == kept:
-                with contextlib.suppress(Stop):  # git's refusal: files not committed
-                    args = ["worktree", "remove", str(wt)]
-                    self.outside.call("git", args, cwd=self.top, check=True)
 
     def remove(self, branch, sha, once=False):
         """Take `branch` off origin if it is still at `sha` there ("": it has none), and forget
@@ -116,26 +91,6 @@ class Repo:
     def close_worktree(self, wt):
         self.git("worktree", "remove", "--force", str(wt))
         shutil.rmtree(wt, ignore_errors=True)
-
-    def place(self, wt):
-        """The Place of the branch in `wt`."""
-        going = self.going(wt)
-        if not going:
-            return Place(self.git("rev-parse", "--abbrev-ref", "HEAD", cwd=wt), self.head(wt), "")
-        marks = Path(self.git("rev-parse", "--absolute-git-dir", cwd=wt)) / going
-        name, sha, onto = (
-            (marks / x).read_text().strip() for x in ("head-name", "orig-head", "onto")
-        )
-        return Place(name[len("refs/heads/") :], sha, onto)
-
-    def anew(self, wt, place):
-        """A fresh worktree at `wt` with its branch back at `place`'s commit, whatever a killed
-        run left in the old one: its files, its commits, a rebase, and git's locks on it and on
-        the branch. The rebase of `place` isn't started."""
-        shutil.rmtree(wt, ignore_errors=True)  # its git folder goes in open_worktree
-        common = self.top / self.git("rev-parse", "--git-common-dir")
-        (common / "refs" / "heads" / f"{place.branch}.lock").unlink(missing_ok=True)
-        self.open_worktree(wt, place.branch, place.sha)
 
     def head(self, wt):
         return self.git("rev-parse", "HEAD", cwd=wt)
@@ -172,10 +127,9 @@ class Repo:
         """The branch's own change since it left `base`."""
         return self.git("diff", f"{base}...HEAD", cwd=wt)
 
-    def changed(self, wt, commits, only="ADM"):
-        """The files the commits `commits` (a git range) changed, as git names them: only
-        those git marks with a letter of `only` (A added, D deleted, M modified)."""
-        args = ["diff", "--name-only", "--no-renames", f"--diff-filter={only}", "-z", commits]
+    def changed(self, wt, commits):
+        """The files the commits `commits` (a git range) changed, as git names them."""
+        args = ["diff", "--name-only", "--no-renames", "-z", commits]
         out = self.outside.call("git", args, cwd=wt)
         return [name for name in out.split("\0") if name]
 

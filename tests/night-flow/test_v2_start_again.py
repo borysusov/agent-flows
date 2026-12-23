@@ -48,6 +48,7 @@ def readable(world, pr):
 class LabelledAgain(unittest.TestCase):
     def test_one_stopped_with_a_draft_pr_runs_from_scratch_and_merges(self):
         first = stopped_with_pr(self)
+        (first.folder / "wt" / "1" / "left.txt").write_text("never committed\n")
         world, (old,) = first.world, ticket_prs(first.world)
         head = world.origin.sha("ticket/1")
         second = next_night(first)
@@ -96,7 +97,7 @@ class LabelledAgain(unittest.TestCase):
         first.world.origin.git("branch", "-D", "ticket/1")
         self.assertIn("- #1 Ticket 1: merged", next_night(first).report)
 
-    def test_one_stopped_in_the_middle_of_a_rebase_runs_and_keeps_that_worktree(self):
+    def test_one_stopped_in_the_middle_of_a_rebase_runs(self):
         class Conflicts(FakeTeam):
             def build(self, asked):
                 committed(asked.worktree, {"src/shared.js": f"// {asked.ticket}\n"}, "feat")
@@ -119,14 +120,7 @@ class LabelledAgain(unittest.TestCase):
         first.fake.team = FakeTeam()
         again(first)
         self.assertIn("- #1 Ticket 1: merged", next_night(first).report)
-        self.assertIn("<<<<", (first.folder / "wt" / "1" / "src" / "shared.js").read_text())
-
-    def test_files_never_committed_stay_in_the_old_worktree(self):
-        first = stopped_with_pr(self)
-        left = first.folder / "wt" / "1" / "left.txt"
-        left.write_text("half a fix\n")
-        self.assertIn("- #1 Ticket 1: merged", next_night(first).report)
-        self.assertEqual(left.read_text(), "half a fix\n")
+        self.assertFalse((first.folder / "wt" / "1").exists())
 
     def test_a_pr_of_a_fork_with_the_same_branch_name_stays_open(self):
         first = stopped_with_pr(self)
@@ -218,14 +212,11 @@ class SomeoneElsesCommit(unittest.TestCase):
                 shutil.rmtree(home, ignore_errors=True)
                 first.world.origin.git("branch", "-D", SECOND)
 
-    def test_one_a_resumed_night_took_along_is_still_theirs(self):
+    def test_on_the_pr_of_a_cut_off_ticket_stops_it_as_it_is(self):
         first = night_v2_cut_in_ci(self)
-        pushed_by_someone(first.root)
-        first.world.red.update(test=99)
+        sha = pushed_by_someone(first.root)
         code, _ = start(self, first.top, first.home, first.fake, first.clock, resume=True)
         self.assertEqual(code, 1)
-        sha = first.world.origin.sha("ticket/1")  # their commit, night-flow's CI fixes on it
-        first.world.red.clear()
         again(first)
         self.kept(first, sha, next_night(first).report)
 

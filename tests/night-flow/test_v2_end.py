@@ -9,7 +9,8 @@ from fake_outside import night_v2
 from fake_team import DONE, FakeTeam
 from nf.github import signed
 from test_v2_config import run
-from test_v2_resume import TICKETS, cut_and_resume, starts
+from test_v2_landing import pushed_by_someone
+from test_v2_resume import TICKETS, Crash, costless, cut_and_resume, starts
 
 NIGHT = "night/2026-12-21"
 FOUND = "src/t1.js:1 spec: t1 and t2 disagree on what an empty value returns (#1, #2)"
@@ -365,23 +366,66 @@ def views(n):
 
 
 class ResumeDuringTheEnd(unittest.TestCase):
-    def test_ctrl_c_mid_the_night_fixs_ci_wait_goes_on_with_its_landing(self):
+    def test_ctrl_c_mid_the_night_fixs_ci_wait_starts_the_fix_again_with_a_new_pr(self):
         uncut = night_v2(self, tickets=TICKETS, team=Team(review=[FOUND]))
         team = Team(review=[FOUND])
         resumed = cut_and_resume(self, views(103), team=team)
         self.assertEqual(resumed.code, 0, resumed.report)
         self.assertEqual(team.kinds().count("night-review"), 1)
-        self.assertEqual(team.kinds().count("night-fix"), 1)
-        self.assertEqual([a.kind for a in resumed.resumed], [])
-        (fix_pr,) = [p for p in resumed.world.prs.values() if p["head"].startswith("review-fix")]
-        self.assertIsNotNone(fix_pr["merged"])
+        self.assertEqual([a.kind for a in resumed.resumed], ["night-fix", "ticket-review"])
+        old, new = fixes(resumed)
+        self.assertEqual((old["state"], old["merged"]), ("CLOSED", None))
+        self.assertIn("starts this again from scratch", old["comments"][0])
+        self.assertIsNotNone(new["merged"])
         self.assertEqual(len([p for p in resumed.world.prs.values() if p["head"] == NIGHT]), 1)
-        self.assertEqual(resumed.report, uncut.report)
+        self.assertEqual(costless(resumed.report), costless(uncut.report))
+
+    def test_a_night_fix_pushed_but_with_no_pr_yet_starts_again(self):
+        hit = lambda cmd: starts(cmd, "gh", "pr", "create", "--head", "review-fix/2026-12-21")  # noqa: E731
+        resumed = cut_and_resume(self, hit, cut=Crash, team=Team(review=[FOUND]))
+        self.assertEqual(resumed.code, 0, resumed.report)
+        (fix_pr,) = fixes(resumed)
+        self.assertIsNotNone(fix_pr["merged"])
+
+    def test_a_night_fix_merged_as_the_night_was_cut_is_done(self):
+        team = Team(review=[FOUND])
+        merge = lambda cmd: starts(cmd, "gh", "pr", "merge", "https://github.com/o/app/pull/103")  # noqa: E731
+        resumed = cut_and_resume(self, merge, cut=Crash, after=True, team=team)
+        self.assertEqual(resumed.code, 0, resumed.report)
+        self.assertEqual([a.kind for a in resumed.resumed], [])
+        self.assertEqual(len(fixes(resumed)), 1)
+        self.assertIn("The night fix merged: https://github.com/o/app/pull/103", resumed.report)
+
+    def test_someones_commit_on_the_night_fixs_branch_stays(self):
+        theirs = []
+
+        def between(world):
+            root = world.origin.path.parent
+            theirs.append(pushed_by_someone(root, "review-fix/2026-12-21"))
+
+        team = Team(review=[FOUND])
+        resumed = cut_and_resume(self, views(103), team=team, between=between)
+        self.assertEqual(resumed.world.origin.sha("review-fix/2026-12-21"), theirs[0])
+        self.assertEqual([a.kind for a in resumed.resumed], [])
+        (fix_pr,) = fixes(resumed)
+        self.assertEqual((fix_pr["state"], fix_pr["merged"]), ("OPEN", None))
+        said = "No: the night fix stopped: review-fix/2026-12-21 is on origin at "
+        self.assertIn(said + theirs[0][:7], resumed.report)
+
+    def test_a_ci_fix_of_the_night_pr_cut_off_starts_again_within_the_same_tries(self):
+        def red(world):
+            world.when(f"pr create --head {NIGHT}", lambda: world.red.update(test=3))
+
+        resumed = cut_and_resume(self, views(104), team=Team(), setup=red)
+        self.assertEqual(resumed.code, 0, resumed.report)
+        old, new = fixes(resumed)
+        self.assertEqual({old["head"], new["head"]}, {"review-fix/2026-12-21-ci-1"})
+        self.assertEqual((old["state"], old["merged"]), ("CLOSED", None))
+        self.assertIsNotNone(new["merged"])
 
     def test_a_finding_the_night_fix_left_before_the_cut_is_still_no_yes(self):
         team = leaving(Team(review=[FOUND, GAP]), {"finding": 2, "why": "yours to decide"})
         resumed = cut_and_resume(self, views(103), team=team)
-        self.assertEqual(team.kinds().count("night-fix"), 1)
         self.assertIn(f"\nNo: a finding left unfixed needs your decision: {GAP}.\n", resumed.report)
         self.assertEqual(resumed.report.count("Left unfixed"), 1)
 

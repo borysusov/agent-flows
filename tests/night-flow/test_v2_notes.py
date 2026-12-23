@@ -8,7 +8,7 @@ from fake_outside import night_v2
 from fake_team import FakeTeam
 from test_v2_briefs import listed
 from test_v2_end import night_pr
-from test_v2_resume import TICKETS, Crash, agent, costless, cut_and_resume, second
+from test_v2_resume import TICKETS, Crash, agent, costless, cut_and_resume
 from test_v2_review import FOUND, Reviews
 
 LIST = "owner-notes.md"
@@ -138,22 +138,12 @@ class OneListPerTicket(unittest.TestCase):
 
 
 class ResumedLists(unittest.TestCase):
-    def same(self, hit, red=0):
-        """A night cut off at `hit` and resumed reports the notes of the same night uncut."""
-
-        def setup(world, *_):
-            world.red.update(test=red)
-
-        uncut = night_v2(self, tickets=TICKETS, team=Adding(), setup=setup)
-        resumed = cut_and_resume(self, hit, cut=Crash, after=True, team=Adding(), setup=setup)
+    def test_a_ticket_built_again_starts_its_list_again(self):
+        uncut = night_v2(self, tickets=TICKETS, team=Adding())
+        hit = agent("ticket-review", 2)
+        resumed = cut_and_resume(self, hit, cut=Crash, after=True, team=Adding())
         self.assertEqual(resumed.code, 0, resumed.report)
         self.assertEqual(costless(resumed.report), costless(uncut.report))
-
-    def test_a_ticket_built_again_starts_its_list_again(self):
-        self.same(agent("ticket-review", 2))
-
-    def test_a_ci_fix_that_was_not_pushed_takes_its_list_with_it(self):
-        self.same(second(agent("ticket-review", 1)), red=3)
 
 
 if __name__ == "__main__":

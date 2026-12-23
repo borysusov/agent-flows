@@ -81,7 +81,7 @@ A ticket doesn't start, and the report says why, when its issue is closed or los
 </picture>
 
 1. **Tests, then code.** The test agent writes tests, and the code agent makes them pass. The script checks that something was committed and nothing was left uncommitted.
-2. **Review.** The review agent reads the change with the script's **fact list**: which of the test agent's files, older test files and check settings (lint, types, tests) changed, and in which commits. A later agent may change a test, with a reason; the review judges whether the test still checks as much. Findings go to a fix agent, then the review looks again.
+2. **Review.** The review agent reads the change with the script's **fact list**: which of the test agent's files a later agent changed, and in which commits. An agent may change a test or a check setting (lint, types, tests) with a reason; the review judges whether it still checks as much. Findings go to a fix agent, then the review looks again.
 3. **PR and CI.** The script pushes `ticket/<number>` and opens a PR into the night branch. It waits until every check on that commit has finished, whichever app runs it. One waiting for a person's approval, like a deploy, doesn't count. Red GitHub Actions jobs run once more; if CI is still red, a CI fix agent gets the logs.
 4. **Conflicts.** When the PR conflicts with the night branch or is behind it, the script rebases it. The rebase agent runs only for conflicts.
 5. **Merge.** The script merges the exact commit CI passed on. It uses a rebase merge, or a squash, then a merge commit, if your repo doesn't allow the one before. Your repo's rules hold: if GitHub refuses, the ticket stops with GitHub's words.
@@ -133,7 +133,7 @@ The night goes on with the next ticket. The stop is always in someone's own word
 - GitHub refuses the merge;
 - someone else pushes to the ticket's branch;
 - `setup` fails, or an agent run uses up its budget;
-- an agent run takes over 3 hours, twice;
+- an agent run takes over 3 hours;
 - GitHub, git or `claude` keeps failing. The script tries again for about an hour, and waits up to 5 hours for a usage limit to reset. It doesn't wait when that can't help, like when you are signed out.
 
 If the ticket has a PR, that goes back to a draft with the reason as a comment. If not, the comment is on the issue. Either way the work on GitHub stays.
@@ -143,12 +143,12 @@ If the ticket has a PR, that goes back to a draft with the reason as a comment. 
 1. Put your answer on the issue, as a comment. Agents read the issue, not the old PR.
 2. Label it `night-flow:tonight` again. `/night-flow:morning` offers to do both.
 
-The next night starts it from scratch. It closes the old PR, saying which night replaces it, and the old commits stay readable there. If someone else added a commit to the branch, night-flow leaves it alone and the report asks you to delete the branch first.
+The next night starts it from scratch. It closes the old PR, saying which night replaces it, and the old commits stay readable there. What the old try left only on your disk, in its worktree, goes. If someone else added a commit to the branch, night-flow leaves it alone and the report asks you to delete the branch first.
 
 ## When the night stops
 
 - **Two tickets in a row stop for the same reason** (signed out, say, or no CI): the night ends there. The other tickets keep their label, so fix the cause and run `night-flow start` again. For what did merge, `night-flow review` runs the night review and opens the night PR, and the report can then say yes to "Can you merge?".
-- **Ctrl+C, a closed terminal, a crash, a dead battery**: the night is cut off. `night-flow start --resume` goes on from what GitHub shows: a merged ticket is done, an open PR goes back to its CI wait, and a ticket with no PR starts again. Only the latest night can be resumed.
+- **Ctrl+C, a closed terminal, a crash, a dead battery**: the night is cut off. `night-flow start --resume` goes on from what GitHub shows: a merged ticket is done, a stopped one stays stopped, and the one it was working on starts again from scratch, with a new PR in place of the old one. So does a night fix. Only the latest night can be resumed.
 - **An error night-flow didn't plan for**: the same, and the details are in `traceback.txt` in the night's folder.
 
 ## What agents can't do

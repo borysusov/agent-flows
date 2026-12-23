@@ -2,6 +2,7 @@
 
 import datetime
 
+from .events import by_ticket
 from .report import ENDS, end_of
 
 # text is in the terminal's own color, which every theme makes readable, and what runs is bold;
@@ -121,14 +122,9 @@ class Night:
     """The night as its events `evs` show it: its tickets, by queue order, and its own events."""
 
     def __init__(self, evs):
-        self.titles, self.by, self.mine = {}, {}, []
-        for e in evs:
-            if e["ticket"] == "night":
-                self.mine.append(e)
-                continue
-            self.by.setdefault(e["ticket"], []).append(e)
-            if e["event"] == "queued":
-                self.titles.setdefault(e["ticket"], e["title"])
+        self.by = by_ticket(evs)
+        self.mine = self.by.pop("night", [])
+        self.titles = {e["ticket"]: e["title"] for e in evs if e["event"] == "queued"}
         resumed = max((i for i, e in enumerate(self.mine) if e["event"] == "resumed"), default=-1)
         self.over = next((e for e in self.mine[resumed + 1 :] if e["event"] in OVER), None)
         self.repo = next((e["repo"] for e in self.mine if e["event"] == "opened"), "")

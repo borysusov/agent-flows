@@ -148,56 +148,34 @@ class FindingsLeftUnfixed(unittest.TestCase):
 
 
 REASON = "test: raise t1's timeout to 20 s, as t1 starts a server (#1)"
-BEFORE = {"test/old.test.js": "it('old', () => {})\n", "jest.config.js": "module.exports = {}\n"}
 
 
 class ChangesTests(Reviews):
-    """Reviews, whose code agent also changes the test agent's test, a test from before the
-    night and the test config, in one commit that says why."""
+    """Reviews, whose code agent also changes the test agent's test, in a commit that says why."""
 
     def build(self, asked):
         answer = super().build(asked)
         timeout = "it('t1', () => {\n  expect(t1()).toBe(1)\n}, 20000)\n"
-        changes = {"test/t1.test.js": timeout, "test/old.test.js": "it('old', () => 1)\n"}
-        committed(
-            asked.worktree, {**changes, "jest.config.js": "module.exports = {bail: 1}\n"}, REASON
-        )
+        committed(asked.worktree, {"test/t1.test.js": timeout}, REASON)
         return answer
-
-
-def section(facts, title):
-    return facts.split(f"## {title}\n\n")[1].split("\n## ")[0]
 
 
 class TheFactList(unittest.TestCase):
     def test_a_raised_timeout_with_a_reason_merges_once_the_review_accepts_it(self):
         team = ChangesTests([])
-        night = night_v2(self, team=team, files=BEFORE)
+        night = night_v2(self, team=team)
         self.assertEqual(night.code, 0)
         facts = team.runs("ticket-review")[0]["fact-list.md"]
-        mine = section(facts, "The test agent's files")
-        self.assertIn("`test/t1.test.js`, changed since by:", mine)
-        self.assertIn(REASON, mine)
-        before = section(facts, "Test files from before this ticket that this branch changed")
-        self.assertIn("`test/old.test.js`, changed by:", before)
-        self.assertNotIn("t1.test.js", before)
-        configs = section(facts, "Check configs this branch changed")
-        self.assertIn("`jest.config.js`, changed by:", configs)
-        self.assertIn(REASON, configs)
+        self.assertIn("`test/t1.test.js`, changed since by:", facts)
+        self.assertIn(REASON, facts)
         self.assertIn("- #1 Ticket 1: merged", night.report)
 
-    def test_with_no_later_change_each_list_says_so(self):
+    def test_it_names_the_test_agents_files_alone_and_says_when_nothing_changed_them(self):
         team = Reviews([])
-        night_v2(self, team=team, files=BEFORE)
-        facts = team.runs("ticket-review")[0]["fact-list.md"]
-        self.assertIn(
-            "- `test/t1.test.js`: unchanged since", section(facts, "The test agent's files")
-        )
-        for title in (
-            "Test files from before this ticket that this branch changed",
-            "Check configs this branch changed",
-        ):
-            self.assertEqual(section(facts, title).strip(), "- none")
+        night_v2(self, team=team)
+        listed = "# Fact list for #1\n\n## The test agent's files\n\n"
+        listed += "- `test/t1.test.js`: unchanged since\n"
+        self.assertEqual(team.runs("ticket-review")[0]["fact-list.md"], listed)
 
     def test_the_code_and_fix_agents_learn_that_tests_are_under_the_review_gate(self):
         team = Reviews([FOUND], [])
@@ -211,16 +189,16 @@ class TheFactList(unittest.TestCase):
             def fix(self, asked):
                 committed(
                     asked.worktree,
-                    {"test/old.test.js": "it('old', () => 2)\n"},
-                    "fix: old test checks 2, as the ticket says",
+                    {"test/t1.test.js": "it('t1', () => 2)\n"},
+                    "fix: the test checks 2, as the ticket says",
                 )
                 return DONE
 
         team = FixesTheTest([FOUND], [])
-        night_v2(self, team=team, files=BEFORE)
+        night_v2(self, team=team)
         first, second = (r["fact-list.md"] for r in team.runs("ticket-review"))
-        self.assertNotIn("old.test.js", first)
-        self.assertIn("fix: old test checks 2, as the ticket says", second)
+        self.assertIn("unchanged since", first)
+        self.assertIn("fix: the test checks 2, as the ticket says", second)
 
 
 CI_FILE = ".github/workflows/ci.yml"

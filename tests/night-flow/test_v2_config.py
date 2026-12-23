@@ -137,47 +137,5 @@ class ConfigCommand(unittest.TestCase):
         self.assertFalse(config_file(home).exists())
 
 
-OLD_FILE = '{"maxFixTries": 1, "model": "claude-opus-5-5", "requiredChecks": ["test"]}'
-
-
-class TheRepoFile(unittest.TestCase):
-    """A repo's .night-flow.json (#444): reported once, with how to move its keys."""
-
-    def test_config_says_how_to_move_the_keys_that_differ(self):
-        gate, home, top = here(self)
-        (top / ".night-flow.json").write_text(OLD_FILE)
-        _, out, _ = run(gate, home, "config")
-        self.assertIn(f"{top / '.night-flow.json'} is ignored", out)
-        self.assertIn("  night-flow config set maxFixTries 1\n", out)
-        self.assertNotIn("set model", out)  # the same as the config's
-        self.assertNotIn("set requiredChecks", out)  # no setting any more
-        self.assertIn("then delete .night-flow.json", out)
-
-    def test_once_moved_config_says_nothing_of_it(self):
-        gate, home, top = here(self)
-        (top / ".night-flow.json").write_text(OLD_FILE)
-        run(gate, home, "config", "set", "maxFixTries", "1")
-        _, out, _ = run(gate, home, "config")
-        self.assertNotIn(".night-flow.json", out)
-
-    def test_a_night_reports_it_in_one_event_and_runs_on_the_config(self):
-        def repo_file(world, top, fake):
-            (top / ".night-flow.json").write_text(OLD_FILE)
-
-        team = Reviews([FOUND])
-        night = night_v2(self, team=team, setup=repo_file)
-        said = [line for line in night.lines if ".night-flow.json" in line]
-        self.assertEqual(len(said), 1)
-        self.assertIn("night-flow config set maxFixTries 1", said[0])
-        self.assertEqual(len(team.runs("review-fix")), 2)  # the config's default, not the file's
-
-    def test_a_night_whose_config_has_its_keys_says_nothing_of_it(self):
-        def repo_file(world, top, fake):
-            (top / ".night-flow.json").write_text(OLD_FILE)
-
-        night = night_v2(self, setup=repo_file, config={"maxFixTries": 1})
-        self.assertFalse([line for line in night.lines if ".night-flow.json" in line])
-
-
 if __name__ == "__main__":
     unittest.main()

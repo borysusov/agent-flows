@@ -73,18 +73,11 @@ def open_night(github, repo, info, where):
 
 
 def night_folder(github, home, night_id=None):
-    """The folder of the repo's night `night_id`, or of its latest; Stop when there is none. A
-    night from before 0.13.0, whose folder's name has no v2-, can't be read any more."""
-    mine = nights(github, home)
-    if night_id and (mine / f"v2-{night_id}").is_dir():
-        return mine / f"v2-{night_id}"
-    found = [] if night_id else list(mine.glob("v2-*"))
+    """The folder of the repo's night `night_id`, or of its latest; Stop when there is none."""
+    found = nights(github, home).glob("v2-*")
+    found = [f for f in found if night_id in (None, f.name[3:])]
     if found:
         return max(found, key=lambda f: (f.name[3:13], int(f.name[14:] or 1)))
-    if any(f.is_dir() for f in ([mine / night_id] if night_id else mine.glob("20*"))):
-        which = f"{night_id} is a night" if night_id else f"{github.repo} has only nights"
-        gone = "from before 0.13.0, which night-flow can't show or resume any more"
-        raise Stop(f"{which} {gone}: the files stay in {mine}")
     if night_id:
         raise Stop(f"{github.repo} has no night {night_id}")
     raise Stop(f"{github.repo} has no night yet: `night-flow start` runs one")
@@ -153,7 +146,7 @@ def run_ticket(night, issue, before=()):
         return ended(end)
     try:
         if "started" in [e["event"] for e in mine]:
-            return ticket.pick_up(night, issue, mine)
+            return ticket.pick_up(night, issue)
         why = not_ready(night, n)
         if why:
             night.events.log(n, "not started", why=why)
@@ -218,13 +211,9 @@ def run_queue(night, queue, before=()):
 
 
 def opened(night, night_id, sha):
-    """Open the night on origin from `sha` and read tonight's queue; return it. A repo
-    .night-flow.json with settings to move is one event, saying how (#444)."""
+    """Open the night on origin from `sha` and read tonight's queue; return it."""
     night.repo.open_night(night.branch, f"{START_TAG}{night_id}", sha)
     night.events.log("night", "opened", branch=night.branch, repo=night.github.repo, start=sha[:7])
-    move = config.to_move(night.repo.top, night.folder.parent)
-    if move:
-        night.events.log("night", "repo settings ignored", how="\n".join(move))
     queue = night.github.queue()
     for issue in queue:
         night.events.log(issue["number"], "queued", title=issue["title"])

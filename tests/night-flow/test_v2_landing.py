@@ -49,13 +49,13 @@ def lands_on_night(top, files, msg="feat: someone else's change"):
     git("push", "-q", "origin", f"HEAD:{NIGHT}", cwd=theirs)
 
 
-def pushed_by_someone(root):
-    """Someone's commit on top of ticket 1's branch, pushed from a clone of their own beside
+def pushed_by_someone(root, branch="ticket/1"):
+    """Someone's commit on top of `branch`, pushed from a clone of their own beside
     the origin in `root`; its sha."""
     theirs = root / "theirs"
-    git("clone", "-q", "-b", "ticket/1", str(root / "origin"), str(theirs), cwd=root)
+    git("clone", "-q", "-b", branch, str(root / "origin"), str(theirs), cwd=root)
     committed(theirs, {"src/mine.js": "// by hand\n"}, "by hand")
-    git("push", "-q", "origin", "HEAD:ticket/1", cwd=theirs)
+    git("push", "-q", "origin", f"HEAD:{branch}", cwd=theirs)
     return git("rev-parse", "HEAD", cwd=theirs)
 
 

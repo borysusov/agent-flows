@@ -2,7 +2,6 @@
 which `night-flow config` shows and sets. Other keys in it (an earlier version's) are left alone."""
 
 import json
-import shlex
 from pathlib import PurePath
 
 from .outside import Stop
@@ -15,7 +14,6 @@ DEFAULTS = {
     "setup": "",  # the shell command run in each worktree before its agents (say `npm ci`)
     "envFiles": [],  # git-ignored files copied from the checkout into each worktree
 }
-REPO_FILE = ".night-flow.json"  # an old place for settings, in the repo: never read
 
 
 def wrong(key, value):
@@ -99,29 +97,4 @@ def lines(folder):
             f"  {k:<{width}}  {json.dumps(cfg[k])}  ({'set' if k in have else 'default'})"
             for k in DEFAULTS
         ),
-    ]
-
-
-def to_move(top, folder):
-    """When the checkout `top` has a .night-flow.json whose settings differ from the config:
-    a line saying it is ignored, then the command that moves each; else none."""
-    path = top / REPO_FILE
-    if not path.is_file():
-        return []
-    try:
-        theirs = read(path)
-    except Stop as e:
-        return [f"{e.words}; night-flow never reads it: delete it"]
-    cfg = load(folder)
-    moves = [
-        f"  night-flow config set {k} {shlex.quote(json.dumps(v))}"
-        for k, v in theirs.items()
-        if k in DEFAULTS and v != cfg[k] and not wrong(k, v)
-    ]
-    if not moves:
-        return []
-    return [
-        f"{path} is ignored: settings come only from {folder / FILE}. Move them with:",
-        *moves,
-        f"then delete {REPO_FILE}.",
     ]

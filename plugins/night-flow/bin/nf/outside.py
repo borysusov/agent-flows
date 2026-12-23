@@ -40,15 +40,10 @@ class Stop(Exception):
         self.words, self.same = words, same or words
 
 
-class TimedOut(Stop):
-    """A call of a tool with a longer limit of its own (LIMITS) hit it: hours went, and it may
-    have left half its work, so whoever made it decides whether it runs again."""
-
-
-def call_stop(words, kind=Stop):
-    """The Stop (of `kind`) of a failed call that said `words`: the same as another's that differ
+def call_stop(words):
+    """The Stop of a failed call that said `words`: the same as another's that differ
     only in their A_NUMBER words, such as a request id or the ticket's number in a link."""
-    return kind(words, " ".join(A_NUMBER.sub("", words).split()))
+    return Stop(words, " ".join(A_NUMBER.sub("", words).split()))
 
 
 def end(p, mark):
@@ -144,7 +139,7 @@ class Outside:
         """Run `tool` with `args` (`how`: its cwd, input and env), git free of the owner's setup
         (own_git); return its stdout. A failure is tried again after each of PAUSES, then
         raises Stop with the call's own words; one that stands (stands()) raises it at once,
-        and a run of hours that hit its limit raises TimedOut.
+        and so does a run that hit its limit of LIMITS: another could take hours more.
         `check`: True when a failure is the call's answer (a conflict, a refusal), or a function
         of its stdout that says so: it raises Stop at once too. `look`, for a write: after a
         failure, before it is sent again, a function that gives what the call would have, or
@@ -156,9 +151,8 @@ class Outside:
             code, out, err = self.once(cmd, how)
             if not code:
                 return out
-            if code == HUNG and tool in LIMITS:
-                raise call_stop(words_of(err, out), TimedOut)
-            if pause is None or check is True or (check and check(out)):
+            hung = code == HUNG and tool in LIMITS
+            if hung or pause is None or check is True or (check and check(out)):
                 raise call_stop(words_of(err, out))
             self.wait(tool, (code, out, err), pause)
             landed = look() if look else None

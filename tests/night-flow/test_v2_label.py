@@ -59,14 +59,13 @@ class TheNextNight(unittest.TestCase):
     def test_a_stopped_ticket_labelled_again_by_hand_starts_again(self):
         first = night_v2(self, tickets=(1, 2), team=Blocks(2))
         first.fake.team = FakeTeam()
-        left = first.folder / "wt" / "2" / "left.txt"  # work the first night never committed
-        left.write_text("half a test\n")
+        self.assertTrue((first.folder / "wt" / "2").exists())
         first.world.issues[2]["labels"].append([TONIGHT, 0])
         self.assertIsNone(first.world.origin.sha("ticket/2"))
         second = next_night(first)
         self.assertEqual({a.ticket for a in second.asked}, {2, "night"}, second.report)
         self.assertIn("- #2 Ticket 2: merged", second.report)
-        self.assertEqual(left.read_text(), "half a test\n")
+        self.assertFalse((first.folder / "wt" / "2").exists())
 
     def test_a_ticket_branch_the_owner_has_checked_out_stays_the_owners(self):
         first = night_v2(self, tickets=(1,), team=Blocks(1))
