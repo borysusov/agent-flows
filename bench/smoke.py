@@ -9,7 +9,7 @@ paths. Run before a 0.x.0 night-flow release.
 Without --yes the first one prints what it would create and writes nothing. With --yes it creates
 a public repo: the seed, CI and the issues, with GitHub's default settings and nothing for
 night-flow. Then it does the part of /night-flow:prep a night needs, without asking anyone: it
-labels four tickets for tonight and writes cheap settings to the repo's file under ~/.night-flow,
+labels five tickets for tonight and writes cheap settings to the repo's file under ~/.night-flow,
 outside the repo. Last it prints the commands, in order, that run the nights with this checkout's
 night-flow, check them and clean up. Run it from the checkout you are releasing.
 
@@ -26,6 +26,8 @@ The paths, each with its cause:
   `cut` adds a ruleset to the night branch that wants every thread resolved. It can't be there
   sooner: it would refuse the push that moves the night branch for #2. So #3 stops, and the night
   goes on to #4, which stops on its open question. #5 is blocked by #3 and never starts;
+- a ticket that waits for another: #6 is blocked by #2, whose issue stays open until the owner
+  merges the night PR. So #6 starts because #2 merged tonight, and is built on its work;
 - a second night while the first night PR is open: a second start must start none of these.
 
 Also, the repo's AGENTS.md asks for a check of about 2 minutes before each commit, so each agent
@@ -61,10 +63,11 @@ TICKETS = {  # tonight's tickets: their bench keys and the smoke's own blocked-b
     "T3": [],  # the night is cut off in its CI; GitHub refuses its merge
     "T10": [],  # stops on its open question: the night went on after T3
     "T6": ["T3"],  # never starts, so it keeps its label for the second night
+    "T1": ["T2"],  # starts once T2 merged, on a night branch with its work
 }
 # a new repo numbers its issues in order, the spec first: its CI can name a ticket's branch
 NUMBER = {key: n for n, key in enumerate(TICKETS, 2)}
-RED, REFUSED = NUMBER["T2"], NUMBER["T3"]
+RED, REFUSED, WAITING = NUMBER["T2"], NUMBER["T3"], NUMBER["T1"]
 LABELS = {TONIGHT: "5319e7", "night-flow:stopped": "b60205"}  # both must exist at a night's start
 MOVED = "Changes: a line from outside the night"  # the message of the commit CI pushes
 CONFIG = {  # the cheapest settings that still take every path; the rest are the defaults
@@ -276,7 +279,7 @@ def check(repo):
     found = smoke_paths.nights(repo)
     if not found:
         sys.exit(f"{setup.STATE / repo.replace('/', '-')} has no night yet")
-    tickets = {"red": RED, "refused": REFUSED, "moved": MOVED}
+    tickets = {"red": RED, "refused": REFUSED, "waiting": WAITING, "moved": MOVED}
     lines, every = smoke_paths.verdicts(repo, tickets, found)
     print("\n".join(lines))
     print(f"\nThe first night's report: {found[0] / 'report.md'}")

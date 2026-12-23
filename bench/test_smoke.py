@@ -156,6 +156,7 @@ class Smoke(unittest.TestCase):
             '"model": "claude-sonnet-5-5"',
             "#2 API: filter the bookmark list by tag: night-flow:tonight",
             "#5 CLI: export bookmarks as JSON or CSV: night-flow:tonight, blocked by #3",
+            "#6 API: delete a bookmark: night-flow:tonight, blocked by #2",
             "--yes",
         ):
             self.assertIn(line, out)
@@ -175,10 +176,11 @@ class Smoke(unittest.TestCase):
                 3: ("CLI: search bookmarks by text", tonight, []),
                 4: ("Don't save the same URL twice", tonight, []),
                 5: ("CLI: export bookmarks as JSON or CSV", tonight, [3]),
+                6: ("API: delete a bookmark", tonight, [2]),
             },
         )
-        self.assertIn("\nOK\n", out)  # verify passed on the four tickets
-        self.assertIn("labelled #2, #3, #4, #5 for tonight", out)
+        self.assertIn("\nOK\n", out)  # verify passed on the five tickets
+        self.assertIn("labelled #2, #3, #4, #5, #6 for tonight", out)
         self.assertIn(f"wrote the night's settings to {self.settings}", out)
 
     def test_creates_every_label_a_night_checks_for_at_its_start(self):

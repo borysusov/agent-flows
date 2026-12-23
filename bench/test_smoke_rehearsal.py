@@ -39,7 +39,8 @@ class Team(FakeTeam):
 
 class Rehearsal(unittest.TestCase):
     def setUp(self):
-        _, self.top, self.world = world_of(self, (2, 3, 4))
+        _, self.top, self.world = world_of(self, (2, 3, 4, 6))
+        self.world.issues[6]["blockedBy"] = [2]
         self.home = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.home, ignore_errors=True)
         team = Team()
@@ -75,6 +76,16 @@ class Rehearsal(unittest.TestCase):
             log = self.world.origin.git("log", "--format=%H %s", NIGHT).stdout.splitlines()
             commits = [x.split(" ", 1) for x in log]
             return json.dumps([{"sha": s, "commit": {"message": m}} for s, m in commits])
+        if cmd[-1] == "mergeCommit":  # which the fake GitHub doesn't show: found by its title
+            pr = next(p for p in self.world.prs.values() if self.world.url(p["number"]) == cmd[3])
+            title = pr["merged"][1][-1]["messageHeadline"]
+            log = self.world.origin.git("log", "--format=%H %s", NIGHT).stdout.splitlines()
+            oid = next(x.split(" ")[0] for x in log if x.endswith(f" {title}"))
+            return json.dumps({"mergeCommit": {"oid": oid}})
+        if cmd[:2] == ("gh", "api") and "/commits?sha=" in cmd[2]:
+            head = cmd[2].partition("?sha=")[2].partition("&")[0]
+            log = self.world.origin.git("log", "--format=%H", head).stdout.split()
+            return json.dumps([{"sha": s} for s in log])
         r = self.world.run(cmd[1:])
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout
@@ -91,7 +102,7 @@ class Rehearsal(unittest.TestCase):
         ):
             smoke.main(["check", self.world.repo])
         said = [x for x in out.getvalue().splitlines() if x.startswith(("ran", "NOT RUN"))]
-        self.assertEqual([x[:3] for x in said], ["ran", "ran", "ran", "ran", "NOT"], out.getvalue())
+        self.assertEqual([x[:3] for x in said], ["ran"] * 5 + ["NOT"], out.getvalue())
         self.assertIn("no second night ran", said[-1])
 
 

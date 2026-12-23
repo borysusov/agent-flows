@@ -46,16 +46,24 @@ CUT_TICKET = [
     (3, "CI green", {}),
     (3, "stopped", {"words": REFUSAL}),
 ]
+WAITING_TICKET = [
+    (6, "started", {}),
+    (6, "pushed", {}),
+    (6, "PR opened", {"pr": f"{PR}10"}),
+    (6, "CI green", {}),
+    (6, "merged", {"pr": f"{PR}10"}),
+]
 REST = [
     (4, "started", {}),
     (4, "stopped", {"words": "(a) or (b)?"}),
     (5, "not started", {"why": "blocked by #3"}),
+    *WAITING_TICKET,
     ("night", "night PR opened", {"pr": f"{PR}8"}),
     ("night", "ended", {}),
 ]
 FIRST = [
     ("night", "opened", {"branch": "night/2026-12-06"}),
-    *[(n, "queued", {"title": f"T{n}"}) for n in (2, 3, 4, 5)],
+    *[(n, "queued", {"title": f"T{n}"}) for n in (2, 3, 4, 5, 6)],
     *RED_TICKET,
     *CUT_TICKET,
     *REST,
@@ -80,7 +88,10 @@ class FakeGitHub:
         self.runs += [{"run_attempt": 2, "conclusion": "failure"}]
         self.commits = [("def5678aa", "Filter by tag"), ("abc1234ff", smoke.MOVED)]
         said = f"night-flow stopped this ticket:\n\n{REFUSAL}"
+        self.waiting = [("6666666aa", "Delete"), ("2222222aa", "Filter by tag")]
         self.prs = {
+            f"{PR}6": {"mergeCommit": {"oid": "2222222aa"}},
+            f"{PR}10": {"headRefOid": "6666666aa"},
             f"{PR}7": {"state": "CLOSED", "comments": []},
             f"{PR}9": {"state": "OPEN", "comments": [{"body": said}]},
             f"{PR}8": {"state": "OPEN", "createdAt": "2026-12-06T01:00:00Z", "closedAt": None},
@@ -101,6 +112,8 @@ class FakeGitHub:
             return json.dumps({"workflow_runs": self.runs})
         if cmd[2].startswith(f"repos/{REPO}/commits?sha=night/2026-12-06&"):
             return json.dumps([{"sha": s, "commit": {"message": m}} for s, m in self.commits])
+        if cmd[2].startswith(f"repos/{REPO}/commits?sha=6666666aa&"):
+            return json.dumps([{"sha": s, "commit": {"message": m}} for s, m in self.waiting])
         raise AssertionError(f"an unexpected read: {cmd}")
 
 
@@ -133,20 +146,22 @@ class Nights(unittest.TestCase):
         self.said = out.getvalue()
         return code, [line for line in self.said.splitlines() if line.startswith(("ran", "NOT"))]
 
-    def assert_only_missing(self, path, why, **how):
+    def assert_only_missing(self, path, why, also=(), **how):
+        """The check misses `path`, for `why`, and only the paths `also` names beside it."""
         code, lines = self.check(**how)
         self.assertEqual(code, 1)
         missing = [line for line in lines if line.startswith("NOT RUN")]
-        self.assertEqual(len(missing), 1, self.said)
-        self.assertIn(path, missing[0])
-        self.assertIn(why, missing[0])
+        self.assertEqual(len(missing), 1 + len(also), self.said)
+        self.assertIn(why, next(line for line in missing if path in line))
+        for other in also:
+            self.assertTrue(any(other in line for line in missing), self.said)
 
 
 class Check(Nights):
     def test_a_night_that_took_every_path(self):
         code, lines = self.check()
         self.assertEqual(code, 0, self.said)
-        self.assertEqual(len(lines), 5)
+        self.assertEqual(len(lines), 6)
         self.assertTrue(all(line.startswith("ran") for line in lines))
         self.assertIn("the base branch policy prohibits the merge", self.said)
         self.assertIn("v2-2026-12-06/report.md", self.said)
@@ -186,7 +201,9 @@ class MovedBranch(Nights):
     def test_a_rebase_that_was_never_pushed(self):
         first = FIRST[: FIRST.index((2, "rebase agent done", {}))]
         first += [(2, "stopped", {"words": "can't resolve"}), *CUT_TICKET, *REST]
-        self.assert_only_missing(self.PATH, "no `pushed` event after `rebased`", first=first)
+        also = [Waiting.PATH]  # its blocker never merged
+        why = "no `pushed` event after `rebased`"
+        self.assert_only_missing(self.PATH, why, also, first=first)
 
     def test_a_rebase_onto_a_commit_the_setup_did_not_make(self):
         github = FakeGitHub()
@@ -216,14 +233,33 @@ class RefusedMerge(Nights):
         self.assert_only_missing(self.PATH, "no `stopped`", first=first)
 
     def test_a_night_that_did_not_go_on(self):
-        first = [e for e in FIRST if e[0] != 4]
-        self.assert_only_missing(self.PATH, "no ticket started after", first=first)
+        first = [e for e in FIRST if e[0] not in (4, 6)]
+        also = [Waiting.PATH]
+        self.assert_only_missing(self.PATH, "no ticket started after", also, first=first)
 
     def test_github_shows_the_pr_merged_or_without_the_words(self):
         for change, why in (({"state": "MERGED"}, "MERGED"), ({"comments": []}, "comment")):
             github = FakeGitHub()
             github.prs[f"{PR}9"].update(change)
             self.assert_only_missing(self.PATH, why, github=github)
+
+
+class Waiting(Nights):
+    PATH = "waited for another"
+
+    def test_a_ticket_that_never_started(self):
+        first = [e for e in FIRST if e not in WAITING_TICKET]
+        self.assert_only_missing(self.PATH, "no `started`", first=first)
+
+    def test_a_ticket_that_started_before_its_blocker_merged(self):
+        first = [e for e in FIRST if e not in WAITING_TICKET]
+        first[6:6] = WAITING_TICKET
+        self.assert_only_missing(self.PATH, "before #2 merged", first=first)
+
+    def test_a_ticket_built_without_its_blockers_work(self):
+        github = FakeGitHub()
+        github.waiting = [("6666666aa", "Delete")]
+        self.assert_only_missing(self.PATH, "without #2's work", github=github)
 
 
 class CutOff(Nights):
