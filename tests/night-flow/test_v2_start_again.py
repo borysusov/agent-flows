@@ -14,9 +14,6 @@ from test_v2_resume import Crash, cut_when, start, starts
 
 BRANCH = "night/2026-12-21"
 SECOND = "night/2026-12-21-2"
-# what the second night builds with the owner's answer: the same files within one second would be
-# the same commit, with the first night's failed checks on it
-ANSWERED = {1: {"src/t1.js": "export const t1 = () => 1 // metres\n"}}
 
 
 def stopped_with_pr(test, team=None, **how):
@@ -28,7 +25,7 @@ def stopped_with_pr(test, team=None, **how):
 
     first = night_v2(test, tickets=(1,), team=team, setup=setup, **how)
     first.world.red.clear()
-    first.fake.team = FakeTeam(code=ANSWERED)
+    first.fake.team = FakeTeam()
     (pr,) = ticket_prs(first.world)
     test.assertTrue(pr["draft"], first.report)
     first.world.comment(first.world.issues[1], "Use metres.")
@@ -72,7 +69,7 @@ class LabelledAgain(unittest.TestCase):
                 read.append((asked.worktree / ".night-flow" / "ticket.md").read_text())
                 return super().tests(asked)
 
-        first.fake.team = Reads(code=ANSWERED)
+        first.fake.team = Reads()
         next_night(first)
         self.assertIn("Use metres.", read[0])
 
