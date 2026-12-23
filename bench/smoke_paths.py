@@ -7,7 +7,7 @@ import sys
 import setup
 
 NF = setup.BENCH.parent / "plugins" / "night-flow" / "bin"
-sys.path.insert(0, str(NF))  # bin/night-flow runs the nf package with --v2
+sys.path.insert(0, str(NF))  # bin/night-flow runs the nf package
 from nf import events as nf_events  # noqa: E402
 from nf import report as nf_report  # noqa: E402
 

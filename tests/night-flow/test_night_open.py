@@ -118,7 +118,7 @@ class OpenTheNight(unittest.TestCase):
             with self.assertRaises(SystemExit) as e:
                 self.open(run, results=results)
             self.assertIn("snapshot.json) is missing", str(e.exception.code), case)
-            self.assertIn("`night-flow start` starts a new night", str(e.exception.code), case)
+            self.assertIn("`night-flow start --v1` starts a new night", str(e.exception.code), case)
 
     def test_a_new_night_with_only_its_pid_recorded_reads_its_queue(self):
         # the pid is written before the preflight: it is no ticket record

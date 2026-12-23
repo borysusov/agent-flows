@@ -19,12 +19,12 @@ class PrepNamesOnlyWhatTheNewNightHas(unittest.TestCase):
     def test_each_night_flow_command_is_the_new_codes(self):
         found = re.findall(r"`(?:~/\.local/bin/)?night-flow ([^`]+)`", self.text)
         self.assertTrue(found)
+        self.assertNotRegex(self.text, r"--v\d")
         for words in found:
             self.assertIn(words.split()[0], cli.COMMANDS, words)
-            self.assertIn("--v2", words.split(), words)
 
     def test_each_setting_it_writes_is_one_of_the_five(self):
-        found = re.findall(r"config --v2 set (\w+)", self.text)
+        found = re.findall(r"config set (\w+)", self.text)
         self.assertLessEqual({"setup", "envFiles"}, set(found))
         self.assertLessEqual(set(found), set(config.DEFAULTS))
 
@@ -53,7 +53,7 @@ class PrepNamesOnlyWhatTheNewNightHas(unittest.TestCase):
     def test_it_ends_with_the_command_that_starts_the_night(self):
         # #296: the full path, since a terminal opened before setup may not find the short one
         last = self.text[self.text.rindex("\n## ") :]
-        self.assertIn("`~/.local/bin/night-flow start --v2`", last)
+        self.assertIn("`~/.local/bin/night-flow start`", last)
 
 
 if __name__ == "__main__":

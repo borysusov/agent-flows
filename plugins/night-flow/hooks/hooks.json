@@ -1,5 +1,5 @@
 {
-  "description": "For a new code (--v2) night agent, blocks git stash but list and show, and git reset --hard in a night worktree. For an old code night agent or inside its night's worktree, blocks the git push, gh pr merge and git stash commands it can see, git reset --hard and merging the default branch into a branch; in a prep session, any push to the default branch. For a night agent, also keeps the command each Bash call starts, for the live board.",
+  "description": "For a night agent, blocks git stash but list and show, and git reset --hard in a night worktree. For an old code (--v1) night agent or inside its night's worktree, blocks the git push, gh pr merge and git stash commands it can see, git reset --hard and merging the default branch into a branch; in a prep session, any push to the default branch. For an old code night agent, also keeps the command each Bash call starts, for its live board.",
   "hooks": {
     "PreToolUse": [
       {

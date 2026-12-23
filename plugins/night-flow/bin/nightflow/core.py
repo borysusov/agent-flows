@@ -31,7 +31,7 @@ TONIGHT = "night-flow:tonight"  # the night's label: prep adds it to the tickets
 # its merge `methods` (a MergeMethods)
 NightOf = collections.namedtuple("NightOf", "repo date base default cap cfg sources methods")
 
-CAP = 3  # tickets at once on the machine; `start --cap N` changes it for one night
+CAP = 3  # tickets at once on the machine; `start --v1 --cap N` changes it for one night
 
 
 DROPPED = {  # settings no longer read (#197, #263), and what to do instead
@@ -51,7 +51,7 @@ DROPPED = {  # settings no longer read (#197, #263), and what to do instead
     "copyFiles": 'name the git-ignored env files to copy into each worktree in "envFiles"',
     "deadline": "tickets start until the queue is empty; Ctrl+C stops a night, and running "
     "ones finish",
-    "cap": f"a night runs {CAP} tickets at once; `night-flow start --cap N` changes it for "
+    "cap": f"a night runs {CAP} tickets at once; `night-flow start --v1 --cap N` changes it for "
     "one night",
 }
 

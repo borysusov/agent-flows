@@ -2,6 +2,40 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.13.0
+
+The new night is the default (#533). `night-flow start`, `report`, `review`, `config` and `setup` run the new code, which 0.12.12 to 0.12.38 built behind a flag. `--v1` after a command runs the old code, in this release only.
+
+**What the new night does differently**
+
+- **One ticket at a time.** Each ticket starts from the night branch as the last one left it. The order is by number, and a ticket runs after the ones that block it.
+- **The review judges what scripts used to.** The script checks only what git and GitHub can prove, and gives the review a list of the test files and check settings that changed. Whether a test got weaker, a loosened setting is fine or a doc is out of date is the review's call. Every commit an agent makes is reviewed before it merges, a CI fix and a rebase too.
+- **One failure rule.** A failed `gh`, `git` or `claude` call is tried again for about an hour, then stops only its own ticket, in the call's own words. The same words on two tickets in a row stop the night.
+- **A live screen** in the terminal: progress, each ticket, what runs now and the cost. In a pipe or a file it is one plain line per event.
+- **Five settings, kept outside the repo**: `setup`, `envFiles`, `model`, `maxBudgetUsd` and `maxFixTries`, in `~/.night-flow/<owner>-<repo>/config.json`.
+- **Two labels**: `night-flow:tonight` and `night-flow:stopped`.
+- **Issues close when you merge the night PR**, not as each ticket merges. A stopped ticket keeps its branch and its PR, as a draft with the reason.
+- `/night-flow:morning` describes this night. What a night of the old code needs is on a page of its own.
+- The READMEs and their pictures are new (#559).
+
+**What was removed** (all of it still there with `--v1`)
+
+- Tickets side by side: `start --cap N`, the `lane:*` labels and `night-flow:solo`.
+- The labels `night-flow:model-sonnet` and `night-flow:tests-off`.
+- The setting `requiredChecks`: the night waits for every check on a PR. And guessing `setup` from a lockfile: prep proposes the command, and you agree to it.
+- The commands `check` (prep looks at the repo itself), `cost` (each report has its cost) and `clean`. Without a flag they still run the old code, and know only its nights. The new night deletes no old night's folder.
+- The page `report.html`, the report's list of gaps in night-flow, and the box at the end of a night.
+- The rules that read code or text to decide meaning: protected test lines, red flags, out-of-date docs, and the kinds of stops.
+- Second tries, and work kept from one night for the next. A stopped ticket you label again starts from scratch.
+
+**Coming from 0.12**
+
+1. Finish or drop a night that was cut off first: `night-flow start --v1 --resume`. The new `report`, `review` and `--resume` see only the new code's nights, in folders named `v2-<date>`, and leave the old ones beside them as they are. For those, add `--v1`.
+2. Run `/night-flow:prep`. It makes the two labels and proposes `setup`. Look at `night-flow config`: a `setup` that 0.12 took from your lockfile is empty now, and until it is set agents start with nothing installed. The five settings you had set stay. A `.night-flow.json` in the repo is not read; `config` prints the commands that move it.
+3. Delete the labels `lane:*`, `night-flow:solo`, `night-flow:model-sonnet` and `night-flow:tests-off` if you like: the new night ignores them.
+4. `start --cap N` is an unknown flag now: leave it out.
+5. Don't run an old-code night and a new one on the same repo at the same time: neither sees the other.
+
 ## 0.12.38
 
 - The ticket review now catches a change that reaches past its ticket (#582). A shared value the change alters (a constant, a default, a setting) counts like a changed function: the review looks at every other use of it. And a `decision` note that tells of behaviour the ticket didn't ask for no longer settles it: the review judges what the note says, and only a choice the ticket leaves open stays a decision. Before, a wait shortened for one measurement could shorten another's too, and pass because the note said so. Skill text only, for the old code and `--v2` alike.

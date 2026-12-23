@@ -130,8 +130,8 @@ def build_parts(of, folder, view, tickets, github=None, launch=None):
 def next_line(how=""):
     """What to do after a night that ended before its end report: `how` the resume goes on."""
     return (
-        f"Next: `night-flow start --resume` continues this night{how}; "
-        "`night-flow report` shows the night so far."
+        f"Next: `night-flow start --v1 --resume` continues this night{how}; "
+        "`night-flow report --v1` shows the night so far."
     )
 
 
@@ -194,7 +194,7 @@ class Night:
         if self.folder.started():
             self.view.print(next_line(" once GitHub answers"))
         else:  # no queue yet: --resume would find no night to continue (#484 L10)
-            self.view.print("Next: `night-flow start` starts it again once GitHub answers.")
+            self.view.print("Next: `night-flow start --v1` starts it again once GitHub answers.")
         return 1
 
     def crashed(self, e):
@@ -273,6 +273,7 @@ class Night:
         lines.append(next_line(", and runs them again from the start" if flight else ""))
         if any(a.ticket == "night" for a in agents):
             lines.append(
-                "The night's review or its fix was running: `night-flow review` runs both again."
+                "The night's review or its fix was running: `night-flow review --v1` runs both "
+                "again."
             )
         return lines

@@ -5,7 +5,7 @@ import json
 import unittest
 
 from fake_outside import night_v2
-from nf import agent
+from nf import agent, report
 from test_v2_review import FOUND, Reviews
 
 LEAD = "Your handoff files, in `.night-flow/`: "
@@ -81,8 +81,11 @@ class OldStatuses(unittest.TestCase):
         self.assertEqual(offers, ["ci-fix", "fix", "tests", "ticket", "ticket-review"])
 
 
-class TheMorningReadsAV2Night(unittest.TestCase):
-    """What the morning skill's page on a --v2 night names is what one writes."""
+class TheMorningReadsANight(unittest.TestCase):
+    """What the morning skill's pages name is what a night writes."""
+
+    def page(self, name):
+        return (agent.PLUGIN / "skills" / "morning" / name).read_text()
 
     def test_its_files_events_and_facts(self):
         def setup(world, top, fake):
@@ -90,18 +93,30 @@ class TheMorningReadsAV2Night(unittest.TestCase):
 
         night = night_v2(self, tickets=(1,), team=Reviews([FOUND], []), setup=setup)
         written = [json.loads(x) for x in (night.folder / "events.jsonl").read_text().splitlines()]
-        morning = agent.PLUGIN / "skills" / "morning"
-        page = (morning / "v2-night.md").read_text()
-        for name in ("SKILL.md", "retro.md", "risk.md"):
-            self.assertIn("v2-night.md", (morning / name).read_text(), name)
+        retro, skill = self.page("retro.md"), self.page("SKILL.md")
         rows = {"merged": "pr", "reviewed": "findings", "review fix done": "left"}
         rows.update({"night review agent done": "findings", "CI re-run": "checks"})
         for event, fact in rows.items():
-            self.assertRegex(page, rf"`{event}`[^|]*`{fact}`")
+            self.assertRegex(retro, rf"`{event}`[^|]*`{fact}`")
             self.assertTrue([e for e in written if e["event"] == event and fact in e], event)
-        for section in ("## Can you merge?", "## The night review"):
-            self.assertIn(f"`{section}`", page)
+        self.assertIn("Night branch: `night/", night.report)
+        self.assertIn("`Night branch:` line", skill)
+        for section in ("## Can you merge?", "## Tickets", "## The night review"):
+            self.assertIn(f"`{section}`", skill)
             self.assertIn(section, night.report)
+
+    def test_the_reviews_question_comes_before_can_you_merge(self):
+        question = {"ticket": "night", "event": "night review agent question", "words": "Which?"}
+        text = report.text([question])
+        for said in (text, self.page("SKILL.md")):
+            self.assertLess(said.index("## Your decision"), said.index("## Can you merge?"))
+
+    def test_only_the_old_codes_page_tells_of_its_files(self):
+        for name in ("SKILL.md", "retro.md", "risk.md"):
+            text = self.page(name)
+            self.assertIn("[v1-night.md](v1-night.md)", text, name)
+            for old in ("results.json", "report.html", "night.log", "fix.json", "--v1"):
+                self.assertNotIn(old, text, name)
 
 
 if __name__ == "__main__":

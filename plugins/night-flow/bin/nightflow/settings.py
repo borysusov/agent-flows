@@ -31,7 +31,7 @@ def dropped_error(key):
     """Why a dropped setting (#197) is refused: what to do instead, and how to remove it."""
     return (
         f'"{key}" is no longer a setting: {DROPPED[key]}. Remove it with '
-        f"`night-flow config set {key} null`"
+        f"`night-flow config --v1 set {key} null`"
     )
 
 
@@ -202,7 +202,7 @@ def ignored_files(top, home, repo):
     mine = settings_file(home, repo)
     return [
         f"{path} is ignored: settings come only from {mine}; move each key there with "
-        "`night-flow config set <key> <value>`"
+        "`night-flow config --v1 set <key> <value>`"
         for path in (top / IGNORED_CONFIG, home / LAPTOP_CONFIG)
         if path.is_file()
     ]

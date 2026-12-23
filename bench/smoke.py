@@ -11,7 +11,7 @@ a public repo: the seed, CI and the issues, with GitHub's default settings and n
 night-flow. Then it does the part of /night-flow:prep a night needs, without asking anyone: it
 labels four tickets for tonight and writes cheap settings to the repo's file under ~/.night-flow,
 outside the repo. Last it prints the commands, in order, that run the nights with this checkout's
-night-flow (--v2), check them and clean up. Run it from the checkout you are releasing.
+night-flow, check them and clean up. Run it from the checkout you are releasing.
 
 The paths, each with its cause:
 - red CI: a check on #2's PR wants a line in CHANGES.md with that PR's number, which no agent can
@@ -31,7 +31,7 @@ The paths, each with its cause:
 Also, the repo's AGENTS.md asks for a check of about 2 minutes before each commit, so each agent
 that commits waits for a long check in the foreground (#417).
 
-Cost and time, an estimate until a smoke night has run: 13 to 20 agent runs. In a real --v2 night
+Cost and time, an estimate until a smoke night has run: 13 to 20 agent runs. In a real night
 on the default, larger model most runs cost $0.25 to $0.55, so expect $4 to $10 here, and 1 to 1.5
 hours, nearly all of it the first night's. The second night runs no agent.
 
@@ -251,7 +251,7 @@ def commands(repo, keep=False):
     dirty = setup.run("git", "-C", str(CHECKOUT), "status", "--porcelain", "--", "plugins")
     code = f"night-flow {version} at {commit}" + (", plus uncommitted changes" if dirty else "")
     clone = f"~/bench/{repo.split('/')[1]}"
-    start, cleanup = f"cd {clone} && {NIGHT_FLOW} start --v2", f"{SETUP} cleanup {repo} --yes"
+    start, cleanup = f"cd {clone} && {NIGHT_FLOW} start", f"{SETUP} cleanup {repo} --yes"
     end = (
         f"--keep: the repo, its clone and its night state stay. To remove them later:\n\n{cleanup}"
         if keep

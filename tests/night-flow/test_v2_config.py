@@ -1,5 +1,5 @@
 """The new code's settings: five keys in the repo's one file under ~/.night-flow, which a night
-runs on and `night-flow config --v2` shows and sets."""
+runs on and `night-flow config` shows and sets."""
 
 import io
 import json
@@ -87,7 +87,7 @@ class TheReadme(unittest.TestCase):
 class ConfigCommand(unittest.TestCase):
     def test_it_shows_the_five_keys_and_the_file(self):
         gate, home, _ = here(self)
-        code, out, _ = run(gate, home, "config", "--v2")
+        code, out, _ = run(gate, home, "config")
         self.assertEqual(code, 0)
         self.assertIn(str(config_file(home)), out)
         for key in KEYS:
@@ -96,25 +96,25 @@ class ConfigCommand(unittest.TestCase):
 
     def test_set_writes_a_key_and_config_shows_it_set(self):
         gate, home, _ = here(self)
-        code, out, _ = run(gate, home, "config", "--v2", "set", "setup", "npm ci")
+        code, out, _ = run(gate, home, "config", "set", "setup", "npm ci")
         self.assertEqual(code, 0)
         self.assertIn(f'setup is now "npm ci" in {config_file(home)}', out)
         self.assertEqual(json.loads(config_file(home).read_text()), {"setup": "npm ci"})
-        _, out, _ = run(gate, home, "config", "--v2")
+        _, out, _ = run(gate, home, "config")
         self.assertIn('setup         "npm ci"  (set)', out)
 
     def test_set_null_removes_a_key_and_keeps_the_others(self):
         gate, home, _ = here(self)
         config_file(home).parent.mkdir(parents=True)
         config_file(home).write_text('{"requiredChecks": ["test"], "maxFixTries": 3}')
-        code, out, _ = run(gate, home, "config", "--v2", "set", "maxFixTries", "null")
+        code, out, _ = run(gate, home, "config", "set", "maxFixTries", "null")
         self.assertEqual(code, 0)
         self.assertIn("removed maxFixTries", out)
         self.assertEqual(json.loads(config_file(home).read_text()), {"requiredChecks": ["test"]})
 
     def test_an_unknown_key_is_refused_naming_the_five(self):
         gate, home, _ = here(self)
-        code, _, err = run(gate, home, "config", "--v2", "set", "requiredChecks", "[]")
+        code, _, err = run(gate, home, "config", "set", "requiredChecks", "[]")
         self.assertEqual(code, 1)
         self.assertIn(", ".join(KEYS), err)
         self.assertFalse(config_file(home).exists())
@@ -128,7 +128,7 @@ class ConfigCommand(unittest.TestCase):
             ("envFiles", '["../secrets"]'),
             ("setup", "[1]"),
         ):
-            code, _, err = run(gate, home, "config", "--v2", "set", key, value)
+            code, _, err = run(gate, home, "config", "set", key, value)
             self.assertEqual(code, 1, key)
             self.assertIn(f'"{key}" must be', err)
         self.assertFalse(config_file(home).exists())
@@ -143,9 +143,9 @@ class TheRepoFile(unittest.TestCase):
     def test_config_says_how_to_move_the_keys_that_differ(self):
         gate, home, top = here(self)
         (top / ".night-flow.json").write_text(OLD_FILE)
-        _, out, _ = run(gate, home, "config", "--v2")
+        _, out, _ = run(gate, home, "config")
         self.assertIn(f"{top / '.night-flow.json'} is ignored", out)
-        self.assertIn("  night-flow config --v2 set maxFixTries 1\n", out)
+        self.assertIn("  night-flow config set maxFixTries 1\n", out)
         self.assertNotIn("set model", out)  # the same as the config's
         self.assertNotIn("set requiredChecks", out)  # no setting of the new code
         self.assertIn("then delete .night-flow.json", out)
@@ -153,8 +153,8 @@ class TheRepoFile(unittest.TestCase):
     def test_once_moved_config_says_nothing_of_it(self):
         gate, home, top = here(self)
         (top / ".night-flow.json").write_text(OLD_FILE)
-        run(gate, home, "config", "--v2", "set", "maxFixTries", "1")
-        _, out, _ = run(gate, home, "config", "--v2")
+        run(gate, home, "config", "set", "maxFixTries", "1")
+        _, out, _ = run(gate, home, "config")
         self.assertNotIn(".night-flow.json", out)
 
     def test_a_night_reports_it_in_one_event_and_runs_on_the_config(self):
@@ -165,7 +165,7 @@ class TheRepoFile(unittest.TestCase):
         night = night_v2(self, team=team, setup=repo_file)
         said = [line for line in night.lines if ".night-flow.json" in line]
         self.assertEqual(len(said), 1)
-        self.assertIn("night-flow config --v2 set maxFixTries 1", said[0])
+        self.assertIn("night-flow config set maxFixTries 1", said[0])
         self.assertEqual(len(team.runs("review-fix")), 2)  # the config's default, not the file's
 
     def test_a_night_whose_config_has_its_keys_says_nothing_of_it(self):

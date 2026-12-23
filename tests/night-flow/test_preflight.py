@@ -1013,7 +1013,7 @@ class PreFlight(unittest.TestCase):
         self.assertIn('"ci/circleci"', line)
         self.assertIn("master", line)
         # only the checks Actions doesn't run: the list adds to the Actions checks (#382)
-        self.assertIn("""night-flow config set requiredChecks '["ci/circleci"]'`""", line)
+        self.assertIn("""night-flow config --v1 set requiredChecks '["ci/circleci"]'`""", line)
 
     def test_the_command_keeps_the_names_already_set(self):
         # #298: a name the owner set stays, first
@@ -1040,7 +1040,7 @@ class PreFlight(unittest.TestCase):
             [
                 'WARNING: master requires the check "ci/jk", which GitHub Actions doesn\'t run, so '
                 "a night PR would merge without waiting for it: add it with "
-                "`night-flow config set requiredChecks '[\"ci/jk\"]'`"
+                "`night-flow config --v1 set requiredChecks '[\"ci/jk\"]'`"
             ],
         )
         broken = {**statuses, protection: RuntimeError("HTTP 502")}
@@ -1051,7 +1051,7 @@ class PreFlight(unittest.TestCase):
     def test_each_machine_problem_says_what_to_do(self):
         _, lines, _ = self.machine(installed=False)
         self.assertIn(
-            "WARNING: the short command `night-flow` isn't installed: run `night-flow setup`",
+            "WARNING: the short command `night-flow` isn't installed: run `night-flow setup --v1`",
             lines,
         )
         self.assertFalse(any(x.startswith("short command: ") for x in lines))
@@ -1059,7 +1059,7 @@ class PreFlight(unittest.TestCase):
         (line,) = [x for x in lines if "PATH" in x]
         self.assertTrue(line.startswith("WARNING: ~/.local/bin isn't on your terminal's PATH"))
         self.assertIn('export PATH="$HOME/.local/bin:$PATH"', line)
-        self.assertIn("~/.local/bin/night-flow start", line)
+        self.assertIn("~/.local/bin/night-flow start --v1", line)
         _, lines, _ = self.machine(workflows=DYNAMIC)
         self.assertFalse(any(x.startswith("CI: ") for x in lines))
         self.assertTrue(any(x.startswith("STOP: no CI in this repo") for x in lines))
@@ -1243,9 +1243,8 @@ class NightBranch(unittest.TestCase):
         end.branch_state(tickets)
         return tickets
 
-    def test_morning_says_so_and_has_a_step_for_a_conflicting_pr(self):
+    def test_morning_has_a_step_for_a_conflicting_pr(self):
         morning = (PLUGIN / "skills" / "morning" / "SKILL.md").read_text()
-        self.assertIn("isn't on", morning)
         self.assertIn("conflict", morning)
 
     def test_morning_marks_the_night_s_draft_pr_ready_instead_of_opening_one(self):

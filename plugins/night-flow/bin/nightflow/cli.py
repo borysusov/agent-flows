@@ -1,22 +1,25 @@
 """night-flow: run a reviewed queue of GitHub issues to merged code on a night branch.
 
-  night-flow setup            once, from a Claude session: install the short `night-flow` command
-  night-flow start [--cap N] [--resume]
-                              run tonight's queue as a new night (from the target repo's
-                              checkout); --resume continues the latest night that was cut off;
-                              --cap N runs at most N tickets at once (default 3).
-                              A new night first deletes reviewed nights beyond the last 5.
-                              Neither a new night nor --resume starts while the latest
-                              night still runs.
-  night-flow check            what would stop a night here, or might hurt it, without starting one
-  night-flow config           print the settings a night would run on, each with its source,
-                              and the other lockfiles, at the root and below it
-  night-flow config set K V   set one for this repo, in ~/.night-flow/<owner>-<repo>/config.json
-  night-flow cost             what this repo's last 3 finished nights cost
-  night-flow review [night]   review a night's branch again and fix what it finds
-                              (default: the latest night)
-  night-flow report [night]   print a night's report (default: the latest night)
-  night-flow clean [night]    by hand: delete a finished night's files but its report
+  night-flow setup --v1           once, from a Claude session: install the short `night-flow`
+                                  command
+  night-flow start --v1 [--cap N] [--resume]
+                                  run tonight's queue as a new night (from the target repo's
+                                  checkout); --resume continues the latest night that was cut
+                                  off; --cap N runs at most N tickets at once (default 3).
+                                  A new night first deletes reviewed nights beyond the last 5.
+                                  Neither a new night nor --resume starts while the latest
+                                  night still runs.
+  night-flow check                what would stop a night here, or might hurt it, without
+                                  starting one
+  night-flow config --v1          print the settings a night would run on, each with its
+                                  source, and the other lockfiles, at the root and below it
+  night-flow config --v1 set K V  set one for this repo, in
+                                  ~/.night-flow/<owner>-<repo>/config.json
+  night-flow cost                 what this repo's last 3 finished nights cost
+  night-flow review --v1 [night]  review a night's branch again and fix what it finds
+                                  (default: the latest night)
+  night-flow report --v1 [night]  print a night's report (default: the latest night)
+  night-flow clean [night]        by hand: delete a finished night's files but its report
 
 The script decides (next ticket, how many, rebase, push, merge, stop); a fresh
 `claude -p` per ticket writes the code. See the plugin README.
@@ -99,7 +102,7 @@ def open_night(github, date, cap, resume):
     continued = None
     if resume:
         if not cut:
-            sys.exit("night-flow: no night was cut off; `night-flow start` starts a new one")
+            sys.exit("night-flow: no night was cut off; `night-flow start --v1` starts a new one")
         date = continued = cut
     elif not date:
         gone = drop_old_nights(root)
@@ -109,8 +112,8 @@ def open_night(github, date, cap, resume):
         date = new_night_id(root, process.now().date())
         if cut:
             print(
-                f"night-flow: the night {cut} was cut off; `night-flow start --resume` continues "
-                f"it. Starting a new night, {date}.",
+                f"night-flow: the night {cut} was cut off; `night-flow start --v1 --resume` "
+                f"continues it. Starting a new night, {date}.",
                 flush=True,
             )
     cfg, sources = settings.load_config(
@@ -187,8 +190,8 @@ def setup(plugin, home, path):
     # a terminal opened before setup may not find the short command, even on Linux where a new
     # login shell's PATH has ~/.local/bin (#296)
     print(
-        "Start a night with `~/.local/bin/night-flow start` from the root of the repo; "
-        "the short `night-flow start` works in a new terminal."
+        "Start a night with `~/.local/bin/night-flow start --v1` from the root of the repo; "
+        "the short `night-flow start --v1` works in a new terminal."
     )
     return 0
 
@@ -246,7 +249,7 @@ def start_args(args):
     if len(args) == 2 and args[0] == "--cap" and re.fullmatch(r"[1-9][0-9]*", args[1]):
         return int(args[1]), resume
     sys.exit(
-        "night-flow: usage: night-flow start [--cap N] [--resume], N a whole number, 1 or more"
+        "night-flow: usage: night-flow start --v1 [--cap N] [--resume], N a whole number, 1 or more"
     )
 
 
@@ -260,11 +263,11 @@ def config(github, args):
         sys.exit(f"night-flow: can't read the GitHub repo: {e}")
     if args[:1] == ["set"]:
         if len(args) != 3:
-            sys.exit("night-flow: usage: night-flow config set KEY VALUE (null removes KEY)")
+            sys.exit("night-flow: usage: night-flow config --v1 set KEY VALUE (null removes KEY)")
         print(set_setting(settings_file(home, repo), args[1], args[2]))
         return 0
     if args:
-        sys.exit("night-flow: usage: night-flow config [set KEY VALUE]")
+        sys.exit("night-flow: usage: night-flow config --v1 [set KEY VALUE]")
     base = f"night/{datetime.date.today().isoformat()}"
     root = root_lockfiles(top)  # once: `setup` comes from the first, the lines list the rest
     cfg, sources = settings.load_config(top, home, repo, ruleset_checks(repo, base, github), root)

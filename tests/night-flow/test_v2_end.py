@@ -353,7 +353,7 @@ class WhatTheTicketsLeaveUndone(unittest.TestCase):
         team = Narrowed()
         night = night_v2(self, tickets=(1, 2), team=team)
         team.read.clear()
-        code, out, err = run(night.gate, night.home, "review", "--v2")
+        code, out, err = run(night.gate, night.home, "review")
         self.assertEqual(code, 0, out + err)
         self.assertEqual([len(team.runs(k)) for k in ("night-review", "night-fix")], [1, 1])
         self.told(team)

@@ -220,7 +220,7 @@ class Smoke(unittest.TestCase):
         _, out = cli("me/nf-smoke", "--yes")
         version = json.loads(smoke.PLUGIN_JSON.read_text())["version"]
         self.assertIn(f"The nights run night-flow {version} at abc1234.", out)
-        start = f"cd ~/bench/nf-smoke && {smoke.NIGHT_FLOW} start --v2"
+        start = f"cd ~/bench/nf-smoke && {smoke.NIGHT_FLOW} start"
         commands = [
             x for x in out.splitlines() if x.startswith(("gh repo clone", "cd ", str(HERE)))
         ]

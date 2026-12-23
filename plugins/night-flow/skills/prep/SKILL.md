@@ -14,7 +14,7 @@ Prepare tonight's night-flow run for the repo in the current directory, together
 
 The night won't start while one of the first four is wrong. Tell the owner each problem in one line, with its fix.
 
-- **Tools.** `gh --version` is 2.94 or later; `gh auth status` and `claude auth status` say signed in. Run `night-flow setup --v2`: it installs the short command, or updates it.
+- **Tools.** `gh --version` is 2.94 or later; `gh auth status` and `claude auth status` say signed in. Run `night-flow setup`: it installs the short command, or updates it.
 - **Repo.** `gh repo view --json nameWithOwner,defaultBranchRef` and `git remote get-url origin` name the same repo (in a fork they may not).
 - **Default branch.** No check failed on its latest commit: `gh api 'repos/{owner}/{repo}/commits/<default>/check-runs?per_page=100' --jq '.check_runs[] | "\(.name): \(.conclusion)"'`, and `gh api 'repos/{owner}/{repo}/commits/<default>/status' --jq '.statuses[] | "\(.context): \(.state)"'`.
 - **Labels.** The repo has `night-flow:tonight` and `night-flow:stopped`: `gh label list --search night-flow --limit 200 --json name`. Create a missing one with `gh label create <name>` in step 5; leave one that exists as it is.
@@ -35,11 +35,11 @@ The night won't start while one of the first four is wrong. Tell the owner each 
 
   When nothing covers the night's PRs, **prep ends here**: once the owner's change is on the default branch, prep runs again.
 - **Rules.** `gh api 'repos/{owner}/{repo}/rules/branches/night/x'`, and the same for `ticket/1`. Tell the owner about a rule that would stop every ticket: an approval, signed commits, a required check that doesn't run on these PRs, a ban on creating these branches or force-pushing `ticket/*`.
-- **Last night.** `night-flow report --v2` prints it (it exits 1 when there was none). If its first line says it was cut off and `--resume` continues it, ask the owner whether to do that instead: then prep ends here.
+- **Last night.** `night-flow report` prints it (it exits 1 when there was none). If its first line says it was cut off and `--resume` continues it, ask the owner whether to do that instead: then prep ends here.
 
 ## 2. Settings and tickets
 
-**Settings.** `night-flow config --v2` prints the five settings, and how to move those of an old `.night-flow.json`. They are kept outside the repo.
+**Settings.** `night-flow config` prints the five settings, and how to move those of an old `.night-flow.json`. They are kept outside the repo.
 
 - **`setup`** is the shell command run at the root of each fresh worktree before its agents. Nothing guesses it: unset, they start with nothing installed. When it is unset, find every lockfile and dependency file with `git ls-files`, and propose one command that installs them all, each in its folder: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt && (cd web && npm ci)`. It leaves git clean (a frozen install, into ignored folders). A Python project at the root goes into `.venv` there, which the agents get on their PATH. With nothing to install, say nothing.
 - **`envFiles`** are the git-ignored files copied into each worktree, none by default. List the candidates with `git ls-files --others --ignored --exclude-standard -- ':(glob)**/.env*'`. Name each and what it points at, since it may hold real secrets or reach real data, and ask only whether the tests need it. A test may read another ignored file, such as a local config: the same question.
@@ -85,7 +85,7 @@ Their reply is the OK for what the screen lists. Done when every point is settle
 
 ## 5. Write it down
 
-1. **Settings**: `night-flow config --v2 set setup '<command>'`, `night-flow config --v2 set envFiles '["<path>"]'`. Tell the owner the line each prints.
+1. **Settings**: `night-flow config set setup '<command>'`, `night-flow config set envFiles '["<path>"]'`. Tell the owner the line each prints.
 2. **Tickets**: `gh issue create --title <title> --body <body> --parent <spec>` with the candidates' labels. A split ticket's parts have the original as `--parent`, which makes it their spec. Links: `gh issue edit <n> --add-blocked-by <blocker>`. Duplicates: `gh issue close <n> --duplicate-of <kept>`.
 3. **Answers**: a comment on the ticket (`gh issue comment <n> --body <text>`), a new criterion or one now by hand included. Agents read the issue's text and the comments of people with write access.
 4. **Shared decisions**, about 12 lines: a comment on each spec whose first line is exactly `## night-flow notes`. Conventions, shared errors (name, file, how they show), what a missing record returns, where shared code lives. "Don't change" or "owner's call" there reserves a decision: the review stops a ticket that crosses it. Each agent under that spec reads only the latest such comment, so a new one repeats what still holds. For tickets with no spec, put these lines in each one's own notes.
@@ -99,10 +99,10 @@ Done when `gh issue list --label night-flow:tonight --state open --limit 200 --j
 
 ## 6. Hand over
 
-Give the command that starts the night, to run in a terminal at the repo's root: `~/.local/bin/night-flow start --v2`. The full path works in a terminal opened before the short command was installed. Then what applies, one line each:
+Give the command that starts the night, to run in a terminal at the repo's root: `~/.local/bin/night-flow start`. The full path works in a terminal opened before the short command was installed. Then what applies, one line each:
 
 - **Awake.** On a Mac, keep the lid open and the charger in: a closed lid sleeps it. On Linux, turn off suspend.
-- **Remote.** Over SSH, start it inside `tmux` or `screen`. After a cut-off, `~/.local/bin/night-flow start --v2 --resume` goes on.
+- **Remote.** Over SSH, start it inside `tmux` or `screen`. After a cut-off, `~/.local/bin/night-flow start --resume` goes on.
 - **Cost.** The `Cost:` line of last night's report, per ticket times tonight's set. With no past night, give no number. `maxBudgetUsd` caps each agent run, nothing caps the night. On a subscription it counts against the usage limits.
 - **Long night.** A sign-in can run out after some hours: unless `CLAUDE_CODE_OAUTH_TOKEN` is set there, run `claude setup-token` and export what it prints under that name.
 - **API key.** With `ANTHROPIC_API_KEY` set (`echo ${ANTHROPIC_API_KEY:+set}`), the runs bill the API, not the subscription.

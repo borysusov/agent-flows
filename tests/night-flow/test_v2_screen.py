@@ -1,4 +1,4 @@
-"""The new code's live screen (`night-flow start --v2` in a terminal), driven by the night's
+"""The new code's live screen (`night-flow start` in a terminal), driven by the night's
 events through a fake terminal: what each frame shows, and the terminal given back."""
 
 import datetime
@@ -425,7 +425,7 @@ class FromTheCommandLine(unittest.TestCase):
         no_gh(self)
 
     def run_start(self, first_call):
-        """`night-flow start --v2` whose first outside call is `first_call(cmd)`."""
+        """`night-flow start` whose first outside call is `first_call(cmd)`."""
         calls = []
 
         def run(cmd, **how):
@@ -434,7 +434,7 @@ class FromTheCommandLine(unittest.TestCase):
                 return first_call(cmd)
             raise AssertionError("one call only")
 
-        return cli.command(["night-flow", "start", "--v2"], outside.Outside(run), Path("/no"))
+        return cli.command(["night-flow", "start"], outside.Outside(run), Path("/no"))
 
     def test_the_screen_shows_before_the_first_outside_call_returns(self):
         drawn = []
@@ -460,14 +460,14 @@ class FromTheCommandLine(unittest.TestCase):
 
     def test_the_night_gets_the_screens_lines_and_events(self):
         with mock.patch.object(night, "start", return_value=0) as start:
-            self.assertEqual(cli.main(["night-flow", "start", "--v2"]), 0)
+            self.assertEqual(cli.main(["night-flow", "start"]), 0)
         say, resume, see = start.call_args.args[3:]
         self.assertEqual((say.__name__, resume, see.__name__), ("say", False, "see"))
 
     def test_not_a_terminal_the_night_prints_its_plain_lines(self):
         with mock.patch("sys.stdout", io.StringIO()), mock.patch.object(night, "start") as start:
             start.return_value = 0
-            cli.main(["night-flow", "start", "--v2"])
+            cli.main(["night-flow", "start"])
         say, _, see = start.call_args.args[3:]
         self.assertIs(say, print)
         self.assertIsNone(see)

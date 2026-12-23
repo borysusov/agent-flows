@@ -401,7 +401,7 @@ class CleanStopped(unittest.TestCase):
         )
         report = nf.render_report(state)
         self.assertIn("CI still red; the next night redoes it", report)
-        self.assertIn(f"{nf.BY_YOU}; `night-flow start --resume` runs it again", report)
+        self.assertIn(f"{nf.BY_YOU}; `night-flow start --v1 --resume` runs it again", report)
 
 
 OLD_FIX = {  # a stopped fix.json from before #330: no "kind"

@@ -222,13 +222,13 @@ GAPS = {  # StopKind -> Gap, in the order the report lists them
     ),
     StopKind.REVIEW_RUN: Gap(
         "The night's review or its fix didn't finish",
-        "Run `night-flow review <date>` again and read why it stops.",
+        "Run `night-flow review --v1 <date>` again and read why it stops.",
         "night-flow: the night's review stops before it ends",
     ),
     StopKind.CONFIG: Gap(
         "A config or label problem",
-        "Check `night-flow config` and the tickets' labels against the README's config keys and "
-        "label table.",
+        "Check `night-flow config --v1` and the tickets' labels against the README's config keys "
+        "and label table.",
         "night-flow: check config and labels before the night",
     ),
     StopKind.NOT_STARTED: Gap(

@@ -628,7 +628,7 @@ class Launcher(unittest.TestCase):
         for path in (str(self.bin), "/usr/bin:/bin"):
             out = self.setup(self.add(f"0.{len(path)}.0"), path)[1]
             last = out.splitlines()[-1]
-            self.assertIn("~/.local/bin/night-flow start", last)
+            self.assertIn("~/.local/bin/night-flow start --v1", last)
             self.assertIn("new terminal", last)
 
     def test_a_plugin_outside_the_cache_runs_itself(self):
@@ -1736,7 +1736,7 @@ class Gaps(unittest.TestCase):
             "- #1: still `running` in results.json (night.log ends at 22:01:00: #1 PR x)",
             found["The night ended with a ticket still running"],
         )
-        results["_night"]["pid"] = os.getpid()  # `night-flow report` while the night runs
+        results["_night"]["pid"] = os.getpid()  # `night-flow report --v1` while the night runs
         state = night_state(results, log=log, snapshot={"tickets": [1, 2]})
         self.assertIn("## Gaps\n\nNone", nf.render_report(state))
 
@@ -2660,7 +2660,7 @@ class Resume(RepoAndHome):
         self.assertEqual((n.parts.of.date, n.continued), ("2026-12-07", None))
         self.assertEqual(
             out.getvalue(),
-            "night-flow: the night 2026-12-06 was cut off; `night-flow start --resume` "
+            "night-flow: the night 2026-12-06 was cut off; `night-flow start --v1 --resume` "
             "continues it. Starting a new night, 2026-12-07.\n",
         )
         self.assertTrue((folder / "results.json").exists())  # the cut-off night is left as it was
@@ -2694,7 +2694,7 @@ class Resume(RepoAndHome):
         with contextlib.redirect_stdout(out):
             self.assertEqual(nf.Night(n).run(), 1)
         self.assertIn("git ls-remote failed", out.getvalue())
-        self.assertIn("`night-flow start --resume` continues this night", out.getvalue())
+        self.assertIn("`night-flow start --v1 --resume` continues this night", out.getvalue())
         self.assertFalse((folder / "report.md").exists())
         self.assertEqual(self.start(resume=True).parts.of.date, "2026-12-06")
 
@@ -2736,7 +2736,7 @@ class Resume(RepoAndHome):
         self.assertTrue(
             self.report().startswith(
                 "night-flow: the night of 2026-12-06 was cut off before its end; "
-                "`night-flow start --resume` continues it.\n"
+                "`night-flow start --v1 --resume` continues it.\n"
             )
         )
 
@@ -2747,8 +2747,8 @@ class Resume(RepoAndHome):
         self.assertTrue(
             self.report("2026-12-06").startswith(
                 "night-flow: the night of 2026-12-06 was cut off before its end and can't be "
-                "continued: `night-flow start --resume` continues only the latest night, once it "
-                "got its queue.\n"
+                "continued: `night-flow start --v1 --resume` continues only the latest night, "
+                "once it got its queue.\n"
             )
         )
 
@@ -3706,9 +3706,9 @@ class ReportPage(unittest.TestCase):
         self.assertIn("<h2>Tickets</h2>", (state / "report.html").read_text())
 
     def test_the_morning_skill_writes_its_notes_and_offers_the_page(self):
-        skill = (PLUGIN / "skills" / "morning" / "SKILL.md").read_text()
-        self.assertIn("Write `morning.md` in the night folder", skill)
-        self.assertIn("`open <path>` on macOS", skill)
+        morning = PLUGIN / "skills" / "morning"
+        self.assertIn("Write `morning.md` in the night folder", (morning / "SKILL.md").read_text())
+        self.assertIn("`open <path>` on macOS", (morning / "v1-night.md").read_text())
 
 
 class TicketSkillRules(unittest.TestCase):
