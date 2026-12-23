@@ -197,18 +197,13 @@ def review_lines(night):
 
 def merged_tickets(evs):
     """The tickets the night's events `evs` show merged, in queue order."""
-    by = {}
-    for e in evs:
-        by.setdefault(e["ticket"], []).append(e)
-    by.pop("night", None)
-    return [n for n, mine in by.items() if end_of(mine)["event"] == "merged"]
+    by = events.by_ticket(evs)
+    return [n for n in by if n != "night" and end_of(by[n])["event"] == "merged"]
 
 
 def parts(evs):
     """report.md as (its text, the lines that close or name each merged ticket's issue)."""
-    by = {}
-    for e in evs:
-        by.setdefault(e["ticket"], []).append(e)
+    by = events.by_ticket(evs)
     night, merged = by.pop("night", []), merged_tickets(evs)
     again = max((i for i, e in enumerate(night) if e["event"] == AGAIN), default=0)
     end = night[again:]  # the night's end: its last run, when `review` ran it again

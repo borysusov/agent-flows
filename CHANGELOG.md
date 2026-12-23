@@ -2,6 +2,17 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.13.4
+
+Less code, the same night (#588). What you may notice:
+
+- **`--resume`** starts the ticket it was cut off in from scratch, also when that ticket's PR was open: the old PR is closed and a new one opens, so that one ticket is built and paid for again. A night fix cut off in the middle does the same. Merged tickets stay merged and stopped ones stay stopped.
+- **An agent that runs over 3 hours** stops its ticket. It no longer gets a second run of up to 3 hours.
+- **A stopped ticket you run again** loses its old worktree, with any file or commit that never reached GitHub.
+- **The ticket review** finds changed tests and check settings in the diff itself, for any tool, not from a list of known file names.
+- **An old `.night-flow.json`** in a repo and nights from before 0.13.0 are ignored without a word, and the old `--v2` flag is a mistake like any other.
+- **Fixed**: the live screen could end a night when a ticket you ran again replaced its old PR.
+
 ## 0.13.3
 
 Clearer instructions for the night's agents (#520):

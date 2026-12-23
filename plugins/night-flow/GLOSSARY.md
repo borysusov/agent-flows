@@ -71,7 +71,7 @@ A module or export a test imports to reach the logic it checks. When a criterion
 _Avoid_: entry point
 
 **Existing test**:
-A test that was there when the night started, at its night start tag. A later agent may change one with a reason, and the ticket review must accept it; the fact list names each changed test file.
+A test that was there when the night started, at its night start tag. A later agent may change one with a reason, and the ticket review, which finds it in the diff, must accept it.
 _Avoid_: old test, original test
 
 **Check record**:
@@ -79,7 +79,7 @@ The checks the implementer ran, in its answer: each command, its exit code and t
 _Avoid_: check log
 
 **Fact list**:
-What the script tells a review about a branch, from git alone: which files the test writer committed, which test files that existed before the night changed, and which check-config files changed. The review judges whether each change is acceptable.
+What the script tells a review about a branch, from git alone: which files the test agent committed, and the commits that changed them since. The review judges whether each change is acceptable.
 _Avoid_: fact sheet, evidence list
 
 **Delta review**:
@@ -105,7 +105,7 @@ What a stop says: the agent's own words when it answers `question` or `blocked`,
 _Avoid_: stop message, stop text
 
 **The one failure rule**:
-How every outside call (gh, git, claude) fails: retried with growing pauses for about an hour, then it stops only its own ticket. One that waiting can't fix stops it at once; a stalled agent runs once more. The same words stopping two tickets in a row stop the night.
+How every outside call (gh, git, claude) fails: retried with growing pauses for about an hour, then it stops only its own ticket. One that waiting can't fix stops it at once, and so does an agent run that hits its time limit. The same words stopping two tickets in a row stop the night.
 _Avoid_: retry policy, backoff rule
 
 **Gap**:

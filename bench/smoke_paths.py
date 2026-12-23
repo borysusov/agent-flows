@@ -40,7 +40,9 @@ def in_order(events, *names):
 
 
 def pr_of(events, n):
-    return in_order(of(events, n), "PR opened")[0]["pr"]
+    """Ticket `n`'s last PR: a resume starts a ticket again, with a new one."""
+    in_order(of(events, n), "PR opened")
+    return [e["pr"] for e in of(events, n) if e["event"] == "PR opened"][-1]
 
 
 def pr_view(pr, *fields):
@@ -100,8 +102,8 @@ def refused_merge(repo, tickets, first, second):
 
 
 def cut_off(repo, tickets, first, second):
-    """The night was cut off while a ticket was going, then resumed to its end; the ticket went
-    on in the PR it had."""
+    """The night was cut off while a ticket was going, then resumed to its end; the ticket
+    started again, with one PR in place of the one it had."""
     n = tickets["refused"]
     resumed, _ = in_order(of(first, "night"), "resumed", "ended")
     at = first.index(resumed)
@@ -112,11 +114,11 @@ def cut_off(repo, tickets, first, second):
         raise NotRun(f"#{n} never ended after the resume")
     listed = setup.run(
         "gh", "pr", "list", "-R", repo, "--head", f"ticket/{n}", "--state", "all",
-        "--json", "url", "--limit", "20",
+        "--json", "url,state", "--limit", "20",
     )  # fmt: skip
-    prs = json.loads(listed)
+    prs = [p for p in json.loads(listed) if p["state"] != "CLOSED"]
     if len(prs) != 1:
-        raise NotRun(f"GitHub shows {len(prs)} PRs from ticket/{n}, not one")
+        raise NotRun(f"GitHub shows {len(prs)} PRs from ticket/{n} not closed, not one")
     return f"#{n}: cut off after `{before[-1]}`, resumed at {resumed['at']} in {prs[0]['url']}"
 
 

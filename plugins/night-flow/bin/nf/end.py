@@ -12,16 +12,6 @@ from .steps import STEPS
 NIGHT = "night"  # what the night's own steps run on, as a ticket's run on its number
 
 
-def worktree(night, name, branch, sha):
-    """A fresh worktree `name` in the night folder, on a new `branch` at `sha`."""
-    wt = night.folder / "wt" / name
-    if wt.exists():
-        night.repo.close_worktree(wt)
-    night.repo.open_worktree(wt, branch, sha)
-    agent.ready(night, NIGHT, wt)
-    return wt
-
-
 def landing(night, wt, branch, title="", body=""):
     """A branch of the night's own into the night branch, as change.land() takes it."""
     return change.Change(NIGHT, wt, branch, night.branch, title, body, "")
@@ -72,7 +62,7 @@ def review(night, night_id, merged, mine, branch):
     done = report.said(mine, "night review agent done")
     if done:
         return done["findings"]
-    wt = worktree(night, NIGHT, branch, night.repo.fetch(night.branch))
+    wt = agent.worktree(night, NIGHT, NIGHT, branch, night.repo.fetch(night.branch))
     tonights(night, wt, merged)
     head = night.repo.head(wt)
     answer = agent.run(night, STEPS["night-review"], night_id, wt)
@@ -85,32 +75,19 @@ def review(night, night_id, merged, mine, branch):
     return answer.findings
 
 
-def pick_up(night, name, branch, before):
-    """A branch of the end that a resumed night finds on GitHub: a merged PR gives its URL, an
-    open one goes back to its CI wait and landing at its head on GitHub, with the fix tries the
-    events `before` show; none gives None."""
-    if not before:
-        return None
-    prs = night.github.prs(branch, night.branch)
-    done = [p["url"] for p in prs if p["state"] == "MERGED"]
-    going = [p["url"] for p in prs if p["state"] == "OPEN"]
-    if done or not going:
-        return (done or [None])[0]
-    found = landing(night, worktree(night, name, branch, night.repo.fetch(branch)), branch)
-    return landed(night, found, change.land(night, found, going[0], change.tried(before)))
-
-
 def fix(night, night_id, merged, findings, mine, branch):
     """The night fix of the night review's `findings` on its own `branch`, landed into the night
     branch; return its PR's URL. Stop unless it is done, clean and committed."""
     done = report.said(mine, "night fix merged")
     if done:
         return done["pr"]
-    pr = pick_up(night, NIGHT, branch, mine)
-    if pr:
-        night.events.log(NIGHT, "night fix merged", pr=pr)
-        return pr
-    wt = worktree(night, NIGHT, branch, night.repo.fetch(night.branch))
+    prs = night.github.prs(branch, night.branch) if mine else []
+    landed_pr = next((p["url"] for p in prs if p["state"] == "MERGED"), "")
+    if landed_pr:  # the night was cut off before it could say so
+        night.events.log(NIGHT, "night fix merged", pr=landed_pr)
+        return landed_pr
+    ticket.clear(night, NIGHT, branch)
+    wt = agent.worktree(night, NIGHT, NIGHT, branch, night.repo.fetch(night.branch))
     found = change.numbered(findings)
     change.handoff(wt, "findings.md", f"# The night review's findings\n\n{found}")
     tonights(night, wt, merged)
@@ -139,7 +116,9 @@ def fix(night, night_id, merged, findings, mine, branch):
 def ci_fix(night, pr, red, branch, k):
     """The `k`th CI fix of the night PR `pr`, whose `red` checks failed: a CI fix agent on
     `branch` from the night branch, its commits' delta review, then its landing there."""
-    wt = worktree(night, f"{NIGHT}-ci-{k}", branch, night.repo.fetch(night.branch))
+    ticket.clear(night, NIGHT, branch)
+    base = night.repo.fetch(night.branch)
+    wt = agent.worktree(night, NIGHT, f"{NIGHT}-ci-{k}", branch, base)
     what = (
         f"CI was red on {pr}, the night's PR into {night.default}. This branch from the night "
         "branch fixes it, and its PR merges into the night branch.\n"
@@ -159,10 +138,8 @@ def night_pr(night, night_id, mine, base):
     body = report.body(night.folder)
     pr = night.github.find_or_open_pr(night.branch, night.default, title, body, draft=True)
     night.events.log(NIGHT, "night PR opened", pr=pr)
-    tries = sum(e["event"] == "night PR red" for e in mine)
-    if tries:  # a CI fix cut off before it merged
-        k = tries
-        pick_up(night, f"{NIGHT}-ci-{k}", f"{base}-ci-{k}", mine)
+    # one cut off before it merged starts again, on the same branch
+    tries = sum(e["event"] == "CI fix on the night PR merged" for e in mine)
     waiting = landing(night, None, night.branch)
     while True:
         sha = night.repo.fetch(night.branch)

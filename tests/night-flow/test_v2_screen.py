@@ -406,6 +406,21 @@ class WholeNight(unittest.TestCase):
         self.assertIn("✓ #1 Ticket 1", drawn[0])
         self.assertIn("✓ 2 merged", text(term))
 
+    def test_a_ticket_that_replaces_its_old_pr_is_shown(self):
+        _, top, world = world_of(self, (1,))
+        fake = FakeOutside(world)
+        home = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, home, ignore_errors=True)
+        cut = cut_when(fake, lambda cmd: cmd[:3] == ["gh", "pr", "view"])
+        term, shown, _ = opened(self)
+        for run, resume in ((cut, False), (fake, True)):
+            gate = outside.Outside(run, now=fake.clock.now, sleep=fake.clock.sleep)
+            where = ("2026-12-21", home)
+            see = shown.see if resume else None
+            code = night.start(gate, top, where, lambda line: None, resume, see)
+        self.assertEqual(code, 0)
+        self.assertIn("✓ 1 merged", text(term))
+
 
 class FromTheCommandLine(unittest.TestCase):
     def setUp(self):

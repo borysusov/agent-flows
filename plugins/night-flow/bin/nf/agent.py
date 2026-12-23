@@ -8,7 +8,7 @@ import shlex
 import shutil
 from pathlib import Path
 
-from .outside import Stop, TimedOut, fields, words_of
+from .outside import Stop, fields, words_of
 from .own_git import with_settings
 from .repo import HANDOFF
 
@@ -205,28 +205,15 @@ def notes_of(got):
 def run(night, step, n, wt, line=""):
     """Run `step`'s agent of the night `night` on ticket `n` in worktree `wt`, on the night's
     settings, `line` the facts its skill reads after its name; return its Answer. A run with
-    no answer raises Stop with what claude printed. One that hit its time limit runs once
-    more, from where it started (again())."""
+    no answer raises Stop with what claude printed."""
     cmd = command(step, n, wt, night.config, line)
-    place = night.repo.place(wt)
-    files = {p.name: p.read_bytes() for p in (wt / HANDOFF).glob("*") if p.is_file()}
+    env = fenced_env(night.folder, n, wt)
 
     def failed(out):
         in_budget(n, out)
         return spent(out)
 
-    def answered():
-        env = fenced_env(night.folder, n, wt)
-        return night.outside.call("claude", cmd, cwd=wt, env=env, check=failed)
-
-    try:
-        out = answered()
-    except TimedOut as e:
-        who = n if isinstance(n, int) else "night"  # the night's review and fix run on its id
-        night.events.log(who, "agent run again", step=step.name, words=e.words)
-        shutil.rmtree(night.folder / "tmp" / str(n), ignore_errors=True)
-        again(night, who, wt, place, files)
-        out = answered()
+    out = night.outside.call("claude", cmd, cwd=wt, env=env, check=failed)
     try:
         data = json.loads(out)
     except ValueError:
@@ -246,25 +233,14 @@ def run(night, step, n, wt, line=""):
     )
 
 
-def again(night, n, wt, place, files):
-    """Worktree `wt` made anew and ready for ticket `n`'s agent, as a run that hit its time limit
-    found it: its branch at `place`, with the rebase that was in progress, and its handoff
-    `files` ({name: bytes})."""
-    night.repo.anew(wt, place)
-    ready(night, n, wt)
-    night.repo.undo(wt)  # what setup changed was settled before
-    (wt / HANDOFF).mkdir(exist_ok=True)
-    for name, data in files.items():
-        (wt / HANDOFF / name).write_bytes(data)
-    if place.onto:
-        night.repo.rebase(wt, place.onto)
-
-
-def ready(night, n, wt):
-    """Make the new worktree `wt` ready for ticket `n`'s agents: copy into it each git-ignored
-    file of the checkout that envFiles names (a file not copied is an event), then run the
-    config's setup there in the agents' environment. A setup that fails raises Stop with its
-    words: it is the owner's command, so it isn't tried again."""
+def worktree(night, n, name, branch, sha):
+    """A fresh worktree `name` in the night folder, on a new `branch` at `sha`, ready for ticket
+    `n`'s agents: each git-ignored file of the checkout that envFiles names is copied into it (a
+    file not copied is an event), then the config's setup runs there in the agents' environment.
+    A setup that fails raises Stop with its words: it is the owner's command, so it isn't tried
+    again."""
+    wt = night.folder / "wt" / name
+    night.repo.open_worktree(wt, branch, sha)
     names = night.config["envFiles"]
     if names:
         out = night.repo.git(
@@ -284,3 +260,4 @@ def ready(night, n, wt):
             night.outside.call("sh", ["-c", setup], cwd=wt, env=env, check=True)
         except Stop as e:
             raise Stop(f"setup failed: {e.words}", f"setup failed: {e.same}") from None
+    return wt

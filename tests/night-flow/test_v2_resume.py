@@ -3,6 +3,7 @@ crash) at one of several points, then resumed from GitHub and its own event log 
 the same night uncut would have."""
 
 import json
+import re
 import shutil
 import tempfile
 import types
@@ -12,9 +13,7 @@ from pathlib import Path
 from fake_night import world_of
 from fake_outside import FakeOutside, night_v2, ticket_prs
 from fake_team import FakeTeam
-from nf import config, night, outside
-
-TRIES = config.DEFAULTS["maxFixTries"]
+from nf import night, outside
 
 TICKETS = (1, 2, 3)
 NIGHT = "night/2026-12-21"
@@ -110,8 +109,10 @@ def tree(world):
 
 
 def costless(report):
-    """`report` without its cost: a run cut off mid agent run pays for it again."""
-    return "\n".join(x for x in report.splitlines() if not x.startswith("Cost: $"))
+    """`report` without its cost and its PRs' numbers: what a cut-off ticket had done is paid for
+    again, and may get a new PR."""
+    lines = [x for x in report.splitlines() if not x.startswith("Cost: $")]
+    return re.sub(r"/pull/\d+", "/pull/N", "\n".join(lines))
 
 
 class ResumeEndsLikeAnUncutNight(unittest.TestCase):
@@ -123,10 +124,11 @@ class ResumeEndsLikeAnUncutNight(unittest.TestCase):
         self.assertEqual(len(resumed.folders), 1)  # the same night, not a new one
         self.assertEqual(costless(resumed.report), costless(self.uncut.report))
         self.assertEqual(tree(resumed.world), tree(self.uncut.world))
-        for pr in ticket_prs(resumed.world):
+        prs = [p for p in ticket_prs(resumed.world) if p["state"] != "CLOSED"]
+        for pr in prs:
             self.assertIsNotNone(pr["merged"])
             self.assertEqual(pr["comments"], [])
-        heads = sorted(p["head"] for p in ticket_prs(resumed.world))
+        heads = sorted(p["head"] for p in prs)
         self.assertEqual(heads, ["ticket/1", "ticket/2", "ticket/3"])  # no PR twice
         self.assertEqual(len(resumed.world.sent("pr merge")), 3)
 
@@ -136,10 +138,15 @@ class ResumeEndsLikeAnUncutNight(unittest.TestCase):
         self.same(resumed)
         self.assertNotIn(1, [a.ticket for a in resumed.resumed])
 
-    def test_ctrl_c_mid_ci_wait(self):
+    def test_ctrl_c_mid_ci_wait_starts_that_ticket_again_with_a_new_pr(self):
         resumed = cut_and_resume(self, lambda cmd: starts(cmd, "gh", "pr", "view"))
         self.same(resumed)
-        self.assertEqual([a.kind for a in resumed.resumed if a.ticket == 1], [])
+        again = [a.kind for a in resumed.resumed if a.ticket == 1]
+        self.assertEqual(again, ["tests", "build", "ticket-review"])
+        old = ticket_prs(resumed.world)[0]
+        self.assertEqual((old["head"], old["state"]), ("ticket/1", "CLOSED"))
+        (said,) = old["comments"]
+        self.assertIn(f"The night `{NIGHT}` starts this again from scratch", said)
 
     def test_a_closed_lid_mid_ci_wait_with_only_the_event_log_left(self):
         resumed = cut_and_resume(
@@ -242,30 +249,7 @@ class Stopped(unittest.TestCase):
         self.assertNotIn("Ctrl+C", resumed.report)
 
 
-def second(hit):
-    """A hit on the second call `hit` names."""
-    seen = []
-
-    def hits(cmd):
-        seen.extend([cmd] if hit(cmd) else [])
-        return len(seen) == 2
-
-    return hits
-
-
-class Landing(unittest.TestCase):
-    def test_fix_tries_taken_before_the_cut_count_after_it(self):
-        def red(world):
-            world.red.update(test=99)
-
-        team = FakeTeam()
-        resumed = cut_and_resume(
-            self, second(agent("ticket-review", 1)), cut=Crash, team=team, setup=red
-        )
-        ci_fixes = [a for a in resumed.fake.asked if a.kind == "ci-fix" and a.ticket == 1]
-        self.assertEqual(len(ci_fixes), TRIES)
-        self.assertIn(f"after {TRIES} CI fix tries", resumed.report)
-
+class AnOpenPr(unittest.TestCase):
     def test_a_pr_someone_made_a_draft_stays_stopped(self):
         def drafted(world):
             world.prs[100]["draft"] = True

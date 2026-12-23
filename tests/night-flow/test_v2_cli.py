@@ -50,13 +50,6 @@ class TheEntry(unittest.TestCase):
         self.assertEqual(p.returncode, 1)
         self.assertIn("not a git repository", p.stderr)
 
-    def test_a_leftover_v2_does_nothing(self):
-        for words in (["start"], ["start", "--resume"], ["config", "set", "setup", "npm ci"]):
-            ran = mock.Mock(return_value=0)
-            with mock.patch.dict(cli.COMMANDS, {words[0]: ran}):
-                self.assertEqual(cli.main(["night-flow", *words, "--v2"]), 0)
-            self.assertEqual(ran.call_args.args[2], words[1:])
-
 
 class KeepAwake(unittest.TestCase):
     def kept(self, platform, **popen):
@@ -195,20 +188,6 @@ class Report(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("o/app has no night 2026-12-31\n", err)
 
-    def test_a_night_from_before_0_13_0_is_not_read(self):
-        night = night_v2(self)
-        old = night.folder.parent / "2026-12-22"
-        old.mkdir()
-        (old / "report.md").write_text("an old night's report\n")
-        _, out, _ = run(night.gate, night.home, "report")
-        self.assertEqual(out, night.report + "\n")
-        for command in ("report", "review"):
-            code, _, err = run(night.gate, night.home, command, "2026-12-22")
-            self.assertEqual(code, 1)
-            self.assertIn("2026-12-22 is a night from before 0.13.0", err)
-            self.assertIn(f"the files stay in {old.parent}\n", err)
-        self.assertEqual((old / "report.md").read_text(), "an old night's report\n")
-
     def test_a_cut_off_night_says_so_and_its_report_comes_from_its_events(self):
         night = night_v2(self)
         cut_off(night)
@@ -240,15 +219,6 @@ class Report(unittest.TestCase):
         code, _, err = run(night.gate, night.home, "report")
         said = "night-flow report: o/app has no night yet: `night-flow start` runs one\n"
         self.assertEqual((code, err), (1, said))
-
-    def test_with_only_nights_from_before_0_13_0_each_command_says_so(self):
-        night = night_v2(self)
-        night.folder.rename(night.folder.parent / "2026-12-21")
-        said = "o/app has only nights from before 0.13.0, which night-flow can't show or resume"
-        for words in (["report"], ["review"], ["start", "--resume"]):
-            code, out, err = run(night.gate, night.home, *words)
-            self.assertEqual(code, 1, words)
-            self.assertIn(said, out + err, words)
 
 
 class Review(unittest.TestCase):

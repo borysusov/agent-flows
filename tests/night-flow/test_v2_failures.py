@@ -10,7 +10,7 @@ from pathlib import Path
 
 import fake_faults as ff
 from fake_night import world_of
-from fake_outside import FakeOutside, night_v2, refused, ticket_prs
+from fake_outside import FakeOutside, Stalled, night_v2, refused, ticket_prs
 from fake_team import FakeTeam
 from fake_world import GhError
 from nf import night, outside
@@ -266,6 +266,41 @@ class OverBudget(unittest.TestCase):
                     stop = f"- #{n} Ticket {n}: stopped: Reached maximum budget ($5)"
                     self.assertIn(stop, night_run.report)
                 self.assertIn("- #3 Ticket 3: merged", night_run.report)
+
+
+class Stalls(FakeTeam):
+    """The FakeTeam, whose agents of `kind` never answer."""
+
+    def __init__(self, kind):
+        super().__init__()
+        self.kind = kind
+
+    def job(self, asked):
+        if asked.kind == self.kind:
+            raise Stalled
+        return super().job(asked)
+
+
+class AnAgentRunAtItsTimeLimit(unittest.TestCase):
+    LIMIT = outside.LIMITS["claude"]
+    WORDS = f"night-flow stopped it: no answer in {LIMIT} seconds"
+
+    def test_it_stops_its_ticket_with_the_calls_words_and_does_not_run_again(self):
+        night_run = night_v2(self, team=Stalls("build"))
+        self.assertEqual([a.kind for a in night_run.fake.asked], ["tests", "build"])
+        self.assertIn(f"- #1 Ticket 1: stopped: {self.WORDS}", night_run.report)
+        self.assertEqual(night_run.clock.now(), self.LIMIT)  # and nothing was waited for
+
+    def test_a_stalled_night_review_leaves_the_night_pr_to_the_owner(self):
+        night_run = night_v2(self, team=Stalls("night-review"))
+        self.assertEqual([a.kind for a in night_run.fake.asked][-1:], ["night-review"])
+        self.assertEqual(len(night_run.fake.asked), 4)
+        self.assertIn(f"No: the night review stopped: {self.WORDS}", night_run.report)
+
+    def test_two_tickets_in_a_row_stop_the_night(self):
+        night_run = night_v2(self, tickets=(1, 2, 3), team=Stalls("tests"))
+        self.assertEqual([a.ticket for a in night_run.fake.asked], [1, 2])
+        self.assertIn("The night stopped: two tickets in a row stopped with", night_run.report)
 
 
 class CtrlC(unittest.TestCase):

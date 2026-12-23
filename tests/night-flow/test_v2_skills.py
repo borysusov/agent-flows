@@ -207,6 +207,16 @@ class TicketReview(unittest.TestCase):
             self.assertIn(words, last)
         self.assertIn("Refuse it as a finding when it weakens the check", self.text)
 
+    def test_it_finds_the_changed_tests_and_check_settings_in_the_diff_itself(self):  # #588
+        for words in (
+            "Go through every file in the diff",
+            "each test from before this ticket",
+            "whatever the tool and whatever file holds it",
+            "judge each change to a test or a check setting as step 3 says",
+            "step 3 for each test and check setting they touch",
+        ):
+            self.assertIn(words, self.text)
+
 
 class TheOthers(unittest.TestCase):
     def test_a_later_fix_agent_reads_the_reviews_findings_for_context(self):

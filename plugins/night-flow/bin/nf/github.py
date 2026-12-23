@@ -213,11 +213,7 @@ class GitHub:
 
     def open_pr(self, head, base):
         """The URL of the open PR from `head` into `base`, or "" when there is none."""
-        found = self.json(
-            "pr", "list", "--head", head, "--base", base, "--state", "open",
-            "--json", "url", "--limit", "1",
-        )  # fmt: skip
-        return found[0]["url"] if found else ""
+        return next((p["url"] for p in self.prs(head, base) if p["state"] == "OPEN"), "")
 
     def prs(self, head, base=""):
         """Every PR from this repo's branch `head` into `base` (into any, without it), newest

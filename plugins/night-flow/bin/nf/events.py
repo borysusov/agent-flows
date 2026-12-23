@@ -30,6 +30,14 @@ class Events:
         self.say(f"{at[11:19]} {who} {event}" + (f": {said}" if said else ""))
 
 
+def by_ticket(evs):
+    """The events `evs` by ticket, each in order: {its number, or "night": its events}."""
+    by = {}
+    for e in evs:
+        by.setdefault(e["ticket"], []).append(e)
+    return by
+
+
 def read(folder):
     """The night's events, oldest first."""
     path = folder / EVENTS

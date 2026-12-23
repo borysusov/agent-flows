@@ -76,7 +76,7 @@ def look(night, change, delta=None):
     else:
         diff = night.repo.diff(change.wt, f"origin/{change.base}")
     handoff(change.wt, "diff.patch", diff + "\n")
-    listed = facts.fact_list(night.repo, change.wt, change.ticket, change.base, change.written)
+    listed = facts.fact_list(night.repo, change.wt, change.ticket, change.written)
     handoff(change.wt, facts.FACT_LIST, listed)
     answer = run(night, "review", change.ticket, change.wt)
     found = len(answer.findings or [])  # the live screen's next step: a fix, or the push
@@ -276,17 +276,12 @@ def merge(night, change, pr, sha):
     raise Stop(f"GitHub took the merge of {pr} but doesn't show it merged")
 
 
-def first(night, wt, onto, k):
-    """The first `k` commits of the branch in `wt` after `onto`, as a git range."""
-    mine = night.repo.git("rev-list", "--reverse", f"{onto}..HEAD", cwd=wt).split()
-    return f"{onto}..{[onto, *mine][min(k, len(mine))]}"
-
-
 def rewritten(night, change, onto):
     """The test agent's commits `written` as the rebase onto `onto` replayed them: as many of
     the rebased branch's first commits, as git replays them in order."""
     k = int(night.repo.git("rev-list", "--count", change.written, cwd=change.wt))
-    return first(night, change.wt, onto, k)
+    mine = night.repo.git("rev-list", "--reverse", f"{onto}..HEAD", cwd=change.wt).split()
+    return f"{onto}..{[onto, *mine][min(k, len(mine))]}"
 
 
 def resolve(night, change, onto, conflicts):
@@ -337,16 +332,6 @@ def take(night, tries, kind, words):
     tries[kind] += 1
 
 
-def tried(events):
-    """The fix tries of each kind a ticket's `events` show taken, as land() counts them."""
-    tries = collections.Counter()
-    for e in events:
-        if e["event"].startswith(STEPS["ci-fix"].name):
-            tries["CI fix"] += 1
-        tries["rebase"] += e["event"] == "rebased"
-    return tries
-
-
 def body(change):
     """The body of `change`'s PR: what its code agent wrote for it (pr.md), made harmless, then
     `change`'s own."""
@@ -356,15 +341,13 @@ def body(change):
     return whole + change.body
 
 
-def land(night, change, pr=None, tries=None, delta=None):
+def land(night, change, delta=None):
     """Take `change` from its review to merged; return its PR's URL. Red CI after its re-run
-    goes to a CI fix agent, within the fix budget. A resumed night gives its open PR `pr`,
-    whose pushed head had its review, and the fix `tries` (a Counter) already taken; a branch
-    of an agent's fix commits alone gives their `delta` (a Delta) for a delta review instead
-    of the whole review. Raises Stop."""
-    if not pr:
-        review(night, change, delta)
-    tries = tries or collections.Counter()
+    goes to a CI fix agent, within the fix budget. A branch of an agent's fix commits alone
+    gives their `delta` (a Delta) for a delta review instead of the whole review. Raises
+    Stop."""
+    review(night, change, delta)
+    pr, tries = "", collections.Counter()
     while True:
         night.repo.push(change.wt, change.branch)
         sha = night.repo.head(change.wt)
