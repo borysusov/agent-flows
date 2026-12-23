@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 from fake_night import world_of
 from fake_outside import FakeOutside, night_v2
@@ -27,9 +28,11 @@ def here(test):
 
 
 def run(gate, home, *words):
-    """`night-flow <words>` through the new code's command line: (exit code, out, err)."""
+    """`night-flow <words>` through the new code's command line, with no caffeinate: (exit code,
+    out, err)."""
     out, err = io.StringIO(), io.StringIO()
-    with redirect_stdout(out), redirect_stderr(err):
+    awake = mock.patch.object(cli, "keep_awake")
+    with awake, redirect_stdout(out), redirect_stderr(err):
         code = cli.command(["night-flow", *words], gate, home)
     return code, out.getvalue(), err.getvalue()
 
