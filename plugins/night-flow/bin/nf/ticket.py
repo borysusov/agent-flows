@@ -6,9 +6,8 @@ import contextlib
 import shutil
 
 from . import agent, change, github, report
-from .events import read
+from .events import all_in, id_of, read
 from .outside import Stop
-from .steps import STEPS
 
 # what tells a ticket's agents that its tests are under the review gate (ADR 0003); a branch of
 # the night's own has no such file, and its agents leave the tests from before it alone
@@ -30,11 +29,11 @@ def maker(night, n, head):
     """The night on this computer whose events show it made commit `head` of a branch of ticket
     `n`'s, as (its id, the ticket's events there), or None. An author's name proves nothing,
     since agents commit with the owner's git identity."""
-    for folder in night.folder.parent.glob("v2-*"):
+    for folder in all_in(night.folder.parent):
         with contextlib.suppress(ValueError):  # a file cut off mid line proves nothing
             mine = [e for e in read(folder) if e["ticket"] == n]
             if head[:7] in [e.get("head") for e in mine]:
-                return folder.name[3:], mine
+                return id_of(folder), mine
     return None
 
 
@@ -89,13 +88,9 @@ def replace(night, n, name, head):
     night.events.log(n, "replaced", was=head[:7])
 
 
-def step(night, name, n, wt):
-    """Run step `name`'s agent; return its Answer, or stop with its words unless done."""
-    answer = change.run(night, name, n, wt)
-    change.ran(night, n, f"{STEPS[name].name} {answer.status}", answer, words=answer.words)
-    if answer.status != "done":
-        raise Stop(answer.words)
-    return answer
+def words(answer):
+    """What a test or code agent's event keeps of its `answer`."""
+    return {"words": answer.words}
 
 
 def check_record(checks):
@@ -137,26 +132,23 @@ def build(night, issue):
     and land it; return its PR's URL. Raises Stop."""
     n = issue["number"]
     clear(night, n, branch(n))
-    for old in night.folder.parent.glob(f"v2-*/wt/{n}"):
-        shutil.rmtree(old, ignore_errors=True)
+    for folder in all_in(night.folder.parent):
+        shutil.rmtree(folder / "wt" / str(n), ignore_errors=True)
     if github.STOPPED in [x["name"] for x in night.github.ticket_facts(n)["labels"]]:
         night.github.not_stopped(n)
     base = night.repo.fetch(night.branch)
     wt = worktree(night, n, base)
-    step(night, "tests", n, wt)
+    landing = change.Change(n, wt, branch(n), night.branch, issue["title"], body(night, n), "")
+    change.run(night, "tests", landing, facts=words)
     written = f"{base}..{night.repo.head(wt)}"
     count = night.repo.git("rev-list", "--count", written, cwd=wt)
     night.events.log(n, "tests written", commits=int(count))
-    code = step(night, "code", n, wt)
+    code = change.run(night, "code", landing, facts=words)
     if night.repo.head(wt) == base:
         raise Stop(f"no agent committed anything on {branch(n)}")
-    unclean = night.repo.unclean(wt, branch(n))
-    if unclean:
-        raise Stop(unclean)
     if code.checks:
         change.handoff(wt, "checks.md", check_record(code.checks))
-    landing = change.Change(n, wt, branch(n), night.branch, issue["title"], body(night, n), written)
-    return change.land(night, landing)
+    return change.land(night, landing._replace(written=written))
 
 
 def closed(night, n, wt):

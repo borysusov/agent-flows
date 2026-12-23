@@ -16,7 +16,7 @@ class PluginOf(unittest.TestCase):
         for path in (
             f"{NF}/bin/night-flow",
             f"{NF}/skills/prep/SKILL.md",
-            f"{NF}/hooks/guard.py",
+            f"{NF}/hooks/fence.py",
             f"{NF}/.claude-plugin/plugin.json",
             f"{NF}/bin/test_x.py",  # a test file inside the plugin ships with it
         ):

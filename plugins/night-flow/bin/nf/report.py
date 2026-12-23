@@ -94,8 +94,8 @@ def end_lines(n, evs):
     if last["event"] == "merged":
         said = [e["words"] for e in evs if e["event"] == "code agent done" and e.get("words")]
         line = f"- #{n} {title}: merged, {last['pr']}" + (f": {said[-1]}" if said else "")
-        kept = [f"  - {NOTED[x['kind']]}: {' '.join(x['text'].split())}" for x in current(evs)]
-        return [line.split("\n")[0], *kept, *(f"  {x}" for x in left_lines(left(evs)))]
+        kept = [*note_lines(evs), *left_lines(left(evs))]
+        return [line.split("\n")[0], *(f"  {x}" for x in kept)]
     if last["event"] == "queued":
         return [f"- #{n} {title}: not started: the night stopped"]
     if last["event"] == "not started":
@@ -174,9 +174,14 @@ def can_merge(night, merged, by_hand):
     return f"Yes, after your checks by hand below: {ok}" if by_hand else f"Yes: {ok}"
 
 
-def review_lines(night):
+def note_lines(evs):
+    """The current list of notes in `evs` (a ticket's, or the night's), one line each."""
+    return [f"- {NOTED[x['kind']]}: {one_line(x['text'])}" for x in current(evs)]
+
+
+def review_lines(night, notes):
     """What the night review found and what came of it: the night fix, the night PR's CI fixes,
-    and the findings left unfixed."""
+    the lines `notes` of the night's own notes, and the findings left unfixed."""
     review = said(night, "night review agent done")
     if not review and not said(night, "night review stopped"):
         return []
@@ -192,7 +197,7 @@ def review_lines(night):
         ("CI fix on the night PR merged", "CI fix on the night PR merged: {pr}"),
     ):
         lines += [say.format(**e) for e in night if e["event"] == event]
-    return [*lines, *left_lines(left(night)), ""]
+    return [*lines, *notes, *left_lines(left(night)), ""]
 
 
 def merged_tickets(evs):
@@ -207,7 +212,7 @@ def parts(evs):
     night, merged = by.pop("night", []), merged_tickets(evs)
     again = max((i for i, e in enumerate(night) if e["event"] == AGAIN), default=0)
     end = night[again:]  # the night's end: its last run, when `review` ran it again
-    by_hand = any(has(by[n], "by hand") for n in merged)
+    by_hand = any(has(evs, "by hand") for evs in [night, *(by[n] for n in merged)])
     lines = ["# night-flow night", ""]
     opened, pr = said(night, "opened"), said(night, "night PR opened")
     if opened:
@@ -225,7 +230,7 @@ def parts(evs):
     lines += stopped
     if not by and not stopped:
         lines.append("No ticket was queued.")
-    lines += ["", *review_lines(end)]
+    lines += ["", *review_lines(end, note_lines(night))]
     follow = follow_ups(by, merged, night)
     if follow:
         lines += ["## Follow-ups", "", *follow, ""]

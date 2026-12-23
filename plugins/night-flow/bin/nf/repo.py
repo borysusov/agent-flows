@@ -37,6 +37,10 @@ class Repo:
         found = self.git("ls-remote", "--heads", "origin", f"refs/heads/{branch}")
         return found.partition("\t")[0]
 
+    def night_on_origin(self, branch, tag):
+        """Whether origin has the night branch `branch` or the start tag `tag`."""
+        return self.git("ls-remote", "origin", f"refs/heads/{branch}", f"refs/tags/{tag}") != ""
+
     def still_ours(self, branch, sha):
         """Stop unless origin has `branch` at `sha`, where night-flow left it."""
         at = self.on_origin(branch)

@@ -208,6 +208,7 @@ class SomeoneElsesCommit(unittest.TestCase):
                 self.kept(first, sha, (newest / "report.md").read_text())
                 shutil.rmtree(home, ignore_errors=True)
                 first.world.origin.git("branch", "-D", SECOND)
+                first.world.origin.git("tag", "-d", "night-start-2026-12-21-2")
 
     def test_on_the_pr_of_a_cut_off_ticket_stops_it_as_it_is(self):
         first = night_v2_cut_in_ci(self)

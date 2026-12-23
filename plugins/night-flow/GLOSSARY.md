@@ -37,7 +37,7 @@ A choice the code agent made that its ticket and spec didn't settle, in its answ
 _Avoid_: assumption
 
 **Owner's notes**:
-A ticket's one current list of decisions, checks by hand and partial notes for the owner. Each agent reads the list so far (`owner-notes.md`) and answers with the whole list after its work; the report shows the last one. Follow-ups are not in it: they add up across agents.
+A ticket's one current list of decisions, checks by hand and partial notes for the owner; the night's own review and fix have one too. Each agent reads the list so far (`owner-notes.md`) and answers with the whole list after its work; the report shows the last one. Follow-ups are not in it: they add up across agents.
 _Avoid_: remarks, todo list
 
 **Night folder**:

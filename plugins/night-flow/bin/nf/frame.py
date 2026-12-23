@@ -45,7 +45,10 @@ NIGHT_AFTER = {
 
 
 def after(e):
-    """The step and its line after ticket event `e`, for the events whose facts decide it."""
+    """The step and its line after event `e`, for the events whose facts decide it. The night
+    fix lands as a ticket does, and all of that is the night's one step."""
+    if e["ticket"] == "night" and e["event"] in ("reviewed", "rebased"):
+        return None
     if e["event"] == "reviewed":
         if e.get("found"):
             return "fix", "the review fix agent fixes the review's findings"
