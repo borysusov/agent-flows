@@ -101,6 +101,22 @@ def refused_merge(repo, tickets, first, second):
     return f"#{n}: {pr} stopped with: {' '.join(words.split())}"
 
 
+def waited(repo, tickets, first, second):
+    """A ticket blocked by one that merged tonight started after that merge, from a night branch
+    with its work, and merged too."""
+    n, on = tickets["waiting"], tickets["red"]
+    merged, mine = in_order(of(first, on), "merged")[0], of(first, n)
+    started = in_order(mine, "started", "merged")[0]
+    if first.index(started) < first.index(merged):
+        raise NotRun(f"#{n} started before #{on} merged")
+    landed = pr_view(merged["pr"], "mergeCommit")["mergeCommit"]["oid"]
+    head = pr_view(pr_of(first, n), "headRefOid")["headRefOid"]
+    commits = setup.api(f"repos/{repo}/commits?sha={head}&per_page=100")
+    if landed not in [c["sha"] for c in commits]:
+        raise NotRun(f"#{n} was built without #{on}'s work, {landed[:7]}")
+    return f"#{n}: started once #{on} merged, on top of its {landed[:7]}, and merged"
+
+
 def cut_off(repo, tickets, first, second):
     """The night was cut off while a ticket was going, then resumed to its end; the ticket
     started again, with one PR in place of the one it had."""
@@ -144,6 +160,7 @@ PATHS = (
     ("red CI: one re-run, then a CI fix", red_ci),
     ("the night branch moved while a ticket was in CI: a rebase", moved_branch),
     ("GitHub refused a merge: the ticket stopped, the night went on", refused_merge),
+    ("a ticket waited for another, then was built on its work", waited),
     ("a night cut off mid-ticket, then --resume", cut_off),
     ("a second night while the first night PR is open", second_night),
 )
@@ -151,8 +168,8 @@ PATHS = (
 
 def verdicts(repo, tickets, folders):
     """A line for each path, saying the nights in `folders` took it and what shows it, or why
-    not; and whether every path ran. `tickets`: the numbers of the `red` and the `refused`
-    ticket, and the message of the commit that `moved` the night branch."""
+    not; and whether every path ran. `tickets`: the numbers of the `red`, the `refused`
+    and the `waiting` ticket, and the message of the commit that `moved` the night branch."""
     logs = [nf_events.read(f) for f in folders]
     first, second = logs[0], logs[1] if len(logs) > 1 else []
     lines = []
