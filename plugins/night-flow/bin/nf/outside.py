@@ -1,5 +1,5 @@
-"""The one gateway to the world outside night-flow: every gh, git and claude call, under the one
-failure rule."""
+"""The one gateway to the world outside night-flow: every call of gh, git and claude, under the
+one failure rule."""
 
 import contextlib
 import json

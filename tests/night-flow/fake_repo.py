@@ -1,5 +1,5 @@
-"""A real git repo for the tests: git, commits, an identity to commit with, and the test
-files the protected-lines and test-path tests share."""
+"""A real git repo for the tests: git, commits, an identity to commit with, and an
+owner's own git config."""
 
 import os
 import shutil
@@ -48,23 +48,6 @@ def identity(test):
     test.addCleanup(env.stop)
 
 
-OLD_TEST = "it('caps the size', () => {\n  expect(size).toBeLessThan(500)\n})\n"
-
-
-NEW_TEST = "it('sums', () => {\n  expect(sum(1, 2)).toBe(3)\n})\n"
-
-
-# Go golden files, Django tests and Jest snapshots: one path per pattern #386 added
-GO_DJANGO_JEST_TEST_PATHS = (
-    "pkg/testdata/golden.txt",
-    "tests.py",
-    "app/tests.py",
-    "src/__snapshots__/page.txt",
-    "ui/button.test.js.snap",
-    "src/snapshots/app__render.snap",
-)
-
-
 def cloned(test, files, push=("night/2026-12-06",), default="main", name="top", chdir=True):
     """A clone `name` of a new bare origin whose default branch is `default`, for `test` (with
     an identity to commit with): one commit "base" of `files`, pushed as each branch of `push`,
@@ -84,9 +67,8 @@ def cloned(test, files, push=("night/2026-12-06",), default="main", name="top", 
     return root, origin, top
 
 
-# files no night expects, though repos have them: Latin-1 text and a binary (#466)
+# text no night expects, though repos have it: Latin-1 (#466)
 LATIN_1 = "caf\u00e9;cr\u00e8me\n".encode("latin-1")
-BINARY = bytes(range(256))
 
 # a hook that fails, as an owner's hook does when it needs a terminal or a tool the night lacks
 FAILING_HOOK = "#!/bin/sh\necho 'hook: this needs a terminal' >&2\nexit 1\n"

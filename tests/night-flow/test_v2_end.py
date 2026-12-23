@@ -1,4 +1,4 @@
-"""The new code's end of the night on the fake GitHub: after the last ticket, the night review
+"""The end of the night on the fake GitHub: after the last ticket, the night review
 of the whole night's change, a night fix of its findings through the same landing as a ticket's
 change, and the night PR into the default branch, whose body is report.md and whose red CI gets
 a CI fix through a PR of its own. night-flow never merges the night PR."""

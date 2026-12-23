@@ -1,4 +1,4 @@
-"""The new code's command line: start a night, or resume one; print a night's report; review a
+"""The command line: start a night, or resume one; print a night's report; review a
 night again; show or set the settings; install the launcher."""
 
 import contextlib
@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 from . import config, lock, night, report, screen
+from .agent import PLUGIN
 from .github import GitHub
 from .outside import Outside, Stop
 
@@ -18,10 +19,8 @@ USAGE = """usage, from a checkout of the repo:
   night-flow report [<night>]        a night's report (default: the latest night)
   night-flow review [<night>]        review an ended night again and land a fix of it
   night-flow config [set KEY VALUE]  the settings, or set one (null removes it)
-  night-flow setup                   once: install the short `night-flow` command
-With --v1 a command runs the old code, 0.12's, in this release only."""
-PLUGIN = Path(__file__).resolve().parents[2]  # bin/nf/cli.py: the plugin's root
-LAUNCHER_MARK = "# written by `night-flow setup`"  # the old code's setup writes it too
+  night-flow setup                   once: install the short `night-flow` command"""
+LAUNCHER_MARK = "# written by `night-flow setup`"
 LAUNCHER = f"""#!/usr/bin/env python3
 {LAUNCHER_MARK}: runs the newest night-flow installed beside {{plugin}}
 import os, re, sys
@@ -104,10 +103,15 @@ def unended(github, home, folder):
     return f"The night {night_id} was cut off: `night-flow start --resume` continues it."
 
 
+def one_night(args):
+    """Whether `args` name a night or none: more, or a flag, is a mistake."""
+    return not args or (len(args) == 1 and not args[0].startswith("-"))
+
+
 def report_command(outside, home, args):
     """Print a night's report.md, made again from its events; first, for one that hasn't ended,
     whether it still runs."""
-    if len(args) > 1:
+    if not one_night(args):
         return usage()
     checkout(outside)
     github, _ = github_of(outside, home)
@@ -119,7 +123,7 @@ def report_command(outside, home, args):
 
 
 def review(outside, home, args):
-    if len(args) > 1:
+    if not one_night(args):
         return usage()
     top = checkout(outside)
     keep_awake()

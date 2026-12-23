@@ -1,4 +1,4 @@
-"""The new code's gateway: a call gives its stdout; a failed one is retried with growing pauses
+"""The gateway: a call gives its stdout; a failed one is retried with growing pauses
 for about an hour, honouring a reset time the service states, then stops with its own words. A
 check stops at once, a write that landed is looked up instead of sent again, and every call has
 a time limit."""
@@ -9,7 +9,7 @@ import time
 import unittest
 
 import fakes  # noqa: F401  it puts bin/ on the path
-from fake_launch import FakeClock
+from fakes import FakeClock
 from nf import outside
 from nf.outside import Outside, Stop
 

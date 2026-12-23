@@ -8,11 +8,9 @@ Three rules, each one function below, each hit printed as `file:line: rule: text
   in any case and as any part of an identifier (RunnerOf, self.runner, RUNNER_CAP). Forms
   covered: the word itself, +s/es/ies, +ed/d, +ing, +ion (validated, staging, categories).
   Skipped: a word with a qualifier, like "agent (when meaning the step)", and the NOISY words.
-- removed-module: a night-flow module or helper that no longer exists, named anywhere in the
-  plugin but its CHANGELOG, or in its tests (tests/night-flow). A name that is also an
-  English word (agents, errors, shipping) counts only as a module: an import, nightflow.x,
-  nightflow/x, from .x, x.py. So prose like "the shipping module" is not found: the
-  trade-off for not flagging every "agents".
+- removed-module: a module named anywhere in the plugin or in its tests (tests/night-flow) that
+  bin/nf doesn't have: an import, nf.x, nf/x or, in the script itself, from .x. Any mention of
+  nightflow, the package of the code before 0.13.0, is one too.
 - constant-twice: an UPPER_CASE module constant set in two modules, or twice in one.
 
 One script, not three like check_limit.py: the rules share the file walk and the KNOWN list.
@@ -25,7 +23,7 @@ from pathlib import Path
 
 PLUGIN = "plugins/night-flow"
 TESTS = "tests/night-flow"
-NIGHTFLOW = f"{PLUGIN}/bin/nightflow"
+CODE = "bin/nf/**/*.py"  # the script, under PLUGIN
 
 # Hits on main that wait on other work: {(path, word or name): (how many lines hit, issue)}.
 # More hits than that fail (a new one came in); fewer fail too, so the count only goes down.
@@ -43,22 +41,17 @@ NOISY = {
     "session": "process sessions (start_new_session) and Claude sessions",
     "task": "everyday English ('your task'); a ticket is named by its own word",
     "job": "GitHub Actions jobs, and a step's job (the glossary's own word)",
-    "track": "git tracks files",
-    "chain": "shell commands chained, and files shared in a chain",
     "workflow": "GitHub Actions workflows",
     "context": "GitHub check contexts and Python context managers",
-    "target": "a thread's target, a ruleset's target, the install TARGET",
-    "result": "claude -p's 'result' field and results.json",
+    "target": "a thread's target, a ruleset's target, an API's target",
+    "result": "claude -p's 'result' field",
     "output": "a command's output and claude's --output-format",
     "response": "an API's response",
-    "failure": "test and CI failures (known_failures)",
+    "failure": "test and CI failures",
     "abort": "git rebase --abort",
     "block": "a diff's blocks and the 'blocked' status",
     "bug": "bugs in the code a ticket builds",
-    "type": "JSON schema types and Python types",
     "finding": "a review's findings (the glossary means a follow-up only)",
-    "role": "follow-ups.json's 'role' field, kept so older nights still read",
-    "category": "the morning's risk and change categories, not a stop's kind",
     "payload": "HTTP payloads in the code a night builds",
 }
 
@@ -124,86 +117,57 @@ def avoid_hits(text, words):
 def avoid_word_rule(root):
     """Avoid-word hits in the script's code and the skills' files."""
     words = avoid_words(Path(root, PLUGIN, "GLOSSARY.md").read_text())
-    for path, text in [*files(root, "bin/nightflow/**/*.py"), *files(root, "skills/**/*.md")]:
+    for path, text in [*files(root, CODE), *files(root, "skills/**/*.md")]:
         for line, word in avoid_hits(text, words):
             yield path, line, "avoid-word", word, f"{word} (the glossary says {words[word]})"
 
 
 # -- removed-module --------------------------------------------------------------------------
 
-# night-flow modules and helpers that no longer exist. True: the name is no English word, so any
-# mention counts; False: only a module-shaped one, since prose says "agents" all the time.
-REMOVED = {
-    "shipping": False,
-    "nightfiles": True,
-    "night_folders": True,
-    "errors": False,
-    "agents": False,
-    "night_agents": True,
-    "patch_all": True,
-    "night_ship": True,
-}
-
-
-def module_pattern(name):
-    """A mention of `name` as a module: nightflow.name, nightflow/name, from .name, name.py,
-    or an import from nightflow that names it (in Markdown code too)."""
-    if REMOVED[name]:
-        return re.compile(rf"\b{name}\b")
-    return re.compile(
-        rf"(?:\bnightflow[./]|\bfrom \.+){name}\b|(?<![\w.]){name}\.py\b"
-        rf"|\bfrom (?:\.+|nightflow\b)[\w.]* import [\w ,(]*\b{name}\b"
-    )
-
-
-def ours(module):
-    """Whether `module` is night-flow's own package or one of its modules."""
-    return module == "nightflow" or (module or "").startswith("nightflow.")
+GONE = "nightflow"  # the package before 0.13.0: any mention of it counts
+# a module of nf that text names: nf.x, nf/x, or an import from nf (in Markdown code too)
+NAMED = re.compile(rf"\b({GONE})\b|\bnf[./]([a-z]\w*)")
+FROM_NF = re.compile(r"\bfrom nf import ([\w, ]+)")
 
 
 def imported(text):
-    """(line number, name) for each name a night-flow import in `text` brings in: a relative
-    one, or one from the nightflow package."""
+    """(line, module) for each module of nf that Python `text` imports; none when it doesn't
+    parse, which the text check still reads."""
     try:
         tree = ast.parse(text)
     except SyntaxError:
-        return []
-    found = []
+        return
     for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and (node.level or ours(node.module)):
-            names = (node.module or "").split(".") + [a.name for a in node.names]
-        elif isinstance(node, ast.Import):
-            names = [part for a in node.names if ours(a.name) for part in a.name.split(".")]
+        if isinstance(node, ast.Import):
+            names = [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            whole = ".".join(filter(None, ["nf" if node.level else "", node.module]))
+            names = [f"nf.{a.name}" for a in node.names] if whole == "nf" else [whole]
         else:
             continue
-        found += [(node.lineno, n) for n in names]
-    return found
+        yield from ((node.lineno, n.split(".")[1]) for n in names if n.startswith("nf."))
 
 
-def removed_hits(text, python):
-    """(line number, name) for each mention of a removed module in `text`, in order."""
-    found = set()
-    if python:
-        found |= {(line, name) for line, name in imported(text) if name in REMOVED}
+def removed_hits(text, modules, python):
+    """(line, name) of each module `text` names that isn't one of `modules`."""
+    found = set(imported(text)) if python else set()
     for number, line in enumerate(text.splitlines(), 1):
-        found |= {(number, name) for name in REMOVED if module_pattern(name).search(line)}
-    return sorted(found)
+        found |= {(number, m.group(1) or m.group(2)) for m in NAMED.finditer(line)}
+        names = [n for m in FROM_NF.finditer(line) for n in m.group(1).split(",")]
+        found |= {(number, n.split()[0]) for n in names if n.strip()}
+    return sorted((line, name) for line, name in found if name not in modules)
 
 
 def removed_module_rule(root):
-    """Removed-module hits anywhere in the plugin but its CHANGELOG (a removed name there is
-    history), and in its tests."""
+    """Removed-module hits anywhere in the plugin, and in its tests."""
+    modules = {Path(path).stem for path, _ in files(root, CODE)}
     for path, text in [*files(root, "**/*"), *files(root, "**/*", TESTS)]:
-        if not Path(path).name.startswith("CHANGELOG"):
-            python = path.endswith((".py", "/night-flow"))  # bin/night-flow: Python, no ending
-            for line, name in removed_hits(text, python):
-                yield path, line, "removed-module", name, name
+        python = path.endswith((".py", "/night-flow"))  # bin/night-flow: Python, no ending
+        for line, name in removed_hits(text, modules, python):
+            yield path, line, "removed-module", name, name
 
 
 # -- constant-twice --------------------------------------------------------------------------
-
-# What step modules declare, by design (steps/__init__.py): its own value of each.
-STEP_CONTRACT = {"STEP", "SCHEMA"}
 
 
 def constants(text):
@@ -230,8 +194,6 @@ def constant_hits(sources):
     first, found = {}, []
     for path, text in sources.items():
         for line, name in constants(text):
-            if name in STEP_CONTRACT and "steps/" in path:
-                continue
             if name in first:
                 found.append((path, line, name, *first[name]))
             else:
@@ -241,7 +203,7 @@ def constant_hits(sources):
 
 def constant_rule(root):
     """Constant-twice hits in the script's code."""
-    for path, line, name, at, at_line in constant_hits(dict(files(root, "bin/nightflow/**/*.py"))):
+    for path, line, name, at, at_line in constant_hits(dict(files(root, CODE))):
         yield path, line, "constant-twice", name, f"{name} also at {at}:{at_line}"
 
 

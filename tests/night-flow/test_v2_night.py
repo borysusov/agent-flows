@@ -1,4 +1,4 @@
-"""The new code's whole night (`night-flow start`) on the fake GitHub: one ticket's happy
+"""The whole night (`night-flow start`) on the fake GitHub: one ticket's happy
 path from the start checks to its merge into the night branch, and report.md."""
 
 import unittest

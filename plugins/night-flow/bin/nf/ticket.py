@@ -10,8 +10,8 @@ from .events import read
 from .outside import Stop
 from .steps import STEPS
 
-# what tells the ticket and review-fix skills that this night's tests are under the review gate
-# (ADR 0003), not frozen line by line as the old code's protected-tests.md froze them
+# what tells a ticket's agents that its tests are under the review gate (ADR 0003); a branch of
+# the night's own has no such file, and its agents leave the tests from before it alone
 GATE = (
     "# The review gate\n\n"
     "The tests of this ticket's test agent and the tests from before it are under the review "

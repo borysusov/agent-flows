@@ -1,34 +1,36 @@
 """The tests' stateful GitHub: what `gh` answers as issues, PRs, checks and merges change, and
-each failure mode a test switches on, read through the real nf.GitHub."""
+each failure mode a test switches on, asked as nf asks it."""
 
+import json
+import types
 import unittest
-from unittest import mock
+from pathlib import Path
 
 import fake_faults as ff
-from fake_github import FakeGitHub
-from fake_launch import Asked, FakeClock
 from fake_repo import cloned, commit, git
 from fake_team import FakeTeam
-from fake_world import FakeWorld, behind_gh
-from fakes import nf
+from fake_world import FakeWorld
+from fakes import FakeClock
 
 
 class World(unittest.TestCase):
-    """A clone of a bare origin with main and night/x, a world over it, and the real GitHub
-    behind it on a fake clock."""
+    """A clone of a bare origin with main and night/x, a world over it on a fake clock."""
 
     def setUp(self):
         _, origin, self.top = cloned(self, {"a.txt": "a\n"}, push=("main", "night/x"))
         self.world = FakeWorld(origin)
-        behind_gh(self, self.world)
         self.clock = FakeClock()
-        for name, fake in (("clock", self.clock.now), ("pause", self.clock.sleep)):
-            p = mock.patch.object(nf.process, name, fake)
-            p.start()
-            self.addCleanup(p.stop)
         self.world.clock = self.clock.now
-        self.logged = []
-        self.github = nf.GitHub(log=self.logged.append)
+
+    def gh(self, *args):
+        """What `gh args` prints; what it says on stderr as a RuntimeError when it fails."""
+        r = self.world.run(args)
+        if r.returncode:
+            raise RuntimeError(r.stderr)
+        return r.stdout
+
+    def json(self, *args):
+        return json.loads(self.gh(*args))
 
     def push(self, branch, files, msg="change"):
         git("checkout", "-q", "-B", branch, "origin/night/x", cwd=self.top)
@@ -38,10 +40,10 @@ class World(unittest.TestCase):
     def open_pr(self, branch="ticket/1-a", files=None):
         self.push(branch, files or {"b.txt": "b\n"})
         args = ("pr", "create", "--base", "night/x", "--head", branch, "--title", "t")
-        return self.github.gh(*args, "--body", "b", safe_to_repeat=False)
+        return self.gh(*args, "--body", "b")
 
     def view(self, url):
-        return self.github.json(
+        return self.json(
             "pr", "view", url, "--json", "state,mergeStateStatus,headRefOid,statusCheckRollup"
         )
 
@@ -59,7 +61,7 @@ class World(unittest.TestCase):
     def merge(self, url, sha=None):
         sha = sha or self.view(url)["headRefOid"]
         args = ("pr", "merge", url, "--rebase", "--match-head-commit", sha)
-        return self.github.gh(*args, safe_to_repeat=False)
+        return self.gh(*args)
 
 
 class State(World):
@@ -88,7 +90,7 @@ class State(World):
 
         def going():
             path = f"repos/o/app/actions/runs?head_sha={head}&per_page=100&page=1"
-            return [r["status"] for r in self.github.json("api", path)["workflow_runs"]]
+            return [r["status"] for r in self.json("api", path)["workflow_runs"]]
 
         self.assertEqual(going(), ["in_progress"])  # its first read showed it queued
         self.done(url)
@@ -96,7 +98,7 @@ class State(World):
 
     def test_an_api_path_github_has_no_answer_for_is_a_404(self):
         with self.assertRaisesRegex(RuntimeError, "HTTP 404: Not Found"):
-            self.github.json("api", "repos/o/app/no-such-thing")
+            self.json("api", "repos/o/app/no-such-thing")
 
     def test_a_new_pr_and_a_merge_show_only_after_their_lag(self):
         self.world.lag = {"pr": 1, "merge": 2}
@@ -111,18 +113,15 @@ class State(World):
         self.world.issue(1, labels=["night-flow:tonight"])
         self.world.labels["night-flow:stopped"] = ""
         self.world.lag = {"label": 1}
-        self.github.gh("issue", "edit", "1", "--add-label", "night-flow:stopped")
+        self.gh("issue", "edit", "1", "--add-label", "night-flow:stopped")
         labels = [
-            [
-                x["name"]
-                for x in self.github.json("issue", "view", "1", "--json", "labels")["labels"]
-            ]
+            [x["name"] for x in self.json("issue", "view", "1", "--json", "labels")["labels"]]
             for _ in range(2)
         ]
         self.assertEqual(
             labels, [["night-flow:tonight"], ["night-flow:tonight", "night-flow:stopped"]]
         )
-        listed = self.github.json(
+        listed = self.json(
             "issue", "list", "--label", "night-flow:tonight", "--json", "number", "--limit", "5"
         )
         self.assertEqual(listed, [{"number": 1}])
@@ -132,7 +131,7 @@ class State(World):
         url = self.open_pr()
         check = self.done(url)["statusCheckRollup"][0]
         self.assertEqual(check["conclusion"], "FAILURE")
-        self.github.gh("run", "rerun", nf.run_ids([{"link": check["detailsUrl"]}])[0], "--failed")
+        self.gh("run", "rerun", check["detailsUrl"].split("/runs/")[1].split("/")[0], "--failed")
         self.assertEqual(self.view(url)["statusCheckRollup"][0]["status"], "QUEUED")
         self.assertEqual(self.done(url)["statusCheckRollup"][0]["conclusion"], "SUCCESS")
 
@@ -191,52 +190,46 @@ class MergeRefusals(World):
 
 
 class Failures(World):
-    def test_a_transient_graphql_error_comes_and_goes_and_a_safe_read_is_tried_again(self):
+    def test_a_transient_error_comes_and_goes(self):
         self.world.issue(1)
         self.world.fail("read", ff.SOMETHING_WENT_WRONG, times=2)
-        issue = self.github.json("issue", "view", "1", "--json", "number")
-        self.assertEqual(issue, {"number": 1})
+        for _ in range(2):
+            with self.assertRaisesRegex(RuntimeError, "Something went wrong"):
+                self.json("issue", "view", "1", "--json", "number")
+        self.assertEqual(self.json("issue", "view", "1", "--json", "number"), {"number": 1})
         self.assertEqual(len(self.world.sent("issue view")), 3)
-        self.assertEqual(len(self.logged), 2)  # one line per try again
 
     def test_an_outage_fails_writes_while_reads_work(self):
         self.world.issue(1)
         self.world.fail("write", ff.SOMETHING_WENT_WRONG, times=None)
-        self.assertEqual(self.github.json("issue", "view", "1", "--json", "number")["number"], 1)
-        with self.assertRaises(nf.NetworkError):
-            self.github.gh("issue", "comment", "1", "--body", "x", safe_to_repeat=False)
+        self.assertEqual(self.json("issue", "view", "1", "--json", "number")["number"], 1)
+        with self.assertRaises(RuntimeError):
+            self.gh("issue", "comment", "1", "--body", "x")
         self.assertEqual(self.world.issues[1]["comments"], [])
 
-    def test_a_write_that_lands_and_still_errors_is_seen_done(self):
-        # #454: the transport looks before it sends the merge again, and finds it merged
+    def test_a_write_that_lands_and_still_errors_is_done(self):
         url = self.open_pr()
         self.world.fail("pr merge", ff.BAD_GATEWAY, lands=True)
-        self.merge(url)
+        with self.assertRaisesRegex(RuntimeError, "HTTP 502"):
+            self.merge(url)
         self.assertEqual(self.view(url)["state"], "MERGED")
-        self.assertEqual(len(self.world.sent("pr merge")), 1)
 
-    def test_a_secondary_limit_holds_until_its_retry_after_passes(self):
+    def test_a_secondary_limit_holds_until_its_time_passes(self):
         self.world.issue(1)
         self.world.fail("issue comment", ff.SECONDARY_LIMIT, seconds=90)
-        self.github.gh("issue", "comment", "1", "--body", "x", safe_to_repeat=False)
+        for at in (0, 89):
+            self.clock.at = at
+            with self.assertRaisesRegex(RuntimeError, "secondary rate limit"):
+                self.gh("issue", "comment", "1", "--body", "x")
+        self.clock.at = 90
+        self.gh("issue", "comment", "1", "--body", "x")
         self.assertEqual(len(self.world.issues[1]["comments"]), 1)
-        self.assertGreaterEqual(self.clock.at, 90)  # waited it out on the fake clock
-        self.assertEqual(len(self.world.sent("issue comment")), 3)  # 0, 65 and 130 s
-
-    def test_a_label_edit_that_fails(self):
-        self.world.issue(1)
-        self.world.labels["night-flow:stopped"] = ""
-        self.world.fail("issue edit 1 --add-label", ff.LABEL_FAILED)
-        self.assertEqual(
-            self.github.try_gh("issue", "edit", "1", "--add-label", "night-flow:stopped"), ""
-        )
-        self.assertIn("could not add label", self.logged[-1])
 
     def test_a_deleted_or_transferred_issue_cannot_be_resolved(self):
         self.world.issue(3)
         self.world.delete(3)
         with self.assertRaisesRegex(RuntimeError, "Could not resolve to an issue"):
-            self.github.json("issue", "view", "3", "--json", "number")
+            self.json("issue", "view", "3", "--json", "number")
 
     def test_a_fork_whose_gh_repo_has_no_such_branch_refuses_the_pr(self):
         self.world.fork = True
@@ -247,33 +240,23 @@ class Failures(World):
         self.world.hang_cap = 0.05
         self.world.fail("pr view", ff.HANG)
         url = self.open_pr()
-        self.world.unhang.set()
-        self.assertEqual(self.view(url)["state"], "OPEN")  # a hung read gives up, then answers
+        with self.assertRaisesRegex(RuntimeError, "request canceled"):
+            self.view(url)
+        self.assertEqual(self.view(url)["state"], "OPEN")
 
     def test_every_call_is_recorded_with_its_args(self):
         self.world.issue(1)
-        self.github.gh("issue", "close", "1", "--comment", "done", safe_to_repeat=False)
+        self.gh("issue", "comment", "1", "--body", "x")
         self.assertEqual(
-            self.world.sent("issue close"), [("issue", "close", "1", "--comment", "done")]
+            self.world.sent("issue comment"), [("issue", "comment", "1", "--body", "x")]
         )
-        self.assertEqual(self.world.issues[1]["state"], "CLOSED")
-
-
-class InFakeGitHub(World):
-    def test_a_fake_github_with_a_world_answers_what_no_key_does(self):
-        self.world.issue(1)
-        github = FakeGitHub({"api user": "someone"}, world=self.world)
-        self.assertEqual(github.gh("api", "user"), "someone")
-        github.gh("issue", "close", "1", safe_to_repeat=False)
-        self.assertEqual(github.json("issue", "view", "1", "--json", "state"), {"state": "CLOSED"})
-        self.world.fail("pr merge", ff.SOMETHING_WENT_WRONG)
-        with self.assertRaises(nf.NetworkError):  # as the real GitHub raises it
-            github.gh("pr", "merge", "100", "--rebase")
 
 
 class Team(World):
     def test_an_agent_whose_git_fails_answers_blocked_as_an_agent_would(self):
-        asked = Asked(1, self.top, "p", "rebase", {}, "m")  # no rebase in progress
+        asked = types.SimpleNamespace(
+            ticket=1, worktree=Path(self.top), kind="rebase"
+        )  # none goes on
         answer = FakeTeam()(asked)
         self.assertEqual(answer["status"], "blocked")
         self.assertIn("git failed", answer["message"])

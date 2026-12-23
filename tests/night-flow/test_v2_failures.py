@@ -1,4 +1,4 @@
-"""The one failure rule over a whole night of the new code on the fake GitHub: outages that end
+"""The one failure rule over a whole night on the fake GitHub: outages that end
 and ones that don't, writes that land and error, rate and usage limits, a hung call, and Ctrl+C
 mid-merge before a new start. The waits run on the night's fake clock."""
 

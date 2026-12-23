@@ -1,4 +1,4 @@
-"""The tests' adapter behind the new code's gateway (nf.outside): `gh` goes to a FakeWorld,
+"""The tests' adapter behind the night's gateway (nf.outside): `gh` goes to a FakeWorld,
 `git` to the real adapter and git over a real bare origin, and `claude` to an agent function such as
 FakeTeam, which does its job in the ticket's real worktree with the environment it was given."""
 
@@ -11,13 +11,13 @@ import uuid
 from pathlib import Path
 
 import fake_faults as ff
-from fake_launch import FakeClock
 from fake_night import world_of
 from fake_team import FakeTeam
+from fakes import FakeClock
 from nf import night, outside
 
 # one agent run, read back from its command line: the ticket's number, its worktree, the
-# prompt, its skill as the old FakeTeam names it (`kind`), the schema, the model, the
+# prompt, its agent's `kind` in FakeTeam, the schema, the model, the
 # environment the run got and its budget
 Asked = collections.namedtuple("Asked", "ticket worktree prompt kind schema model env budget")
 
@@ -116,7 +116,7 @@ def ticket_prs(world):
 
 
 def night_v2(test, tickets=(1,), team=None, setup=None, files=None, config=None, shown=None):
-    """A whole night of the new code on a FakeWorld over a real clone with `tickets` queued;
+    """A whole night on a FakeWorld over a real clone with `tickets` queued;
     `setup(world, clone, fake)` changes the world first; `files` ({path: text}) join the repo
     the night starts from; `config` is the repo's config.json. Return a namespace: the exit
     `code`, `world`, `fake` (the FakeOutside), `report`, `lines` (what the night printed),

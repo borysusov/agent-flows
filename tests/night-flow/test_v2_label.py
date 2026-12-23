@@ -1,4 +1,4 @@
-"""The night's label over whole nights of the new code: it comes off each ticket that ended and
+"""The night's label over whole nights: it comes off each ticket that ended and
 stays on each the night never started, so a later night starts only what someone labelled for it."""
 
 import types

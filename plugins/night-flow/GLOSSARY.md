@@ -13,7 +13,7 @@ The branch a night merges its tickets into, so the default branch stays untouche
 _Avoid_: base branch, target branch
 
 **Ticket**:
-One GitHub issue in the night's queue, built as one pull request into the night branch. In code, a `Ticket` is also what a step runs on: the ticket's number, worktree, branch, PR and start (the night start tag: what its steps count as existing tests). The night's steps (its review and its fix) run on one whose number is "night".
+One GitHub issue in the night's queue, built as one pull request into the night branch. In code, a ticket is its number, and a `Change` is its branch on the way to merged. The night's own steps (its review and its fix) run on one whose number is "night".
 _Avoid_: task, job, ticket record, context, target
 
 **Flow**:
@@ -29,7 +29,7 @@ A ticket's own branch (or the night fix's, or a CI fix's for the night PR: `revi
 _Avoid_: ship, Shipper
 
 **Night PR**:
-The one PR from the night branch into the default branch. The night opens it as a draft once its review's fix merged into the night branch (or finds the one an earlier start opened), waits for its CI with a CI fix on red through its own PR into the night branch, and writes its description when the night ends: the summary, each ticket's before → after, the decisions made without the owner, the risks, the owner's checklist and the follow-ups. `/night-flow:morning` marks it ready; night-flow never merges it.
+The one PR from the night branch into the default branch. The night opens it as a draft once its review's fix merged into the night branch (or finds the one an earlier start opened), waits for its CI with a CI fix on red through its own PR into the night branch, and makes `report.md` its description when the night ends. `/night-flow:morning` marks it ready; night-flow never merges it.
 _Avoid_: release PR, merge PR
 
 **Decision**:
@@ -41,17 +41,13 @@ A ticket's one current list of decisions, checks by hand and partial notes for t
 _Avoid_: remarks, todo list
 
 **Night folder**:
-A night's own folder under ~/.night-flow/<owner>-<repo>/, named by its id: its logs (each event, each agent run's file), its worktrees and temp folders, and the report. GitHub, not this folder, holds a ticket's progress.
+A night's own folder under ~/.night-flow/<owner>-<repo>/, named by its id: its log (`events.jsonl`), its worktrees and temp folders, and the report. GitHub, not this folder, holds a ticket's progress.
 _Avoid_: state folder, night dir
-
-**Night files**:
-A night read back whole from its night folder, as the report reads it: its events, agent runs and report. "Tonight" stays the word for tonight's queue (tonight.md), not for these.
-_Avoid_: night state, night data
 
 ## Steps
 
 **Step**:
-One agent's job, with one answer, such as writing a ticket's tests or reviewing it. In code, a module in `steps/` with its `Step` record (STEP), its brief and its verify.
+One agent's job, with one answer, such as writing a ticket's tests or reviewing it. In code, a row of the table in `steps.py`: its skill, its agent's name, what its answer adds and the handoff files it may read.
 _Avoid_: role, stage, phase, agent (when meaning the step)
 
 **Brief**:
@@ -67,11 +63,11 @@ The script's own check of the facts after a step, such as a commit made or the w
 _Avoid_: validate, review (a review is a step)
 
 **Agent run**:
-One `claude -p` for a step's agent, from its command line to its answer, under the one failure rule and the night's budget, with its run file.
+One `claude -p` for a step's agent, from its command line to its answer, under the one failure rule and its budget (`maxBudgetUsd`).
 _Avoid_: claude call, agent call, Runner
 
 **Seam**:
-A module or export a test imports to reach the logic it checks. When a criterion's logic has none yet (it sits inside a plain script), the test writer tests a new one it names in its answer's `seams` (path, export, why), and the implementer creates it by moving the logic there, so the original caller imports it; it gets them in `seams.md`.
+A module or export a test imports to reach the logic it checks. When a criterion's logic has none yet (it sits inside a plain script), the test writer tests a new one it names in its commit message (path, export, why), and the implementer creates it by moving the logic there.
 _Avoid_: entry point
 
 **Existing test**:
@@ -91,7 +87,7 @@ A short review of only the agent commits made after a branch's last approving re
 _Avoid_: partial review, re-review
 
 **Agent's name**:
-What night.log and the report call a step's agent: by what it does, always ending in "agent": test agent (the test writer), code agent (the implementer), ticket review agent, review fix agent, CI fix agent, rebase agent, night review agent, night fix agent.
+What the events and the report call a step's agent: by what it does, always ending in "agent": test agent (the test writer), code agent (the implementer), ticket review agent, review fix agent, CI fix agent, rebase agent, night review agent, night fix agent.
 _Avoid_: build (it reads as compiling), tests (as a step's name)
 
 **Handoff**:

@@ -2,5 +2,5 @@
 branch = true
 
 [report]
-include = plugins/night-flow/bin/nightflow/**/*.py, plugins/night-flow/bin/nf/**/*.py, plugins/night-flow/hooks/guard.py
+include = plugins/night-flow/bin/nf/**/*.py, plugins/night-flow/hooks/*.py
 show_missing = true

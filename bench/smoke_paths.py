@@ -17,7 +17,7 @@ class NotRun(Exception):
 
 
 def nights(repo):
-    """The folders of the nights the new code ran on `repo`, oldest first."""
+    """The folders of the nights that ran on `repo`, oldest first."""
     found = (setup.STATE / repo.replace("/", "-")).glob("v2-*")
     return sorted(found, key=lambda f: (f.name[3:13], int(f.name[14:] or 1)))
 

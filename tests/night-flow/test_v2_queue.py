@@ -1,4 +1,4 @@
-"""The new code's whole queue: every ticket labelled for tonight, one at a time in queue order,
+"""The whole queue: every ticket labelled for tonight, one at a time in queue order,
 each from the night branch the one before left."""
 
 import re
@@ -257,9 +257,9 @@ class TheSameWordsTwiceStopTheNight(unittest.TestCase):
 
 
 class NoScheduler(unittest.TestCase):
-    def test_the_new_code_has_no_lanes_cap_or_solo(self):
-        nf = Path(__file__).resolve().parents[2] / "plugins/night-flow/bin/nf"
-        for path in nf.glob("*.py"):
+    def test_there_are_no_lanes_cap_or_solo(self):
+        package = Path(__file__).resolve().parents[2] / "plugins/night-flow/bin/nf"
+        for path in package.glob("*.py"):
             words = set(re.findall(r"[a-z]+", path.read_text().lower()))
             self.assertFalse(words & {"lane", "lanes", "cap", "solo"}, path.name)
 

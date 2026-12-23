@@ -24,8 +24,6 @@ Run them in a checkout of your repo.
 | `night-flow config set <key> <value>` | Sets one for this repo; `null` as the value removes it |
 | `night-flow setup` | Installs the short `night-flow` command in `~/.local/bin`. Prep runs it for you |
 
-With `--v1` a command runs the code from before 0.13.0. That is for finishing a night it started, and only this release has it.
-
 And two in Claude: `/night-flow:prep` in the evening and `/night-flow:morning [<night>]` after it.
 
 One night runs per repo at a time. While it runs, another `start` or `review` on that repo refuses and names it. Nights of two repos can run side by side.

@@ -1,25 +1,12 @@
 #!/usr/bin/env python3
-"""night-flow's command: the code is in the nf package beside this file, and the old code, which
-runs with `--v1`, in the nightflow package."""
+"""night-flow's command: the code is in the nf package beside this file."""
 
 import sys
 from pathlib import Path
 
-# The launcher runs this file by its full path; a symlink to it resolves to the plugin's bin/.
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-
-def pick(argv):
-    """The main() that runs `argv`, and the words it gets: the old code's with `--v1`, which it
-    never sees, or for a command only it has; else the new code's."""
-    words = [w for w in argv if w != "--v1"]
-    if words != argv or argv[1:2] in (["check"], ["clean"], ["cost"]):
-        from nightflow.cli import main
-    else:
-        from nf.cli import main
-    return main, words
-
-
 if __name__ == "__main__":
-    run, words = pick(sys.argv)
-    sys.exit(run(words))
+    # The launcher runs this file by its full path; a symlink to it resolves to the plugin's bin/.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from nf.cli import main
+
+    sys.exit(main(sys.argv))

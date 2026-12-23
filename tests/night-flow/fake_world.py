@@ -1,19 +1,17 @@
 """GitHub with state, for the tests: FakeWorld answers `gh` command lines as GitHub would, over
 issues, labels and PRs whose branches live in a real bare origin. A merge moves the base branch
 and changes `pr view`; a push makes checks show. Switchable failures (fake_faults.py) make it
-fail like the real one. behind_gh() puts it behind the real nf.GitHub."""
+fail like the real one. fake_outside.py puts it behind the night's gateway."""
 
 import json
 import os
 import re
-import signal
 import subprocess
 import threading
 import time
-from unittest import mock
 
 import fake_faults as ff
-from fakes import nf
+import fakes  # noqa: F401  # with its guards
 
 # a closing keyword GitHub honours in a PR body into the default branch, and its issue
 CLOSES = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?) #(\d+)", re.I)
@@ -140,8 +138,8 @@ class FakeWorld:
     - `origin_name`: the repo origin's URL names, when not `repo`; `default_checks`: the check
       runs on the default branch's latest commit;
     - delete(n): issue n is deleted or transferred; when(prefix, action): something a person
-      does during the night; hang_cap: seconds a HANG or a STOPPED holds a call, and
-      `unhang` lets them go: behind_gh() sets it as the night stops its calls."""
+      does during the night; hang_cap: seconds a HANG holds a call, and
+      `unhang` lets them go."""
 
     def __init__(self, origin, repo="o/app", login="night-bot", default="main"):
         self.origin, self.repo, self.login, self.default = Origin(origin), repo, login, default
@@ -207,8 +205,6 @@ class FakeWorld:
         if fault and fault.error == ff.HANG:
             self.unhang.wait(self.hang_cap)
             return ran(args, err=ff.TIMED_OUT, code=1)
-        if fault and fault.error == ff.STOPPED and not fault.lands:
-            return self.held(args)
         if fault and not fault.lands:
             return ran(args, err=fault.error, code=1)
         with self.lock:
@@ -216,16 +212,9 @@ class FakeWorld:
                 out = self.answer(args)
             except GhError as e:
                 return ran(args, e.out, str(e), code=1)
-        if fault and fault.error == ff.STOPPED:
-            return self.held(args)
         if fault:  # it landed, and gh still failed
             return ran(args, err=fault.error, code=1)
         return ran(args, out if isinstance(out, str) else json.dumps(out))
-
-    def held(self, args):
-        """A call that holds until the night's stop kills it, then exits as Ctrl+C does."""
-        self.unhang.wait(self.hang_cap)
-        return ran(args, code=-signal.SIGINT)
 
     def hooked(self, args):
         line = " ".join(args)
@@ -245,10 +234,6 @@ class FakeWorld:
             "issue list": self.issue_list,
             "issue edit": self.issue_edit,
             "issue comment": self.issue_comment,
-            "issue close": self.issue_close,
-            "label list": self.label_list,
-            "label create": self.label_create,
-            "label delete": self.label_delete,
             "pr create": self.pr_create,
             "pr list": self.pr_list,
             "pr view": self.pr_view,
@@ -272,9 +257,6 @@ class FakeWorld:
         routes = (
             ("rate_limit", self.rate_limit),
             ("user", lambda: self.login),
-            ("graphql", lambda: {"data": {"repository": {"branchProtectionRules": {"nodes": []}}}}),
-            (repo + "rules/branches/", self.branch_rules),
-            (repo + "rulesets?", lambda: []),
             (repo + "actions/workflows?", lambda: {"workflows": self.workflows}),
             (repo + "actions/runs?head_sha=", lambda: self.runs_of(path)),
             (repo + "labels?per_page=100", lambda: self.rest_labels(args)),
@@ -286,8 +268,6 @@ class FakeWorld:
             return self.rest_issue(path.rsplit("/", 1)[1], args)
         if path.startswith(repo + "commits/"):  # the default branch's: default_checks
             return {"statuses": [], "check_runs": self.default_checks}
-        if "/protection/" in path:
-            raise GhError(f"HTTP 404: Branch not protected (https://api.github.com/{path})")
         raise GhError(f"HTTP 404: Not Found (https://api.github.com/{path})")
 
     def rest_issue(self, n, args):
@@ -309,15 +289,6 @@ class FakeWorld:
     def rate_limit(self):
         left = {"limit": 5000, "remaining": 4999, "reset": int(time.time()) + 3600}
         return {"resources": {"core": left, "graphql": left}}
-
-    def branch_rules(self):
-        return [
-            {
-                "type": "required_status_checks",
-                "parameters": {"required_status_checks": [{"context": c}]},
-            }
-            for c in self.required
-        ]
 
     def runs_of(self, path):
         """The workflow runs of the head commit `path` names (one page holds them all)."""
@@ -352,10 +323,6 @@ class FakeWorld:
             },
             args,
         )
-
-    def label_list(self, args):
-        found = [{"name": k, "description": v} for k, v in self.labels.items()]
-        return found[: int(flag(args, "--limit", 30))]
 
     # -- issues ----------------------------------------------------------------------
     def live_issue(self, n):
@@ -392,8 +359,6 @@ class FakeWorld:
 
     def issue_list(self, args):
         state, label = flag(args, "--state", "open").upper(), flag(args, "--label")
-        if flag(args, "--search"):  # created since the night started: none
-            return []
         found = [
             self.issue_json(i)
             for i in self.issues.values()
@@ -428,24 +393,6 @@ class FakeWorld:
     def issue_comment(self, args):
         self.comment(self.live_issue(args[2]), flag(args, "--body"))
         return f"https://github.com/{self.repo}/issues/{args[2]}#issuecomment-1"
-
-    def issue_close(self, args):
-        i = self.live_issue(args[2])
-        if flag(args, "--comment"):
-            self.comment(i, flag(args, "--comment"))
-        i["state"] = "CLOSED"
-        return ""
-
-    def label_create(self, args):
-        if args[2] in self.labels and "--force" not in args:
-            raise GhError(f'label with name "{args[2]}" already exists; use `--force` to update')
-        self.labels[args[2]] = flag(args, "--description", "")
-        return ""
-
-    def label_delete(self, args):
-        if self.labels.pop(args[2], None) is None:
-            raise GhError(f'label "{args[2]}" not found')
-        return ""
 
     # -- PRs ---------------------------------------------------------------------------
     def url(self, n):
@@ -703,22 +650,3 @@ class FakeWorld:
             if str(run["id"]) == args[2]:
                 self.start(run, name)
         return ""
-
-
-def behind_gh(test, world):
-    """Until `test` ends, every `gh` command (nf.process, so the real nf.GitHub with its
-    retries and rate-limit waits) goes to `world` instead of the network."""
-    real = nf.process._exec
-
-    def _exec(cmd, cwd, shell, env=None):
-        if shell or cmd[0] != "gh":
-            return real(cmd, cwd, shell, env)
-        r = world.run(cmd[1:])
-        if r.returncode == -signal.SIGINT:  # the night's stop killed it, as process._exec says
-            raise nf.Stopped
-        return r
-
-    for name, value in (("_exec", _exec), ("stop_calls", world.unhang.set)):
-        patch = mock.patch.object(nf.process, name, value)
-        patch.start()
-        test.addCleanup(patch.stop)

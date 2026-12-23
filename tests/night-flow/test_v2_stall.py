@@ -1,4 +1,4 @@
-"""An agent run of the new code that hits its time limit: one more run, in a fresh worktree where
+"""An agent run that hits its time limit: one more run, in a fresh worktree where
 the first one started, then its ticket stops."""
 
 import unittest

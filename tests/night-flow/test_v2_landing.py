@@ -1,4 +1,4 @@
-"""The new code's way from a ticket's PR to its merge when GitHub isn't green at once: red CI
+"""The way from a ticket's PR to its merge when GitHub isn't green at once: red CI
 (a re-run, then CI fix agents within the fix budget), a PR behind or conflicting with the night
 branch (a rebase, a rebase agent), and a merge GitHub refuses. Every agent commit gets a delta
 review before the merge."""

@@ -1,4 +1,4 @@
-"""The new code's CI wait: no merge before at least one check reported on the PR's head and
+"""The CI wait: no merge before at least one check reported on the PR's head and
 while a workflow run on that head is still going; the merge names that exact head."""
 
 import types

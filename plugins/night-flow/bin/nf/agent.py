@@ -14,7 +14,7 @@ from .repo import HANDOFF
 
 PLUGIN = Path(__file__).resolve().parents[2]  # bin/nf/agent.py: the plugin's root
 
-NOTES = ("decision", "by hand", "partial", "follow-up")  # the kinds of an agent's notes
+NOTE_KINDS = ("decision", "by hand", "partial", "follow-up")  # the kinds of an agent's notes
 # what every agent may answer: one of three statuses, its own words and notes for the owner
 ANSWER = {
     "type": "object",
@@ -36,7 +36,7 @@ ANSWER = {
             "items": {
                 "type": "object",
                 "properties": {
-                    "kind": {"type": "string", "enum": list(NOTES)},
+                    "kind": {"type": "string", "enum": list(NOTE_KINDS)},
                     "topic": {"type": "string"},
                     "text": {"type": "string"},
                 },
@@ -46,8 +46,7 @@ ANSWER = {
     },
     "required": ["status", "message"],
 }
-# what a step's agent also answers, by its Step's `gives`: the only fields of a skill's answer
-# this code reads besides ANSWER's, so a skill asks for any other only "if your answer takes" it
+# what a step's agent also answers, by its Step's `gives`: with ANSWER's, all a skill may ask for
 GIVES = {
     "findings": {"type": "array", "items": {"type": "string"}},
     "checks": {
@@ -94,7 +93,7 @@ FOREGROUND = {
     "BASH_DEFAULT_TIMEOUT_MS": str(30 * 60 * 1000),
     "BASH_MAX_TIMEOUT_MS": str(30 * 60 * 1000),
     "GIT_TERMINAL_PROMPT": "0",
-    "NIGHT_FLOW_AGENT": "1",  # hooks/fence.py holds for this run; the old code's guard doesn't
+    "NIGHT_FLOW_AGENT": "1",  # hooks/fence.py holds for this run
 }
 
 # an agent's answer: `status` done, question or blocked; `words` its own; `notes` for the owner,
@@ -200,7 +199,7 @@ def notes_of(got):
     given = got.get("notes")
     if given is None:
         return None
-    return [x for x in given if isinstance(x, dict) and x.get("kind") in NOTES]
+    return [x for x in given if isinstance(x, dict) and x.get("kind") in NOTE_KINDS]
 
 
 def run(night, step, n, wt, line=""):

@@ -1,4 +1,4 @@
-"""The new code's one list of notes per ticket: each agent reads the decisions, checks by hand
+"""The one list of notes per ticket: each agent reads the decisions, checks by hand
 and partial notes so far and answers with the whole list after its work, the report shows the
 last one, and an answer without a list keeps the one before it."""
 

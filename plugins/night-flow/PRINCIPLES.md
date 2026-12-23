@@ -2,7 +2,7 @@
 
 What every night-flow change keeps. A review of a night-flow PR checks the change against each one; a change that breaks one needs the owner's OK, said in its ticket.
 
-Kept from before: 2, 3, 5, 6 and 7. The 0.12.x code predates the others; the rewrite tracked in #520 brings the code in line. The reasons are in [docs/night-flow-redesign.md](../../docs/night-flow-redesign.md) and ADRs [0001](../../docs/adr/0001-code-checks-facts-agents-judge-meaning.md), [0002](../../docs/adr/0002-one-ticket-at-a-time.md) and [0003](../../docs/adr/0003-review-gate-for-test-writer-tests.md).
+The reasons are in [docs/night-flow-redesign.md](../../docs/night-flow-redesign.md) and ADRs [0001](../../docs/adr/0001-code-checks-facts-agents-judge-meaning.md), [0002](../../docs/adr/0002-one-ticket-at-a-time.md) and [0003](../../docs/adr/0003-review-gate-for-test-writer-tests.md).
 
 1. **Code checks facts; agents judge meaning** ([ADR 0001](../../docs/adr/0001-code-checks-facts-agents-judge-meaning.md)). The script checks only what git and GitHub can prove: a commit exists, the worktree is clean, a check passed on this exact head, GitHub merged it, a file changed. Whether a change is right, weaker or partial is a review agent's call, guided by skill text. No pattern rule reads code or text to decide meaning; a new failure gets a fact check or skill text. The flow itself (step order, retries, when to merge) stays fixed code.
 2. **Zero setup on any GitHub repo.** One Claude run (`/night-flow:prep`) and one script (`night-flow start`). night-flow needs no ruleset, no repo setting and no file in the repo, and leaves no `gh api` call for the user to run by hand.

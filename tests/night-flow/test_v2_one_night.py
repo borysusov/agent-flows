@@ -141,7 +141,7 @@ class WhileANightRuns(OneNight):
             shown = mock.patch.object(screen, "wanted", return_value=True)
             with shown, contextlib.redirect_stdout(both), contextlib.redirect_stderr(both):
                 self.assertEqual(cli.command(["night-flow", "start"], gate, self.home), 1)
-            self.assertTrue(both.getvalue().startswith(screen.OWN))
+            self.assertTrue(both.getvalue().startswith(screen.OWN_SCREEN))
             left = both.getvalue().split(screen.BACK)[1]
             self.assertEqual(left.count("\n"), 1, left)
             self.assertIn(self.running, left)

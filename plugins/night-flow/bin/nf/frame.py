@@ -6,7 +6,7 @@ from .report import ENDS, end_of
 
 # text is in the terminal's own color, which every theme makes readable, and what runs is bold;
 # not gray, white or dim: each is near its background on some common dark or light theme
-BOLD, GREEN, RED, OFF = "\x1b[1m", "\x1b[32m", "\x1b[31m", "\x1b[0m"
+BOLD, GREEN, RED_TEXT, OFF = "\x1b[1m", "\x1b[32m", "\x1b[31m", "\x1b[0m"
 STOP, TO = "\u00d7", "\u2013"  # a stopped ticket's sign, a times sign; the en dash of a fold
 SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 WIDTH = 80  # the widest a frame gets, on a wider terminal
@@ -149,7 +149,7 @@ class Night:
         return [n for n in self.titles if self.state(n) == state]
 
     def counts(self, spin):
-        found = [(f"{GREEN}✓", "merged"), (f"{RED}{STOP}", "stopped"), ("-", "not started")]
+        found = [(f"{GREEN}✓", "merged"), (f"{RED_TEXT}{STOP}", "stopped"), ("-", "not started")]
         found += [(f"{BOLD}{spin}", "running"), ("·", "cut off"), ("·", "waiting")]
         said = [f"{sign}{OFF} {len(self.of(s))} {s}" for sign, s in found if self.of(s)]
         return "  " + "   ".join(said)
@@ -167,7 +167,7 @@ class Night:
             return mark("✓", GREEN, row(left.format("✓"), right, width))
         if state == "stopped":
             stop = [e for e in mine if e["event"] == "stopped"][-1]
-            return mark(STOP, RED, row(left.format(STOP), short(stop["words"]), width))
+            return mark(STOP, RED_TEXT, row(left.format(STOP), short(stop["words"]), width))
         if state == "not started":
             why = [e for e in mine if e["event"] == "not started"][-1]["why"]
             return row(left.format("-"), f"not started: {short(why)}", width)

@@ -1,4 +1,4 @@
-"""The new code's review and fix loop: findings go to a fix agent and the review runs again,
+"""The review and fix loop: findings go to a fix agent and the review runs again,
 up to the fix budget; the fact list the review judges test changes by; and a workflow change by
 any agent, which stops the ticket whatever the review says."""
 
