@@ -3,7 +3,7 @@
 import datetime
 
 from .events import by_ticket
-from .report import ENDS, end_of
+from .report import ENDS, end_of, over
 
 # text is in the terminal's own color, which every theme makes readable, and what runs is bold;
 # not gray, white or dim: each is near its background on some common dark or light theme
@@ -16,7 +16,6 @@ RECENT = 3  # the latest events the frame shows
 CHAIN = ("tests", "code", "review", "fix", "CI", "merge")  # a ticket's steps, in order
 NIGHT_CHAIN = ("night review", "fix", "night PR", "CI")  # the night's end, in order
 FIXED = ("review fix done", "CI fix agent done", "rebase agent done")  # a ticket's fixes
-OVER = ("stopped", "ended")  # the night's own events after which nothing runs
 
 # what a ticket is doing after each of its events: its step, and a line on what that step does
 AFTER = {
@@ -128,8 +127,7 @@ class Night:
         self.by = by_ticket(evs)
         self.mine = self.by.pop("night", [])
         self.titles = {e["ticket"]: e["title"] for e in evs if e["event"] == "queued"}
-        resumed = max((i for i, e in enumerate(self.mine) if e["event"] == "resumed"), default=-1)
-        self.over = next((e for e in self.mine[resumed + 1 :] if e["event"] in OVER), None)
+        self.over = over(self.mine)
         self.repo = next((e["repo"] for e in self.mine if e["event"] == "opened"), "")
         self.cost = sum(e.get("cost") or 0 for e in evs)
         self.recent = [e for e in evs if e["event"] != "queued"][-RECENT:]
@@ -142,7 +140,7 @@ class Night:
             return ends[-1]
         if any(e["event"] == "started" for e in mine):
             return "cut off" if self.over else "running"
-        return "waiting"
+        return "not started" if self.over else "waiting"
 
     def of(self, state):
         return [n for n in self.titles if self.state(n) == state]
@@ -153,8 +151,14 @@ class Night:
         said = [f"{sign}{OFF} {len(self.of(s))} {s}" for sign, s in found if self.of(s)]
         return "  " + "   ".join(said)
 
+    def since(self, n):
+        """Ticket `n`'s events since it last started."""
+        mine = self.by.get(n, [])
+        last = max((i for i, e in enumerate(mine) if e["event"] == "started"), default=0)
+        return mine[last:]
+
     def started(self, n):
-        return min(at(e) for e in self.by[n] if e["event"] == "started")
+        return at(self.since(n)[0])
 
     def ticket(self, n, now, spin, width):
         """Ticket `n`'s line in the tickets section."""
@@ -168,8 +172,8 @@ class Night:
             stop = [e for e in mine if e["event"] == "stopped"][-1]
             return mark(STOP, RED_TEXT, row(left.format(STOP), short(stop["words"]), width))
         if state == "not started":
-            why = [e for e in mine if e["event"] == "not started"][-1]["why"]
-            return row(left.format("-"), f"not started: {short(why)}", width)
+            why = [e["why"] for e in mine if e["event"] == "not started"] or ["the night stopped"]
+            return row(left.format("-"), f"not started: {short(why[-1])}", width)
         if state == "running":
             step, _ = doing(mine, AFTER, ("tests", ""))
             return row(left.format(spin), step, width, BOLD)
@@ -235,11 +239,13 @@ def pr_of(evs):
 
 
 def running_now(night, n, now, spin, width):
-    """Ticket `n`, running or next to start: its title and time, its steps, what it does."""
-    mine, title = night.by.get(n, []), f"  #{n} {night.titles[n]}"
+    """Ticket `n`, running or next to start: its title and time, its steps, what it does, since
+    it last started."""
+    title = f"  #{n} {night.titles[n]}"
     if night.state(n) == "waiting":
         steps = chain(CHAIN, "tests", False, " ")
         return [row(title, "", width, BOLD), steps], f"checking #{n} can start"
+    mine = night.since(n)
     step, line = doing(mine, AFTER, ("tests", ""))
     fixed = any(e["event"] in FIXED for e in mine)
     first = row(title, pr_of(mine) + took(now - night.started(n), fine=True), width, BOLD)

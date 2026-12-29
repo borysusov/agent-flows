@@ -17,7 +17,8 @@ from fake_night import world_of
 from fake_outside import FakeOutside, night_v2
 from fake_repo import cloned
 from fakes import FakeClock
-from nf import cli, night, outside, screen
+from nf import cli, night, outside, report, screen
+from nf import frame as frames
 from test_v2_cli import no_gh
 from test_v2_resume import agent, cut_when
 
@@ -275,6 +276,45 @@ class Frame(unittest.TestCase):
         wait = ev("night", "waiting", 950, seconds=60, words="HTTP 502: Bad Gateway")
         seen(shown, [*NIGHT, wait])
         self.assertIn("waiting 60s, then trying again: HTTP 502: Bad Gateway", text(term))
+
+
+class SameAsTheReport(unittest.TestCase):
+    """The screen and the report, given the same events, say the same of each ticket."""
+
+    def said(self, evs, n):
+        """Ticket `n`'s line in the report, and its line on the screen, at T0 + 3000."""
+        line = next(x for x in report.text(evs).split("\n") if x.startswith(f"- #{n} "))
+        shown = [ANSI.sub("", x).strip() for x in frames.lines(evs, T0 + 3000, T0, (80, 40))]
+        return line, next(x for x in shown if x[2:].startswith(f"#{n} "))
+
+    def test_a_queued_ticket_waits_while_the_night_goes_on(self):
+        evs = [*OPENED, *queued(1, 2), ev(1, "started")]
+        line, shown = self.said(evs, 2)
+        self.assertEqual(line, "- #2 t2 title: waiting")
+        self.assertEqual(frames.Night(evs).state(2), "waiting")
+        self.assertTrue(shown.startswith("· #2"), shown)
+
+    def test_a_queued_ticket_is_not_started_once_the_night_ended(self):
+        evs = [*OPENED, *queued(1, 2), ev(1, "started"), ev(1, "stopped", words="no spec")]
+        evs += [ev("night", "stopped", words="no spec"), ev("night", "ended")]
+        line, shown = self.said(evs, 2)
+        self.assertEqual(line, "- #2 t2 title: not started: the night stopped")
+        self.assertEqual(frames.Night(evs).state(2), "not started")
+        self.assertTrue(shown.endswith("not started: the night stopped"), shown)
+        summary = ANSI.sub("", "\n".join(frames.summary(evs, T0 + 3000, T0, 80)))
+        self.assertIn("- 1 not started", summary)
+        self.assertNotIn("waiting", summary)
+
+    def test_a_ticket_started_again_shows_nothing_of_its_try_before(self):
+        evs = [*OPENED, *queued(1), ev(1, "started"), ev(1, "code agent done", 100)]
+        evs += [ev(1, "reviewed", 200, found=1), ev(1, "review fix done", 300)]
+        evs += [ev(1, "PR opened", 400, pr="https://github.com/o/app/pull/5")]
+        evs += [ev("night", "resumed", 2000), ev(1, "started", 2000)]
+        shown = [ANSI.sub("", x) for x in frames.lines(evs, T0 + 2090, T0, (80, 30))]
+        now = shown[shown.index("now") + 1 :][:2]
+        self.assertTrue(now[0].endswith("1m 30s"), now[0])
+        self.assertNotIn("PR #5", now[0])
+        self.assertNotIn("✓ fix", now[1])
 
 
 class Moving(unittest.TestCase):
