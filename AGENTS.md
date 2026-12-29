@@ -35,8 +35,9 @@ Every PR that changes shipped `plugins/night-flow/` files bumps a patch version 
 
 1. **Fresh-user review.** Run the prompt in [bench/fresh-user.md](bench/fresh-user.md) in a fresh session. It is read only and walks a new user's path on different repos.
 2. **Smoke night** on a throwaway repo: `bench/smoke.py <owner>/nf-smoke-<version> --yes`, then the commands it prints, in order. Its docstring says what it creates, which hard paths the nights take and what causes each, the cost, and the cleanup. Its `check` command says which paths ran.
+3. **Real prep** on a fresh plain throwaway repo with a few open tickets: run `/night-flow:prep` there. Check the labels it set, the settings it kept on the computer, and the start command it printed; check it wrote no file into the repo and opened no PR.
 
-Paste both reports and what `check` printed into the PR. A 0.x.0 release PR without both isn't ready to merge. Both need a signed-in `claude` (the smoke night also `gh`); if you can't run one, say so in the PR.
+Paste the three reports and what `check` printed into the PR. A 0.x.0 release PR without all three isn't ready to merge. All three need a signed-in `claude` (the smoke night and prep also `gh`); if you can't run one, say so in the PR.
 
 ## Bench
 
