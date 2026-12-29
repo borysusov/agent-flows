@@ -300,6 +300,30 @@ class QuietBody(unittest.TestCase):
             self.assertNotIn(name, body)
         self.assertNotIn(".night-flow", body)
 
+    def test_a_stray_backtick_in_one_tickets_words_leaves_the_next_quiet(self):  # #604
+        words = {1: "the owner`s value is kept", 2: "fixes #9, thanks @alice", 3: "uses `t3`"}
+        body = night_pr(night_v2(self, tickets=(1, 2, 3), team=Team(words=words)))["body"]
+        self.assertIn("fixes issue #9, thanks `@alice`", body)
+        self.assertIn("uses `t3`", body)
+
+    def test_a_stopped_tickets_follow_ups_are_quiet_one_by_one(self):  # #604
+        stray = {"kind": "follow-up", "topic": "owner", "text": "the owner`s value"}
+        cc = {"kind": "follow-up", "topic": "cc", "text": "fixes #9, thanks @alice"}
+        code = {"kind": "follow-up", "topic": "code", "text": "uses `t3`"}
+        team = Team(notes={1: [stray, cc, code]})
+        plain = team.job
+
+        def job(asked):
+            if asked.kind == "ticket-review":
+                return {"status": "blocked", "message": "t1 can't be reviewed"}
+            return plain(asked)
+
+        team.job = job
+        night = night_v2(self, tickets=(1,), team=team)
+        stop = night.world.issues[1]["comments"][-1]["body"]
+        self.assertIn("fixes issue #9, thanks `@alice`", stop)
+        self.assertIn("uses `t3`", stop)
+
     def test_follow_ups_once_per_ticket_and_topic_and_none_of_a_stopped_ticket(self):
         same = {"kind": "follow-up", "topic": "README setup", "text": "the README's setup is old"}
         again = {**same, "topic": "readme  Setup.", "text": "README setup steps are stale"}

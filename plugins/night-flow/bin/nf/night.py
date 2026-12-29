@@ -175,7 +175,7 @@ def mark_stopped(night, n, words):
     same-words rule compares."""
     follow = report.follow_up_lines([e for e in read(night.folder) if e["ticket"] == n])
     if follow:
-        words += "\n\nFollow-ups:\n" + quiet("\n".join(follow))
+        words += "\n\nFollow-ups:\n" + "\n".join(map(quiet, follow))
     try:
         pr = night.github.open_pr(ticket.branch(n), night.branch)
         night.github.mark_stopped(n, pr, words, night.branch)
