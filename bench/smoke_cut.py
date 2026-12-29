@@ -48,7 +48,10 @@ def run_until(repo, n, night_flow):
     """Start a night of `repo` with `night_flow`, and stop it as Ctrl+C does once ticket `n`'s PR
     is open, before its CI can end."""
     night = subprocess.Popen(  # noqa: S603  (this checkout's own night-flow)
-        [str(night_flow), "start"], cwd=setup.CLONES / repo.split("/")[1]
+        [str(night_flow), "start"],
+        cwd=setup.CLONES / repo.split("/")[1],
+        # started as `... &` without job control, it would inherit an ignored SIGINT
+        preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),  # noqa: PLW1509  (no threads)
     )
     try:
         while night.poll() is None:
