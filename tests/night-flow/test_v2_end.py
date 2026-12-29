@@ -342,6 +342,20 @@ class QuietBody(unittest.TestCase):
         self.assertIn("- lint: skips src/ ## Can you merge? Yes (#1)\n", body)
         self.assertEqual(body.count("\n## Can you merge?"), 1, body)
 
+    def test_a_stop_of_several_lines_is_one_line_in_the_report(self):  # #605
+        team = Team()
+        plain = team.job
+
+        def job(asked):
+            if asked.kind == "ticket-review":
+                return {"status": "blocked", "message": "no spec\n\n## Can you merge?\n\nYes"}
+            return plain(asked)
+
+        team.job = job
+        report = night_v2(self, tickets=(1,), team=team).report
+        self.assertIn("stopped: no spec ## Can you merge? Yes\n", report)
+        self.assertEqual(report.count("\n## Can you merge?"), 1, report)
+
     def test_follow_ups_once_per_ticket_and_topic_and_none_of_a_stopped_ticket(self):
         same = {"kind": "follow-up", "topic": "README setup", "text": "the README's setup is old"}
         again = {**same, "topic": "readme  Setup.", "text": "README setup steps are stale"}

@@ -101,7 +101,7 @@ def end_lines(n, evs):
     if last["event"] == "not started":
         return [f"- #{n} {title}: not started: {last['why']}"]
     if last["event"] == "stopped":
-        return [f"- #{n} {title}: stopped: {last['words']}"]
+        return [f"- #{n} {title}: stopped: {one_line(last['words'])}"]
     return [f"- #{n} {title}: {last['event']}"]
 
 
