@@ -17,26 +17,6 @@ NIGHT = "night/2026-12-21"
 CI_FILE = ".github/workflows/ci.yml"
 
 
-class Kept(FakeTeam):
-    """The FakeTeam, which keeps the handoff files and prompt each agent run found, in order."""
-
-    def __init__(self):
-        super().__init__()
-        self.read = []
-
-    def __call__(self, asked):
-        folder = asked.worktree / ".night-flow"
-        files = {p.name: p.read_text() for p in folder.iterdir()}
-        self.read.append((asked.kind, files, asked.prompt))
-        return super().__call__(asked)
-
-    def kinds(self):
-        return [k for k, _, _ in self.read]
-
-    def runs(self, kind):
-        return [(files, prompt) for k, files, prompt in self.read if k == kind]
-
-
 def lands_on_night(top, files, msg="feat: someone else's change"):
     """Someone's commit of `files` lands on the night branch on GitHub, from a clone of their
     own beside the night's clone `top`."""
@@ -77,26 +57,24 @@ def merged(night):
 
 class RedCi(unittest.TestCase):
     def test_red_then_green_on_its_re_run_merges_with_no_fix(self):
-        team = Kept()
-        night = night_v2(self, team=team, setup=lambda world, top, fake: world.red.update(test=1))
+        night = night_v2(self, setup=lambda world, top, fake: world.red.update(test=1))
         self.assertEqual(night.code, 0)
         self.assertEqual(len(night.world.sent("run rerun")), 1)
-        self.assertNotIn("ci-fix", team.kinds())
+        self.assertNotIn("ci-fix", night.fake.kinds())
         self.assertIsNotNone(merged(night))
         self.assertIn("- #1 Ticket 1: merged", night.report)
 
     def test_still_red_a_ci_fix_from_the_logs_gets_a_delta_review_then_merges(self):
-        team = Kept()
-        night = night_v2(self, team=team, setup=lambda world, top, fake: world.red.update(test=2))
+        night = night_v2(self, setup=lambda world, top, fake: world.red.update(test=2))
         self.assertEqual(night.code, 0)
         self.assertEqual(
-            team.kinds(),
+            night.fake.kinds(),
             ["tests", "build", "ticket-review", "ci-fix", "ticket-review", "night-review"],
         )
-        ((fix, prompt),) = team.runs("ci-fix")
-        self.assertIn("expected 3, got 4", fix["ci.log"])
-        self.assertIn("(test) failed", prompt)
-        delta = team.runs("ticket-review")[1][0]
+        (fix,) = night.fake.runs("ci-fix")
+        self.assertIn("expected 3, got 4", fix.files["ci.log"])
+        self.assertIn("(test) failed", fix.prompt)
+        delta = night.fake.runs("ticket-review")[1].files
         self.assertIn("src/fix-1.js", delta["diff.patch"])
         self.assertNotIn("src/t1.js", delta["diff.patch"])
         self.assertIn("CI fix agent", delta["delta.md"])
@@ -105,11 +83,10 @@ class RedCi(unittest.TestCase):
         self.assertIn("src/fix-1.js", files.split())
 
     def test_red_after_every_ci_fix_try_stops_it_with_the_red_checks_name(self):
-        team = Kept()
-        night = night_v2(self, team=team, setup=lambda world, top, fake: world.red.update(test=99))
+        night = night_v2(self, setup=lambda world, top, fake: world.red.update(test=99))
         self.assertEqual(night.code, 1)
-        self.assertEqual(len(team.runs("ci-fix")), TRIES)
-        self.assertEqual(len(team.runs("ticket-review")), TRIES + 1)
+        self.assertEqual(len(night.fake.runs("ci-fix")), TRIES)
+        self.assertEqual(len(night.fake.runs("ticket-review")), TRIES + 1)
         self.assertIsNone(merged(night))
         (pr,) = ticket_prs(night.world)
         self.assertTrue(pr["draft"])
@@ -120,20 +97,17 @@ class RedCi(unittest.TestCase):
         )
 
     def test_a_red_commit_status_with_no_actions_run_goes_straight_to_the_ci_fix(self):
-        team = Kept()
-        night = night_v2(
-            self, team=team, setup=lambda world, top, fake: world.statuses.update(lint=1)
-        )
+        night = night_v2(self, setup=lambda world, top, fake: world.statuses.update(lint=1))
         self.assertEqual(night.code, 0)
         self.assertEqual(night.world.sent("run rerun"), [])
-        ((fix, prompt),) = team.runs("ci-fix")
-        self.assertIn("## lint", fix["ci.log"])
-        self.assertIn("(lint) failed", prompt)
-        self.assertEqual(team.kinds()[-3:], ["ci-fix", "ticket-review", "night-review"])
+        (fix,) = night.fake.runs("ci-fix")
+        self.assertIn("## lint", fix.files["ci.log"])
+        self.assertIn("(lint) failed", fix.prompt)
+        self.assertEqual(night.fake.kinds()[-3:], ["ci-fix", "ticket-review", "night-review"])
         self.assertIsNotNone(merged(night))
 
     def test_a_ci_fix_that_changes_a_workflow_stops_it_whatever_the_review_says(self):
-        class FixesCI(Kept):
+        class FixesCI(FakeTeam):
             def fix(self, asked):
                 committed(asked.worktree, {CI_FILE: "on: push\n"}, "fix: CI")
                 return DONE
@@ -141,18 +115,17 @@ class RedCi(unittest.TestCase):
         team = FixesCI()
         night = night_v2(self, team=team, setup=lambda world, top, fake: world.red.update(test=2))
         self.assertEqual(night.code, 1)
-        self.assertEqual(len(team.runs("ticket-review")), 1)
+        self.assertEqual(len(night.fake.runs("ticket-review")), 1)
         self.assertIsNone(merged(night))
         self.assertIn(f"- #1 Ticket 1: stopped: an agent changed {CI_FILE}", night.report)
 
 
 class BehindOrConflicting(unittest.TestCase):
     def test_a_pr_behind_the_night_branch_is_rebased_by_the_script_and_merges(self):
-        team = Kept()
-        night = night_v2(self, team=team, setup=moves_night({"README.md": "# app, theirs\n"}, True))
+        night = night_v2(self, setup=moves_night({"README.md": "# app, theirs\n"}, True))
         self.assertEqual(night.code, 0)
-        self.assertNotIn("rebase", team.kinds())
-        self.assertEqual(len(team.runs("ticket-review")), 1)
+        self.assertNotIn("rebase", night.fake.kinds())
+        self.assertEqual(len(night.fake.runs("ticket-review")), 1)
         head = merged(night)[0]
         origin = night.world.origin
         files = origin.git("ls-tree", "-r", "--name-only", head).stdout.split()
@@ -161,18 +134,17 @@ class BehindOrConflicting(unittest.TestCase):
         self.assertIn("rebased", (night.folder / "events.jsonl").read_text())
 
     def test_a_conflict_goes_to_the_rebase_agent_gets_a_delta_review_and_merges(self):
-        team = Kept()
         theirs = {"src/t1.js": "export const t1 = () => 'theirs'\n"}
-        night = night_v2(self, team=team, setup=moves_night(theirs))
+        night = night_v2(self, setup=moves_night(theirs))
         self.assertEqual(night.code, 0)
         self.assertEqual(
-            team.kinds(),
+            night.fake.kinds(),
             ["tests", "build", "ticket-review", "rebase", "ticket-review", "night-review"],
         )
-        ((_, prompt),) = team.runs("rebase")
-        self.assertIn(f"onto origin/{NIGHT}", prompt)
-        self.assertIn("src/t1.js", prompt)
-        delta = team.runs("ticket-review")[1][0]
+        (rebase,) = night.fake.runs("rebase")
+        self.assertIn(f"onto origin/{NIGHT}", rebase.prompt)
+        self.assertIn("src/t1.js", rebase.prompt)
+        delta = night.fake.runs("ticket-review")[1].files
         self.assertIn("rebase agent", delta["delta.md"])
         self.assertIn("src/t1.js", delta["diff.patch"])
         facts = delta["fact-list.md"].split("## The test agent's files\n\n")[1]
@@ -213,8 +185,7 @@ class BehindOrConflicting(unittest.TestCase):
         self.assertIn(f"BEHIND against {NIGHT} after {TRIES} rebase tries", night.report)
 
     def test_a_rebase_agent_that_is_not_done_stops_it_with_its_words(self):
-        team = Kept()
-        team.fails = {"rebase": {"status": "blocked", "message": "both sides rename t1"}}
+        team = FakeTeam(fails={"rebase": {"status": "blocked", "message": "both sides rename t1"}})
         theirs = {"src/t1.js": "export const t1 = () => 'theirs'\n"}
         night = night_v2(self, team=team, setup=moves_night(theirs))
         self.assertEqual(night.code, 1)
@@ -222,11 +193,11 @@ class BehindOrConflicting(unittest.TestCase):
         self.assertIn("- #1 Ticket 1: stopped: both sides rename t1", night.report)
 
     def test_a_rebase_agent_done_with_the_rebase_still_going_stops_it(self):
-        team = Kept()
+        team = FakeTeam()
         team.rebase = lambda asked: DONE
         theirs = {"src/t1.js": "export const t1 = () => 'theirs'\n"}
         night = night_v2(self, team=team, setup=moves_night(theirs))
-        self.assertEqual(len(team.runs("ticket-review")), 1)
+        self.assertEqual(len(night.fake.runs("ticket-review")), 1)
         self.assertIn("- #1 Ticket 1: stopped: git has rebase-merge in progress", night.report)
 
 

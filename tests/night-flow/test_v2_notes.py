@@ -25,12 +25,11 @@ class Noting(Reviews):
 
     def __init__(self, notes, *findings):
         super().__init__(*findings)
-        self.notes, self.prompts = notes, []
+        self.notes = notes
 
     def __call__(self, asked):
-        self.prompts.append((asked.kind, asked.prompt))
         answer = super().__call__(asked)
-        k = len(self.runs(asked.kind)) - 1
+        k = self.ran[asked.kind] - 1
         given = self.notes.get(asked.kind, []) if asked.ticket == 1 else []
         return {**answer, "notes": given[k]} if k < len(given) and given[k] is not None else answer
 
@@ -56,8 +55,7 @@ def said(report):
 
 class OneListPerTicket(unittest.TestCase):
     def night(self, notes, *findings, **how):
-        self.team = Noting(notes, *findings)
-        night = night_v2(self, team=self.team, **how)
+        night = night_v2(self, team=Noting(notes, *findings), **how)
         self.assertEqual(night.code, 0, night.report)
         return night
 
@@ -79,8 +77,8 @@ class OneListPerTicket(unittest.TestCase):
             "ticket-review": [None, [SEE, ZERO], []],
             "review-fix": [[ZERO, CHECK]],
         }
-        self.night(notes, [FOUND], [], setup=red)
-        found = [(k, files.get(LIST)) for k, files in self.team.read]
+        runs = self.night(notes, [FOUND], [], setup=red).fake.asked
+        found = [(run.kind, run.files.get(LIST)) for run in runs]
         text = lambda *notes: "".join(f"- {x['kind']}: {x['text']}\n" for x in notes)  # noqa: E731
         lists = [(k, x and x.split("\n\n", 1)[1]) for k, x in found]
         self.assertEqual(
@@ -96,8 +94,8 @@ class OneListPerTicket(unittest.TestCase):
                 ("night-review", None),
             ],
         )
-        for (kind, prompt), (_, x) in zip(self.team.prompts, lists):
-            self.assertEqual(LIST in listed(prompt), x is not None, kind)
+        for run, (_, x) in zip(runs, lists):
+            self.assertEqual(LIST in listed(run.prompt), x is not None, run.kind)
 
 
 class ResumedLists(unittest.TestCase):

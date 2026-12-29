@@ -18,8 +18,8 @@ from nf import night, outside
 
 # one agent run, read back from its command line: the ticket's number, its worktree, the
 # prompt, its agent's `kind` in FakeTeam, the schema, the model, the
-# environment the run got and its budget
-Asked = collections.namedtuple("Asked", "ticket worktree prompt kind schema model env budget")
+# environment the run got, its budget, and the handoff files it found ({name: text})
+Asked = collections.namedtuple("Asked", "ticket worktree prompt kind schema model env budget files")
 
 KINDS = {
     "tests": "tests",
@@ -69,6 +69,14 @@ class FakeOutside:
         self.faults.append(fault)
         return fault
 
+    def runs(self, kind):
+        """The agent runs of `kind` so far, in order."""
+        return [a for a in self.asked if a.kind == kind]
+
+    def kinds(self):
+        """The kind of each agent run so far, in order."""
+        return [a.kind for a in self.asked]
+
     def __call__(self, cmd, cwd=None, input=None, env=None, limit=None):
         if cmd[0] == "gh":
             r = self.world.run(cmd[1:])
@@ -97,7 +105,9 @@ class FakeOutside:
         model = cmd[cmd.index("--model") + 1]
         budget = float(cmd[cmd.index("--max-budget-usd") + 1])
         n = int(n) if n.isdigit() else "night"  # the night's steps run on "night"
-        asked = Asked(n, Path(cwd), prompt, KINDS[skill], schema, model, env, budget)
+        folder = Path(cwd) / ".night-flow"
+        files = {p.name: p.read_text() for p in folder.iterdir()} if folder.exists() else {}
+        asked = Asked(n, Path(cwd), prompt, KINDS[skill], schema, model, env, budget, files)
         self.asked.append(asked)
         try:
             answer = self.team(asked)

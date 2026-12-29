@@ -56,7 +56,7 @@ class TheNightRunsOnTheConfig(unittest.TestCase):
     def test_max_fix_tries_caps_the_review_fixes(self):
         team = Reviews([FOUND])
         night = night_v2(self, team=team, config={"maxFixTries": 1})
-        self.assertEqual(len(team.runs("review-fix")), 1)
+        self.assertEqual(len(night.fake.runs("review-fix")), 1)
         self.assertIn("the ticket review's findings stand after 1 fix tries", night.report)
 
     def test_a_wrong_setting_stops_the_start_before_any_agent(self):
