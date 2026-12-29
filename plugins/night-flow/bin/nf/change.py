@@ -39,7 +39,7 @@ def run(night, name, change, on=None, line="", facts=lambda answer: {}):
     event keeps. Return the answer; raise Stop with the agent's words unless it is done, then
     unless git shows what the step leaves (STEPS)."""
     step, n, wt = STEPS[name], change.ticket, change.wt
-    listed = report.current([e for e in read(night.folder) if e["ticket"] == n])
+    listed = report.current(read(night.folder, n))
     if listed:
         handoff(wt, OWNER_NOTES, "# The notes for the owner so far\n\n" + report.listed(listed))
     else:

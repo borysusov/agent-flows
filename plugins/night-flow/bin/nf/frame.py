@@ -2,8 +2,7 @@
 
 import datetime
 
-from .events import by_ticket
-from .report import ENDS, end_of, over
+from .events import ENDS, by_ticket, end_of, over, since
 
 # text is in the terminal's own color, which every theme makes readable, and what runs is bold;
 # not gray, white or dim: each is near its background on some common dark or light theme
@@ -153,9 +152,7 @@ class Night:
 
     def since(self, n):
         """Ticket `n`'s events since it last started."""
-        mine = self.by.get(n, [])
-        last = max((i for i, e in enumerate(mine) if e["event"] == "started"), default=0)
-        return mine[last:]
+        return since(self.by.get(n, []), "started")
 
     def started(self, n):
         return at(self.since(n)[0])

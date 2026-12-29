@@ -5,7 +5,7 @@ import collections
 import traceback
 
 from . import config, end, events, lock, report, ticket
-from .events import Events, read
+from .events import ENDS, Events, read
 from .github import LABELS, SPEC, TONIGHT, GitHub, open_blockers
 from .outside import Stop
 from .quiet import quiet
@@ -116,7 +116,7 @@ def not_ready(night, n):
     i = night.github.ticket_facts(n)
     labels = [x["name"] for x in i["labels"]]
     others = [a["login"] for a in i["assignees"] if a["login"] != night.github.login()]
-    merged = [f"#{m}" for m in report.merged_tickets(read(night.folder))]
+    merged = [f"#{m}" for m in events.merged(read(night.folder))]
     blockers = [b for b in open_blockers(i, night.github.repo) if b not in merged]
     if i["state"] != "OPEN":
         return "closed"
@@ -138,16 +138,15 @@ def ended(event):
     return {"merged": "", "not started": None}[event["event"]]
 
 
-def run_ticket(night, issue, before=()):
-    """Start ticket `issue` if GitHub's facts let it, or pick it up from GitHub when the
-    night's events `before` a resume show it started; return None when it didn't start, ""
-    when it merged, else its Stop. A ticket they show ended keeps its end. A stop marks
-    its PR, or its issue, stopped, also one they show stopped but not marked yet."""
+def run_ticket(night, issue):
+    """Start ticket `issue` if GitHub's facts let it, or pick it up from GitHub when its
+    events, read before it starts, show it started (a resume); return None when it didn't
+    start, "" when it merged, else its Stop. A ticket they show ended keeps its end. A stop
+    marks its PR, or its issue, stopped, also one they show stopped but not marked yet."""
     n = issue["number"]
-    mine = [e for e in before if e["ticket"] == n]
-    ends = [e for e in mine if e["event"] in report.ENDS]
-    if ends:
-        end = ends[-1]
+    mine = read(night.folder, n)
+    end = events.last(mine, *ENDS)
+    if end:
         since = [e["event"] for e in mine[mine.index(end) :]]
         if end["event"] == "stopped" and MARKED not in since:
             mark_stopped(night, n, end["words"])
@@ -173,7 +172,7 @@ def mark_stopped(night, n, words):
     follow-ups its agents gave, which stay on the ticket. When GitHub won't take that either,
     the event says so and the night goes on: the stop words, not the marking's, are what the
     same-words rule compares."""
-    follow = report.follow_up_lines([e for e in read(night.folder) if e["ticket"] == n])
+    follow = report.follow_up_lines(read(night.folder, n))
     if follow:
         words += "\n\nFollow-ups:\n" + "\n".join(map(quiet, follow))
     try:
@@ -185,11 +184,11 @@ def mark_stopped(night, n, words):
         night.events.log(n, MARKED)
 
 
-def label_off(night, n, before=()):
+def label_off(night, n):
     """Take the night's label off ticket `n`, which ended: running it again is the owner's
     decision. When GitHub won't, the event says so, for the report, and the night goes on. A
-    resumed night leaves a label its events `before` show taken off: someone put it back."""
-    if any(e["ticket"] == n and e["event"] == report.LABEL_OFF for e in before):
+    resumed night leaves a label its events show taken off: someone put it back."""
+    if events.last(read(night.folder, n), report.LABEL_OFF):
         return
     try:
         night.github.not_tonight(n)
@@ -199,17 +198,17 @@ def label_off(night, n, before=()):
         night.events.log(n, report.LABEL_OFF)
 
 
-def run_queue(night, queue, before=()):
-    """Tonight's tickets `queue` (fixed when the night started), one at a time in queue order;
-    `before`: the night's events before a resume. Return whether every ticket that started
-    merged; a merged one leaves nothing behind. The same stop (Stop.same) on two tickets in a
-    row raises Stop: the night stops."""
+def run_queue(night, queue):
+    """Tonight's tickets `queue` (fixed when the night started), one at a time in queue order,
+    each picked up where its events show it got before a resume. Return whether every ticket
+    that started merged; a merged one leaves nothing behind. The same stop (Stop.same) on two
+    tickets in a row raises Stop: the night stops."""
     last, good = "", True  # the last started ticket's Stop, "" when it merged
     for issue in queue:
-        stop = run_ticket(night, issue, before)
+        stop = run_ticket(night, issue)
         if stop is None:
             continue
-        label_off(night, issue["number"], before)
+        label_off(night, issue["number"])
         if not stop:
             ticket.tidy(night, issue["number"])
         if stop and last and last.same == stop.same:
@@ -229,11 +228,14 @@ def opened(night, sha):
 
 
 def resumed(night):
-    """Tonight's queue as the night's events list it, and those events, for a resume."""
-    before = read(night.folder)
-    queue = [{"number": e["ticket"], "title": e["title"]} for e in before if e["event"] == "queued"]
+    """Tonight's queue as the night's events list it, for a resume."""
+    queue = [
+        {"number": e["ticket"], "title": e["title"]}
+        for e in read(night.folder)
+        if e["event"] == "queued"
+    ]
     night.events.log("night", "resumed")
-    return queue, before
+    return queue
 
 
 def made(checked, folder, say, see=None):
@@ -294,9 +296,8 @@ def start(outside, top, where, say=print, resume=False, see=None):
         return 1
     night = made(facts, folder, say, see)
     try:
-        queue, before = resumed(night) if resume else (opened(night, sha), ())
-        merged = run_queue(night, queue, before)
-        merged = end.finish(night, before) and merged
+        merged = run_queue(night, resumed(night) if resume else opened(night, sha))
+        merged = end.finish(night) and merged
     except Stop as e:
         night.events.log("night", "stopped", words=e.words)
         merged = False
@@ -331,7 +332,7 @@ def review(outside, top, home, night_id=None, say=print):
     """`night-flow review`: run an ended night's end again, from its night review on, on a
     branch of its own; a night that merged no ticket runs no agent. Return the exit code."""
     night = ended_night(outside, top, home, night_id, say)
-    if not report.merged_tickets(read(night.folder)):
+    if not events.merged(read(night.folder)):
         say("nothing merged that night, nothing to review")
         return 0
     branch = again(night)  # first: when origin can't be asked, the night's report stays as it is

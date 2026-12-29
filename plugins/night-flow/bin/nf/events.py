@@ -1,11 +1,13 @@
 """A night's folder: the night's id in its name, and the night's events, one JSON line each in
-events.jsonl and one plain line on the terminal."""
+events.jsonl and one plain line on the terminal, read back as plain lists."""
 
 import datetime
 import json
 
 EVENTS = "events.jsonl"
 V2 = "v2-"  # what a night's folder has before the night's id
+ENDS = ("merged", "stopped", "not started")  # the events that say how a ticket ended
+OVER = ("stopped", "ended")  # the night's own events after which nothing runs
 
 
 def folder_of(nights, night_id):
@@ -55,9 +57,39 @@ def by_ticket(evs):
     return by
 
 
-def read(folder):
-    """The night's events, oldest first."""
+def read(folder, ticket=None):
+    """The night's events, oldest first; given `ticket` (a number, or "night"), its alone."""
     path = folder / EVENTS
     if not path.exists():
         return []
-    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    evs = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    return [e for e in evs if ticket in (None, e["ticket"])]
+
+
+def last(evs, *names):
+    """The last of the events `evs` named one of `names`, or None."""
+    return next((e for e in reversed(evs) if e["event"] in names), None)
+
+
+def since(evs, *names):
+    """The events `evs` from the last one named one of `names` on, itself included; all of
+    them when none is."""
+    at = max((i for i, e in enumerate(evs) if e["event"] in names), default=0)
+    return evs[at:]
+
+
+def end_of(evs):
+    """A ticket's end event, or its last: a later event, a marking's say, adds no end."""
+    return last(evs, *ENDS) or evs[-1]
+
+
+def merged(evs):
+    """The tickets the night's events `evs` show merged, in queue order."""
+    by = by_ticket(evs)
+    return [n for n in by if n != "night" and end_of(by[n])["event"] == "merged"]
+
+
+def over(night):
+    """The night's event after which nothing runs, in its events `night` since a resume, or
+    None while it goes on."""
+    return next((e for e in since(night, "resumed") if e["event"] in OVER), None)

@@ -31,7 +31,7 @@ def maker(night, n, head):
     since agents commit with the owner's git identity."""
     for folder in all_in(night.folder.parent):
         with contextlib.suppress(ValueError):  # a file cut off mid line proves nothing
-            mine = [e for e in read(folder) if e["ticket"] == n]
+            mine = read(folder, n)
             if head[:7] in [e.get("head") for e in mine]:
                 return id_of(folder), mine
     return None
