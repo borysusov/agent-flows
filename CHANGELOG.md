@@ -4,7 +4,7 @@ night-flow versions. Numbers in brackets are issues in this repo.
 
 ## 0.13.8
 
-- **Fixed**: a follow-up, or the words a night stopped with, can no longer add a heading of its own to the report or the night PR (#605). Each follow-up, and the answer to "Can you merge?", is one line.
+- **Fixed**: a follow-up, or the words a ticket or the night stopped with, can no longer add a heading of its own to the report or the night PR (#605). Each follow-up, each stop and the answer to "Can you merge?" is one line.
 
 ## 0.13.7
 
