@@ -54,7 +54,7 @@ All three are scored the same way, with tests none of them has seen.
 | `spec.md` | The spec, in Matt's `to-spec` template. It becomes issue #1. |
 | `tickets.json` | 11 tickets in Matt's `to-tickets` issue template, with "blocked by", a suggested lane and the expected outcome (lane and outcome are not published). They become issues #2–#12, sub-issues of #1. |
 | `hidden-tests/` | Acceptance tests for every ticket. They never go into the bench repos. `run.sh <checkout>` runs them plus the seed's original tests and prints pass/fail per ticket. `BENCH_T10` picks the T10 tests that match the owner's answer. |
-| `setup.py` | Creates a bench repo, verifies it, compares two, copies the owner's answers from one to another (only with `--yes`), and prints each run's command (`prompt`). `python3 -m unittest discover -s bench` tests it with a fake `gh`. |
+| `setup.py` | Creates a bench repo, verifies it, compares two, and prints each run's command (`prompt`). `python3 -m unittest discover -s bench` tests it with a fake `gh`. |
 | `smoke.py` | Not part of the bench: a short real night before a night-flow release, forced through its hard paths. Its docstring says how. `smoke_cut.py` cuts the night off; `smoke_paths.py` says which paths ran. |
 
 ## The tickets
@@ -134,29 +134,11 @@ eval "$(bench/setup.py prompt A)"
 
 It opens Claude in `~/bench/nf-bench-script` and starts `/night-flow:prep`. Answer its questions as you would for a real project. Note your answer on T10 (#11): reject, merge, or none.
 
-**2. Copy the answers to B-answers**, before anything else runs. First without `--yes`: it prints which comments it would copy and where, and writes nothing.
-
-```bash
-bench/setup.py copy-answers <owner>/nf-bench-script <owner>/nf-bench-spec-answers-2
-```
-
-Check the target is `nf-bench-spec-answers-2`, then copy. GitHub keeps a comment's event even after it is deleted, so a wrong target means a new repo.
-
-```bash
-bench/setup.py copy-answers <owner>/nf-bench-script <owner>/nf-bench-spec-answers-2 --yes
-```
-
-It copies the comments written by people with write access on #1–#12. Tickets prep created (#13 and up) and labels are not copied. It writes nothing and stops if:
-
-- source and target are the same repo;
-- the target already has comments (a second run would double them);
-- there is nothing to copy.
-
-**3. The night:** the command prep printed, in a terminal (not inside Claude), from `~/bench/nf-bench-script`. The night reviews its own branch at the end, and `night-flow report` prints the report with the review. State, logs and per-run costs are in `~/.night-flow/<owner>-nf-bench-script/<date>/`.
+**2. The night:** the command prep printed, in a terminal (not inside Claude), from `~/bench/nf-bench-script`. The night reviews its own branch at the end, and `night-flow report` prints the report with the review. State, logs and per-run costs are in `~/.night-flow/<owner>-nf-bench-script/<date>/`.
 
 ## Runs B-clean and B-answers: implement-spec
 
-The same unattended setup: headless, nobody answers questions, auto mode, the same model. Run B-answers after step 2 above.
+The same unattended setup: headless, nobody answers questions, auto mode, the same model. B-answers needs A's prep answers copied to its repo first: the `bench` branch's `setup.py copy-prep` does that.
 
 The two commands differ only in the repo, the output file, and one sentence B-answers gets: "Comments by the repo owner on these issues are the owner's decisions." B-clean doesn't get it: there are no answers in its repo, and the sentence would tell it to look for some.
 
