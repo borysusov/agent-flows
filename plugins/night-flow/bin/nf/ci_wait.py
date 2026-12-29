@@ -103,9 +103,10 @@ def wait(night, branch, pr, sha, stale=()):
 
 def checked(night, n, branch, pr, sha):
     """CI's word on `pr` at `sha`, as wait gives it, after one re-run of the Actions runs
-    that failed: a flaky check gets its second chance before any agent runs."""
+    that failed: a flaky check gets its second chance before any agent runs, also on a PR that
+    is BEHIND its base (a conflict has no checks)."""
     state, red = wait(night, branch, pr, sha)
-    if state in REBASE or not red:
+    if not red:
         return state, red
     rerun = night.github.rerun(red)
     if not rerun:

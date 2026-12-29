@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.13.13
+
+- **Fixed**: a red night PR that GitHub shows behind its base gets its one free re-run of the failed checks before a CI fix agent runs, so a flaky check no longer costs an agent run (#597). A ticket's PR in the same state gets that re-run too, then its rebase.
+
 ## 0.13.12
 
 - **Changed**: making a worktree ready for agents and closing it is a module of its own, so the agent run's module holds only the run (#603). Nights run as before.

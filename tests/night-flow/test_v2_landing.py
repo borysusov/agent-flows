@@ -17,16 +17,16 @@ NIGHT = "night/2026-12-21"
 CI_FILE = ".github/workflows/ci.yml"
 
 
-def lands_on_night(top, files, msg="feat: someone else's change"):
-    """Someone's commit of `files` lands on the night branch on GitHub, from a clone of their
-    own beside the night's clone `top`."""
+def lands_on_night(top, files, msg="feat: someone else's change", branch=NIGHT):
+    """Someone's commit of `files` lands on `branch`, the night branch unless given, on GitHub,
+    from a clone of their own beside the night's clone `top`."""
     theirs = top.parent / "someone"
     if not theirs.exists():
         git("clone", "-q", str(top.parent / "origin"), str(theirs), cwd=top.parent)
     git("fetch", "-q", "origin", cwd=theirs)
-    git("checkout", "-q", "-B", NIGHT, f"origin/{NIGHT}", cwd=theirs)
+    git("checkout", "-q", "-B", branch, f"origin/{branch}", cwd=theirs)
     commit(theirs, files, msg)
-    git("push", "-q", "origin", f"HEAD:{NIGHT}", cwd=theirs)
+    git("push", "-q", "origin", f"HEAD:{branch}", cwd=theirs)
 
 
 def pushed_by_someone(root, branch="ticket/1"):
