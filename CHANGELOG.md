@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.13.6
+
+- **Fixed**: night-flow no longer overwrites a commit someone else pushed to a ticket's branch when your checkout has fetched it, as an editor may do by itself (#596). It stops that ticket and says that someone else pushed, as it already did without the fetch.
+
 ## 0.13.5
 
 What a review of the whole script found (#592):

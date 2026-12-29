@@ -15,7 +15,7 @@ from test_v2_end import FOUND, Team
 ALLOWED = {
     '["push", "-q", "--atomic", "origin", *refs]',
     '["push", "-q", f"--force-with-lease={ref}:{sha}", "origin", f":{ref}"]',
-    '["push", "-q", "--force-with-lease", "origin", f"HEAD:refs/heads/{branch}"]',
+    '["push", "-q", f"--force-with-lease={ref}:{left}", "origin", f"HEAD:{ref}"]',
 }
 
 
