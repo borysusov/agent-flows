@@ -236,7 +236,7 @@ def parts(evs):
         lines += ["## Follow-ups", "", *follow, ""]
     lines.append(f"Cost: ${sum(e.get('cost') or 0 for e in evs):.2f}")
     closes = [f"{'Part of' if has(by[n], 'partial') else 'Closes'} #{n}" for n in merged]
-    return quiet("\n".join(lines)) + "\n", closes
+    return "\n".join(map(quiet, lines)) + "\n", closes
 
 
 def cut(text, why="the whole report is report.md"):

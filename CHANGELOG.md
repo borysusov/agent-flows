@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.13.7
+
+- **Fixed**: a stray backtick in one ticket's text no longer leaves another ticket's line unquiet in the night PR, where its `@`-mention could notify someone and its "fixes #n" close an issue (#604). The report, and the follow-ups posted on a stopped ticket, are made quiet one line at a time.
+
 ## 0.13.6
 
 - **Fixed**: night-flow no longer overwrites a commit someone else pushed to a ticket's branch when your checkout has fetched it, as an editor may do by itself (#596). It stops that ticket and says that someone else pushed, as it already did without the fetch.
