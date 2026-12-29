@@ -105,6 +105,11 @@ def is_write(args):
     return " ".join(map(str, args[:2])) in WRITES
 
 
+def deletes_ticket(args):
+    """Whether the command `args` takes a ticket's branch off origin."""
+    return args[:2] == ["git", "push"] and args[-1].startswith(":refs/heads/ticket/")
+
+
 @dataclasses.dataclass
 class Fault:
     """One failure mode: each gh call that `match`es fails with `error`. `match`: "read",

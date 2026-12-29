@@ -290,7 +290,7 @@ class SomeoneElsePushes(unittest.TestCase):
 
     def stopped_at_once(self, night, sha):
         self.assertEqual(night.code, 1)
-        self.assertIsNone(merged(night))
+        self.assertFalse([p for p in ticket_prs(night.world) if p["merged"]])
         self.assertEqual(night.world.origin.sha("ticket/1"), sha)
         said = f"- #1 Ticket 1: stopped: someone else pushed to ticket/1, now at {sha[:7]} on"
         self.assertIn(said, night.report)
@@ -312,19 +312,40 @@ class SomeoneElsePushes(unittest.TestCase):
 
         self.stopped_at_once(night_v2(self, setup=setup), *theirs)
 
-    def test_while_an_agent_works_on_the_branch(self):
+    def while_an_agent_works(self, fetched):
         theirs = []
-
-        def setup(world, top, fake):
-            world.red.update(test=2)
-            fake.team.root = top.parent
 
         class Meanwhile(FakeTeam):
             def fix(self, asked):
-                theirs.append(pushed_by_someone(self.root))
+                theirs.append(pushed_by_someone(self.top.parent))
+                if fetched:
+                    git("fetch", "-q", "origin", cwd=self.top)
                 return super().fix(asked)
 
+        def setup(world, top, fake):
+            world.red.update(test=2)
+            fake.team.top = top
+
         self.stopped_at_once(night_v2(self, team=Meanwhile(), setup=setup), *theirs)
+
+    def test_while_an_agent_works_on_the_branch(self):
+        self.while_an_agent_works(fetched=False)
+
+    def test_and_the_owners_checkout_fetched_it(self):
+        self.while_an_agent_works(fetched=True)
+
+    def test_from_the_owners_checkout_before_night_flows_first_push(self):
+        class Meanwhile(FakeTeam):
+            def __call__(self, asked):
+                if asked.kind == "build":
+                    git("push", "-q", "origin", "HEAD:refs/heads/ticket/1", cwd=self.top)
+                return super().__call__(asked)
+
+        def setup(world, top, fake):
+            fake.team.top = top
+
+        night = night_v2(self, team=Meanwhile(), setup=setup)
+        self.stopped_at_once(night, git("rev-parse", "HEAD", cwd=night.top))
 
 
 class Refused(unittest.TestCase):

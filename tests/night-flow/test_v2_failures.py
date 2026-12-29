@@ -131,7 +131,9 @@ class WritesThatLandAndError(unittest.TestCase):
     def test_a_push_that_lands_and_errors_is_not_sent_again(self):
         def setup(world, top, fake):
             fake.fail(
-                "git push -q --force-with-lease origin", "fatal: the remote end hung up", lands=True
+                "git push -q --force-with-lease=refs/heads/ticket/1: origin",
+                "fatal: the remote end hung up",
+                lands=True,
             )
 
         night_run = night_v2(self, setup=setup)

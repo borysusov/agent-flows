@@ -3,6 +3,7 @@ with an agent's words or a fact the script checks, before anything is pushed."""
 
 import unittest
 
+import fake_faults as ff
 from fake_outside import night_v2, ticket_prs
 from fake_repo import git, write
 from fake_team import FakeTeam
@@ -143,7 +144,7 @@ class AMergedTicketLeavesNothing(unittest.TestCase):
 
     def test_a_branch_github_wont_delete_is_one_event_and_no_wait(self):
         def kept(world, top, fake):
-            fake.fail("git push -q --force-with-lease=refs/heads/ticket/", "refused", times=None)
+            fake.fail(ff.deletes_ticket, "refused", times=None)
 
         night = night_v2(self, setup=kept)
         self.assertEqual(night.code, 0, night.report)

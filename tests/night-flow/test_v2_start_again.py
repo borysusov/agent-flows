@@ -128,7 +128,7 @@ class LabelledAgain(unittest.TestCase):
 
     def test_a_delete_of_the_branch_that_landed_and_errored_is_not_sent_again(self):
         first = stopped_with_pr(self)
-        first.fake.fail("git push -q --force-with-lease=", "error: RPC failed", lands=True)
+        first.fake.fail(ff.deletes_ticket, "error: RPC failed", lands=True)
         self.assertIn("- #1 Ticket 1: merged", next_night(first).report)
 
 
@@ -151,7 +151,7 @@ class NotLabelledAgain(unittest.TestCase):
 class PartialLabelledAgain(unittest.TestCase):
     def runs(self, deleted):
         def setup(world, top, fake):  # GitHub keeps the merged branch
-            fake.fail("git push -q --force-with-lease=refs/heads/ticket/1", "refused")
+            fake.fail(ff.deletes_ticket, "refused")
 
         first = night_v2(self, tickets=(1,), files={"src/a.js": "a\n"}, setup=setup)
         self.assertIn("- #1 Ticket 1: merged", first.report)
