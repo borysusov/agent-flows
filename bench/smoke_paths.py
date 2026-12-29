@@ -9,7 +9,6 @@ import setup
 NF = setup.BENCH.parent / "plugins" / "night-flow" / "bin"
 sys.path.insert(0, str(NF))  # bin/night-flow runs the nf package
 from nf import events as nf_events  # noqa: E402
-from nf import report as nf_report  # noqa: E402
 
 
 class NotRun(Exception):
@@ -124,9 +123,9 @@ def cut_off(repo, tickets, first, second):
     resumed, _ = in_order(of(first, "night"), "resumed", "ended")
     at = first.index(resumed)
     before = [e["event"] for e in of(first[:at], n)]
-    if "started" not in before or any(e in nf_report.ENDS for e in before):
+    if "started" not in before or any(e in nf_events.ENDS for e in before):
         raise NotRun(f"#{n} wasn't going when the night was cut off")
-    if not any(e["event"] in nf_report.ENDS for e in of(first[at:], n)):
+    if not any(e["event"] in nf_events.ENDS for e in of(first[at:], n)):
         raise NotRun(f"#{n} never ended after the resume")
     listed = setup.run(
         "gh", "pr", "list", "-R", repo, "--head", f"ticket/{n}", "--state", "all",
