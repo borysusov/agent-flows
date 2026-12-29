@@ -5,12 +5,12 @@ a CI fix through a PR of its own. night-flow never merges the night PR."""
 
 import unittest
 
-from fake_outside import Crash, night_v2
+from fake_outside import Crash, night_v2, start_again
 from fake_team import DONE, FakeTeam
 from nf.github import signed
 from test_v2_config import run
 from test_v2_landing import pushed_by_someone
-from test_v2_resume import TICKETS, costless, cut_and_resume, starts
+from test_v2_resume import TICKETS, before_ticket, costless, cut_and_resume, starts
 
 NIGHT = "night/2026-12-21"
 FOUND = "src/t1.js:1 spec: t1 and t2 disagree on what an empty value returns (#1, #2)"
@@ -473,6 +473,19 @@ class ResumeDuringTheEnd(unittest.TestCase):
         self.assertEqual(len(fixes(resumed)), 1)
         self.assertIn("The night fix merged: https://github.com/o/app/pull/103", resumed.report)
 
+    def test_a_night_resumed_twice_ends_as_the_uncut_one(self):  # #600
+        uncut = night_v2(self, tickets=TICKETS, team=Team(review=[FOUND]))
+        cut = lambda w, t, fake: fake.cut(before_ticket(2))  # noqa: E731
+        first = night_v2(self, tickets=TICKETS, team=Team(review=[FOUND]), setup=cut)
+        merge = lambda cmd: starts(cmd, "gh", "pr", "merge", "https://github.com/o/app/pull/103")  # noqa: E731
+        first.fake.cut(merge, Crash, after=True)
+        self.assertIsNone(start_again(first, resume=True).code)
+        resumed = start_again(first, resume=True)
+        self.assertEqual(resumed.code, 0, resumed.report)
+        self.assertEqual(resumed.asked, [])  # the fix merged as the second run was cut
+        self.assertEqual(len(fixes(resumed)), 1)
+        self.assertEqual(costless(resumed.report), costless(uncut.report))
+
     def test_someones_commit_on_the_night_fixs_branch_stays(self):
         theirs = []
 
@@ -525,6 +538,42 @@ class ResumeDuringTheEnd(unittest.TestCase):
         self.assertEqual(
             [a.kind for a in resumed.asked], ["night-review", "night-fix", "ticket-review"]
         )
+
+
+def merged_long_ago(world, head):
+    """A PR from `head` into the night branch that merged long ago, its branch gone from origin
+    as GitHub deletes it: an earlier night's of the same name."""
+    world.prs[90] = {
+        "number": 90, "head": head, "base": NIGHT, "state": "MERGED", "reads": 0,
+        "merged_at": 0, "merged": ("0" * 40, 1), "closed": None, "fork": False, "draft": False,
+        "seen": {}, "comments": [], "labels": [], "title": "old", "body": "",
+    }  # fmt: skip
+
+
+class AnOldMergedFixOfTheSameName(unittest.TestCase):
+    """A merged PR from the night fix's branch name is the night's own only on a resume: a night
+    that isn't one still runs its fix (#600)."""
+
+    def test_a_fresh_night_still_runs_its_fix(self):
+        setup = lambda world, top, fake: merged_long_ago(world, "review-fix/2026-12-21")  # noqa: E731
+        night = night_v2(self, team=Team(review=[FOUND]), setup=setup)
+        self.assertEqual(night.code, 0, night.report)
+        self.assertEqual(night.fake.kinds().count("night-fix"), 1)
+        (_, new) = sorted(fixes(night), key=lambda p: p["number"])
+        self.assertIsNotNone(new["merged"])
+        self.assertIn(f"The night fix merged: {night.world.url(new['number'])}", night.report)
+
+    def test_a_review_on_a_reused_again_branch_still_runs_its_fix(self):
+        night = night_v2(self)
+        merged_long_ago(night.world, "review-fix/2026-12-21-again-1")
+        night.fake.team = Team([FOUND])
+        ended = len(night.fake.asked)
+        code, out, _ = run(night.gate, night.home, "review")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(night.fake.kinds()[ended:], ["night-review", "night-fix", "ticket-review"])
+        (_, new) = sorted(fixes(night), key=lambda p: p["number"])
+        self.assertEqual(new["head"], "review-fix/2026-12-21-again-1")
+        self.assertIsNotNone(new["merged"])
 
 
 if __name__ == "__main__":
