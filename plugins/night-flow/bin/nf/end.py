@@ -3,7 +3,7 @@ night fix of its findings landed as a ticket's change is, then the night PR into
 branch, its red CI fixed through PRs of their own into the night branch. night-flow never
 merges the night PR. A resumed night goes on from where its events and GitHub show the end got."""
 
-from . import agent, change, ci_wait, events, github, report, ticket
+from . import change, ci_wait, events, github, report, ticket, worktree
 from .events import last, read, since
 from .outside import Stop
 from .quiet import quiet
@@ -18,7 +18,7 @@ def landing(night, wt, branch, title="", body=""):
 
 def landed(night, merged, pr):
     """The PR `pr` of the `merged` landing, its worktree closed."""
-    ticket.closed(night, merged.ticket, merged.wt)
+    worktree.closed(night, merged.ticket, merged.wt)
     return pr
 
 
@@ -66,7 +66,7 @@ def review(night, merged, mine, branch):
     done = last(mine, "night review agent done")
     if done:
         return done["findings"]
-    wt = agent.worktree(night, NIGHT, NIGHT, branch, night.repo.fetch(night.branch))
+    wt = worktree.ready(night, NIGHT, NIGHT, branch, night.repo.fetch(night.branch))
     tonights(night, wt, merged)
     reviewed = landing(night, wt, branch)
     return change.run(night, "night-review", reviewed, on=night.id, facts=found_or_words).findings
@@ -84,7 +84,7 @@ def fix(night, merged, findings, mine, branch):
         night.events.log(NIGHT, "night fix merged", pr=landed_pr)
         return landed_pr
     ticket.clear(night, NIGHT, branch)
-    wt = agent.worktree(night, NIGHT, NIGHT, branch, night.repo.fetch(night.branch))
+    wt = worktree.ready(night, NIGHT, NIGHT, branch, night.repo.fetch(night.branch))
     found = change.numbered(findings)
     change.handoff(wt, "findings.md", f"# The night review's findings\n\n{found}")
     tonights(night, wt, merged)
@@ -111,7 +111,7 @@ def ci_fix(night, pr, red, branch, k):
     `branch` from the night branch, its commits' delta review, then its landing there."""
     ticket.clear(night, NIGHT, branch)
     base = night.repo.fetch(night.branch)
-    wt = agent.worktree(night, NIGHT, f"{NIGHT}-ci-{k}", branch, base)
+    wt = worktree.ready(night, NIGHT, f"{NIGHT}-ci-{k}", branch, base)
     what = (
         f"CI was red on {pr}, the night's PR into {night.default}. This branch from the night "
         "branch fixes it, and its PR merges into the night branch.\n"
