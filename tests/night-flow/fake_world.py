@@ -483,10 +483,10 @@ class FakeWorld:
         base = self.origin.sha(p["base"])
         if self.origin.conflicts(base, head):
             return "DIRTY", "CONFLICTING"
+        if self.strict and self.origin.behind(base, head):  # a draft too, as GitHub says
+            return "BEHIND", "MERGEABLE"
         if p["draft"]:
             return "DRAFT", "MERGEABLE"
-        if self.strict and self.origin.behind(base, head):
-            return "BEHIND", "MERGEABLE"
         if self.blocking(p, head) or p["head"].startswith(self.blocked or ("\0",)):
             return "BLOCKED", "MERGEABLE"
         return "CLEAN", "MERGEABLE"

@@ -9,7 +9,7 @@ from fake_outside import Crash, night_v2, start_again
 from fake_team import DONE, FakeTeam
 from nf.github import signed
 from test_v2_config import run
-from test_v2_landing import pushed_by_someone
+from test_v2_landing import lands_on_night, pushed_by_someone
 from test_v2_resume import TICKETS, before_ticket, costless, cut_and_resume, starts
 
 NIGHT = "night/2026-12-21"
@@ -271,6 +271,22 @@ class RedNightPr(unittest.TestCase):
         self.assertEqual(len(night.world.sent("pr merge")), 2)  # the ticket's and the CI fix's
         self.assertIn("CI fix on the night PR merged: https://github.com/o/app/pull/", pr["body"])
         self.assertIn("Yes: CI is green on the night PR", pr["body"])
+
+    def test_a_red_night_pr_behind_its_base_gets_its_re_run_before_any_agent(self):  # #597
+        def red_and_behind(world, top, fake):
+            world.strict = True
+
+            def moved():
+                world.red.update(test=1)
+                lands_on_night(top, {"src/other.js": "export const o = 1\n"}, branch="main")
+
+            world.when(f"pr create --head {NIGHT}", moved)
+
+        night = night_v2(self, team=Team(), setup=red_and_behind)
+        self.assertEqual(night.code, 0, night.report)
+        self.assertNotIn("ci-fix", night.fake.kinds())
+        self.assertEqual(night_pr(night)["merged"], None)
+        self.assertIn("Yes: CI is green on the night PR", night_pr(night)["body"])
 
     def test_a_night_pr_still_red_after_every_ci_fix_says_dont_merge(self):
         def red_night_pr(world, top, fake):
