@@ -19,6 +19,7 @@ import setup  # noqa: E402
 SPEC = {"labels": ["spec"]}
 TICKETS = [{"key": "T1"}, {"key": "T2"}, {"key": "T3"}]  # issues #1 (spec), #2, #3, #4
 OWNER = "OWNER"
+SIGNED = "🤖 Written by night-flow, an AI agent workflow"  # the night's own comments end so
 
 
 def issue(title, labels, blocked_by=(), parent=1, comments=()):
@@ -59,10 +60,8 @@ def prepped():
     ]
     i[2]["comments"] = [
         {"authorAssociation": "COLLABORATOR", "body": "T1 answer"},
-        {
-            "authorAssociation": OWNER,
-            "body": "night-flow stopped on this ticket",
-        },  # the night's own
+        {"authorAssociation": OWNER, "body": f"The night starts this again\n\n{SIGNED}\n"},
+        {"authorAssociation": OWNER, "body": "night-flow may skip the cache here"},  # the owner's
     ]
     i[2]["labels"] += ["night-flow:tonight", "lane:api"]
     i[2]["blockedBy"] = [5]  # an old ticket blocked by a new one
@@ -292,13 +291,14 @@ class CopyPrep(unittest.TestCase):
             "#1: comment, 11 chars: spec answer",
             "#1: comment, 49 chars: ## night-flow notes",
             "#2: comment, 9 chars: T1 answer",
+            "#2: comment, 34 chars: night-flow may skip the cache here",
             "#6: comment, 10 chars: goes first",
             "#4: close as duplicate",
             "--yes",
         ):
             self.assertIn(line, out)
         self.assertNotIn("drive-by", out)
-        self.assertNotIn("night-flow stopped", out)
+        self.assertNotIn("starts this again", out)
 
     def test_with_yes_the_target_matches_the_source(self):
         gh, out = cli("copy-prep", "me/src", "me/dst", "--yes")
@@ -432,9 +432,15 @@ class Answers(unittest.TestCase):
     def test_saves_the_owners_answers_and_the_spec_notes_only(self):
         gh, out = cli("answers", "me/src", "round-1")
         text = (self.review / "round-1-answers.md").read_text()
-        for said in ("spec answer", "errors live in src/errors.js", "T1 answer", "goes first"):
+        for said in (
+            "spec answer",
+            "errors live in src/errors.js",
+            "T1 answer",
+            "night-flow may skip the cache here",
+            "goes first",
+        ):
             self.assertIn(said, text)
-        for not_said in ("drive-by", "night-flow stopped"):
+        for not_said in ("drive-by", "starts this again"):
             self.assertNotIn(not_said, text)
         self.assertLess(text.index("## #1 Spec"), text.index("## #2 T1"))
         self.assertNotIn("## #3", text)  # no answers there

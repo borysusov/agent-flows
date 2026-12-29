@@ -50,7 +50,7 @@ B_PROMPT = (
 )
 ANSWERS = " Comments by the repo owner on these issues are the owner's decisions."  # B-answers only
 TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")  # comment authors with write access
-NIGHT_COMMENTS = ("night-flow ", "Merged into night/")  # comments the night writes itself
+SIGNED = "🤖 Written by night-flow, an AI agent workflow"  # the last line of the night's comments
 CLOSE_REASONS = {"COMPLETED": "completed", "NOT_PLANNED": "not planned", "DUPLICATE": "duplicate"}
 COMMIT_ENV = {
     "GIT_AUTHOR_NAME": "bench",
@@ -296,7 +296,7 @@ def answers(issue):
     return [
         c["body"]
         for c in issue["comments"]
-        if c["authorAssociation"] in TRUSTED and not c["body"].startswith(NIGHT_COMMENTS)
+        if c["authorAssociation"] in TRUSTED and not c["body"].rstrip().endswith(SIGNED)
     ]
 
 
