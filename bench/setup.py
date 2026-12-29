@@ -4,9 +4,6 @@
   bench/setup.py create <owner>/<name>     new plain public repo: seed commit, labels, issues
   bench/setup.py verify <owner>/<name>     check one repo is set up as expected, and plain
   bench/setup.py compare <repo-a> <repo-b> check two repos are identical (seed commit, issues, edges)
-  bench/setup.py copy-answers <from> <to> [--yes]
-                                           print which owner comments (prep answers) would be copied to
-                                           the same issues in <to>; writes them only with --yes
   bench/setup.py prompt <run>              print the command for run A, B-clean or B-answers
   bench/setup.py cleanup <owner>/<nf-name> [--yes]
                                            print what it would archive and delete; with --yes,
@@ -258,53 +255,6 @@ def verify(repo, tickets=None):
     print("OK")
 
 
-def comments(repo, n):
-    return json.loads(run("gh", "issue", "view", str(n), "-R", repo, "--json", "comments"))[
-        "comments"
-    ]
-
-
-def copy_answers(src, dst, yes=False):
-    """Copy the comments people with write access wrote on the bench issues (the prep answers)
-    to the same issue numbers in another bench repo, so both runs get the same human input.
-    Without `yes` it only prints the plan: GitHub can't take a comment's event back."""
-    if src == dst:
-        sys.exit(f"{src} is both source and target: same repo. Nothing written.")
-    _, tickets = plan()
-    issues = range(
-        1, len(tickets) + 2
-    )  # the spec and the tickets; prep's new issues are not copied
-    taken = [f"#{n}" for n in issues if comments(dst, n)]
-    if taken:  # a second --yes would post every answer again
-        sys.exit(
-            f"{dst} already has comments on {', '.join(taken)}: not a fresh bench repo. Nothing written."
-        )
-    answers = [
-        (n, c["body"])
-        for n in issues
-        for c in comments(src, n)
-        if c["authorAssociation"] in ("OWNER", "MEMBER", "COLLABORATOR")
-        and not c["body"].startswith(
-            ("night-flow ", "Merged into night/")
-        )  # the night's own comments
-    ]
-    if not answers:
-        sys.exit(
-            f"nothing to copy: no owner comments on #1-#{issues[-1]} in {src}. Has prep run there?"
-        )
-    print(f"{len(answers)} comments to copy from {src} to {dst}:")
-    for n, body in answers:
-        first_line = body.partition("\n")[0][:60]
-        print(f"  #{n}: {len(body)} chars: {first_line}")
-    if not yes:
-        print(f"Nothing written. Check that {dst} is the right repo, then add --yes to copy.")
-        return
-    for n, body in answers:
-        run("gh", "issue", "comment", str(n), "-R", dst, "--body", body)
-        print(f"#{n}: copied")
-    print(f"{len(answers)} comments copied from {src} to {dst}")
-
-
 def prompt(name):
     """The command for one run, so nobody copies a prompt by hand. B-clean must not hint that answers exist."""
     if name == "A":  # the evening prep; it prints the night's start command at the end
@@ -380,7 +330,7 @@ def main(argv):
     cmd, *args = argv or ["help"]
     yes = "--yes" in args
     args = [a for a in args if a != "--yes"]
-    if yes and cmd not in ("copy-answers", "cleanup"):
+    if yes and cmd != "cleanup":
         sys.exit(__doc__)
     if cmd == "create" and len(args) == 1:
         create(args[0])
@@ -388,8 +338,6 @@ def main(argv):
         verify(args[0])
     elif cmd == "compare" and len(args) == 2:
         compare(*args)
-    elif cmd == "copy-answers" and len(args) == 2:
-        copy_answers(*args, yes=yes)
     elif cmd == "cleanup" and len(args) == 1 and args[0].count("/") == 1:
         cleanup(args[0], yes=yes)
     elif cmd == "prompt" and len(args) == 1:
