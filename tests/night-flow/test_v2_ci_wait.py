@@ -9,7 +9,7 @@ import fake_faults as ff
 from fake_night import world_of
 from fake_outside import FakeOutside, night_v2, ticket_prs
 from fake_world import flag
-from nf import change, events, github, outside, repo
+from nf import ci_wait, events, github, outside, repo
 from test_v2_end import FOUND, Team, fixes
 
 
@@ -83,7 +83,7 @@ class CiStops(unittest.TestCase):
         def never(world, top, fake):
             world.running = 10**6
 
-        with mock.patch.object(change, "CI_LIMIT", 5 * change.POLL):
+        with mock.patch.object(ci_wait, "CI_LIMIT", 5 * ci_wait.POLL):
             night = night_v2(self, setup=never)
         self.assertEqual(night.code, 1)
         self.assertIn("didn't finish", night.report)
@@ -210,7 +210,6 @@ class OnePr(unittest.TestCase):
             repo=repo.Repo(gate, self.top),
             events=events.Events(root, say=lambda line: None),
         )
-        self.change = change.Change(1, self.top, "ticket/1", "main", "t1", "", "")
         self.push("one")
         self.pr = hub.find_or_open_pr("ticket/1", "main", "t1", "")
 
@@ -223,7 +222,7 @@ class OnePr(unittest.TestCase):
     def red(self):
         """The names of the checks that failed on the PR's head, and the seconds that took."""
         since = self.clock.now()
-        _, red = change.checked(self.night, self.change, self.pr, self.sha)
+        _, red = ci_wait.checked(self.night, 1, "ticket/1", self.pr, self.sha)
         return [c["name"] for c in red], self.clock.now() - since
 
 
