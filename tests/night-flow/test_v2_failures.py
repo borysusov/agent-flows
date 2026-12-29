@@ -3,17 +3,13 @@ and ones that don't, writes that land and error, rate and usage limits, a hung c
 mid-merge before a new start. The waits run on the night's fake clock."""
 
 import json
-import shutil
-import tempfile
 import unittest
-from pathlib import Path
 
 import fake_faults as ff
-from fake_night import world_of
-from fake_outside import FakeOutside, Stalled, night_v2, refused, ticket_prs
+from fake_outside import Stalled, night_v2, refused, start_again, ticket_prs
 from fake_team import FakeTeam
 from fake_world import GhError
-from nf import night, outside
+from nf import outside
 
 HOUR = 60 * 60
 BLOCKED = {"status": "blocked", "message": "the ticket says two things"}
@@ -308,39 +304,22 @@ class AnAgentRunAtItsTimeLimit(unittest.TestCase):
 
 
 class CtrlC(unittest.TestCase):
-    def start(self, top, home, run, clock):
-        gate = outside.Outside(run, now=clock.now, sleep=clock.sleep)
-        lines = []
-        code = night.start(gate, top, ("2026-12-21", home), say=lines.append)
-        return code, lines
-
     def test_ctrl_c_mid_merge_then_a_new_start_never_merges_or_comments_twice(self):
-        _, top, world = world_of(self, (1,))
-        home = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, home, ignore_errors=True)
-        fake = FakeOutside(world)
+        merge = lambda cmd: cmd[:3] == ["gh", "pr", "merge"]  # noqa: E731
+        first = night_v2(self, setup=lambda world, top, fake: fake.cut(merge, after=True))
+        self.assertEqual(first.code, 130)
+        self.assertIn("The night stopped: Ctrl+C", first.report)
 
-        def ctrl_c_after_the_merge(cmd, **kw):
-            r = fake(cmd, **kw)
-            if cmd[:3] == ["gh", "pr", "merge"]:
-                raise KeyboardInterrupt
-            return r
-
-        code, _ = self.start(top, home, ctrl_c_after_the_merge, fake.clock)
-        self.assertEqual(code, 130)
-        first = sorted((home / ".night-flow").glob("*/v2-*"))[-1]
-        self.assertIn("The night stopped: Ctrl+C", (first / "report.md").read_text())
-
-        self.start(top, home, fake, fake.clock)
+        second = start_again(first)
+        world = first.world
         (pr,) = world.prs.values()
         self.assertIsNotNone(pr["merged"])
         self.assertEqual(len(world.sent("pr merge")), 1)
         self.assertEqual((pr["comments"], world.issues[1]["comments"]), ([], []))
-        second = sorted((home / ".night-flow").glob("*/v2-*"))[-1]
-        self.assertNotEqual(second, first)
+        self.assertNotEqual(second.folder, first.folder)
         self.assertIn(
             "- #1 Ticket 1: not started: ticket/1 is on origin from the night 2026-12-21, which",
-            (second / "report.md").read_text(),
+            second.report,
         )
 
 

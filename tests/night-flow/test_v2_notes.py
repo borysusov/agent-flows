@@ -4,10 +4,10 @@ last one, and an answer without a list keeps the one before it."""
 
 import unittest
 
-from fake_outside import night_v2
+from fake_outside import Crash, night_v2
 from fake_team import FakeTeam
 from test_v2_briefs import listed
-from test_v2_resume import TICKETS, Crash, agent, costless, cut_and_resume
+from test_v2_resume import TICKETS, agent, costless, cut_and_resume
 from test_v2_review import FOUND, Reviews
 
 LIST = "owner-notes.md"

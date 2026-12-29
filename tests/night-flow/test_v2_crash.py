@@ -3,17 +3,13 @@ the terminal given back and the traceback kept in the night's folder; `--resume`
 
 import io
 import json
-import shutil
-import tempfile
 import unittest
-from pathlib import Path
 from unittest import mock
 
-from fake_night import world_of
-from fake_outside import FakeOutside, night_v2, ticket_prs
+from fake_outside import night_v2, start_again, ticket_prs
 from nf import frame, screen
 from test_v2_config import run
-from test_v2_resume import agent, cut_and_resume, cut_when, start
+from test_v2_resume import agent, cut_and_resume
 
 SAID = "The night stopped: an error night-flow didn't plan for: Boom ("
 
@@ -32,13 +28,10 @@ def events(folder):
 class ACrashMidTicket(unittest.TestCase):
     def crashed(self):
         """A night whose own code raises Boom as ticket 1's code agent starts, and its folder."""
-        _, top, world = world_of(self, (1, 2))
-        fake, home = FakeOutside(world), Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, home, ignore_errors=True)
-        cut = cut_when(fake, agent("ticket", 1), cut=Boom)
-        code, lines = start(self, top, home, cut, fake.clock)
-        (folder,) = (home / ".night-flow").glob("*/v2-*")
-        return code, lines, folder
+        setup = lambda world, top, fake: fake.cut(agent("ticket", 1), Boom)  # noqa: E731
+        night = night_v2(self, tickets=(1, 2), setup=setup)
+        (folder,) = (night.home / ".night-flow").glob("*/v2-*")
+        return night.code, night.lines, folder
 
     def test_it_ends_the_night_with_an_event_the_report_and_the_traceback_kept(self):
         code, lines, folder = self.crashed()
@@ -63,31 +56,23 @@ class ACrashMidTicket(unittest.TestCase):
         night = cut_and_resume(self, agent("ticket", 2), cut=Boom)
         self.assertEqual((night.cut, night.code), (1, 0), night.report)
         self.assertEqual(len(ticket_prs(night.world)), 3)
-        self.assertNotIn(1, [a.ticket for a in night.resumed])
+        self.assertNotIn(1, [a.ticket for a in night.asked])
         self.assertNotIn("Boom", night.report)
         self.assertIn("Yes", night.report)
 
     def test_a_crash_in_the_nights_end_resumes_too(self):
         night = cut_and_resume(self, agent("review", "2026-12-21"), cut=Boom)
         self.assertEqual((night.cut, night.code), (1, 0), night.report)
-        self.assertEqual([a.kind for a in night.resumed], ["night-review"])
+        self.assertEqual([a.kind for a in night.asked], ["night-review"])
 
     def test_one_that_comes_back_ends_each_resume_at_once_and_keeps_every_traceback(self):
-        _, top, world = world_of(self, (1,))
-        fake, home = FakeOutside(world), Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, home, ignore_errors=True)
-        tries = []
-
-        def always(cmd, **how):
-            if agent("ticket", 1)(cmd):
-                tries.append(cmd)
-                raise Boom
-            return fake(cmd, **how)
-
-        for k in range(3):
-            code, _ = start(self, top, home, always, fake.clock, resume=k > 0)
-            self.assertEqual((code, len(tries)), (1, k + 1))
-        (folder,) = (home / ".night-flow").glob("*/v2-*")
+        fired = lambda: sum(c.fired for c in night.fake.cuts)  # noqa: E731
+        night = night_v2(self, setup=lambda world, top, fake: fake.cut(agent("ticket", 1), Boom))
+        self.assertEqual((night.code, fired()), (1, 1))
+        for k in range(1, 3):
+            night.fake.cut(agent("ticket", 1), Boom)
+            self.assertEqual((start_again(night, resume=True).code, fired()), (1, k + 1))
+        (folder,) = (night.home / ".night-flow").glob("*/v2-*")
         kept = (folder / "traceback.txt").read_text()
         self.assertEqual(kept.count("Boom: boom\n"), 3)
 
@@ -95,7 +80,7 @@ class ACrashMidTicket(unittest.TestCase):
 class ACrashElsewhere(unittest.TestCase):
     def test_review_again_says_it_and_a_later_review_can_say_yes(self):
         night = night_v2(self)
-        night.gate.run = cut_when(night.fake, agent("review", "2026-12-21"), cut=Boom)
+        night.fake.cut(agent("review", "2026-12-21"), Boom)
         code, _, _ = run(night.gate, night.home, "review")
         report = (night.folder / "report.md").read_text()
         self.assertEqual(code, 1)

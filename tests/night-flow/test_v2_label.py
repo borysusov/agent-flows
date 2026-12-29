@@ -1,15 +1,13 @@
 """The night's label over whole nights: it comes off each ticket that ended and
 stays on each the night never started, so a later night starts only what someone labelled for it."""
 
-import types
 import unittest
 
 import fake_faults as ff
-from fake_outside import night_v2
+from fake_outside import Crash, night_v2, start_again
 from fake_repo import commit, git
 from fake_team import FakeTeam
-from nf import night
-from test_v2_resume import Crash, before_ticket, cut_and_resume, starts
+from test_v2_resume import before_ticket, cut_and_resume, starts
 
 TONIGHT = "night-flow:tonight"
 STOPPED = "night-flow:stopped"
@@ -35,15 +33,11 @@ class Blocks(FakeTeam):
 
 def next_night(first):
     """A second night of the same repo after `first` (night_v2's), its night PR still open and
-    its merged ticket branches gone, as GitHub deletes them. Return its exit code, its report
-    and its agent runs."""
+    its merged ticket branches gone, as GitHub deletes them: start_again's namespace."""
     for pr in first.world.prs.values():
         if pr["merged"] and first.world.origin.sha(pr["head"]):
             first.world.origin.git("branch", "-D", pr["head"])
-    asked = len(first.fake.asked)
-    code = night.start(first.gate, first.top, ("2026-12-21", first.home), say=first.lines.append)
-    report = (first.folder.parent / "v2-2026-12-21-2" / "report.md").read_text()
-    return types.SimpleNamespace(code=code, report=report, asked=first.fake.asked[asked:])
+    return start_again(first)
 
 
 class TheNextNight(unittest.TestCase):
@@ -117,7 +111,7 @@ def removal(cmd):
 class CutOffAroundTheRemoval(unittest.TestCase):
     def merged_and_off(self, resumed):
         self.assertEqual(resumed.code, 0, resumed.report)
-        self.assertNotIn(1, [a.ticket for a in resumed.resumed])
+        self.assertNotIn(1, [a.ticket for a in resumed.asked])
         self.assertIn("- #1 Ticket 1: merged", resumed.report)
         self.assertNotIn("Still labelled", resumed.report)
         self.assertEqual([labels(resumed.world, n) for n in (1, 2, 3)], [[], [], []])
@@ -130,7 +124,7 @@ class CutOffAroundTheRemoval(unittest.TestCase):
 
     def test_a_stopped_ticket_keeps_its_end_and_loses_its_label(self):
         resumed = cut_and_resume(self, removal, cut=Crash, team=Blocks(1))
-        self.assertNotIn(1, [a.ticket for a in resumed.resumed])
+        self.assertNotIn(1, [a.ticket for a in resumed.asked])
         self.assertIn("- #1 Ticket 1: stopped: which unit in 1?", resumed.report)
         self.assertEqual(labels(resumed.world, 1), [STOPPED])
 

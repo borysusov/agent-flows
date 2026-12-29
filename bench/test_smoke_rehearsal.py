@@ -5,9 +5,7 @@ agents. No network. Run: python3 -m unittest discover -s bench"""
 import contextlib
 import io
 import json
-import shutil
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -16,10 +14,9 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "tests" / "night-flow")]
 import setup  # noqa: E402
 import smoke  # noqa: E402
-from fake_night import world_of  # noqa: E402
-from fake_outside import FakeOutside  # noqa: E402
+from fake_outside import night_v2, start_again  # noqa: E402
 from fake_team import FakeTeam  # noqa: E402
-from nf import night, outside  # noqa: E402
+from nf import night  # noqa: E402
 from test_v2_landing import NIGHT, lands_on_night  # noqa: E402
 
 ASKS = {"status": "question", "message": "reject the duplicate or merge it?"}
@@ -38,31 +35,22 @@ class Team(FakeTeam):
 
 
 class Rehearsal(unittest.TestCase):
-    def setUp(self):
-        _, self.top, self.world = world_of(self, (2, 3, 4, 6))
-        self.world.issues[6]["blockedBy"] = [2]
-        self.home = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.home, ignore_errors=True)
-        team = Team()
-        self.fake = FakeOutside(self.world, team)
-        self.world.red["test"] = 2  # ticket 2's first run and its re-run
-        self.world.blocked = ("ticket/3",)
+    def setup(self, world, top, fake):
+        """night_v2's setup: the smoke's paths, and Ctrl+C as the night looks at ticket 3's CI."""
+        self.world = world
+        world.issues[6]["blockedBy"] = [2]
+        world.red["test"] = 2  # ticket 2's first run and its re-run
+        world.blocked = ("ticket/3",)
         theirs = {"src/t2.js": "export const t2 = () => 'theirs'\n"}
-        move = lambda: lands_on_night(self.top, theirs, smoke.MOVED)  # noqa: E731
-        team.fixed = lambda: self.world.when("pr view", move)
+        move = lambda: lands_on_night(top, theirs, smoke.MOVED)  # noqa: E731
+        fake.team.fixed = lambda: world.when("pr view", move)
+        fake.cut(self.ci_of_ticket_3)
 
-    def start(self, run, resume=False):
-        gate = outside.Outside(run, now=self.fake.clock.now, sleep=self.fake.clock.sleep)
-        where = ("2026-12-21", self.home)
-        return night.start(gate, self.top, where, lambda line: None, resume=resume)
-
-    def cut_in_ci(self, cmd, **how):
-        """The fake world, until the night looks at ticket 3's CI: then Ctrl+C."""
-        if cmd[:3] == ["gh", "pr", "view"]:
-            pr = next(p for p in self.world.prs.values() if self.world.url(p["number"]) == cmd[3])
-            if pr["head"] == "ticket/3":
-                raise KeyboardInterrupt
-        return self.fake(cmd, **how)
+    def ci_of_ticket_3(self, cmd):
+        if cmd[:3] != ["gh", "pr", "view"]:
+            return False
+        pr = next(p for p in self.world.prs.values() if self.world.url(p["number"]) == cmd[3])
+        return pr["head"] == "ticket/3"
 
     def github(self, *cmd, **_):
         """setup.run for the check's reads, from the fake GitHub."""
@@ -91,11 +79,12 @@ class Rehearsal(unittest.TestCase):
         return r.stdout
 
     def test_the_check_reads_what_a_night_writes(self):
-        self.assertEqual(self.start(self.cut_in_ci), night.INTERRUPTED)
-        self.start(self.fake, resume=True)
+        first = night_v2(self, tickets=(2, 3, 4, 6), team=Team(), setup=self.setup)
+        self.assertEqual(first.code, night.INTERRUPTED)
+        start_again(first, resume=True)
         out = io.StringIO()
         with (
-            mock.patch.object(setup, "STATE", self.home / ".night-flow"),
+            mock.patch.object(setup, "STATE", first.home / ".night-flow"),
             mock.patch.object(setup, "run", self.github),
             contextlib.redirect_stdout(out),
             self.assertRaises(SystemExit),
