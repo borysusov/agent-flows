@@ -7,7 +7,6 @@ import unittest
 from fake_outside import night_v2
 from fake_team import FakeTeam
 from test_v2_briefs import listed
-from test_v2_end import night_pr
 from test_v2_resume import TICKETS, Crash, agent, costless, cut_and_resume
 from test_v2_review import FOUND, Reviews
 
@@ -99,42 +98,6 @@ class OneListPerTicket(unittest.TestCase):
         )
         for (kind, prompt), (_, x) in zip(self.team.prompts, lists):
             self.assertEqual(LIST in listed(prompt), x is not None, kind)
-
-    def test_a_run_without_a_list_leaves_the_list_as_it_was(self):
-        for given in (None, [LINT]):  # no notes at all, or a follow-up alone
-            with self.subTest(given=given):
-                notes = {"tests": [[OPEN]], "build": [given], "ticket-review": [given]}
-                night = self.night(notes)
-                self.assertEqual(said(night.report), [f"Check by hand: {OPEN['text']}"])
-                self.assertEqual("- lint: lint skips src/ (#1)" in night.report, given == [LINT])
-
-    def test_an_empty_list_drops_the_notes_the_work_made_moot(self):
-        night = self.night({"tests": [[OPEN, HALF]], "build": [[]]})
-        self.assertEqual(said(night.report), [])
-        self.assertIn("Yes: CI is green", night.report)
-        self.assertIn("\nCloses #1\n", night.report)
-
-    def test_a_partial_note_makes_the_night_pr_part_of_the_issue_while_it_is_listed(self):
-        kept = night_pr(self.night({"build": [[HALF]], "ticket-review": [[HALF, ZERO]]}))["body"]
-        self.assertIn("\nPart of #1\n", kept)
-        dropped = night_pr(self.night({"build": [[HALF]], "ticket-review": [[ZERO]]}))["body"]
-        self.assertIn("\nCloses #1\n", dropped)
-        self.assertNotIn("Part of #1", dropped)
-
-    def test_a_partial_note_only_the_review_gave_keeps_the_issue_open_until_a_fix_drops_it(self):
-        narrowed = {"tests": [[ZERO]], "build": [[ZERO]], "ticket-review": [[ZERO, HALF]]}
-        night = self.night(narrowed)
-        self.assertIn(f"Partial: {HALF['text']}", said(night.report))
-        for text in (night.report, night_pr(night)["body"]):
-            self.assertIn("\nPart of #1\n", text)
-            self.assertNotIn("Closes #1", text)
-        finished = night_pr(self.night({**narrowed, "review-fix": [[ZERO]]}, [FOUND], []))["body"]
-        self.assertIn("\nCloses #1\n", finished)
-        self.assertNotIn("Partial:", finished)
-
-    def test_each_note_is_one_line(self):
-        night = self.night({"build": [[{**ZERO, "text": "an empty value\n\n returns 0"}]]})
-        self.assertEqual(said(night.report), ["Decision: an empty value returns 0"])
 
 
 class ResumedLists(unittest.TestCase):

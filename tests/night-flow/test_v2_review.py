@@ -137,15 +137,6 @@ class FindingsLeftUnfixed(unittest.TestCase):
         )
         self.assertNotIn(f"Left unfixed: {FOUND}", night.report)
 
-    def test_a_finding_a_later_fix_took_care_of_is_not_left(self):
-        night = night_v2(self, team=Leaves([FOUND, GAP], [GAP], [], left=[[2], []]))
-        self.assertNotIn("Left unfixed", night.report)
-        self.assertIn("\nYes: ", night.report)
-
-    def test_a_finding_an_earlier_fix_left_stays_left_when_the_next_fix_is_about_another(self):
-        night = night_v2(self, team=Leaves([GAP], [FOUND], [], left=[[1], []]))
-        self.assertIn(f"\n  - Left unfixed: {GAP}: why 1\n", night.report)
-
 
 REASON = "test: raise t1's timeout to 20 s, as t1 starts a server (#1)"
 

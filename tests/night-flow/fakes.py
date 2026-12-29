@@ -4,6 +4,7 @@ world live beside it: fake_outside.py (the gateway's adapter and a whole night),
 (GitHub), fake_team.py (the agents) and fake_repo.py (a real git repo)."""
 
 import atexit
+import datetime
 import importlib.machinery
 import importlib.util
 import os
@@ -53,3 +54,42 @@ class FakeClock:
     def sleep(self, seconds):
         self.slept.append(seconds)
         self.at += seconds
+
+
+T0 = 1_000_000.0  # when a hand-written night starts: the live screen tests' fake clock's start
+# the facts of each event a test writes by hand, as a real night writes them, but for an agent
+# run's optional `notes` (test_v2_briefs checks this against real nights)
+FACTS = {
+    "opened": "branch repo start",
+    "queued": "title",
+    "started": "",
+    "not started": "why",
+    "tests written": "commits",
+    "code agent done": "words cost",
+    "reviewed": "status found head findings cost",
+    "review fix done": "findings left cost",
+    "pushed": "branch head",
+    "PR opened": "pr",
+    "merged": "pr",
+    "stopped": "words",
+    "label off": "",
+    "night review agent done": "findings cost",
+    "night review agent question": "words cost",
+    "night review stopped": "words",
+    "night fix agent done": "left cost",
+    "night fix stopped": "words",
+    "night PR green": "head",
+    "night PR stopped": "words",
+    "waiting": "seconds words",
+    "resumed": "",
+    "review again": "",
+    "ended": "",
+}
+
+
+def ev(ticket, event, after=0, **facts):
+    """An event of `ticket` logged `after` seconds after T0, as Events.log writes it, with the
+    facts a real night's has (FACTS)."""
+    assert set(facts) - {"notes"} == set(FACTS[event].split()), (event, sorted(facts))
+    when = datetime.datetime.fromtimestamp(T0 + after, datetime.timezone.utc)
+    return {"at": when.strftime("%Y-%m-%dT%H:%M:%SZ"), "ticket": ticket, "event": event, **facts}

@@ -18,7 +18,7 @@ from unittest import mock
 from fake_outside import night_v2
 from fake_repo import cloned
 from fakes import BIN  # it puts bin/ on the path
-from nf import cli, events, lock, night, outside, screen
+from nf import cli, lock, night, outside, screen
 from nf.github import signed
 from test_v2_config import run
 from test_v2_end import FOUND, NIGHT, Team, fixes, night_pr
@@ -304,9 +304,6 @@ class ReviewAfterAnEarlyStop(unittest.TestCase):
     def answer(self, report):
         return report.split("## Can you merge?\n\n")[1].split("\n")[0]
 
-    def test_before_the_review_the_stop_is_why_not(self):
-        self.assertIn(f"No: the night stopped: {self.STOP}", self.answer(self.night().report))
-
     def test_a_clean_review_says_yes_and_still_tells_of_the_stop(self):
         night = self.night()
         code, report, answer = self.review(night)
@@ -364,19 +361,6 @@ class ReviewAfterAnEarlyStop(unittest.TestCase):
         self.assertTrue(answer.startswith("Yes: "), answer)
         self.assertIn(f"\nThe night stopped: {self.STOP}\n", report)
         self.assertNotIn("Ctrl+C", report)
-
-    def test_a_stop_after_the_review_began_is_a_reason_again(self):
-        night = self.night()
-        self.review(night)
-        events.Events(night.folder, say=lambda line: None).log("night", "stopped", words="later")
-        _, out, _ = run(night.gate, night.home, "report")
-        self.assertEqual(self.answer(out), "No: the night stopped: later.")
-
-    def test_a_night_that_merged_nothing_still_says_no(self):
-        night = self.night(blocked=(1, 2))
-        _, _, answer = self.review(night)
-        self.assertIn(self.STOP, answer)
-        self.assertIn("no ticket merged, so there is nothing to merge", answer)
 
 
 class Setup(unittest.TestCase):

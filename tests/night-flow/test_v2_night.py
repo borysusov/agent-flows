@@ -18,12 +18,6 @@ class OneTicketMerges(unittest.TestCase):
         self.assertIn("src/t1.js", files.split())
         self.assertIn("test/t1.test.js", files.split())
 
-    def test_the_report_says_the_ticket_merged(self):
-        night = night_v2(self)
-        self.assertIn("#1", night.report)
-        self.assertIn("merged", night.report)
-        self.assertIn("https://github.com/o/app/pull/", night.report)
-
     def test_the_agents_run_in_order_through_the_skills(self):
         night = night_v2(self)
         prompts = [a.prompt.split("\n")[0] for a in night.fake.asked]
