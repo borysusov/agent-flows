@@ -1,7 +1,6 @@
 """The live screen (`night-flow start` in a terminal), driven by the night's
 events through a fake terminal: what each frame shows, and the terminal given back."""
 
-import datetime
 import io
 import os
 import re
@@ -16,7 +15,7 @@ import fakes  # noqa: F401  # it puts bin/ on the path
 from fake_night import world_of
 from fake_outside import FakeOutside, night_v2
 from fake_repo import cloned
-from fakes import FakeClock
+from fakes import T0, FakeClock, ev
 from nf import cli, night, outside, report, screen
 from nf import frame as frames
 from test_v2_cli import no_gh
@@ -80,15 +79,6 @@ def opened(test, cols=80, rows=30, clock=None):
     return term, shown, clock
 
 
-T0 = 1_000_000.0  # the fake clock's start: when the screen opened
-
-
-def ev(ticket, event, after=0, **facts):
-    """An event of `ticket` logged `after` seconds after T0, as Events.log writes it."""
-    when = datetime.datetime.fromtimestamp(T0 + after, datetime.timezone.utc)
-    return {"at": when.strftime("%Y-%m-%dT%H:%M:%SZ"), "ticket": ticket, "event": event, **facts}
-
-
 def queued(*numbers):
     return [ev(n, "queued", title=f"t{n} title") for n in numbers]
 
@@ -111,13 +101,13 @@ NIGHT = [
     *OPENED,
     *queued(1, 2, 3, 4),
     ev(1, "started", 0),
-    ev(1, "code agent done", 300, cost=0.3, words="built"),
-    ev(1, "merged", 480, pr="https://github.com/o/app/pull/7", cost=0.24),
+    ev(1, "code agent done", 300, cost=0.54, words="built"),
+    ev(1, "merged", 480, pr="https://github.com/o/app/pull/7"),
     ev(2, "started", 500),
     ev(2, "stopped", 600, words="the ticket review's findings stand after 2 fix tries:\n1. x"),
     ev(3, "started", 700),
     ev(3, "tests written", 800, commits=2),
-    ev(3, "code agent done", 900, cost=0.5),
+    ev(3, "code agent done", 900, words="built", cost=0.5),
 ]
 
 
@@ -213,7 +203,22 @@ class Frame(unittest.TestCase):
 
     def test_now_shows_the_running_ticket_its_steps_and_what_its_step_does(self):
         term, shown, clock = opened(self)
-        seen(shown, [*NIGHT, ev(3, "reviewed", 1000, status="done", found=2)])
+        seen(
+            shown,
+            [
+                *NIGHT,
+                ev(
+                    3,
+                    "reviewed",
+                    1000,
+                    status="done",
+                    found=2,
+                    head="def5678",
+                    findings=["a", "b"],
+                    cost=0.2,
+                ),
+            ],
+        )
         clock.at += 1252
         shown.draw()
         lines = frame(term)
@@ -263,8 +268,17 @@ class Frame(unittest.TestCase):
         found = ev("night", "night review agent done", 600, findings=["a"], cost=0.2)
         landing = [
             ev("night", "night fix agent done", 700, left=[], cost=0.2),
-            ev("night", "reviewed", 800, status="done", found=0, head="abc1234", findings=[]),
-            ev("night", "pushed", 810, head="abc1234"),
+            ev(
+                "night",
+                "reviewed",
+                800,
+                status="done",
+                found=0,
+                head="abc1234",
+                findings=[],
+                cost=0.1,
+            ),
+            ev("night", "pushed", 810, branch="review-fix/x", head="abc1234"),
         ]
         merged = [ev(1, "started", 0), ev(1, "merged", 480, pr="https://github.com/o/app/pull/7")]
         seen(shown, [*OPENED, *queued(1), *merged, found, *landing])
@@ -306,8 +320,18 @@ class SameAsTheReport(unittest.TestCase):
         self.assertNotIn("waiting", summary)
 
     def test_a_ticket_started_again_shows_nothing_of_its_try_before(self):
-        evs = [*OPENED, *queued(1), ev(1, "started"), ev(1, "code agent done", 100)]
-        evs += [ev(1, "reviewed", 200, found=1), ev(1, "review fix done", 300)]
+        evs = [
+            *OPENED,
+            *queued(1),
+            ev(1, "started"),
+            ev(1, "code agent done", 100, words="built", cost=0.1),
+        ]
+        evs += [
+            ev(
+                1, "reviewed", 200, status="done", found=1, head="abc1234", findings=["a"], cost=0.1
+            ),
+            ev(1, "review fix done", 300, findings=["a"], left=[], cost=0.1),
+        ]
         evs += [ev(1, "PR opened", 400, pr="https://github.com/o/app/pull/5")]
         evs += [ev("night", "resumed", 2000), ev(1, "started", 2000)]
         shown = [ANSI.sub("", x) for x in frames.lines(evs, T0 + 2090, T0, (80, 30))]
