@@ -68,7 +68,7 @@ A ticket passes when all of these hold. Note each that doesn't, with the fix you
 
 - **Small**: one behaviour, fits one agent's context. Else split it.
 - **Testable**: each acceptance criterion is one a test can check, through an interface the ticket names, or one marked by hand (its text says "by hand" or "manual"): the owner checks it in the morning. A ticket with only by-hand criteria gets no tests, so look first for a part a test can check.
-- **Settled**: no decision left open, and no contradiction with its spec, its comments (a triage brief), other tickets, existing tests or the code.
+- **Settled**: no decision left open, and no contradiction with its spec, its comments (a triage brief), other tickets, existing tests, the code, or the repo's agent notes (AGENTS.md / CLAUDE.md) and docs.
 - **Within reach** of a night agent.
 - **Reversible**: no architecture change or new ADR, no hard-to-revert migration, no break of a public API. Else leave it out, and offer the label `ready-for-human`.
 - **Safe outside the repo**: a ticket that changes data there (a database, the home folder, a service) runs only if the owner says so.
