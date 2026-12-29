@@ -35,7 +35,7 @@ Review the change for ticket #$ARGUMENTS before it is pushed. The current direct
 
      The list is Fowler's (_Refactoring_, ch. 3), from Matt Pocock's `code-review` skill.
    - **Spec**: missing, wrong or unasked-for behaviour against the ticket and the spec, whatever a `decision` note says: a note is a claim to judge, not a permission, and settles only what the ticket leaves open. Quote the ticket. Try the edge cases the ticket names (an empty value, a different case, a repeat) against the code.
-7. When a change alters what a file, schema or function accepts or returns, or a shared value (a constant, a default, a setting), search the repo for every use of it with `grep` and name each one in `message`: covered (the ticket asks for it, or the change handles it), not affected (it behaves as before), or a finding. A use outside the diff counts.
+7. When a change alters what a file, schema or function accepts or returns, or a shared value (a constant, a default, a setting), search the repo for every use of it with `grep` and name each one in `message`: covered (the ticket asks for it, or the change handles it), not affected (it behaves as before), or a finding. A use outside the diff counts, and so does a doc or agent note that describes it: one that now contradicts the change is a finding, fixed by updating it in the same change, unless a note reserves it for the owner (step 5).
 
 A fix agent gets a few tries at your findings; any that still stand after them stop the ticket. So report only real problems in this ticket's own change that you'd want fixed before it merges: a broken rule or behaviour, not taste, and nothing another ticket owns.
 

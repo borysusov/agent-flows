@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.13.14
+
+- **Changed**: prep's "Settled" check also looks for a contradiction with the repo's agent notes and docs, and the ticket review counts a doc or agent note that now contradicts the change as a finding, fixed in the same change (#438).
+
 ## 0.13.13
 
 - **Fixed**: a red night PR that GitHub shows behind its base gets its one free re-run of the failed checks before a CI fix agent runs, so a flaky check no longer costs an agent run (#597). A ticket's PR in the same state gets that re-run too, then its rebase.
