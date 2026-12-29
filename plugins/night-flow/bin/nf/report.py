@@ -10,6 +10,7 @@ from .quiet import quiet
 
 REPORT = "report.md"
 ENDS = ("merged", "stopped", "not started")  # the events that say how a ticket ended
+OVER = ("stopped", "ended")  # the night's own events after which nothing runs
 MAX_BODY = 60_000  # characters of a PR body, under GitHub's 65,536
 LABEL_OFF, LABEL_KEPT = "label off", "label kept"  # an ended ticket's night label: gone, or not
 NOTED = {"decision": "Decision", "by hand": "Check by hand", "partial": "Partial"}
@@ -81,14 +82,15 @@ def label_lines(evs):
     return [f"  - Still labelled {TONIGHT}, {again}. GitHub said: {said}"]
 
 
-def ticket_lines(n, evs):
+def ticket_lines(n, evs, over):
     """Ticket `n`'s lines from its events: how it ended, and its label when it is still on."""
-    return [*end_lines(n, evs), *label_lines(evs)]
+    return [*end_lines(n, evs, over), *label_lines(evs)]
 
 
-def end_lines(n, evs):
+def end_lines(n, evs, over):
     """How ticket `n` ended: merged with its PR, the code agent's words, its notes and the
-    findings left unfixed; stopped with its words; or not started with why."""
+    findings left unfixed; stopped with its words; or not started with why, which is waiting
+    for one queued while the night isn't `over`."""
     title = next((e["title"] for e in evs if "title" in e), "")
     last = end_of(evs)
     if last["event"] == "merged":
@@ -97,7 +99,7 @@ def end_lines(n, evs):
         kept = [*note_lines(evs), *left_lines(left(evs))]
         return [line.split("\n")[0], *(f"  {x}" for x in kept)]
     if last["event"] == "queued":
-        return [f"- #{n} {title}: not started: the night stopped"]
+        return [f"- #{n} {title}: " + ("not started: the night stopped" if over else "waiting")]
     if last["event"] == "not started":
         return [f"- #{n} {title}: not started: {last['why']}"]
     if last["event"] == "stopped":
@@ -132,6 +134,13 @@ def follow_ups(by, merged, night):
 def said(night, event):
     """The night's last `event`, or None."""
     return next((e for e in reversed(night) if e["event"] == event), None)
+
+
+def over(night):
+    """The night's event after which nothing runs, in its events `night` since a resume, or
+    None while it goes on."""
+    since = max((i for i, e in enumerate(night) if e["event"] == "resumed"), default=-1)
+    return next((e for e in night[since + 1 :] if e["event"] in OVER), None)
 
 
 def stops(night):
@@ -225,7 +234,8 @@ def parts(evs):
     can = can_merge(end, {n: by[n] for n in merged}, by_hand)
     lines += ["## Can you merge?", "", can, ""]
     lines += ["## Tickets", ""]
-    lines += [line for n, mine in by.items() for line in ticket_lines(n, mine)]
+    ended = over(night)
+    lines += [line for n, mine in by.items() for line in ticket_lines(n, mine, ended)]
     stopped = [f"The night stopped: {w}" for w in stops(night)]
     lines += stopped
     if not by and not stopped:

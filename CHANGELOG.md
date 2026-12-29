@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.13.9
+
+- **Fixed**: the report and the live screen now agree on a queued ticket that never started (#598): it is waiting while the night goes on, and not started once the night has ended. A ticket started again after a resume shows on the screen only its new try: no old PR, time or fix tick.
+
 ## 0.13.8
 
 - **Fixed**: a follow-up, or the words a ticket or the night stopped with, can no longer add a heading of its own to the report or the night PR (#605). Each follow-up, each stop and the answer to "Can you merge?" is one line.
