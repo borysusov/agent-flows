@@ -15,9 +15,6 @@ ALLOWED = {
     "merge": "mergeCommitAllowed",
 }
 RED = {"failure", "timed_out", "startup_failure"}  # a check run's conclusion that failed
-# a workflow run, or a check, that is over or that only a person's approval can start (a deploy to a
-# protected environment): neither has anything more to say about the commit
-SETTLED = ("completed", "waiting")
 UNKNOWN_LOOKS, UNKNOWN_PAUSE = 30, 10  # looks, and seconds between two, at a PR GitHub works out
 LOG_LINES = 300  # the lines of a failed job's log, from its end, the CI fix agent reads
 RUN = re.compile(r"/actions/runs/(\d+)(?:/job/(\d+))?")  # an Actions check's run and job ids
@@ -46,17 +43,6 @@ def gone(out):
     if status in GONE:
         raise Gone()
     return False
-
-
-def going(run):
-    """Whether a workflow `run` is still queued or in progress."""
-    return run["status"] not in SETTLED
-
-
-def of_a_pr(run):
-    """Whether a pull request started the workflow `run`, and it did anything: a skipped one can
-    end before GitHub lists the others the same PR event starts."""
-    return run.get("event") == "pull_request" and run.get("conclusion") != "skipped"
 
 
 def is_notes(comment):

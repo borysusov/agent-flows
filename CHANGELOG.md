@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.13.11
+
+- **Changed**: the CI wait is a module of its own, and the night PR's wait no longer pretends to be a ticket's change (#599). Nights run as before.
+
 ## 0.13.10
 
 - **Changed**: the night's code reads its event log through a few shared readers, and a resume no longer hands the earlier events from step to step (#600). Nights run as before.

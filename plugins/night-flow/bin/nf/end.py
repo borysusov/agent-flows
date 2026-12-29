@@ -3,7 +3,7 @@ night fix of its findings landed as a ticket's change is, then the night PR into
 branch, its red CI fixed through PRs of their own into the night branch. night-flow never
 merges the night PR. A resumed night goes on from where its events and GitHub show the end got."""
 
-from . import agent, change, events, github, report, ticket
+from . import agent, change, ci_wait, events, github, report, ticket
 from .events import last, read, since
 from .outside import Stop
 from .quiet import quiet
@@ -133,16 +133,15 @@ def night_pr(night, mine, base):
     night.events.log(NIGHT, "night PR opened", pr=pr)
     # one cut off before it merged starts again, on the same branch
     tries = sum(e["event"] == "CI fix on the night PR merged" for e in mine)
-    waiting = landing(night, None, night.branch)
     while True:
         sha = night.repo.fetch(night.branch)
-        state, red = change.checked(night, waiting, pr, sha)
+        state, red = ci_wait.checked(night, NIGHT, night.branch, pr, sha)
         if state == "DIRTY":
             raise Stop(f"{pr} conflicts with {night.default}: /night-flow:morning helps")
         if not red:
             night.events.log(NIGHT, "night PR green", head=sha[:7])
             return pr
-        names = ", ".join(map(change.name, red))
+        names = ", ".join(map(ci_wait.name, red))
         if tries == night.config["maxFixTries"]:
             raise Stop(f"CI is still red on {sha[:7]} ({names}) after {tries} CI fix tries")
         tries += 1
