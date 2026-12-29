@@ -17,19 +17,12 @@ FOUND = "src/t1.js:1 spec: t1 and t2 disagree on what an empty value returns (#1
 
 
 class Team(FakeTeam):
-    """The FakeTeam, whose night review answers `review` (findings or a whole answer), whose
-    code agents give `notes` ({ticket: [note]}) and `words`, and which keeps the handoff files
-    and prompt each agent run found, in order."""
+    """The FakeTeam, whose night review answers `review` (findings or a whole answer), and whose
+    code agents give `notes` ({ticket: [note]}) and `words`."""
 
     def __init__(self, review=(), notes=None, words=None, fails=None):
         super().__init__(fails=fails)
-        self.review, self.notes, self.words, self.read = review, notes or {}, words or {}, []
-
-    def __call__(self, asked):
-        folder = asked.worktree / ".night-flow"
-        files = {p.name: p.read_text() for p in folder.iterdir()} if folder.exists() else {}
-        self.read.append((asked.kind, files, asked.prompt))
-        return super().__call__(asked)
+        self.review, self.notes, self.words = review, notes or {}, words or {}
 
     def job(self, asked):
         if asked.kind == "night-review":
@@ -45,12 +38,6 @@ class Team(FakeTeam):
                 "notes": self.notes.get(n, []),
             }
         return answer
-
-    def kinds(self):
-        return [k for k, _, _ in self.read]
-
-    def runs(self, kind):
-        return [(files, prompt) for k, files, prompt in self.read if k == kind]
 
 
 def night_pr(night):
@@ -68,16 +55,16 @@ class TheEndOfANight(unittest.TestCase):
         night = night_v2(self, tickets=(1, 2), team=team)
         self.assertEqual(night.code, 0, night.report)
         self.assertEqual(
-            team.kinds()[6:], ["night-review", "night-fix", "ticket-review"]
+            night.fake.kinds()[6:], ["night-review", "night-fix", "ticket-review"]
         )  # two tickets of three runs each first
-        ((review, prompt),) = team.runs("night-review")
-        self.assertEqual(prompt.split("\n")[0], "/night-flow:review 2026-12-21")
-        self.assertIn("# #1 Ticket 1", review["tickets.md"])
-        self.assertIn("# #2 Ticket 2", review["tickets.md"])
-        ((fix, prompt),) = team.runs("night-fix")
-        self.assertEqual(prompt.split("\n")[0], "/night-flow:fix 2026-12-21")
-        self.assertIn(f"1. {FOUND}", fix["findings.md"])
-        delta = team.runs("ticket-review")[-1][0]
+        (review,) = night.fake.runs("night-review")
+        self.assertEqual(review.prompt.split("\n")[0], "/night-flow:review 2026-12-21")
+        self.assertIn("# #1 Ticket 1", review.files["tickets.md"])
+        self.assertIn("# #2 Ticket 2", review.files["tickets.md"])
+        (fix,) = night.fake.runs("night-fix")
+        self.assertEqual(fix.prompt.split("\n")[0], "/night-flow:fix 2026-12-21")
+        self.assertIn(f"1. {FOUND}", fix.files["findings.md"])
+        delta = night.fake.runs("ticket-review")[-1].files
         self.assertIn("src/fix-night.js", delta["diff.patch"])
         self.assertNotIn("src/t1.js", delta["diff.patch"])
         self.assertIn(FOUND, delta["ticket.md"])
@@ -169,7 +156,7 @@ class TheEndOfANight(unittest.TestCase):
         team = Team()
         night = night_v2(self, team=team)
         self.assertEqual(night.code, 0, night.report)
-        self.assertEqual(team.kinds()[-1], "night-review")
+        self.assertEqual(night.fake.kinds()[-1], "night-review")
         self.assertEqual(fixes(night), [])
         self.assertIn("found nothing", night_pr(night)["body"])
         self.assertIn("Yes: CI is green on the night PR", night_pr(night)["body"])
@@ -178,7 +165,7 @@ class TheEndOfANight(unittest.TestCase):
         team = Team(fails={"tests": {"status": "blocked", "message": "no spec"}})
         night = night_v2(self, team=team)
         self.assertEqual(night.code, 1)
-        self.assertNotIn("night-review", team.kinds())
+        self.assertNotIn("night-review", night.fake.kinds())
         self.assertEqual([p["head"] for p in night.world.prs.values()], [])
         self.assertIn("No: no ticket merged", night.report)
 
@@ -199,7 +186,7 @@ class TheOwnersDecision(unittest.TestCase):
         team = Team(review=asks)
         night = night_v2(self, team=team)
         self.assertEqual(night.code, 1)
-        self.assertNotIn("night-fix", team.kinds())
+        self.assertNotIn("night-fix", night.fake.kinds())
         body = night_pr(night)["body"]
         decision = body.index("## Your decision")
         self.assertLess(decision, body.index("## Can you merge?"))
@@ -247,7 +234,7 @@ class FindingsLeftUnfixed(unittest.TestCase):
         self.assertNotIn(f"Left unfixed: {FOUND}", body)
         self.assertIn("The night fix merged: https://github.com/o/app/pull/", body)
         (fix_pr,) = fixes(night)
-        delta = team.runs("ticket-review")[-1][0]
+        delta = night.fake.runs("ticket-review")[-1].files
         for text in (fix_pr["body"], delta["ticket.md"]):  # neither says it was fixed
             self.assertIn(f"- Left unfixed: {GAP}: a negative value needs your decision", text)
             self.assertNotIn("fixed them", text)
@@ -268,11 +255,11 @@ class RedNightPr(unittest.TestCase):
         team = Team()
         night = night_v2(self, team=team, setup=red_night_pr)
         self.assertEqual(night.code, 0, night.report)
-        self.assertEqual(team.kinds()[-3:], ["night-review", "ci-fix", "ticket-review"])
-        ((fix, prompt),) = team.runs("ci-fix")
-        self.assertIn("expected 3, got 4", fix["ci.log"])
-        self.assertIn("/night-flow:ci-fix night", prompt)
-        delta = team.runs("ticket-review")[-1][0]
+        self.assertEqual(night.fake.kinds()[-3:], ["night-review", "ci-fix", "ticket-review"])
+        (fix,) = night.fake.runs("ci-fix")
+        self.assertIn("expected 3, got 4", fix.files["ci.log"])
+        self.assertIn("/night-flow:ci-fix night", fix.prompt)
+        delta = night.fake.runs("ticket-review")[-1].files
         self.assertIn("CI fix agent", delta["delta.md"])
         self.assertIn("src/fix-night.js", delta["diff.patch"])
         self.assertNotIn("src/t1.js", delta["diff.patch"])
@@ -405,11 +392,12 @@ class Narrowed(Team):
 
 
 class WhatTheTicketsLeaveUndone(unittest.TestCase):
-    def told(self, team, kinds=("night-review", "night-fix")):
-        """Each run of `kinds` read ticket 1's partial note under its text, and no other note."""
-        for kind in kinds:
-            for files, _ in team.runs(kind):
-                tickets = files["tickets.md"]
+    def told(self, runs):
+        """Each night review and night fix of `runs` (Asked) read ticket 1's partial note under
+        its text, and no other note."""
+        for asked in runs:
+            if asked.kind in ("night-review", "night-fix"):
+                tickets = asked.files["tickets.md"]
                 first, others = tickets.split("# #2 Ticket 2")
                 self.assertTrue(first.startswith("# #1 Ticket 1\n"), first)
                 self.assertTrue(first.rstrip().endswith(f"{LEFT_OUT}{HALF}"), first)
@@ -418,34 +406,35 @@ class WhatTheTicketsLeaveUndone(unittest.TestCase):
                 self.assertNotIn("an empty value returns 0", tickets)
 
     def test_the_night_review_and_the_night_fix_read_it_under_the_tickets_text(self):
-        team = Narrowed()
-        night = night_v2(self, tickets=(1, 2), team=team)
+        night = night_v2(self, tickets=(1, 2), team=Narrowed())
         self.assertEqual(night.code, 0, night.report)
-        self.assertEqual([len(team.runs(k)) for k in ("night-review", "night-fix")], [1, 1])
-        self.told(team)
+        self.assertEqual([len(night.fake.runs(k)) for k in ("night-review", "night-fix")], [1, 1])
+        self.told(night.fake.asked)
 
     def test_a_note_of_several_lines_is_one_line(self):
         team = Team(notes={1: [{"kind": "partial", "text": "half\n\n# of it"}]})
-        night_v2(self, team=team)
-        self.assertIn(f"{LEFT_OUT}half # of it\n", team.runs("night-review")[0][0]["tickets.md"])
+        night = night_v2(self, team=team)
+        (review,) = night.fake.runs("night-review")
+        self.assertIn(f"{LEFT_OUT}half # of it\n", review.files["tickets.md"])
 
     def test_a_resumed_night_tells_both_too(self):
-        team = Narrowed()
         hit = lambda cmd: cmd[0] == "claude" and "/night-flow:review " in " ".join(cmd)  # noqa: E731
-        resumed = cut_and_resume(self, hit, team=team, wipe=True)
+        resumed = cut_and_resume(self, hit, team=Narrowed(), wipe=True)
         self.assertEqual(
             [a.kind for a in resumed.resumed], ["night-review", "night-fix", "ticket-review"]
         )
-        self.told(team)
+        self.told(resumed.fake.asked)
 
     def test_a_review_of_an_ended_night_tells_both_too(self):
-        team = Narrowed()
-        night = night_v2(self, tickets=(1, 2), team=team)
-        team.read.clear()
+        night = night_v2(self, tickets=(1, 2), team=Narrowed())
+        ended = len(night.fake.asked)
         code, out, err = run(night.gate, night.home, "review")
         self.assertEqual(code, 0, out + err)
-        self.assertEqual([len(team.runs(k)) for k in ("night-review", "night-fix")], [1, 1])
-        self.told(team)
+        again = night.fake.asked[ended:]
+        self.assertEqual(
+            [[a.kind for a in again].count(k) for k in ("night-review", "night-fix")], [1, 1]
+        )
+        self.told(again)
 
 
 def views(n):
@@ -459,7 +448,7 @@ class ResumeDuringTheEnd(unittest.TestCase):
         team = Team(review=[FOUND])
         resumed = cut_and_resume(self, views(103), team=team)
         self.assertEqual(resumed.code, 0, resumed.report)
-        self.assertEqual(team.kinds().count("night-review"), 1)
+        self.assertEqual(resumed.fake.kinds().count("night-review"), 1)
         self.assertEqual([a.kind for a in resumed.resumed], ["night-fix", "ticket-review"])
         old, new = fixes(resumed)
         self.assertEqual((old["state"], old["merged"]), ("CLOSED", None))

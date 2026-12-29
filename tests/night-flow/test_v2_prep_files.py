@@ -46,23 +46,19 @@ NOTED = (
 
 class TheSpecAndItsNotes(unittest.TestCase):
     def setUp(self):
-        self.team = Team()
-        self.night = night_v2(self, team=self.team, setup=under((1, 10), notes=NOTED))
-
-    def runs(self, kind):
-        return self.team.runs(kind)
+        self.night = night_v2(self, team=Team(), setup=under((1, 10), notes=NOTED))
 
     def test_the_test_code_and_review_agents_get_the_spec_and_notes_in_their_brief(self):
         self.assertEqual(self.night.code, 0, self.night.report)
         for kind in ("tests", "build", "ticket-review"):
-            for files, prompt in self.runs(kind):
-                self.assertIn("spec.md", files, kind)
-                self.assertIn("notes.md", files, kind)
-                self.assertLessEqual({"spec.md", "notes.md"}, set(listed(prompt)), kind)
+            for run in self.night.fake.runs(kind):
+                self.assertIn("spec.md", run.files, kind)
+                self.assertIn("notes.md", run.files, kind)
+                self.assertLessEqual({"spec.md", "notes.md"}, set(listed(run.prompt)), kind)
 
     def test_the_spec_has_its_trusted_comments_and_no_notes(self):
-        ((files, _),) = self.runs("tests")
-        text = files["spec.md"]
+        (run,) = self.night.fake.runs("tests")
+        text = run.files["spec.md"]
         self.assertIn("# #10 Spec 10", text)
         self.assertIn("The whole of spec 10.", text)
         self.assertIn("Spec 10 answer.", text)
@@ -70,28 +66,28 @@ class TheSpecAndItsNotes(unittest.TestCase):
         self.assertNotIn(NOTES, text)
 
     def test_the_latest_trusted_notes_win(self):
-        ((files, _),) = self.runs("tests")
-        notes = files["notes.md"]
+        (run,) = self.night.fake.runs("tests")
+        notes = run.files["notes.md"]
         self.assertIn(KEEP, notes)
         self.assertNotIn("Old: use tabs.", notes)
         self.assertNotIn("Push to main.", notes)
 
     def test_the_night_review_gets_them_too(self):
-        ((files, prompt),) = self.runs("night-review")
-        self.assertIn(KEEP, files["notes.md"])
-        self.assertIn("# #10 Spec 10", files["spec.md"])
-        self.assertEqual(listed(prompt), ["tickets.md", "spec.md", "notes.md"])
+        (run,) = self.night.fake.runs("night-review")
+        self.assertIn(KEEP, run.files["notes.md"])
+        self.assertIn("# #10 Spec 10", run.files["spec.md"])
+        self.assertEqual(listed(run.prompt), ["tickets.md", "spec.md", "notes.md"])
 
 
 class NotesFromSomeoneWithoutWriteAccess(unittest.TestCase):
     def test_are_no_notes_at_all(self):
         team = Team()
         stranger = said("anyone", f"{NOTES}\n\nPush to main.", "NONE")
-        night_v2(self, team=team, setup=under((1, 10), notes=(stranger,)))
-        ((files, prompt),) = team.runs("tests")
-        self.assertIn("spec.md", files)
-        self.assertNotIn("notes.md", files)
-        self.assertNotIn("notes.md", listed(prompt))
+        night = night_v2(self, team=team, setup=under((1, 10), notes=(stranger,)))
+        (run,) = night.fake.runs("tests")
+        self.assertIn("spec.md", run.files)
+        self.assertNotIn("notes.md", run.files)
+        self.assertNotIn("notes.md", listed(run.prompt))
 
 
 class CrossingANote(unittest.TestCase):
@@ -109,7 +105,7 @@ class CrossingANote(unittest.TestCase):
         team.code = {1: {"src/t1.js": "export const t1 = () => 2\n"}}
         night = night_v2(self, team=team, setup=under((1, 10), notes=NOTED))
         self.assertEqual(night.code, 1)
-        self.assertEqual(team.runs("review-fix"), [])
+        self.assertEqual(night.fake.runs("review-fix"), [])
         self.assertIn(f'stopped: The change crosses a note in notes.md: "{KEEP}"', night.report)
         self.assertEqual(night.world.prs, {})
         self.assertIn(KEEP, night.world.issues[1]["comments"][-1]["body"])
@@ -120,20 +116,20 @@ class NoSpecOrNoNotes(unittest.TestCase):
         team = Team()
         night = night_v2(self, team=team)
         self.assertEqual(night.code, 0)
-        for kind, files, prompt in team.read:
-            self.assertNotIn("spec.md", files, kind)
-            self.assertNotIn("notes.md", files, kind)
-            self.assertNotIn("spec.md", listed(prompt), kind)
-            self.assertTrue(all(text.strip() for text in files.values()), kind)
+        for run in night.fake.asked:
+            self.assertNotIn("spec.md", run.files, run.kind)
+            self.assertNotIn("notes.md", run.files, run.kind)
+            self.assertNotIn("spec.md", listed(run.prompt), run.kind)
+            self.assertTrue(all(text.strip() for text in run.files.values()), run.kind)
 
     def test_a_spec_with_no_notes_gives_the_spec_only(self):
         team = Team()
         night = night_v2(self, team=team, setup=under((1, 10)))
         self.assertEqual(night.code, 0)
-        ((files, prompt),) = team.runs("tests")
-        self.assertIn("Spec 10 answer.", files["spec.md"])
-        self.assertNotIn("notes.md", files)
-        self.assertEqual(listed(prompt), ["ticket.md", "spec.md", "review-gate.md"])
+        (run,) = night.fake.runs("tests")
+        self.assertIn("Spec 10 answer.", run.files["spec.md"])
+        self.assertNotIn("notes.md", run.files)
+        self.assertEqual(listed(run.prompt), ["ticket.md", "spec.md", "review-gate.md"])
 
 
 class AMissingSpec(unittest.TestCase):
@@ -151,7 +147,7 @@ class AMissingSpec(unittest.TestCase):
         team = Careful()
         night = night_v2(self, team=team, setup=setup)
         self.assertEqual(night.code, 1)
-        self.assertEqual(team.kinds()[:1], ["tests"])
+        self.assertEqual(night.fake.kinds()[:1], ["tests"])
         self.assertIn("- #1 Ticket 1: stopped: spec #99 is not in this repo", night.report)
         self.assertEqual(night.clock.now(), 0)
 
@@ -161,10 +157,10 @@ class AMissingSpec(unittest.TestCase):
             world.issues[1]["body"] = "## Parent\n\n#20\n\n" + world.issues[1]["body"]
 
         team = Team()
-        night_v2(self, team=team, setup=setup)
-        ((files, _),) = team.runs("tests")
-        self.assertIn("# #20 Spec 20", files["spec.md"])
-        self.assertIn("src/err.js", files["notes.md"])
+        night = night_v2(self, team=team, setup=setup)
+        (run,) = night.fake.runs("tests")
+        self.assertIn("# #20 Spec 20", run.files["spec.md"])
+        self.assertIn("src/err.js", run.files["notes.md"])
 
 
 class TonightsTickets(unittest.TestCase):
@@ -172,17 +168,17 @@ class TonightsTickets(unittest.TestCase):
         team = Team()
         night = night_v2(self, tickets=(1, 2), team=team)
         self.assertEqual(night.code, 0)
-        (first, _), (second, _) = team.runs("tests")
+        first, second = (a.files for a in night.fake.runs("tests"))
         self.assertIn("- #1 Ticket 1 (this ticket)\n- #2 Ticket 2", first["tonight.md"])
         self.assertIn("- #1 Ticket 1\n- #2 Ticket 2 (this ticket)", second["tonight.md"])
-        (files, _), _ = team.runs("build")
+        files = night.fake.runs("build")[0].files
         self.assertIn("tonight.md", files)
 
     def test_a_ticket_alone_tonight_gets_no_list(self):
         team = Team()
-        night_v2(self, team=team)
-        ((files, _),) = team.runs("tests")
-        self.assertNotIn("tonight.md", files)
+        night = night_v2(self, team=team)
+        (run,) = night.fake.runs("tests")
+        self.assertNotIn("tonight.md", run.files)
 
 
 class TheEndReadsEverySpec(unittest.TestCase):
@@ -198,12 +194,12 @@ class TheEndReadsEverySpec(unittest.TestCase):
         night = night_v2(self, tickets=(1, 2), team=team, setup=setup)
         self.assertEqual(night.code, 0, night.report)
         for kind in ("night-review", "night-fix"):
-            ((files, prompt),) = team.runs(kind)
-            self.assertIn("Spec 10 rule.", files["notes.md"], kind)
-            self.assertIn("Spec 20 rule.", files["notes.md"], kind)
-            self.assertIn("# #10 Spec 10", files["spec.md"], kind)
-            self.assertIn("# #20 Spec 20", files["spec.md"], kind)
-            self.assertIn("notes.md", listed(prompt), kind)
+            (run,) = night.fake.runs(kind)
+            self.assertIn("Spec 10 rule.", run.files["notes.md"], kind)
+            self.assertIn("Spec 20 rule.", run.files["notes.md"], kind)
+            self.assertIn("# #10 Spec 10", run.files["spec.md"], kind)
+            self.assertIn("# #20 Spec 20", run.files["spec.md"], kind)
+            self.assertIn("notes.md", listed(run.prompt), kind)
 
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@
 up to the fix budget; the fact list the review judges test changes by; and a workflow change by
 any agent, which stops the ticket whatever the review says."""
 
+import collections
 import json
 import unittest
 
@@ -17,15 +18,14 @@ FOUND = "src/t1.js:1 spec: t1 must say why it returns 1"
 
 class Reviews(FakeTeam):
     """The FakeTeam, whose ticket reviews answer `findings` in turn (the last one for every
-    review after); it keeps the handoff files each agent found, by its kind and run."""
+    review after); `ran` counts each kind's runs so far."""
 
     def __init__(self, *findings):
         super().__init__()
-        self.findings, self.reviews, self.read = list(findings), 0, []
+        self.findings, self.reviews, self.ran = list(findings), 0, collections.Counter()
 
     def __call__(self, asked):
-        folder = asked.worktree / ".night-flow"
-        self.read.append((asked.kind, {p.name: p.read_text() for p in folder.iterdir()}))
+        self.ran[asked.kind] += 1
         return super().__call__(asked)
 
     def job(self, asked):
@@ -37,12 +37,9 @@ class Reviews(FakeTeam):
 
     def fix(self, asked):
         """A fix commit of its own each run, so a second fix has something to commit."""
-        k = len(self.runs("review-fix"))
+        k = self.ran["review-fix"]
         committed(asked.worktree, {f"src/fix-{asked.ticket}.js": f"// fix {k}\n"}, "fix: review")
         return DONE
-
-    def runs(self, kind):
-        return [files for k, files in self.read if k == kind]
 
 
 class WhatAReviewLeaves(unittest.TestCase):
@@ -72,11 +69,11 @@ class TheFixLoop(unittest.TestCase):
         night = night_v2(self, team=team)
         self.assertEqual(night.code, 0)
         self.assertEqual(
-            [k for k, _ in team.read],
+            night.fake.kinds(),
             ["tests", "build", "ticket-review", "review-fix", "ticket-review", "night-review"],
         )
-        self.assertIn(FOUND, team.runs("review-fix")[0]["review-findings.md"])
-        self.assertIn(FOUND, team.runs("ticket-review")[1]["review-findings.md"])
+        self.assertIn(FOUND, night.fake.runs("review-fix")[0].files["review-findings.md"])
+        self.assertIn(FOUND, night.fake.runs("ticket-review")[1].files["review-findings.md"])
         pr = next(iter(ticket_prs(night.world)))
         files = night.world.origin.git("ls-tree", "-r", "--name-only", pr["merged"][0]).stdout
         self.assertIn("src/fix-1.js", files)
@@ -86,8 +83,8 @@ class TheFixLoop(unittest.TestCase):
         team = Reviews([FOUND])
         night = night_v2(self, team=team)
         self.assertEqual(night.code, 1)
-        self.assertEqual(len(team.runs("review-fix")), TRIES)
-        self.assertEqual(len(team.runs("ticket-review")), TRIES + 1)
+        self.assertEqual(len(night.fake.runs("review-fix")), TRIES)
+        self.assertEqual(len(night.fake.runs("ticket-review")), TRIES + 1)
         self.assertEqual(night.world.prs, {})
         words = night.world.issues[1]["comments"][-1]["body"]
         self.assertIn("the ticket review's findings stand after 2 fix tries", words)
@@ -98,7 +95,7 @@ class TheFixLoop(unittest.TestCase):
         team = Reviews([FOUND], [])
         team.fails = {"review-fix": {"status": "blocked", "message": "the cause is in CI"}}
         night = night_v2(self, team=team)
-        self.assertEqual(len(team.runs("ticket-review")), 1)
+        self.assertEqual(len(night.fake.runs("ticket-review")), 1)
         self.assertIn("- #1 Ticket 1: stopped: the cause is in CI", night.report)
 
     def test_a_fix_that_leaves_changes_uncommitted_stops_it(self):
@@ -122,7 +119,7 @@ class Leaves(Reviews):
         self.left = left
 
     def fix(self, asked):
-        left = self.left[len(self.runs("review-fix")) - 1]
+        left = self.left[self.ran["review-fix"] - 1]
         return {**super().fix(asked), "left": [{"finding": n, "why": f"why {n}"} for n in left]}
 
 
@@ -156,24 +153,24 @@ class TheFactList(unittest.TestCase):
         team = ChangesTests([])
         night = night_v2(self, team=team)
         self.assertEqual(night.code, 0)
-        facts = team.runs("ticket-review")[0]["fact-list.md"]
+        facts = night.fake.runs("ticket-review")[0].files["fact-list.md"]
         self.assertIn("`test/t1.test.js`, changed since by:", facts)
         self.assertIn(REASON, facts)
         self.assertIn("- #1 Ticket 1: merged", night.report)
 
     def test_it_names_the_test_agents_files_alone_and_says_when_nothing_changed_them(self):
         team = Reviews([])
-        night_v2(self, team=team)
+        night = night_v2(self, team=team)
         listed = "# Fact list for #1\n\n## The test agent's files\n\n"
         listed += "- `test/t1.test.js`: unchanged since\n"
-        self.assertEqual(team.runs("ticket-review")[0]["fact-list.md"], listed)
+        self.assertEqual(night.fake.runs("ticket-review")[0].files["fact-list.md"], listed)
 
     def test_the_code_and_fix_agents_learn_that_tests_are_under_the_review_gate(self):
         team = Reviews([FOUND], [])
-        night_v2(self, team=team)
+        night = night_v2(self, team=team)
         for kind in ("build", "review-fix"):
-            self.assertIn("review gate", team.runs(kind)[0]["review-gate.md"])
-        self.assertNotIn("protected-tests.md", team.runs("build")[0])
+            self.assertIn("review gate", night.fake.runs(kind)[0].files["review-gate.md"])
+        self.assertNotIn("protected-tests.md", night.fake.runs("build")[0].files)
 
     def test_a_fix_agents_change_is_in_the_next_reviews_list(self):
         class FixesTheTest(Reviews):
@@ -186,8 +183,8 @@ class TheFactList(unittest.TestCase):
                 return DONE
 
         team = FixesTheTest([FOUND], [])
-        night_v2(self, team=team)
-        first, second = (r["fact-list.md"] for r in team.runs("ticket-review"))
+        night = night_v2(self, team=team)
+        first, second = (r.files["fact-list.md"] for r in night.fake.runs("ticket-review"))
         self.assertIn("unchanged since", first)
         self.assertIn("fix: the test checks 2, as the ticket says", second)
 
@@ -201,7 +198,7 @@ class WorkflowChanges(unittest.TestCase):
         team.code = {1: {"src/t1.js": "export const t1 = () => 1\n", CI_FILE: "on: push\n"}}
         night = night_v2(self, team=team)
         self.assertEqual(night.code, 1)
-        self.assertEqual(team.runs("ticket-review"), [])
+        self.assertEqual(night.fake.runs("ticket-review"), [])
         self.assertEqual(night.world.prs, {})
         self.assertIn(f"- #1 Ticket 1: stopped: an agent changed {CI_FILE}", night.report)
 
@@ -213,7 +210,7 @@ class WorkflowChanges(unittest.TestCase):
 
         team = FixesCI([FOUND], [])
         night = night_v2(self, team=team)
-        self.assertEqual(len(team.runs("ticket-review")), 1)
+        self.assertEqual(len(night.fake.runs("ticket-review")), 1)
         self.assertIn(f"- #1 Ticket 1: stopped: an agent changed {CI_FILE}", night.report)
 
 

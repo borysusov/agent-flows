@@ -225,9 +225,11 @@ class Review(unittest.TestCase):
     def test_it_reviews_the_night_again_and_lands_a_fix_of_its_findings(self):
         night = night_v2(self)
         night.fake.team = Team([FOUND])
+        ended = len(night.fake.asked)
         code, out, _ = run(night.gate, night.home, "review")
         self.assertEqual(code, 0, out)
-        self.assertEqual(night.fake.team.kinds(), ["night-review", "night-fix", "ticket-review"])
+        again = night.fake.kinds()[ended:]
+        self.assertEqual(again, ["night-review", "night-fix", "ticket-review"])
         (fix,) = [p for p in fixes(night) if p["head"] == "review-fix/2026-12-21-again-1"]
         self.assertEqual(fix["base"], "night/2026-12-21")
         self.assertIsNotNone(fix["merged"])

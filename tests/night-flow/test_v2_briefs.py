@@ -26,32 +26,19 @@ def listed(prompt):
     return None
 
 
-class Listing(Reviews):
-    """The Reviews team, which also keeps each run's prompt with the files it found."""
-
-    def __init__(self, *findings):
-        super().__init__(*findings)
-        self.prompts = []
-
-    def __call__(self, asked):
-        self.prompts.append(asked.prompt)
-        return super().__call__(asked)
-
-
 class BriefsListTheirFiles(unittest.TestCase):
     def setUp(self):
-        self.team = Listing([FOUND], [])
-        self.night = night_v2(self, team=self.team)
-        self.runs = list(zip(self.team.read, map(listed, self.team.prompts)))
+        self.night = night_v2(self, team=Reviews([FOUND], []))
+        self.runs = self.night.fake.asked
 
     def test_every_file_a_brief_lists_is_there(self):
         self.assertEqual(self.night.code, 0)
-        for (kind, found), files in self.runs:
-            self.assertIsNotNone(files, kind)
-            self.assertLessEqual(set(files), set(found), kind)
+        for asked in self.runs:
+            self.assertIsNotNone(listed(asked.prompt), asked.kind)
+            self.assertLessEqual(set(listed(asked.prompt)), set(asked.files), asked.kind)
 
     def test_each_agent_gets_the_files_of_its_run(self):
-        briefs = [(kind, files) for (kind, _), files in self.runs]
+        briefs = [(asked.kind, listed(asked.prompt)) for asked in self.runs]
         self.assertEqual(
             briefs,
             [
