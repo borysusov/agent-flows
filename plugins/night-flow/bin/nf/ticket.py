@@ -5,7 +5,7 @@ GitHub shows the ticket got to."""
 import contextlib
 import shutil
 
-from . import agent, change, github, report
+from . import change, github, report, worktree
 from .events import all_in, id_of, read
 from .outside import Stop
 
@@ -101,9 +101,9 @@ def check_record(checks):
     )
 
 
-def worktree(night, n, sha):
+def opened(night, n, sha):
     """Ticket `n`'s worktree on its branch at `sha`, with its handoff files."""
-    wt = agent.worktree(night, n, str(n), branch(n), sha)
+    wt = worktree.ready(night, n, str(n), branch(n), sha)
     issue = night.github.issue(n)
     files = {"ticket.md": github.text(issue), **night.github.spec_files([issue])}
     files.update({"review-gate.md": GATE, "tonight.md": tonight(night, n)})
@@ -137,7 +137,7 @@ def build(night, issue):
     if github.STOPPED in [x["name"] for x in night.github.ticket_facts(n)["labels"]]:
         night.github.not_stopped(n)
     base = night.repo.fetch(night.branch)
-    wt = worktree(night, n, base)
+    wt = opened(night, n, base)
     landing = change.Change(n, wt, branch(n), night.branch, issue["title"], body(night, n), "")
     change.run(night, "tests", landing, facts=words)
     written = f"{base}..{night.repo.head(wt)}"
@@ -151,21 +151,13 @@ def build(night, issue):
     return change.land(night, landing._replace(written=written))
 
 
-def closed(night, n, wt):
-    """Close the merged `n`'s worktree `wt`: one left behind is no stop."""
-    try:
-        night.repo.close_worktree(wt)
-    except Stop as e:
-        night.events.log(n, "worktree kept", words=e.words)
-
-
 def tidy(night, n):
     """Remove what the merged ticket `n` needs no more, its PR keeping its commits: its worktree,
     its temp folder and its branch, here and on origin. What can't go is an event, no stop: a
     branch with a commit that didn't merge stays."""
     wt = night.folder / "wt" / str(n)
     if wt.exists():
-        closed(night, n, wt)
+        worktree.closed(night, n, wt)
     shutil.rmtree(night.folder / "tmp" / str(n), ignore_errors=True)
     night.repo.drop(branch(n))
     try:

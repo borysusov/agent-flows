@@ -26,7 +26,7 @@ The script is one flat package, `bin/nf/`, one module per job, and `bin/night-fl
 2. `outside` (the one gateway to gh, git and claude) and `report`.
 3. `ci_wait` (a PR's checks, then its merge), `config`, `frame` (what the live screen shows), `lock` and `repo` (git).
 4. `agent` (one agent run) and `screen`.
-5. `change`: a branch from its review to merged.
+5. `change`: a branch from its review to merged, and `worktree`: where agents work, from ready to closed.
 6. `ticket`: a ticket's steps before that.
 7. `end`: the night's review, its fix and the night PR.
 8. `night`: the whole night.
