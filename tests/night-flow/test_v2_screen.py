@@ -4,22 +4,19 @@ events through a fake terminal: what each frame shows, and the terminal given ba
 import io
 import os
 import re
-import shutil
-import tempfile
 import threading
 import unittest
 from pathlib import Path
 from unittest import mock
 
 import fakes  # noqa: F401  # it puts bin/ on the path
-from fake_night import world_of
-from fake_outside import FakeOutside, night_v2
+from fake_outside import night_v2, start_again
 from fake_repo import cloned
 from fakes import T0, FakeClock, ev
 from nf import cli, night, outside, report, screen
 from nf import frame as frames
 from test_v2_cli import no_gh
-from test_v2_resume import agent, cut_when
+from test_v2_resume import agent
 
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 HOME = "\x1b[H"  # each frame starts at the screen's top left
@@ -459,14 +456,7 @@ class WholeNight(unittest.TestCase):
         self.assertTrue(left[-1].startswith("report: ") and left[-1].endswith("report.md"))
 
     def test_a_resumed_night_counts_the_events_from_before_its_cut(self):
-        _, top, world = world_of(self, (1, 2))
-        fake = FakeOutside(world)
-        home = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, home, ignore_errors=True)
-        gate = outside.Outside(
-            cut_when(fake, agent("tests", 2)), now=fake.clock.now, sleep=fake.clock.sleep
-        )
-        night.start(gate, top, ("2026-12-21", home), say=lambda line: None)
+        first = night_v2(self, tickets=(1, 2), setup=lambda w, t, fake: fake.cut(agent("tests", 2)))
         term, shown, _ = opened(self)
         drawn = []
         resumed = night.Events.log
@@ -477,25 +467,16 @@ class WholeNight(unittest.TestCase):
             resumed(events, ticket, event, **facts)
 
         with mock.patch.object(night.Events, "log", first_frame):
-            gate = outside.Outside(fake, now=fake.clock.now, sleep=fake.clock.sleep)
-            night.start(gate, top, ("2026-12-21", home), shown.say, True, shown.see)
+            start_again(first, resume=True, shown=shown)
         self.assertIn("1 of 2 done", drawn[0])
         self.assertIn("✓ #1 Ticket 1", drawn[0])
         self.assertIn("✓ 2 merged", text(term))
 
     def test_a_ticket_that_replaces_its_old_pr_is_shown(self):
-        _, top, world = world_of(self, (1,))
-        fake = FakeOutside(world)
-        home = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, home, ignore_errors=True)
-        cut = cut_when(fake, lambda cmd: cmd[:3] == ["gh", "pr", "view"])
+        views = lambda cmd: cmd[:3] == ["gh", "pr", "view"]  # noqa: E731
+        first = night_v2(self, setup=lambda world, top, fake: fake.cut(views))
         term, shown, _ = opened(self)
-        for run, resume in ((cut, False), (fake, True)):
-            gate = outside.Outside(run, now=fake.clock.now, sleep=fake.clock.sleep)
-            where = ("2026-12-21", home)
-            see = shown.see if resume else None
-            code = night.start(gate, top, where, lambda line: None, resume, see)
-        self.assertEqual(code, 0)
+        self.assertEqual(start_again(first, resume=True, shown=shown).code, 0)
         self.assertIn("✓ 1 merged", text(term))
 
 

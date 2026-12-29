@@ -5,12 +5,12 @@ import shutil
 import unittest
 
 import fake_faults as ff
-from fake_outside import night_v2, ticket_prs
+from fake_outside import Crash, night_v2, start_again, ticket_prs
 from fake_repo import git
 from fake_team import FakeTeam, committed
 from test_v2_label import STOPPED, TONIGHT, labels, next_night
 from test_v2_landing import pushed_by_someone
-from test_v2_resume import Crash, cut_when, start, starts
+from test_v2_resume import starts
 
 BRANCH = "night/2026-12-21"
 SECOND = "night/2026-12-21-2"
@@ -160,10 +160,9 @@ class PartialLabelledAgain(unittest.TestCase):
         first.fake.team = FakeTeam(code={1: {"src/rest.js": "// the rest\n"}})
         if deleted:
             first.world.origin.git("branch", "-D", "ticket/1")
-        code, _ = start(self, first.top, first.home, first.fake, first.clock)
-        report = (first.folder.parent / "v2-2026-12-21-2" / "report.md").read_text()
-        self.assertEqual(code, 0, report)
-        self.assertIn("- #1 Ticket 1: merged", report)
+        second = start_again(first)
+        self.assertEqual(second.code, 0, second.report)
+        self.assertIn("- #1 Ticket 1: merged", second.report)
         old, new = ticket_prs(first.world)
         self.assertTrue(old["merged"] and new["merged"])
         self.assertEqual(old["comments"], [])  # merged work isn't replaced
@@ -213,8 +212,7 @@ class SomeoneElsesCommit(unittest.TestCase):
     def test_on_the_pr_of_a_cut_off_ticket_stops_it_as_it_is(self):
         first = night_v2_cut_in_ci(self)
         sha = pushed_by_someone(first.root)
-        code, _ = start(self, first.top, first.home, first.fake, first.clock, resume=True)
-        self.assertEqual(code, 1)
+        self.assertEqual(start_again(first, resume=True).code, 1)
         again(first)
         self.kept(first, sha, next_night(first).report)
 
@@ -234,10 +232,7 @@ def night_v2_cut_in_ci(test):
     """A night of ticket 1 cut off in its CI wait, as night_v2 gives a whole one."""
 
     def cut(world, top, fake):
-        def crash():
-            raise KeyboardInterrupt
-
-        world.when("pr view", crash)
+        fake.cut(lambda cmd: starts(cmd, "gh", "pr", "view"))
 
     return night_v2(test, tickets=(1,), setup=cut)
 
@@ -259,13 +254,12 @@ class CutOffInTheMiddle(unittest.TestCase):
         def hit(cmd):
             return starts(cmd, *words[:-1]) and cmd[len(words) - 1].startswith(words[-1])
 
-        run = cut_when(first.fake, hit, Crash, after)
-        code, _ = start(self, first.top, first.home, run, first.clock)
-        self.assertIsNone(code)
-        code, _ = start(self, first.top, first.home, first.fake, first.clock, resume=True)
-        report = (first.folder.parent / "v2-2026-12-21-2" / "report.md").read_text()
-        self.assertEqual(code, 0, report)
-        self.assertIn("- #1 Ticket 1: merged", report)
+        first.fake.cut(hit, Crash, after)
+        self.assertIsNone(start_again(first).code)
+        resumed = start_again(first, resume=True)
+        self.assertEqual(resumed.folder.name, "v2-2026-12-21-2")
+        self.assertEqual(resumed.code, 0, resumed.report)
+        self.assertIn("- #1 Ticket 1: merged", resumed.report)
         old, new = ticket_prs(first.world)
         self.assertEqual((old["state"], first.world.head_of(old)), ("CLOSED", old_head))
         self.assertEqual(sum("from scratch" in c for c in old["comments"]), 1)
@@ -280,11 +274,10 @@ class CutOffInTheMiddle(unittest.TestCase):
 
     def test_someones_commit_pushed_before_the_resume_stays(self):
         first = stopped_with_pr(self)
-        run = cut_when(first.fake, lambda cmd: starts(cmd, "gh", "pr", "close"), Crash)
-        start(self, first.top, first.home, run, first.clock)
+        first.fake.cut(lambda cmd: starts(cmd, "gh", "pr", "close"), Crash)
+        start_again(first)
         sha = pushed_by_someone(first.root)
-        start(self, first.top, first.home, first.fake, first.clock, resume=True)
-        report = (first.folder.parent / "v2-2026-12-21-2" / "report.md").read_text()
+        report = start_again(first, resume=True).report
         self.assertIn(f"- #1 Ticket 1: stopped: ticket/1 is on origin at {sha[:7]}, ", report)
         self.assertEqual(first.world.origin.sha("ticket/1"), sha)
         self.assertEqual(ticket_prs(first.world)[0]["state"], "OPEN")

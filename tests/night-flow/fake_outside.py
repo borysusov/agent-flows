@@ -46,19 +46,24 @@ class Stalled(Exception):
     """An agent of a fake team that never answers: its run goes on to its time limit."""
 
 
+class Crash(BaseException):
+    """The night's process ends at once, with no report: a closed lid, a kill. (An error in its
+    own code is an Exception: test_v2_crash.py.)"""
+
+
 class FakeOutside:
     """run(cmd, cwd, input, env) -> (exit code, stdout, stderr), as nf.outside's real adapter.
     `world` answers gh; `team(asked)` answers each claude -p with its structured answer;
     `signed_in`: what `claude auth status` says; `refusals`: (exit code, stdout) the next
     agent runs get instead of running, such as a usage limit; `refuse`: one every agent run
     from now on gets, as a function. `asked`: each agent run, in
-    order. `faults`: git's failures (fail()). `clock`: the night's FakeClock, which the
-    world's faults read too."""
+    order. `faults`: git's failures (fail()). `cuts`: where the night is cut off (cut()).
+    `clock`: the night's FakeClock, which the world's faults read too."""
 
     def __init__(self, world, team=None, clock=None):
         self.world, self.team = world, team or FakeTeam()
         self.signed_in, self.asked, self.refusals, self.faults = True, [], [], []
-        self.refuse = None
+        self.refuse, self.cuts = None, []
         self.clock = clock or FakeClock()
         world.clock = self.clock.now
 
@@ -69,6 +74,12 @@ class FakeOutside:
         self.faults.append(fault)
         return fault
 
+    def cut(self, hit, error=KeyboardInterrupt, after=False):
+        """Cut the night off with `error` (Ctrl+C; Crash: the process ends) at the next call
+        `hit(cmd)` names: before it is sent, or with `after`, once it has run. A cut that never
+        fires fails night_v2's test."""
+        self.cuts.append(types.SimpleNamespace(hit=hit, error=error, after=after, fired=False))
+
     def runs(self, kind):
         """The agent runs of `kind` so far, in order."""
         return [a for a in self.asked if a.kind == kind]
@@ -77,7 +88,18 @@ class FakeOutside:
         """The kind of each agent run so far, in order."""
         return [a.kind for a in self.asked]
 
-    def __call__(self, cmd, cwd=None, input=None, env=None, limit=None):
+    def __call__(self, cmd, **how):
+        cut = next((c for c in self.cuts if not c.fired and c.hit(cmd)), None)
+        if cut:
+            cut.fired = True
+            if not cut.after:
+                raise cut.error
+        answer = self.answer(cmd, **how)
+        if cut:
+            raise cut.error
+        return answer
+
+    def answer(self, cmd, cwd=None, input=None, env=None, limit=None):
         if cmd[0] == "gh":
             r = self.world.run(cmd[1:])
             return r.returncode, r.stdout, r.stderr
@@ -131,10 +153,13 @@ def night_v2(test, tickets=(1,), team=None, setup=None, files=None, config=None,
     the night starts from; `config` is the repo's config.json. Return a namespace: the exit
     `code`, `world`, `fake` (the FakeOutside), `report`, `lines` (what the night printed),
     `folder`, `clock` (its FakeClock, which the gateway's waits and the world's faults run
-    on), `home`, `top` (the clone) and `gate` (a gateway to the same world). With `shown`, a
-    live screen (nf.screen.Screen), the night says its lines and its events to it instead."""
+    on), `home`, `top` (the clone), `gate` (a gateway to the same world) and `asked` (its
+    agent runs). With `shown`, a live screen (nf.screen.Screen), the night says its lines and
+    its events to it instead. Each cut (FakeOutside.cut) must fire before `test` ends."""
     root, top, world = world_of(test, tickets, files)
     fake = FakeOutside(world, team)
+    unfired = lambda: [c.hit for c in fake.cuts if not c.fired]  # noqa: E731
+    test.addCleanup(lambda: test.assertEqual(unfired(), [], "a cut that never fired"))
     if setup:
         setup(world, top, fake)
     home = Path(tempfile.mkdtemp())
@@ -143,25 +168,32 @@ def night_v2(test, tickets=(1,), team=None, setup=None, files=None, config=None,
         mine = home / ".night-flow" / world.repo.replace("/", "-")
         mine.mkdir(parents=True)
         (mine / "config.json").write_text(json.dumps(config))
-    lines = []
     clock = fake.clock
     gate = outside.Outside(fake, now=clock.now, sleep=clock.sleep)
+    first = types.SimpleNamespace(
+        world=world, fake=fake, root=root, clock=clock, home=home, top=top, gate=gate
+    )
+    return start_again(first, shown=shown)
+
+
+def start_again(first, resume=False, shown=None):
+    """`night-flow start` (with `resume`, `start --resume`) on the world, fake, clone and home
+    of `first` (night_v2's), which starts its own night with it too. Return a namespace as
+    night_v2's: its `code` None when a Crash cut it off, its `report` "" when this start wrote
+    none (it was refused, or cut off), and its own `lines` and agent runs (`asked`) alone."""
+    nights = first.home / ".night-flow"
+    written = {p: p.stat().st_mtime_ns for p in nights.glob("*/v2-*/report.md")}
+    asked, lines = len(first.fake.asked), []
     say, see = (shown.say, shown.see) if shown else (lines.append, None)
-    code = night.start(gate, top, ("2026-12-21", home), say, see=see)
-    folders = sorted((home / ".night-flow").glob("*/v2-*"))
+    try:
+        code = night.start(first.gate, first.top, ("2026-12-21", first.home), say, resume, see)
+    except Crash:
+        code = None
+    folders = sorted(nights.glob("*/v2-*"))
     folder = folders[-1] if folders else None
-    done = folder and (folder / "report.md").exists()
-    report = (folder / "report.md").read_text() if done else ""
+    report = folder / "report.md" if folder else None
+    new = report and report.exists() and written.get(report) != report.stat().st_mtime_ns
+    ended = {"code": code, "lines": lines, "folder": folder, "asked": first.fake.asked[asked:]}
     return types.SimpleNamespace(
-        code=code,
-        world=world,
-        fake=fake,
-        report=report,
-        lines=lines,
-        folder=folder,
-        root=root,
-        clock=clock,
-        home=home,
-        top=top,
-        gate=gate,
+        **{**vars(first), **ended, "report": report.read_text() if new else ""}
     )

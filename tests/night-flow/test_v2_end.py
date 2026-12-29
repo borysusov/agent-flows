@@ -5,12 +5,12 @@ a CI fix through a PR of its own. night-flow never merges the night PR."""
 
 import unittest
 
-from fake_outside import night_v2
+from fake_outside import Crash, night_v2
 from fake_team import DONE, FakeTeam
 from nf.github import signed
 from test_v2_config import run
 from test_v2_landing import pushed_by_someone
-from test_v2_resume import TICKETS, Crash, costless, cut_and_resume, starts
+from test_v2_resume import TICKETS, costless, cut_and_resume, starts
 
 NIGHT = "night/2026-12-21"
 FOUND = "src/t1.js:1 spec: t1 and t2 disagree on what an empty value returns (#1, #2)"
@@ -421,7 +421,7 @@ class WhatTheTicketsLeaveUndone(unittest.TestCase):
         hit = lambda cmd: cmd[0] == "claude" and "/night-flow:review " in " ".join(cmd)  # noqa: E731
         resumed = cut_and_resume(self, hit, team=Narrowed(), wipe=True)
         self.assertEqual(
-            [a.kind for a in resumed.resumed], ["night-review", "night-fix", "ticket-review"]
+            [a.kind for a in resumed.asked], ["night-review", "night-fix", "ticket-review"]
         )
         self.told(resumed.fake.asked)
 
@@ -449,7 +449,7 @@ class ResumeDuringTheEnd(unittest.TestCase):
         resumed = cut_and_resume(self, views(103), team=team)
         self.assertEqual(resumed.code, 0, resumed.report)
         self.assertEqual(resumed.fake.kinds().count("night-review"), 1)
-        self.assertEqual([a.kind for a in resumed.resumed], ["night-fix", "ticket-review"])
+        self.assertEqual([a.kind for a in resumed.asked], ["night-fix", "ticket-review"])
         old, new = fixes(resumed)
         self.assertEqual((old["state"], old["merged"]), ("CLOSED", None))
         self.assertIn("starts this again from scratch", old["comments"][0])
@@ -469,7 +469,7 @@ class ResumeDuringTheEnd(unittest.TestCase):
         merge = lambda cmd: starts(cmd, "gh", "pr", "merge", "https://github.com/o/app/pull/103")  # noqa: E731
         resumed = cut_and_resume(self, merge, cut=Crash, after=True, team=team)
         self.assertEqual(resumed.code, 0, resumed.report)
-        self.assertEqual([a.kind for a in resumed.resumed], [])
+        self.assertEqual([a.kind for a in resumed.asked], [])
         self.assertEqual(len(fixes(resumed)), 1)
         self.assertIn("The night fix merged: https://github.com/o/app/pull/103", resumed.report)
 
@@ -483,7 +483,7 @@ class ResumeDuringTheEnd(unittest.TestCase):
         team = Team(review=[FOUND])
         resumed = cut_and_resume(self, views(103), team=team, between=between)
         self.assertEqual(resumed.world.origin.sha("review-fix/2026-12-21"), theirs[0])
-        self.assertEqual([a.kind for a in resumed.resumed], [])
+        self.assertEqual([a.kind for a in resumed.asked], [])
         (fix_pr,) = fixes(resumed)
         self.assertEqual((fix_pr["state"], fix_pr["merged"]), ("OPEN", None))
         said = "No: the night fix stopped: review-fix/2026-12-21 is on origin at "
@@ -511,7 +511,7 @@ class ResumeDuringTheEnd(unittest.TestCase):
         team = Team()
         resumed = cut_and_resume(self, views(103), team=team)
         self.assertEqual(resumed.code, 0, resumed.report)
-        self.assertEqual(resumed.resumed, [])  # the night review isn't run again
+        self.assertEqual(resumed.asked, [])  # the night review isn't run again
         (pr,) = [p for p in resumed.world.prs.values() if p["head"] == NIGHT]
         self.assertEqual(len(resumed.world.sent(f"pr create --head {NIGHT}")), 1)
         self.assertEqual(pr["body"], signed(resumed.report))
@@ -523,7 +523,7 @@ class ResumeDuringTheEnd(unittest.TestCase):
         resumed = cut_and_resume(self, hit, team=team)
         self.assertEqual(resumed.code, 0, resumed.report)
         self.assertEqual(
-            [a.kind for a in resumed.resumed], ["night-review", "night-fix", "ticket-review"]
+            [a.kind for a in resumed.asked], ["night-review", "night-fix", "ticket-review"]
         )
 
 

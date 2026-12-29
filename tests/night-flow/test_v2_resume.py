@@ -6,41 +6,16 @@ import json
 import re
 import shutil
 import tempfile
-import types
 import unittest
 from pathlib import Path
 
 from fake_night import world_of
-from fake_outside import FakeOutside, night_v2, ticket_prs
+from fake_outside import Crash, FakeOutside, night_v2, start_again, ticket_prs
 from fake_team import FakeTeam
 from nf import night, outside
 
 TICKETS = (1, 2, 3)
 NIGHT = "night/2026-12-21"
-
-
-class Crash(BaseException):
-    """The night's process ends at once, with no report: a closed lid, a kill. (An error in its
-    own code is an Exception: test_v2_crash.py.)"""
-
-
-def cut_when(fake, hit, cut=KeyboardInterrupt, after=False):
-    """`fake` as the night's adapter, cut off by `cut` at the first call `hit(cmd)` names:
-    before it is sent, or with `after`, once it has run."""
-    done = []
-
-    def run(cmd, **how):
-        now = not done and hit(cmd)
-        if now and not after:
-            done.append(cmd)
-            raise cut
-        r = fake(cmd, **how)
-        if now:
-            done.append(cmd)
-            raise cut
-        return r
-
-    return run
 
 
 def starts(cmd, *words):
@@ -56,52 +31,31 @@ def agent(skill, n):
     return lambda cmd: cmd[0] == "claude" and f"/night-flow:{skill} {n}" in " ".join(cmd)
 
 
-def start(test, top, home, run, clock, resume=False):
-    gate = outside.Outside(run, now=clock.now, sleep=clock.sleep)
-    lines = []
-    try:
-        code = night.start(gate, top, ("2026-12-21", home), say=lines.append, resume=resume)
-    except Crash:
-        code = None
-    return code, lines
-
-
 def cut_and_resume(test, hit, cut=KeyboardInterrupt, after=False, team=None, **how):
-    """A night of TICKETS cut off at `hit` (cut_when), then `start --resume`. `how`:
-    `setup(world)` changes the world first, and `between(world)` after the cut; `wipe`, the
-    night folder keeps only its event log in between. Return a namespace as night_v2's, and
-    the cut-off run's exit code (`cut`)."""
-    _, top, world = world_of(test, TICKETS)
-    fake = FakeOutside(world, team)
-    if how.get("setup"):
-        how["setup"](world)
-    home = Path(tempfile.mkdtemp())
-    test.addCleanup(shutil.rmtree, home, ignore_errors=True)
-    first, said = start(test, top, home, cut_when(fake, hit, cut, after), fake.clock)
-    (folder,) = (home / ".night-flow").glob("*/v2-*")
+    """A night of TICKETS cut off by `cut` at `hit` (FakeOutside.cut), then `start --resume`.
+    `how`: `setup(world)` changes the world first, and `between(world)` after the cut; `wipe`,
+    the night folder keeps only its event log in between. Return start_again's namespace, with
+    the cut-off run's exit code (`cut`) and lines (`said`), the night's `folders` and its
+    `events`."""
+
+    def setup(world, top, fake):
+        if how.get("setup"):
+            how["setup"](world)
+        fake.cut(hit, cut, after)
+
+    first = night_v2(test, tickets=TICKETS, team=team, setup=setup)
     if how.get("wipe"):
-        for path in folder.iterdir():
+        for path in first.folder.iterdir():
             if path.name != "events.jsonl":
                 shutil.rmtree(path) if path.is_dir() else path.unlink()
     if how.get("between"):
-        how["between"](world)
-    asked = len(fake.asked)
-    code, lines = start(test, top, home, fake, fake.clock, resume=True)
-    return types.SimpleNamespace(
-        cut=first,
-        said=said,
-        folder=folder,
-        code=code,
-        lines=lines,
-        world=world,
-        fake=fake,
-        home=home,
-        gate=outside.Outside(fake, now=fake.clock.now, sleep=fake.clock.sleep),
-        resumed=fake.asked[asked:],
-        folders=list((home / ".night-flow").glob("*/v2-*")),
-        report=(folder / "report.md").read_text(),
-        events=[json.loads(x) for x in (folder / "events.jsonl").read_text().splitlines()],
-    )
+        how["between"](first.world)
+    resumed = start_again(first, resume=True)
+    resumed.cut, resumed.said = first.code, first.lines
+    resumed.folders = list((first.home / ".night-flow").glob("*/v2-*"))
+    events = (first.folder / "events.jsonl").read_text().splitlines()
+    resumed.events = [json.loads(x) for x in events]
+    return resumed
 
 
 def tree(world):
@@ -136,12 +90,12 @@ class ResumeEndsLikeAnUncutNight(unittest.TestCase):
         resumed = cut_and_resume(self, lambda cmd: starts(cmd, "gh", "pr", "merge"), after=True)
         self.assertEqual(resumed.cut, night.INTERRUPTED)
         self.same(resumed)
-        self.assertNotIn(1, [a.ticket for a in resumed.resumed])
+        self.assertNotIn(1, [a.ticket for a in resumed.asked])
 
     def test_ctrl_c_mid_ci_wait_starts_that_ticket_again_with_a_new_pr(self):
         resumed = cut_and_resume(self, lambda cmd: starts(cmd, "gh", "pr", "view"))
         self.same(resumed)
-        again = [a.kind for a in resumed.resumed if a.ticket == 1]
+        again = [a.kind for a in resumed.asked if a.ticket == 1]
         self.assertEqual(again, ["tests", "build", "ticket-review"])
         old = ticket_prs(resumed.world)[0]
         self.assertEqual((old["head"], old["state"]), ("ticket/1", "CLOSED"))
@@ -159,13 +113,13 @@ class ResumeEndsLikeAnUncutNight(unittest.TestCase):
         resumed = cut_and_resume(self, agent("ticket", 2), cut=Crash, after=True)
         self.same(resumed)
         self.assertEqual(
-            [a.kind for a in resumed.resumed if a.ticket == 2], ["tests", "build", "ticket-review"]
+            [a.kind for a in resumed.asked if a.ticket == 2], ["tests", "build", "ticket-review"]
         )
 
     def test_ctrl_c_before_a_ticket_started(self):
         resumed = cut_and_resume(self, before_ticket(3))
         self.same(resumed)
-        self.assertEqual({a.ticket for a in resumed.resumed}, {3, "night"})
+        self.assertEqual({a.ticket for a in resumed.asked}, {3, "night"})
 
 
 class WhatACutLeaves(unittest.TestCase):
@@ -208,7 +162,7 @@ class BlockersAfterAResume(unittest.TestCase):
         resumed = self.cut(before_ticket(1))
         prs = [p["head"] for p in ticket_prs(resumed.world)]
         self.assertEqual(prs, ["ticket/3", "ticket/1", "ticket/2"])
-        self.assertEqual({a.ticket for a in resumed.resumed}, {1, 2, "night"})
+        self.assertEqual({a.ticket for a in resumed.asked}, {1, 2, "night"})
         self.assertEqual(resumed.code, 0)
 
     def test_a_blocker_whose_merge_the_cut_hid_from_the_events_does_too(self):
@@ -234,7 +188,7 @@ class Stopped(unittest.TestCase):
         plain = team.job
         team.job = lambda asked: blocked if asked.ticket == 1 else plain(asked)
         resumed = cut_and_resume(self, before_ticket(2), team=team)
-        self.assertNotIn(1, [a.ticket for a in resumed.resumed])
+        self.assertNotIn(1, [a.ticket for a in resumed.asked])
         self.assertEqual(len(resumed.world.issues[1]["comments"]), 1)
         self.assertIn("- #1 Ticket 1: stopped: the ticket says two things", resumed.report)
         self.assertIn("- #2 Ticket 2: merged", resumed.report)
@@ -269,36 +223,30 @@ class WhatResumes(unittest.TestCase):
         fake = FakeOutside(world)
         home = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, home, ignore_errors=True)
-        code, lines = start(self, top, home, fake, fake.clock, resume=True)
+        gate, lines = outside.Outside(fake, now=fake.clock.now, sleep=fake.clock.sleep), []
+        code = night.start(gate, top, ("2026-12-21", home), say=lines.append, resume=True)
         self.assertEqual(code, 1)
         self.assertIn("night-flow can't resume the night: o/app has no night yet", lines[-1])
         self.assertEqual(world.prs, {})
 
     def test_a_night_that_ended_is_not_resumed(self):
-        _, top, world = world_of(self, (1,))
-        fake = FakeOutside(world)
-        home = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, home, ignore_errors=True)
-        self.assertEqual(start(self, top, home, fake, fake.clock)[0], 0)
-        asked = len(fake.asked)
-        code, lines = start(self, top, home, fake, fake.clock, resume=True)
-        self.assertEqual(code, 1)
-        self.assertIn("the latest night, 2026-12-21, ended", lines[-1])
-        self.assertEqual(len(fake.asked), asked)
+        first = night_v2(self)
+        self.assertEqual(first.code, 0)
+        again = start_again(first, resume=True)
+        self.assertEqual(again.code, 1)
+        self.assertIn("the latest night, 2026-12-21, ended", again.lines[-1])
+        self.assertEqual(again.asked, [])
 
     def test_it_takes_the_latest_night(self):
-        _, top, world = world_of(self, (1, 2))
-        fake = FakeOutside(world)
-        home = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, home, ignore_errors=True)
-        self.assertEqual(start(self, top, home, fake, fake.clock)[0], 0)
-        world.issue(3, "Ticket 3", "Make t3.\n", labels=["night-flow:tonight"])
-        cut = cut_when(fake, agent("tests", 3), cut=Crash)
-        start(self, top, home, cut, fake.clock)
-        code, _ = start(self, top, home, fake, fake.clock, resume=True)
-        self.assertEqual(code, 0)
-        second = home / ".night-flow" / "o-app" / "v2-2026-12-21-2"
-        self.assertIn("- #3 Ticket 3: merged", (second / "report.md").read_text())
+        first = night_v2(self, tickets=(1, 2))
+        self.assertEqual(first.code, 0)
+        first.world.issue(3, "Ticket 3", "Make t3.\n", labels=["night-flow:tonight"])
+        first.fake.cut(agent("tests", 3), Crash)
+        start_again(first)
+        resumed = start_again(first, resume=True)
+        self.assertEqual(resumed.code, 0)
+        self.assertEqual(resumed.folder.name, "v2-2026-12-21-2")
+        self.assertIn("- #3 Ticket 3: merged", resumed.report)
 
 
 if __name__ == "__main__":

@@ -23,7 +23,7 @@ from nf.github import signed
 from test_v2_config import run
 from test_v2_end import FOUND, NIGHT, Team, fixes, night_pr
 from test_v2_queue import Blocks
-from test_v2_resume import agent, before_ticket, cut_and_resume, cut_when
+from test_v2_resume import agent, before_ticket, cut_and_resume
 
 
 def entry(home, *words):
@@ -348,10 +348,9 @@ class ReviewAfterAnEarlyStop(unittest.TestCase):
 
     def test_ctrl_c_in_the_review_says_no_and_a_later_review_can_say_yes(self):
         night = self.night()
-        whole, night.gate.run = night.gate.run, cut_when(night.fake, agent("review", "2026-12-21"))
+        night.fake.cut(agent("review", "2026-12-21"))
         code, _, answer = self.review(night)
         self.assertEqual((code, answer), (130, "No: CI on the night PR hasn't passed."))
-        night.gate.run = whole
         self.assertTrue(self.review(night)[2].startswith("Yes: "))
 
     def test_a_resumed_night_that_stopped_early_says_yes_after_its_review(self):
