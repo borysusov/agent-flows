@@ -2,6 +2,10 @@
 
 night-flow versions. Numbers in brackets are issues in this repo.
 
+## 0.13.8
+
+- **Fixed**: a follow-up, or the words a night stopped with, can no longer add a heading of its own to the report or the night PR (#605). Each follow-up, and the answer to "Can you merge?", is one line.
+
 ## 0.13.7
 
 - **Fixed**: a stray backtick in one ticket's text no longer leaves another ticket's line unquiet in the night PR, where its `@`-mention could notify someone and its "fixes #n" close an issue (#604). The report, and the follow-ups posted on a stopped ticket, are made quiet one line at a time.

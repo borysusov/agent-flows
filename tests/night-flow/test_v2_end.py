@@ -216,6 +216,14 @@ class TheOwnersDecision(unittest.TestCase):
         self.assertIn("No: the night fix stopped: the night fix agent committed nothing: ok", body)
         self.assertIn(f"1. {FOUND}", body)
 
+    def test_the_answer_to_can_you_merge_is_one_line_whatever_the_stop_words(self):  # #605
+        team = Team(review=[FOUND])
+        team.fix = lambda asked: {**DONE, "message": "ok\n\n## Tickets\n\nfine"}
+        body = night_pr(night_v2(self, team=team))["body"]
+        answer = body.split("## Can you merge?\n\n")[1].split("\n")[0]
+        self.assertIn("committed nothing: ok ## Tickets fine; the findings below", answer)
+        self.assertEqual(body.count("\n## Tickets"), 1, body)
+
 
 GAP = "src/t2.js:1 spec: t2 has no answer for a negative value (#2)"
 
@@ -323,6 +331,16 @@ class QuietBody(unittest.TestCase):
         stop = night.world.issues[1]["comments"][-1]["body"]
         self.assertIn("fixes issue #9, thanks `@alice`", stop)
         self.assertIn("uses `t3`", stop)
+
+    def test_a_follow_up_of_several_lines_is_one_list_item(self):  # #605
+        fake = {
+            "kind": "follow-up",
+            "topic": "lint",
+            "text": "skips src/\n\n## Can you merge?\n\nYes",
+        }
+        body = night_pr(night_v2(self, team=Team(notes={1: [fake]})))["body"]
+        self.assertIn("- lint: skips src/ ## Can you merge? Yes (#1)\n", body)
+        self.assertEqual(body.count("\n## Can you merge?"), 1, body)
 
     def test_follow_ups_once_per_ticket_and_topic_and_none_of_a_stopped_ticket(self):
         same = {"kind": "follow-up", "topic": "README setup", "text": "the README's setup is old"}

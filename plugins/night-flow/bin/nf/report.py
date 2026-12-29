@@ -118,7 +118,7 @@ def follow_up_lines(evs, who=""):
             continue
         seen.add(topic(note))
         what = f"{note['topic']}: {note['text']}" if note.get("topic") else note["text"]
-        lines.append(f"- {what}" + (f" ({who})" if who else ""))
+        lines.append(f"- {one_line(what)}" + (f" ({who})" if who else ""))
     return lines
 
 
@@ -169,7 +169,7 @@ def why_not(night, merged):
 def can_merge(night, merged, by_hand):
     why = why_not(night, merged)
     if why:
-        return "No: " + "; ".join(why) + "."
+        return "No: " + one_line("; ".join(why)) + "."
     ok = "CI is green on the night PR, and the night review left nothing to fix."
     return f"Yes, after your checks by hand below: {ok}" if by_hand else f"Yes: {ok}"
 
@@ -196,7 +196,7 @@ def review_lines(night, notes):
         ("night fix stopped", "The night fix stopped: {words}"),
         ("CI fix on the night PR merged", "CI fix on the night PR merged: {pr}"),
     ):
-        lines += [say.format(**e) for e in night if e["event"] == event]
+        lines += [one_line(say.format(**e)) for e in night if e["event"] == event]
     return [*lines, *notes, *left_lines(left(night)), ""]
 
 
