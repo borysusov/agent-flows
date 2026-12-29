@@ -4,6 +4,7 @@ Run: python3 -m unittest discover -s bench"""
 import contextlib
 import io
 import json
+import signal
 import sys
 import tempfile
 import unittest
@@ -73,6 +74,12 @@ class Cut(unittest.TestCase):
     def test_stops_the_night_once_the_tickets_pr_is_open(self):
         self.assertIn("cut the night off while #3 was in CI", self.cut())
         self.assertEqual(self.events()[-2:], [(3, "PR opened"), ("night", "stopped")])
+
+    def test_stops_the_night_even_when_this_command_ignores_ctrl_c(self):
+        # a shell without job control starts `... &` that way, and the night would inherit it
+        self.addCleanup(signal.signal, signal.SIGINT, signal.signal(signal.SIGINT, signal.SIG_IGN))
+        self.cut()
+        self.assertEqual(self.events()[-1], ("night", "stopped"))
 
     def test_then_the_night_branch_alone_wants_every_thread_resolved(self):
         self.cut()
